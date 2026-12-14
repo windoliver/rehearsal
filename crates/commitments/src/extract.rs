@@ -259,19 +259,24 @@ pub fn parse_due(text: &str) -> Option<Time> {
 /// What makes two statements one promise when the model does not say: owner, to whom,
 /// thread and what, in plain lower-case words.
 fn match_key(owner: &Party, to: &Party, thread: Option<&str>, what: &str) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        owner.key(),
+        to.key(),
+        thread.unwrap_or(""),
+        words(what)
+    )
+}
+
+/// A "what" in plain lower-case words, the last part of its match key.
+pub(crate) fn words(what: &str) -> String {
     let words: Vec<String> = what
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_owned)
         .collect();
-    format!(
-        "{}|{}|{}|{}",
-        owner.key(),
-        to.key(),
-        thread.unwrap_or(""),
-        words.join(" ")
-    )
+    words.join(" ")
 }
 
 /// The live items of a thread, as the model is shown them.
