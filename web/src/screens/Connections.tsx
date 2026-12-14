@@ -1,6 +1,6 @@
 import { Pixel } from "../parts/Pixel";
 import { useState } from "react";
-import type { Activity, Overview } from "../view";
+import type { Linked, Overview, Totals } from "../view";
 import { Link } from "../app/Link";
 import { navigate } from "../app/router";
 import { served } from "../data/source";
@@ -16,7 +16,16 @@ export function shortLabel(name: string) {
     .replace(/\b[a-z]/g, (x) => x.toUpperCase());
 }
 
-export function date(at: string) {
+/** What a record is: how a message went, or the name of an event a pack declares. */
+export const recordName = (r: Overview["recent"][number]) => r.direction === "Event" ? r.title : r.direction;
+
+export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
+
+/** A link in words. A confirmed one also says how many records name both ends. */
+export const linkLabel = (l: Linked) =>
+  l.known === "confirmed" && l.records ? `${l.label} · ${sharedRecords(l.records)}` : l.label;
+
+function date(at: string) {
   return at
     ? new Date(at.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en", {
         day: "numeric",
@@ -27,7 +36,7 @@ export function date(at: string) {
     : "";
 }
 
-function Exchange({ data: a, name }: { data: Activity; name: string }) {
+function Exchange({ data: a, name }: { data: Totals; name: string }) {
   const total = a.sent + a.received;
   return (
     <div className="exchange">
@@ -134,7 +143,7 @@ function LinkEditor({ data: a, intake }: { data: Overview; intake: ReturnType<ty
             e.preventDefault();
             const form = new FormData(e.currentTarget);
             void intake.act("connection", {
-              entity: a.id,
+              entity: a.node.id,
               previous,
               direction: form.get("direction"),
               strength: form.get("strength"),
@@ -194,9 +203,9 @@ export function Relationship({
             <h2>Communication</h2>
             {a.recent.length > 0 ? (
               <>
-                <Exchange data={a} name={short} />
+                <Exchange data={a.node.totals} name={short} />
                 <p className="src">
-                  {a.turns ? "Imported" : "Last activity"} {date(a.last)} · {a.sources.join(" · ")}
+                  {a.node.totals.turns ? "Imported" : "Last activity"} {date(a.node.last)} · {a.node.sources.join(" · ")}
                 </p>
                 {a.topics.length > 0 && (
                   <div className="subject-tags">
@@ -217,10 +226,10 @@ export function Relationship({
             {a.links.map((l, index) => (
               <div key={index} className="connection-line">
                 <span>{short}</span>
-                <span aria-hidden="true">{l.observed ? "↔" : l.incoming ? "←" : "→"}</span>
+                <span aria-hidden="true">{l.known === "observed" ? "↔" : l.incoming ? "←" : "→"}</span>
                 <Link href={`/world/${l.kind}/${l.id}`}>{shortLabel(l.name)}</Link>
                 <small>
-                  {l.observed ? "Observed" : l.incoming ? "Incoming link" : "Outgoing link"} · {l.label}
+                  {l.known === "observed" ? "Observed" : l.incoming ? "Incoming link" : "Outgoing link"} · {linkLabel(l)}
                 </small>
               </div>
             ))}
@@ -232,18 +241,18 @@ export function Relationship({
             <h2>Connections</h2>
             {a.links.map((l, index) => (
               <p key={index}>
-                <Link href={`/world/${l.kind}/${l.id}`}>{l.name}</Link> {l.incoming ? "→" : "←"} {name} · {l.label}
+                <Link href={`/world/${l.kind}/${l.id}`}>{l.name}</Link> {l.known === "observed" ? "↔" : l.incoming ? "→" : "←"} {name} · {linkLabel(l)}
               </p>
             ))}
             <LinkEditor data={a} intake={intake} />
           </div>
         )}
         <div className="portrait">
-          <h2>{person ? "Recent evidence" : "Your observations"}</h2>
+          <h2>{person || a.recent.length ? "Recent evidence" : "Your observations"}</h2>
           {a.recent.slice(0, 2).map((event, n) => (
             <div className="source-line" key={n}>
               <small>
-                {event.direction === "Transcript" ? "Transcript · imported" : event.direction} {date(event.at)}{" "}
+                {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {date(event.at)}{" "}
                 {event.direction !== "Transcript" && event.at.slice(11, 16) + " UTC"} · {event.source}
               </small>
               <p>{event.body || event.title}</p>
@@ -255,7 +264,7 @@ export function Relationship({
               {a.recent.slice(2).map((event, n) => (
                 <div className="source-line" key={n}>
                   <small>
-                    {event.direction} · {date(event.at)} · {event.source}
+                    {recordName(event)} · {date(event.at)} · {event.source}
                   </small>
                   <p>{event.body || event.title}</p>
                 </div>
@@ -277,7 +286,7 @@ export function Relationship({
               onSubmit={async (e) => {
                 e.preventDefault();
                 const form = new FormData(e.currentTarget);
-                if (await intake.act("observe", { entity: a.id, when: form.get("when"), then: form.get("then") })) edit(false);
+                if (await intake.act("observe", { entity: a.node.id, when: form.get("when"), then: form.get("then") })) edit(false);
               }}
             >
               {a.observation && <p>Based on these two messages. Check or adjust the timing before saving.</p>}
@@ -312,7 +321,7 @@ export function Relationship({
           )}
         </div>
       </div>
-      {person && served("today") && <NextDecision id={a.id} name={name} decision={a.decision} />}
+      {person && served("today") && <NextDecision id={a.node.id} name={name} decision={a.decision} />}
     </section>
   );
 }

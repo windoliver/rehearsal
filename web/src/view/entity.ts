@@ -1,4 +1,5 @@
 import type { Figure, Grounding, Item, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
+import type { GraphEntity } from "./map";
 
 /** A belief, written as situation and behaviour. No type labels and no trait scores. */
 export interface Belief {
@@ -13,8 +14,6 @@ export interface Belief {
   confidence: number;
   evidence: Text;
   lastSeen: Text;
-  /** Observed when a record supports it, else assumed. */
-  grounding?: Grounding;
   /** Active, candidate, expiring, lowered. */
   state: StateBadge;
 }
@@ -68,59 +67,7 @@ export interface Fidelity {
   figures: Figure[];
 }
 
-export interface Activity {
-  id: string;
-  sent: number;
-  received: number;
-  meetings: number;
-  turns: number;
-  shared: Record<string, number>;
-  sources: string[];
-  last: string;
-}
-
-/** One statement about an entity, with how it is grounded. A modelled part has no date. */
-export interface Statement {
-  when?: Text;
-  then: Text;
-  grounding: Grounding;
-  basis?: Text;
-  at?: Text;
-}
-
-/** Threads, files or links the records name. Text from a record: the app never opens one. */
-export interface Places {
-  /**
-   * @minimum 0
-   * @TJS-type integer
-   */
-  total: number;
-  items: { name: Text; at: Text; source: string; records: number }[];
-}
-
-/** The details beside the map: is it active, what is attached, where to read more. */
-export interface Details {
-  /** Null when nothing is open and no record gives a date. */
-  state: "active" | "quiet" | null;
-  /** When its newest record is dated. */
-  last: string | null;
-  /** Why it may need attention, in counts. */
-  why: Text;
-  totals: { records: number; statements: number; links: number; questions: number; requests: number; promises: number };
-  statements: Statement[];
-  more: { threads: Places; files: Places; links: Places };
-}
-
-/** One page of an entity's records, newest first. */
-export interface RecordPage {
-  total: number;
-  page: number;
-  pages: number;
-  items: { at: string; source: string; what: string; title: string }[];
-}
-
-export interface Overview extends Activity {
-  details?: Details;
+export interface Overview extends GraphEntity {
   outgoing?: { name: string; previous: { to: string; label: string; direction: string; strength: string; since: string } }[];
   estimate?: { param: string; low: number; best: number; high: number; sure: number };
   update?: {
@@ -134,10 +81,6 @@ export interface Overview extends Activity {
     source: string | null;
     sample: number | null;
   };
-  recent: { at: string; direction: string; source: string; title: string; body: string }[];
-  links: { id: string; name: string; kind: string; label: string; incoming: boolean; observed: boolean; since?: string | null }[];
-  topics: { name: string; count: number }[];
-  observation?: { when: string; then: string };
   decision?: { id: string; text: string; at: string; simulated: boolean };
   recorded?: { id: string; text: string; at: string; choice: string };
 }

@@ -1011,7 +1011,7 @@ It cannot say how a named colleague will react. It can say which of your options
 <h3 class="indent">What the kernel is for</h3>
 <p class="indent">A kernel is worth having only for what a pack cannot be trusted to do for itself. Here that is five guarantees.</p>
 <div class="steps">
-  <div><span class="n">1 · APPEND-ONLY</span><h5>Logs only grow</h5><p>Observed events, forecasts and scores are never edited. The one removal is erasure, which takes the content and leaves a marker.</p></div>
+  <div><span class="n">1 · APPEND-ONLY</span><h5>Logs only grow</h5><p>Observed events, forecasts and scores are never edited. The one removal is erasure, which takes the content and leaves a marker; masking a credential is erasure of part of a record.</p></div>
   <div><span class="n">2 · FORECAST FIRST</span><h5>Before the answer</h5><p>A forecast is committed when its question opens, and sees only records dated before that.</p></div>
   <div><span class="n">3 · HONEST SCORES</span><h5>Proper rules only</h5><p>Scores come from rules that reward stating what you really believe.</p></div>
   <div><span class="n">4 · REPLAY</span><h5>Same frame, same run</h5><p>Any run can be played again from its set-up and seed.</p></div>
@@ -2023,7 +2023,7 @@ Self-editing memory fails in documented ways. One unconstrained rewrite shrank a
 <div class="sm"><span class="st">live</span><span class="hop"><i class="tr">“forget this person” or “purge this source”</i><span class="st ok">tombstone</span></span></div>
 <div class="sm fx"><span class="st end">text gone from every copy</span><span class="st end">ids and scores stay</span><span class="st end">runs marked not replayable</span></div>
 <div class="lc-r"><span class="gn"></span><span>Append-only kept the text. A plain delete broke the ledger and replay, and left copies in history, caches and indexes.</span></div>
-<div class="lc-r"><span class="gy"></span><span>Guarantee 1 is now “append-only, except erasure”. Erasure removes content everywhere and leaves a content-free marker.</span></div>
+<div class="lc-r"><span class="gy"></span><span>Guarantee 1 is now “append-only, except erasure; masking a credential is erasure of part of a record”. Erasure removes content everywhere and leaves a content-free marker. Masking puts a marker in place of the credential, and the rest of the record stays.</span></div>
 </div>
 <div class="lc">
 <div class="lc-h"><svg class="ic"><use href="#i-puzzle"/></svg><b>Pack trust and code</b><span class="tagx ck">Trust</span></div>
@@ -3903,7 +3903,7 @@ claude -p "/rehearsal:sync" \
 <h3 class="indent">One test per guarantee</h3>
 <div class="vz">
 <div class="cards c3">
-<div class="card"><span class="no">1</span><b>Logs only grow</b><span>An update or delete on an observed, forecast or score row fails in the database. Erasure removes content and the row count does not change.</span></div>
+<div class="card"><span class="no">1</span><b>Logs only grow</b><span>An update or delete on an observed, forecast or score row fails in the database. Erasure removes content, masking a credential removes only that, and the row count does not change.</span></div>
 <div class="card"><span class="no">2</span><b>Forecast first</b><span>Over random orders of sends, replies and syncs, no forecast is committed after its answer, and none reads a record dated after its stimulus.</span></div>
 <div class="card"><span class="no">3</span><b>Honest scores</b><span>For each scoring rule, a forecaster that shades its number scores worse on average than one that reports it.</span></div>
 <div class="card"><span class="no">4</span><b>Replay</b><span>A finished run replayed from its frame gives the same log, byte for byte. A run with an erased input says so and does not pretend.</span></div>

@@ -34,6 +34,8 @@
 //!   call.
 //! - [`status_note`] (issue 137): the route `rehearsal note` calls, a draft status note
 //!   of the week for someone else.
+//! - [`map`] (issue 172): the one model of every entity, link and group, whatever pack it
+//!   comes from. World draws it and the card takes its part of it.
 
 #![forbid(unsafe_code)]
 
@@ -54,6 +56,7 @@ pub mod inbox_routes;
 pub mod ingest_routes;
 pub mod intake_routes;
 pub mod judge_routes;
+pub mod map;
 pub mod money;
 pub mod pack_routes;
 pub mod privacy_routes;

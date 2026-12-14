@@ -1,15 +1,14 @@
 //! #23. Both clients use the same draft, decision and card code. Serialise
 //! an entire load / decision / write so two tabs cannot confirm one proposal.
-mod card;
-mod connections;
-mod details;
+pub(crate) mod access;
+pub(crate) mod card;
 mod world;
 
 use crate::{Route, RouteModule, Shared, context_items::ContextItems, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
-    extract::{Path, RawQuery, State},
+    extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -37,7 +36,6 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
     };
     let world = base.clone();
     let card = base.clone();
-    let records = base.clone();
     let context = base.clone();
     RouteModule {
         name: "intake",
@@ -49,12 +47,6 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                 "/view/entity/{entity}",
                 move |State(s), Path(id): Path<String>| {
                     card.run(s, move |s, i| card::view(s, i, &id, items))
-                },
-            ),
-            Route::get(
-                "/view/entity/{entity}/records",
-                move |State(s), Path(id): Path<String>, RawQuery(query)| {
-                    records.run(s, move |_, i| details::records(i, &id, query.as_deref()))
                 },
             ),
             Route::post("/context", move |State(s), Json(q): Json<Query>| {
@@ -315,6 +307,6 @@ fn edit(
     i.save_profile(profile)
 }
 
-fn kind_name(kind: &str) -> &str {
+pub(crate) fn kind_name(kind: &str) -> &str {
     kind.rsplit('/').next().unwrap_or(kind)
 }

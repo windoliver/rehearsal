@@ -212,38 +212,84 @@
     "Overview": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "sent": {
-          "type": "number"
-        },
-        "received": {
-          "type": "number"
-        },
-        "meetings": {
-          "type": "number"
-        },
-        "turns": {
-          "type": "number"
-        },
-        "shared": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "number"
-          }
-        },
-        "sources": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "last": {
-          "type": "string"
+        "node": {
+          "$ref": "#/definitions/GraphNode"
         },
         "details": {
           "$ref": "#/definitions/Details"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Linked"
+          },
+          "description": "Seen together first, then the links you confirmed."
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "direction",
+              "source",
+              "title",
+              "body"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "count": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "observation": {
+          "type": "object",
+          "properties": {
+            "when": {
+              "type": "string"
+            },
+            "then": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "when",
+            "then"
+          ],
+          "additionalProperties": false
         },
         "outgoing": {
           "type": "array",
@@ -367,113 +413,6 @@
           ],
           "additionalProperties": false
         },
-        "recent": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "at": {
-                "type": "string"
-              },
-              "direction": {
-                "type": "string"
-              },
-              "source": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "body": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "at",
-              "direction",
-              "source",
-              "title",
-              "body"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "links": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string"
-              },
-              "label": {
-                "type": "string"
-              },
-              "incoming": {
-                "type": "boolean"
-              },
-              "observed": {
-                "type": "boolean"
-              },
-              "since": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "id",
-              "name",
-              "kind",
-              "label",
-              "incoming",
-              "observed"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "topics": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "count": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "name",
-              "count"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "observation": {
-          "type": "object",
-          "properties": {
-            "when": {
-              "type": "string"
-            },
-            "then": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "when",
-            "then"
-          ],
-          "additionalProperties": false
-        },
         "decision": {
           "type": "object",
           "properties": {
@@ -523,142 +462,342 @@
           "additionalProperties": false
         }
       },
+      "additionalProperties": false,
+      "required": [
+        "details",
+        "links",
+        "node",
+        "recent",
+        "topics"
+      ]
+    },
+    "GraphNode": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text",
+          "description": "The kind without its pack's prefix, as the address of a card has it."
+        },
+        "group": {
+          "$ref": "#/definitions/Text",
+          "description": "The id of its group."
+        },
+        "col": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Grid column, from 0."
+        },
+        "row": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Grid row, from 0."
+        },
+        "scored": {
+          "type": "boolean",
+          "description": "Scored or exact (solid), or assumed and not scored yet (dashed)."
+        },
+        "local": {
+          "type": "boolean",
+          "description": "It stays on this machine, by the rule the card applies before an agent reads it."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "active",
+            "quiet"
+          ],
+          "description": "Active with a record in the last 60 days or something open."
+        },
+        "score": {
+          "type": "number",
+          "description": "How much it matters to what is open now.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "totals": {
+          "$ref": "#/definitions/Totals"
+        },
+        "last": {
+          "type": "string",
+          "description": "The day of its last record. Empty if it has none."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "you": {
+          "type": "boolean",
+          "description": "The person using the app."
+        }
+      },
       "required": [
         "id",
+        "name",
+        "kind",
+        "group",
+        "col",
+        "row",
+        "scored",
+        "local",
+        "state",
+        "score",
+        "totals",
         "last",
-        "links",
-        "meetings",
-        "received",
-        "recent",
+        "sources"
+      ],
+      "additionalProperties": false
+    },
+    "Totals": {
+      "type": "object",
+      "properties": {
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Records that name it. What the app reads off a record is not another one."
+        },
+        "sent": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Messages from you to it alone, and from it."
+        },
+        "received": {
+          "type": "number",
+          "minimum": 0
+        },
+        "meetings": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Calendar events."
+        },
+        "turns": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Turns it speaks in transcripts."
+        },
+        "links": {
+          "type": "number",
+          "minimum": 0
+        },
+        "statements": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Statements on its card: from memory, stated by you, and modelled for its kind."
+        },
+        "decisions": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open decisions about it."
+        },
+        "promises": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open requests and promises between you and it."
+        },
+        "forecasts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open forecasts about it."
+        }
+      },
+      "required": [
+        "records",
         "sent",
-        "shared",
-        "sources",
-        "topics",
-        "turns"
+        "received",
+        "meetings",
+        "turns",
+        "links",
+        "statements",
+        "decisions",
+        "promises",
+        "forecasts"
       ],
       "additionalProperties": false
     },
     "Details": {
       "type": "object",
       "properties": {
-        "state": {
+        "about": {
+          "type": "string"
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "about": {
+                "type": "string"
+              },
+              "unit": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Text"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "known": {
+                "type": "string",
+                "enum": [
+                  "observed",
+                  "stated",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "about",
+              "unit",
+              "value",
+              "known"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Those its kind's behaviours read, then the rest by name."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "about": {
+                "type": "string"
+              },
+              "count": {
+                "type": "number",
+                "minimum": 0
+              },
+              "last": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "about",
+              "count",
+              "last"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Most often first, then those no record shows yet."
+        }
+      },
+      "required": [
+        "about",
+        "attributes",
+        "events"
+      ],
+      "additionalProperties": false,
+      "description": "What a kind declares about an entity, with what its records say."
+    },
+    "Linked": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "The link in words."
+        },
+        "known": {
+          "$ref": "#/definitions/Known"
+        },
+        "direction": {
           "type": [
             "string",
             "null"
           ],
           "enum": [
-            "active",
-            "quiet",
+            "up",
+            "down",
             null
-          ],
-          "description": "Null when nothing is open and no record gives a date."
+          ]
         },
-        "last": {
+        "strength": {
           "type": [
             "string",
             "null"
           ],
-          "description": "When its newest record is dated."
+          "enum": [
+            "weak",
+            "medium",
+            "strong",
+            null
+          ]
         },
-        "why": {
+        "since": {
           "$ref": "#/definitions/Text",
-          "description": "Why it may need attention, in counts."
+          "description": "When it began: the date you gave, or the first record with both."
         },
-        "totals": {
-          "type": "object",
-          "properties": {
-            "records": {
-              "type": "number"
-            },
-            "statements": {
-              "type": "number"
-            },
-            "links": {
-              "type": "number"
-            },
-            "questions": {
-              "type": "number"
-            },
-            "requests": {
-              "type": "number"
-            },
-            "promises": {
-              "type": "number"
-            }
-          },
-          "required": [
-            "records",
-            "statements",
-            "links",
-            "questions",
-            "requests",
-            "promises"
-          ],
-          "additionalProperties": false
+        "records": {
+          "type": "number",
+          "description": "Records that name both ends."
         },
-        "statements": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Statement"
-          }
+        "id": {
+          "$ref": "#/definitions/Text",
+          "description": "The other end."
         },
-        "more": {
-          "type": "object",
-          "properties": {
-            "threads": {
-              "$ref": "#/definitions/Places"
-            },
-            "files": {
-              "$ref": "#/definitions/Places"
-            },
-            "links": {
-              "$ref": "#/definitions/Places"
-            }
-          },
-          "required": [
-            "threads",
-            "files",
-            "links"
-          ],
-          "additionalProperties": false
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        },
+        "relation": {
+          "$ref": "#/definitions/Text",
+          "description": "What kind of link it is."
+        },
+        "incoming": {
+          "type": "boolean"
         }
       },
       "required": [
-        "state",
-        "last",
-        "why",
-        "totals",
-        "statements",
-        "more"
+        "direction",
+        "id",
+        "incoming",
+        "kind",
+        "known",
+        "label",
+        "name",
+        "records",
+        "relation",
+        "since",
+        "strength"
       ],
       "additionalProperties": false,
-      "description": "The details beside the map: is it active, what is attached, where to read more."
+      "description": "A link of one entity, from its side."
     },
-    "Statement": {
-      "type": "object",
-      "properties": {
-        "when": {
-          "$ref": "#/definitions/Text"
-        },
-        "then": {
-          "$ref": "#/definitions/Text"
-        },
-        "grounding": {
-          "$ref": "#/definitions/Grounding"
-        },
-        "basis": {
-          "$ref": "#/definitions/Text"
-        },
-        "at": {
-          "$ref": "#/definitions/Text"
-        }
-      },
-      "required": [
-        "then",
-        "grounding"
+    "Known": {
+      "type": "string",
+      "enum": [
+        "confirmed",
+        "observed"
       ],
-      "additionalProperties": false,
-      "description": "One statement about an entity, with how it is grounded. A modelled part has no date."
+      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
     },
     "Grounding": {
       "type": "string",
@@ -670,48 +809,6 @@
         "assumed"
       ],
       "description": "The closed list of groundings (design section 03)."
-    },
-    "Places": {
-      "type": "object",
-      "properties": {
-        "total": {
-          "type": "number",
-          "minimum": 0
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "$ref": "#/definitions/Text"
-              },
-              "at": {
-                "$ref": "#/definitions/Text"
-              },
-              "source": {
-                "type": "string"
-              },
-              "records": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "name",
-              "at",
-              "source",
-              "records"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "required": [
-        "total",
-        "items"
-      ],
-      "additionalProperties": false,
-      "description": "Threads, files or links the records name. Text from a record: the app never opens one."
     },
     "Panel<Beliefs>": {
       "anyOf": [
@@ -886,10 +983,6 @@
         },
         "lastSeen": {
           "$ref": "#/definitions/Text"
-        },
-        "grounding": {
-          "$ref": "#/definitions/Grounding",
-          "description": "Observed when a record supports it, else assumed."
         },
         "state": {
           "$ref": "#/definitions/StateBadge",

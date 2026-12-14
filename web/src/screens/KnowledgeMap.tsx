@@ -4,16 +4,17 @@ import { useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { served, useView } from "../data/source";
-import { Pixel } from "../parts/Pixel";
-import type { EntityView, Graph, GraphNode, Overview } from "../view";
-import { shortLabel } from "./Connections";
-import { AttachedEntity, EntityDetails } from "./EntityDetails";
+import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
+import type { EntityView, Graph, GraphNode, MapCaps, Overview } from "../view";
+import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import "../styles/knowledge.css";
 
 const focusUrl = (id: string) => "/world?focus=" + encodeURIComponent(id);
-const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
+const cardUrl = (n: GraphNode) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
+/** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
+const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => sentence(name.replaceAll("_", " ")));
 const stamp = (at: string) => at.slice(0, 10) + " · " + at.slice(11, 16) + " UTC";
 
 export function KnowledgeMap({ graph }: { graph: Graph }) {
@@ -22,12 +23,11 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
   const requested = params.get("focus");
   const [query, search] = useState("");
   const [browsing, browse] = useState(false);
-  const newest = [...(graph.activity ?? [])].sort((a, b) => b.last.localeCompare(a.last))[0];
-  const focus = requested === null || mine
-    ? graph.nodes.find((n) => n.id === newest?.id) ?? graph.nodes[0]
-    : graph.nodes.find((n) => n.id === requested);
+  const start = requested === null || mine ? graph.start : requested;
+  const focus = graph.nodes.find((n) => n.id === start);
   if (!focus) return <p role="status">This card is unavailable. <Link href="/world">Open map</Link></p>;
-  const matches = graph.nodes.filter((n) => (n.label + " " + n.kind).toLowerCase().includes(query.trim().toLowerCase()));
+  const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(query.trim().toLowerCase()));
+  const confirmed = graph.links.filter((l) => l.known === "confirmed");
   function visit(id: string) {
     search("");
     browse(false);
@@ -44,7 +44,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         <input
           type="search"
           aria-label="Find an entity"
-          placeholder="Find a person, project or type…"
+          placeholder="Find by name or type…"
           value={query}
           onFocus={() => browse(true)}
           onClick={() => browse(true)}
@@ -70,29 +70,29 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         {browsing && (
           <div className="km-results">
             {!matches.length && <span>No matches in World</span>}
-            {matches.slice(0, 25).map((n) => (
-              <button key={n.id} aria-label={"Show " + n.label}
+            {matches.slice(0, graph.caps.results).map((n) => (
+              <button key={n.id} aria-label={"Show " + n.name}
                 onMouseDown={(e) => e.preventDefault()} onClick={() => visit(n.id)}>
-                {n.label} <small>{n.kind}</small>
+                {n.name} <small>{n.kind}</small>
               </button>
             ))}
-            {matches.length > 25 && <small>Showing 25 of {matches.length}. Narrow your search.</small>}
+            {matches.length > graph.caps.results && <small>Showing {graph.caps.results} of {matches.length}. Narrow your search.</small>}
           </div>
         )}
       </div>
       {mine ? <MyConnections graph={graph} /> : (
-        <Neighbourhood key={focus.id} focus={focus} visit={visit} focusPin={requested !== null && !browsing} />
+        <Neighbourhood key={focus.id} focus={focus} caps={graph.caps} visit={visit} focusPin={requested !== null && !browsing} />
       )}
-      {!mine && graph.edges.length > 0 && (
+      {!mine && confirmed.length > 0 && (
         <div className="relation-list km-links">
-          {graph.edges.map((e, i) => {
+          {confirmed.map((e, i) => {
             const a = graph.nodes.find((n) => n.id === e.from),
               b = graph.nodes.find((n) => n.id === e.to);
             return (
               a &&
               b && (
                 <span key={i}>
-                  <Link href={cardUrl(a)}>{a.label}</Link> → <Link href={cardUrl(b)}>{b.label}</Link> · {e.label}
+                  <Link href={cardUrl(a)}>{a.name}</Link> → <Link href={cardUrl(b)}>{b.name}</Link> · {e.label}
                 </span>
               )
             );
@@ -115,6 +115,7 @@ type Pin = {
   parent?: string;
   relation?: string;
   symbol: string;
+  icon?: Icon;
   caption?: string;
   compact?: string;
 };
@@ -123,10 +124,8 @@ type Pin = {
 // causal relationship. Prefix contact IDs so they cannot collide with map pins.
 function MyConnections({ graph }: { graph: Graph }) {
   const [selection, select] = useState("focus");
-  const people = new Map(graph.nodes.filter((n) => n.kind === "person").map((n) => [n.id, n]));
-  const contacts = (graph.activity ?? [])
-    .filter((a) => people.has(a.id) && a.sent + a.received > 0)
-    .sort((a, b) => b.sent + b.received - a.sent - a.received);
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const contacts = graph.contacts.flatMap((id) => byId.get(id) ?? []);
   const positions = [
     [17, 46],
     [81, 46],
@@ -146,6 +145,7 @@ function MyConnections({ graph }: { graph: Graph }) {
       x: 49,
       y: 47,
       symbol: "●",
+      icon: "you",
       body: (
         <>
           <h3>Your conversations</h3>
@@ -162,12 +162,12 @@ function MyConnections({ graph }: { graph: Graph }) {
       ),
     },
   ];
-  for (const [i, a] of contacts.slice(0, positions.length).entries()) {
-    const person = people.get(a.id)!;
+  for (const [i, contact] of contacts.slice(0, graph.caps.contacts).entries()) {
+    const a = contact.totals;
     const [x, y] = positions[i];
-    const name = shortLabel(person.label);
+    const name = shortLabel(contact.name);
     pins.push({
-      id: "contact:" + a.id,
+      id: "contact:" + contact.id,
       tone: "fact",
       title: "Messages",
       label: name,
@@ -177,7 +177,7 @@ function MyConnections({ graph }: { graph: Graph }) {
       relation: i < 2 ? (a.sent && a.received ? "Exchanged" : a.sent ? "Sent" : "Received") : undefined,
       body: (
         <>
-          <h3>{person.label}</h3>
+          <h3>{contact.name}</h3>
           <p>
             {a.sent} sent · {a.received} received
           </p>
@@ -185,8 +185,7 @@ function MyConnections({ graph }: { graph: Graph }) {
             <i style={{ width: (100 * a.sent) / (a.sent + a.received) + "%" }} />
           </div>
           <p>Includes only messages matched to this contact. Missing threads can change these counts.</p>
-          <Link href={cardUrl(person)}>Open {name}’s card ↗</Link>
-          <AttachedEntity key={a.id} id={a.id} />
+          <Link href={cardUrl(contact)}>Open {name}’s card ↗</Link>
         </>
       ),
     });
@@ -210,7 +209,7 @@ function MyConnections({ graph }: { graph: Graph }) {
   );
 }
 
-function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (id: string) => void; focusPin: boolean }) {
+function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; caps: MapCaps; visit: (id: string) => void; focusPin: boolean }) {
   const state = useView<EntityView>("entity", focus.id);
   const [selection, select] = useState("focus");
   const [walking, walk] = useState(false);
@@ -218,26 +217,27 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const v = state.view,
     o = v.overview;
-  if (!o) return <Link href={cardUrl(focus)}>Open {focus.label}</Link>;
-  const person = shortLabel(focus.label);
+  if (!o) return <Link href={cardUrl(focus)}>Open {focus.name}</Link>;
+  const name = shortLabel(focus.name);
+  const totals = o.node.totals;
   const beliefs = v.panels.beliefs.status === "ready" ? v.panels.beliefs.data.rows : [];
   const records = [...o.recent].reverse();
   const pins: Pin[] = [];
   const recordTitle = (r: Overview["recent"][number]) =>
-    ["Received", "Sent"].includes(r.direction) ? r.direction + " message" : r.direction;
+    ["Received", "Sent"].includes(r.direction) ? r.direction + " message" : recordName(r);
   const pinsForRecords = records.slice(-2);
   for (const [i, r] of pinsForRecords.entries()) {
     const label = recordTitle(r);
     pins.push({
       id: "record" + i,
       tone: "fact",
-      title: label,
-      compact: r.direction === "Transcript" ? "Turn " + (i + 1) : r.direction,
+      title: r.direction === "Event" ? "Event" : label,
+      compact: r.direction === "Transcript" ? "Turn " + (i + 1) : recordName(r),
       label: r.direction === "Transcript" ? "Turn " + (i + 1) : label,
       x: 17,
       y: pinsForRecords.length === 1 ? 48 : i ? 76 : 20,
       symbol: r.direction === "Sent" ? "↗" : "↙",
-      relation: r.direction === "Sent" ? "to" : r.direction === "Received" ? "from" : "speaker",
+      relation: r.direction === "Sent" ? "to" : r.direction === "Received" ? "from" : r.direction === "Transcript" ? "speaker" : "record",
       body: (
         <>
           <h3>{r.title || label}</h3>
@@ -279,7 +279,7 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
       body: (
         <>
           <h3>{pinsForRecords[0].source}</h3>
-          <p>Two recent excerpts for {person} came from this source.</p>
+          <p>Two recent excerpts for {name} came from this source.</p>
           {pinsForRecords.map((r, i) => (
             <p key={i}>
               {stamp(r.at)} · {recordTitle(r)}
@@ -294,24 +294,27 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
     id: "focus",
     tone: "entity",
     title: focus.kind,
-    label: person,
+    label: name,
     x: 48,
     y: 48,
     symbol: "◆",
+    icon: kindIcon(focus.kind),
     body: (
-      <EntityDetails id={focus.id} view={v}>
+      <>
+        <h3>{name}</h3>
+        {name !== focus.name && <small>{focus.name}</small>}
         {o.topics.map((t) => (
           <p key={t.name}>
             <b>{t.name}</b> · {t.count}
           </p>
         ))}
-        {o.sent + o.received > 0 && (
+        {totals.sent + totals.received > 0 && (
           <p>
-            {o.sent} sent · {o.received} received
+            {totals.sent} sent · {totals.received} received
           </p>
         )}
-        {o.turns > 0 && <p>{o.turns} turns in this transcript</p>}
-        {o.meetings > 0 && <p>{o.meetings} calendar events</p>}
+        {totals.turns > 0 && <p>{totals.turns} turns in this transcript</p>}
+        {totals.meetings > 0 && <p>{totals.meetings} calendar events</p>}
         {o.recent[0]?.body && (
           <blockquote>
             {o.recent[0].body}
@@ -321,7 +324,12 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
           </blockquote>
         )}
         {!o.recent.length && <p>{v.summary}</p>}
-      </EntityDetails>
+        {v.modelled.slice(0, caps.parts).map((m, i) => (
+          <div className="km-meta" key={i}>
+            {partName(m.part)} · {m.grounding}
+          </div>
+        ))}
+      </>
     ),
   });
   if (beliefs.length) {
@@ -372,12 +380,12 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
   const linkBody = (l: Overview["links"][number]) => (
     <div className="km-claim">
       <h3>
-        {l.incoming ? shortLabel(l.name) : person} {l.observed ? "↔" : "→"} {l.incoming ? person : shortLabel(l.name)}
+        {l.incoming ? shortLabel(l.name) : name} {l.known === "observed" ? "↔" : "→"} {l.incoming ? name : shortLabel(l.name)}
       </h3>
-      <p>{l.label}</p>
-      {l.since && <small>Modelled since {stamp(l.since)}</small>}
+      <p>{linkLabel(l)}</p>
+      {l.known === "confirmed" && <small>Modelled since {stamp(l.since)}</small>}
       <p>
-        {l.observed
+        {l.known === "observed"
           ? "Both appear in the same evidence. No influence is implied."
           : "Model assumption. Direction and strength were confirmed in World. This link alone cannot predict an outcome."}
       </p>
@@ -388,23 +396,19 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
   );
   // Keep a stable overview even when many people attend one meeting. Every
   // neighbour remains reachable from the selected link's list.
-  o.links.slice(0, 2).forEach((l, i) => {
+  o.links.slice(0, caps.links).forEach((l, i) => {
     pins.push({
       id: "link" + i,
-      tone: l.observed ? "fact" : "model",
-      title: l.label.split(" · ")[0],
+      tone: l.known === "observed" ? "fact" : "model",
+      title: l.known === "observed" ? l.label : l.relation,
       label: shortLabel(l.name),
       x: i ? 48 : 82,
       y: i ? 83 : 18,
-      relation: l.observed ? "shared" : l.label.split(" · ")[0],
-      symbol: l.observed ? "↔" : l.incoming ? "←" : "→",
+      relation: l.known === "observed" ? "shared" : l.relation,
+      symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
       body: (
         <>
           {linkBody(l)}
-          <AttachedEntity key={l.id} id={l.id} />
-          <p>
-            <Link href={cardUrl(l)}>Open {shortLabel(l.name)}’s card ↗</Link>
-          </p>
           {o.links.length > 1 && (
             <details>
               <summary>Other connections ({o.links.length - 1})</summary>
@@ -438,7 +442,7 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
               {t.name} · {t.count}
             </p>
           ))}
-          <p>These are message subjects and event titles. Matching words alone never confirm a project link.</p>
+          <p>These are message subjects and event titles. Matching words alone never confirm a link.</p>
         </>
       ),
     });
@@ -496,7 +500,7 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
   }
   const selected = pins.find((p) => p.id === selection) ?? pins.find((p) => p.id === "focus")!;
   const index = pins.indexOf(selected);
-  const shared = o.links.filter((l) => l.observed);
+  const shared = o.links.filter((l) => l.records > 0);
   return (
     <>
       <div className="km-workspace">
@@ -538,7 +542,7 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
             ) : (
               <>
                 <span>
-                  {pins.length} nodes · {person}
+                  {pins.length} nodes · {name}
                 </span>
                 {pins.length > 1 && (
                   <button
@@ -559,15 +563,15 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
           <small className="km-kicker">{selected.title}</small>
           {selected.body}
           <Link className="km-open" data-scored={String(focus.scored)} href={cardUrl(focus)}>
-            Open {person}’s card ↗ · <span>{focus.scored ? "scored or exact" : "assumed"}</span>
+            Open {name}’s card ↗ · <span>{focus.scored ? "scored or exact" : "assumed"}</span>
           </Link>
         </section>
       </div>
       {shared.length > 0 && (
         <div role="group" aria-label="Shared evidence" className="km-links">
-          {shared.slice(0, 6).map((l) => (
+          {shared.slice(0, caps.shared).map((l) => (
             <span key={l.id}>
-              {person} ↔ <Link href={"/world/" + l.kind + "/" + l.id}>{shortLabel(l.name)}</Link> · {l.label}
+              {name} ↔ <Link href={"/world/" + l.kind + "/" + l.id}>{shortLabel(l.name)}</Link> · {sharedRecords(l.records)}
             </span>
           ))}
         </div>
@@ -685,13 +689,7 @@ function MapDiagram({ pins, active, choose, focusPin = false }: {
           onClick={() => choose(p.id)}
         >
           <span className="km-dot" aria-hidden="true">
-            {p.id === "focus" && p.title === "Your activity" ? (
-              <Pixel icon="you" />
-            ) : p.id === "focus" && p.title === "person" ? (
-              <Pixel icon="person" />
-            ) : (
-              p.symbol
-            )}
+            {p.icon ? <Pixel icon={p.icon} /> : p.symbol}
           </span>
           <span className="km-label" title={p.label}>
             <span>{p.caption ?? p.label}</span>
