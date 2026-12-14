@@ -14,13 +14,15 @@ use serde::Serialize;
 
 use super::join::Part;
 use super::records::{self, Places};
-use super::{CAPS, Known, Model, Node, day, plain, seen_together};
+use super::{CAPS, Known, Model, Node, day, plain, rank, seen_together};
 use crate::Shared;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Entity {
     /// Its node, as the map has it.
     pub node: Node,
+    /// Why it ranks where it does, in counts.
+    pub why: String,
     pub details: Details,
     /// Seen together first, then the links you confirmed.
     pub links: Vec<Linked>,
@@ -268,7 +270,9 @@ impl<'a> Model<'a> {
             .collect();
         topics.sort_by_key(|t| std::cmp::Reverse(t.count));
         topics.truncate(CAPS.topics);
+        let (signals, place) = &self.standing[id];
         Ok(Entity {
+            why: rank::why(signals, *place, self.map.nodes.len()),
             details: details(i, &self.tuning, &node, &happened, &mine, s.now()),
             links: self.links_of(i, id),
             places: records::places(&self.records_of(id)),

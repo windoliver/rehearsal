@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use anyhow::{Context, Result, bail, ensure};
 use intake::Intake;
 use kernel::nouns::{BeliefState, Time};
-use memory::{BeliefOrigin, Memory};
+use memory::{BeliefOrigin, BeliefView, Memory};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -24,8 +24,6 @@ use crate::Shared;
 use crate::intake_routes::card;
 use kernel::schema::Target;
 
-/// Key statements of one entity.
-const KEY: usize = 5;
 /// Chains between two entities.
 const CHAINS: usize = 3;
 
@@ -720,15 +718,20 @@ impl<'m> Asked<'m, '_> {
         Ok(out)
     }
 
-    /// The statements on its card: those with the most records behind them, then the
-    /// newest. What its kind models says the least about it, and comes last.
+    /// The key statements, in the order of the details beside the map: the most confident
+    /// first, then the newest. What its kind models says the least about it, and comes last.
     fn statements(&self, id: &str) -> Result<Vec<Statement>> {
         let p = &self.i.profiles[id];
         let memory = Memory::open(self.s.db())?;
-        let mut out: Vec<Statement> = memory
-            .beliefs(&p.entity.id, self.s.now())?
+        let seen = |b: &BeliefView| day(b.last_seen.unwrap_or(b.belief.valid_from));
+        let mut held = memory.beliefs(&p.entity.id, self.s.now())?;
+        held.retain(|b| b.belief.state != BeliefState::Closed);
+        held.sort_by(|a, b| {
+            let confidence = b.belief.confidence.total_cmp(&a.belief.confidence);
+            confidence.then_with(|| seen(b).cmp(&seen(a)))
+        });
+        let mut out: Vec<Statement> = held
             .into_iter()
-            .filter(|b| b.belief.state != BeliefState::Closed)
             .map(|b| Statement {
                 text: b.claim.text(),
                 known: match b.origin {
@@ -737,10 +740,9 @@ impl<'m> Asked<'m, '_> {
                 },
                 candidate: b.belief.state == BeliefState::Candidate,
                 records: b.support + b.against,
-                last: day(b.last_seen.unwrap_or(b.belief.valid_from)),
+                last: seen(&b),
             })
             .collect();
-        out.sort_by(|a, b| (b.records, &b.last).cmp(&(a.records, &a.last)));
         let plainly = |text: String, known| Statement {
             text,
             known,
@@ -759,7 +761,7 @@ impl<'m> Asked<'m, '_> {
             };
             plainly(format!("Its kind models {name}"), "modelled")
         }));
-        out.truncate(KEY);
+        out.truncate(CAPS.statements);
         Ok(out)
     }
 

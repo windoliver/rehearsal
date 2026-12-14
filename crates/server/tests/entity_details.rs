@@ -65,6 +65,7 @@ fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {
         server::situations::routes::<Unwired>(),
         server::commitments_routes::routes(),
         server::intake_routes::routes(ContextItems::Absent),
+        server::map_routes::routes(),
     ]))
 }
 
@@ -447,6 +448,15 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
         confidence(0) > confidence(1),
         "the most confident first: {rows:?}"
     );
+    let about = read(&file, "/view/map?ask=about&entity=maya");
+    let said = about["data"]["about"]["statements"].as_array().unwrap();
+    for (row, said) in rows[..2].iter().zip(said) {
+        let text = said["text"].as_str().unwrap();
+        assert!(
+            text.ends_with(&row[0]),
+            "the panel and `map about` differ: {said} {rows:?}"
+        );
+    }
     // What her entity states follows, from the day she was added. How the pack models her
     // comes last. It is not from a day, and says where it is from.
     let (stated, modelled): (Vec<_>, Vec<_>) =

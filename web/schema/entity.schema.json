@@ -215,6 +215,10 @@
         "node": {
           "$ref": "#/definitions/GraphNode"
         },
+        "why": {
+          "$ref": "#/definitions/Text",
+          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 links point to it.\""
+        },
         "details": {
           "$ref": "#/definitions/Details"
         },
@@ -480,7 +484,8 @@
         "places",
         "recent",
         "statements",
-        "topics"
+        "topics",
+        "why"
       ],
       "additionalProperties": false
     },

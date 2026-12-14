@@ -706,6 +706,16 @@ fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
         json!([]),
         "nothing is known of it, and nothing is modelled"
     );
+    let why = ["kestrel", "berth-4", "everyday", "office"].map(|id| w.card(id)["why"].clone());
+    assert_eq!(
+        why,
+        [
+            "1 of 4. 21 records in 30 days.",
+            "2 of 4. 1 record in 30 days.",
+            "3 of 4. 1 record in 30 days.",
+            "4 of 4. Nothing open, no link points to it and no recent record.",
+        ]
+    );
     w.running.stop();
 }
 

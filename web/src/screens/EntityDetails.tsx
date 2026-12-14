@@ -154,7 +154,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
   const [all, showAll] = useState(false);
   const name = shortLabel(view.name);
   if (!view.overview) return <h3>{name}</h3>;
-  const { node, details, links, places, statements } = view.overview;
+  const { node, why, details, links, places, statements } = view.overview;
   const t = node.totals;
   const facts = declared(details, false);
   return (
@@ -175,6 +175,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
           count(t.promises, "open request or promise", "open requests and promises"),
         )}
       </p>
+      <p>Ranks {why}</p>
       {statements.length > 0 && (
         <>
           <h4>Key statements</h4>
