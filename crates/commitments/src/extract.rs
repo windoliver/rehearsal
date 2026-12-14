@@ -310,22 +310,28 @@ impl Commitments<'_> {
                 return Ok(done);
             }
             for record in batch {
-                let listed = self.db.read_sql(|c| listed(c, record.thread.as_deref()))?;
-                let outcome = match extractor.extract(&record, &listed) {
-                    Err(Failed::Stop(_)) => {
-                        done.stopped = true;
-                        return Ok(done);
-                    }
-                    Err(Failed::Skip(why)) => {
-                        done.failed += 1;
-                        format!("failed: {why}")
-                    }
-                    Ok(extraction) => {
-                        let applied = self.apply(&record, &extraction, people, now)?;
-                        done.items += applied.items.len();
-                        done.mentions += applied.mentions;
-                        done.moved += applied.moved;
-                        "read".to_owned()
+                // A coding-agent session is a work stream, not messages between people:
+                // it is not read for promises (issue 135).
+                let outcome = if crate::records::is_session(&record) {
+                    "skipped: a coding-agent session".to_owned()
+                } else {
+                    let listed = self.db.read_sql(|c| listed(c, record.thread.as_deref()))?;
+                    match extractor.extract(&record, &listed) {
+                        Err(Failed::Stop(_)) => {
+                            done.stopped = true;
+                            return Ok(done);
+                        }
+                        Err(Failed::Skip(why)) => {
+                            done.failed += 1;
+                            format!("failed: {why}")
+                        }
+                        Ok(extraction) => {
+                            let applied = self.apply(&record, &extraction, people, now)?;
+                            done.items += applied.items.len();
+                            done.mentions += applied.mentions;
+                            done.moved += applied.moved;
+                            "read".to_owned()
+                        }
                     }
                 };
                 done.records += 1;
@@ -392,13 +398,89 @@ impl Commitments<'_> {
                         continue;
                     }
                 }
-                let id = create(tx, record, extraction, f, n, &owner, &to, due, &key, now)?;
+                let id = create(
+                    tx,
+                    record,
+                    extraction,
+                    f,
+                    n,
+                    (&owner, &to),
+                    due,
+                    &key,
+                    Gate::Source,
+                    now,
+                )?;
                 mention(tx, &id, record, f, due)?;
                 applied.items.push(id);
             }
             Ok(applied)
         })?)
     }
+
+    /// Keep an ask made of you (issue #127): one item you owe the record's author, with
+    /// no date, closed by your reply in its thread. Your answer to an ask is not a
+    /// promise kept or broken, so it carries no kept-by-date forecast and never counts in
+    /// a kept rate. It is measured by the trigger it starts, through your dismissals, not
+    /// by the source: it shows as open at 0.8 or more, else in "maybe". The item's id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn asked(
+        &self,
+        record: &Record,
+        sentence: &str,
+        what: &str,
+        confidence: f64,
+        label: &str,
+        people: &dyn People,
+        now: Time,
+    ) -> Result<String> {
+        let f = Found {
+            sentence: sentence.to_owned(),
+            what: what.to_owned(),
+            owner: "recipient".into(),
+            to: "author".into(),
+            due: None,
+            kind: FoundKind::Reply,
+            confidence,
+            same_as: None,
+        };
+        let extraction = Extraction {
+            found: Vec::new(),
+            label: label.to_owned(),
+        };
+        let owner = party(&f.owner, record, people);
+        let to = party(&f.to, record, people);
+        let key = match_key(&owner, &to, record.thread.as_deref(), &f.what);
+        Ok(self.db.write_sql(|tx| {
+            if let Some(id) = restated(tx, &f, &key, record, None)? {
+                mention(tx, &id, record, &f, None)?;
+                return Ok(id);
+            }
+            let id = create(
+                tx,
+                record,
+                &extraction,
+                &f,
+                0,
+                (&owner, &to),
+                None,
+                &key,
+                Gate::Ask,
+                now,
+            )?;
+            mention(tx, &id, record, &f, None)?;
+            Ok(id)
+        })?)
+    }
+}
+
+/// What decides whether a new item shows as open, beside its confidence and a named
+/// speaker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    /// A promise extraction found: its source's measured record too.
+    Source,
+    /// An ask made of you: the trigger it starts keeps its record.
+    Ask,
 }
 
 /// The item a finding restates: the one the model names, if it was listed for this
@@ -497,10 +579,10 @@ fn create(
     extraction: &Extraction,
     f: &Found,
     n: usize,
-    owner: &Party,
-    to: &Party,
+    (owner, to): (&Party, &Party),
     due: Option<Time>,
     key: &str,
+    gate: Gate,
     now: Time,
 ) -> rusqlite::Result<String> {
     let id = format!("ai-{}", &digest(&(record.id().as_str(), n, key))[..12]);
@@ -511,7 +593,11 @@ fn create(
     )?;
     let unnamed = matches!(record.author, Author::Unnamed(_)) || owner.is_unnamed();
     let sure = f.confidence >= SURE;
-    let open = !unnamed && sure && sources::shows_open(tx, &record.source)?;
+    let measured = match gate {
+        Gate::Source => sources::shows_open(tx, &record.source)?,
+        Gate::Ask => true,
+    };
+    let open = !unnamed && sure && measured;
     let state = if open { State::Open } else { State::Maybe };
     let p_kept = match (open, due) {
         (true, Some(_)) => Some(kept::probability(tx, &owner.key(), now)?),

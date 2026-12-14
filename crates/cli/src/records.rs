@@ -220,7 +220,8 @@ fn importer_of(path: &Path) -> Option<&'static str> {
 
 const ADD_USAGE: &str = "rehearsal add <file> [--as <importer>] [--source <name>] [--me <address or name>]… \
      [--zone <IANA zone>] [--account <id>] [--day-first | --month-first] [--json]\n\
-     importers: mbox, takeout, pst, whatsapp, telegram, calendar, ofx, qfx, beancount, hledger, pdf\n\
+     importers: mbox, takeout, pst, whatsapp, telegram, calendar, ofx, qfx, beancount, hledger, pdf, \
+     agent-session\n\
      rehearsal add <link | \"text\" | -> [--json]   through the inbox, which takes a file no importer is named for too";
 
 /// `rehearsal add <file> …`.

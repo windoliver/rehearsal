@@ -28,6 +28,7 @@
 //! Nothing here sends anything. A choice is a description of what you could do; the app
 //! never does it for you.
 
+pub mod asks;
 pub mod choices;
 mod decide;
 pub mod detect;
@@ -417,6 +418,9 @@ impl<'a> Advisor<'a> {
     /// The pass on every sync: triggers fire, then each open situation moves on.
     pub fn pass(&self, now: Time) -> Result<Passed> {
         let mut passed = Passed::default();
+        if let Err(e) = self.read_people(now) {
+            passed.problems.push(format!("asks and replies: {e}"));
+        }
         let (events, read_to) = triggers::observed(self.db, now)?;
         let ledger = Ledger::read(self.db, now)?;
         let states = self.trigger_states(&events, &ledger, now)?;
@@ -982,7 +986,7 @@ impl<'a> Advisor<'a> {
         let mut out = Vec::new();
         for name in names {
             let mine: Vec<&Situation> = all.iter().filter(|s| s.trigger == name).collect();
-            let past: Vec<Past> = mine
+            let mut past: Vec<Past> = mine
                 .iter()
                 .map(|s| Past {
                     raised_at: s.raised_at,
@@ -991,6 +995,10 @@ impl<'a> Advisor<'a> {
                     nudge: s.nudge.as_ref().and_then(|f| brier(ledger, f)),
                 })
                 .collect();
+            if let Some(t) = self.template(&name) {
+                past.extend(triggers::dismissed_starts(t, events));
+                past.sort_by_key(|p| p.raised_at);
+            }
             let switched_on = events
                 .iter()
                 .filter(|e| {

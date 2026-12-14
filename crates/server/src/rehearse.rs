@@ -17,6 +17,12 @@
 //! - `POST /rehearse/ask`: `{"person": "<entity>", "question": "…"}`, the "Ask about"
 //!   tab: the question answered from the person's card and the records behind it, with
 //!   the rows it used, the same with the gate open or closed. Syncs first like a start.
+//! - `POST /rehearse/draft`: `{"situation": "<id>", "choice": "<choice template>",
+//!   "channel": …}`, a first draft for a situation's choice that sends them a message or
+//!   asks them (issue #132): a suggestion answering the ask in the record the situation
+//!   cites, with what it assumed, written through the gateway `V::writer` gives. It
+//!   commits nothing and sends nothing. The terminal gets the page's link alone for a
+//!   folder whose records may only reach a local model, as for a turn.
 //!
 //! The fidelity gate is asked before anything is sampled and again before anything is
 //! returned (Build 1): the payload is the same for the page, the command and a tool. A
@@ -29,6 +35,7 @@
 
 use advisor::rehearse::{Channel, Error, Rehearse, Start, Variation};
 pub use advisor::rehearse::{Unwired, Wire};
+use advisor::situations::Advisor;
 use axum::Json;
 use axum::extract::{Path, Request, State};
 use axum::http::{StatusCode, Uri};
@@ -52,6 +59,7 @@ pub fn routes<W: SyncWire + 'static, V: Wire + 'static>() -> RouteModule {
         routes: vec![
             Route::post("/rehearse", start::<W, V>),
             Route::post("/rehearse/ask", ask::<W, V>),
+            Route::post("/rehearse/draft", draft::<V>),
             Route::get("/rehearse/{id}", show::<V>),
             Route::get("/rehearse/{id}/turns/{n}", saved::<V>),
             Route::post("/rehearse/{id}/turn", turn::<V>),
@@ -428,6 +436,68 @@ async fn ask<W: SyncWire + 'static, V: Wire + 'static>(
         let mut answer = rehearse::<V, _>(shared, |r| r.ask(&asked.person, &asked.question, now))?;
         answer["synced"] = json!(synced);
         Ok(Json(answer).into_response())
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Drafting {
+    situation: String,
+    choice: ChoiceTemplateId,
+    #[serde(default)]
+    channel: Channel,
+    #[serde(default)]
+    door: Door,
+}
+
+/// A query value, percent-encoded.
+fn query(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// `POST /rehearse/draft`.
+async fn draft<V: Wire + 'static>(State(shared): State<Shared>, request: Request) -> Response {
+    let asked: Drafting = match body(request).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    blocking(shared, move |shared| {
+        if asked.door == Door::Terminal && local_only(shared)? {
+            // The page opened on the choice, where the draft fills your draft box.
+            let db = shared.db();
+            let world = wire::world(db).map_err(internal)?;
+            let person = Advisor::new(db, &world, Vec::new())
+                .and_then(|a| a.situation(&asked.situation))
+                .map_err(|e| error(e.into()))?
+                .subject;
+            let link = format!(
+                "{}?situation={}&choice={}",
+                link(shared, &person),
+                query(&asked.situation),
+                query(asked.choice.as_str())
+            );
+            return Ok(Json(json!({ "local_only": true, "link": link })).into_response());
+        }
+        let now = shared.now();
+        let writer = V::writer(shared.db());
+        with_rehearse::<V, _>(shared, |r| {
+            r.first_draft(
+                writer.as_ref(),
+                &asked.situation,
+                &asked.choice,
+                asked.channel,
+                now,
+            )
+        })
     })
     .await
 }

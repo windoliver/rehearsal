@@ -69,6 +69,12 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
             &[],
         );
         tool(
+            "first_draft",
+            "Write a first draft for a situation's send-now or ask-them choice, with what it assumed. A suggestion: it commits nothing and is never sent.",
+            &["situation", "choice", "channel"],
+            &["situation", "choice"],
+        );
+        tool(
             "list_situations",
             "List waiting situations and picks, or frame a situation in words.",
             &["text", "about"],
@@ -220,6 +226,10 @@ impl Door {
                 } else {
                     post("/rehearse", &a)
                 }
+            }
+            "first_draft" => {
+                a["door"] = json!("terminal");
+                post("/rehearse/draft", &a)
             }
             "simulate" => {
                 a["wait_ms"] = json!(0);

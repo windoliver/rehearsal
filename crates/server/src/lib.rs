@@ -32,9 +32,12 @@
 //!   job that picks up run sets left waiting.
 //! - [`rehearse`] (package 4.3): the routes `rehearsal rehearse` and the Rehearse screen
 //!   call.
+//! - [`status_note`] (issue 137): the route `rehearsal note` calls, a draft status note
+//!   of the week for someone else.
 
 #![forbid(unsafe_code)]
 
+pub mod asks;
 pub mod client;
 pub mod code_routes;
 pub mod commands;
@@ -63,8 +66,10 @@ pub mod settings;
 pub mod simulate;
 pub mod situations;
 pub mod status;
+pub mod status_note;
 mod token;
 pub mod views;
+pub mod voice_routes;
 pub mod wire;
 
 pub use down::{Down, DownError, down};
