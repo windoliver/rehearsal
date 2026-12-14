@@ -1,6 +1,8 @@
 //! #28. The observed document has no world subject or message fields. Interpretation,
 //! review and usage are a separate stream, never input to memory or a source observer.
+mod draft;
 mod extract;
+mod guide;
 use advisor::triggers::{self, Template};
 use anyhow::{Context, Result, ensure};
 pub use extract::Point;
@@ -82,22 +84,6 @@ impl Source {
     }
 }
 
-fn passages(text: &str) -> impl Iterator<Item = &str> {
-    let mut start = 0;
-    text.char_indices().filter_map(move |(i, c)| {
-        let end = i + c.len_utf8();
-        if end == text.len()
-            || c == '\n'
-            || (matches!(c, '.' | '!' | '?') && text[end..].starts_with(char::is_whitespace))
-        {
-            let line = text[start..end].trim();
-            start = end;
-            return (!line.is_empty()).then_some(line);
-        }
-        None
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -131,6 +117,8 @@ pub struct Statement {
     pub id: String,
     pub name: String,
     pub origin: Origin,
+    pub chapter: Option<String>,
+    pub section: Option<String>,
     pub passage: Option<String>,
     pub kind: Kind,
     pub text: String,
@@ -212,42 +200,25 @@ impl Catalog {
     }
 }
 
-// Explicit headings take precedence over sentence cues. Unmarked prose is
-// a draft claim, never an instruction to execute.
-fn classify(line: &str) -> (Kind, &str) {
-    if let Some((label, body)) = line.split_once(':') {
-        let kind = match label.trim().to_ascii_lowercase().as_str() {
-            "claim" => Some(Kind::Claim),
-            "move" => Some(Kind::Move),
-            "measure" => Some(Kind::Measure),
-            "cue" => Some(Kind::Cue),
-            _ => None,
-        };
-        if let Some(k) = kind {
-            return (k, body.trim());
-        }
-    }
-    let word = line
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let kind = match word.as_str() {
-        "when" | "if" | "whenever" | "quando" | "se" => Kind::Cue,
-        "track" | "count" | "measure" | "observe" | "record" | "anote" | "registre" | "meça"
-        | "conte" => Kind::Measure,
-        "ask" | "offer" | "give" | "try" | "start" | "avoid" | "tell" | "send" | "share"
-        | "peça" | "escolha" | "faça" | "preencha" | "passe" | "fique" | "pergunte" => Kind::Move,
-        _ if line.ends_with('?') => Kind::Measure,
-        _ => Kind::Claim,
-    };
-    (kind, line)
-}
-
 #[derive(Serialize, Deserialize)]
 enum Entry {
+    /// Start a replacement set of statements in the same Proposed append.
+    /// Old reviews remain in history, including usage of still-matching IDs.
+    Edition {
+        name: String,
+        key: String,
+    },
     Statement(Box<Statement>),
-    Use { id: String, forecast: ForecastId },
+    Use {
+        id: String,
+        forecast: ForecastId,
+    },
+}
+
+#[derive(Default)]
+struct History {
+    rows: Vec<Statement>,
+    editions: BTreeMap<String, (String, usize)>,
 }
 
 pub struct Library<'a> {
@@ -295,58 +266,27 @@ impl<'a> Library<'a> {
         );
         let given = source.origin == Origin::Given;
         let key = digest(&(name, source.origin, &source.text));
-        let mut rows = vec![];
-        let points = match points {
-            Some(points) => {
-                ensure!(
-                    given && (1..=extract::LIMIT).contains(&points.len()),
-                    "Supply one to seven points from a given document"
-                );
-                for p in &points {
-                    ensure!(
-                        !p.passage.trim().is_empty()
-                            && p.passage.chars().count() <= 700
-                            && source.text.contains(&p.passage),
-                        "Each passage must be an exact excerpt of up to 700 characters"
-                    );
-                    ensure!(
-                        p.text.chars().count() <= 700,
-                        "Keep each interpretation within 700 characters"
-                    );
-                }
-                points
+        let history = self.history()?;
+        let mut entries = Vec::new();
+        let mut revision = key.clone();
+        if given {
+            if let Some((latest, index)) = history.editions.get(name) {
+                ensure!(latest != &key, "This method is already in the library");
+                // Even reverting to a previous edition needs fresh IDs for new drafts.
+                revision = digest(&(&key, index));
             }
-            None => extract::extract(&source.text),
-        };
-        for Point {
-            passage,
-            kind,
-            text,
-        } in points
-        {
-            let text = text.trim();
-            ensure!(!text.is_empty(), "Empty statement");
-            rows.push(Statement {
-                id: digest(&(&key, rows.len())),
+            entries.push(Entry::Edition {
                 name: name.to_owned(),
-                origin: source.origin,
-                passage: given.then_some(passage),
-                kind,
-                text: text.into(),
-                state: State::Draft,
-                compiled: None,
-                helped: 0,
-                harmed: 0,
+                key: key.clone(),
             });
+        } else {
+            let first = digest(&(&key, 0));
+            ensure!(
+                !history.rows.iter().any(|s| s.id == first),
+                "This method is already in the library"
+            );
         }
-        ensure!(
-            !rows.is_empty(),
-            "Supply the text or a recollection to review"
-        );
-        ensure!(
-            !self.statements()?.iter().any(|s| s.id == rows[0].id),
-            "This method is already in the library"
-        );
+        let rows = draft::prepare(&source, points, history.rows, &revision)?;
         if given {
             let mut e = Event::draft(
                 "methods/document",
@@ -363,20 +303,21 @@ impl<'a> Library<'a> {
             self.db
                 .append(LogId::Observed, self.now, &[Row::Event(e)], None)?;
         }
-        self.append(
-            &rows
-                .iter()
-                .map(|r| Entry::Statement(Box::new(r.clone())))
-                .collect::<Vec<_>>(),
-        )?;
+        entries.extend(rows.iter().cloned().map(|r| Entry::Statement(Box::new(r))));
+        self.append(&entries)?;
         Ok(rows)
     }
 
     pub fn statements(&self) -> Result<Vec<Statement>> {
-        let mut rows = vec![];
+        Ok(self.history()?.rows)
+    }
+
+    fn history(&self) -> Result<History> {
+        let mut history = History::default();
+        let rows = &mut history.rows;
         let mut indexes = BTreeMap::<String, usize>::new();
         let mut uses = BTreeMap::<String, BTreeSet<ForecastId>>::new();
-        for row in self
+        for (index, row) in self
             .db
             .read(
                 LogId::Proposed,
@@ -385,6 +326,8 @@ impl<'a> Library<'a> {
                 },
             )?
             .rows
+            .into_iter()
+            .enumerate()
         {
             let Row::Event(e) = row else { continue };
             if e.erased || e.kind.as_str() != "methods/entry" {
@@ -396,6 +339,18 @@ impl<'a> Library<'a> {
                     .and_then(Value::as_text)
                     .context("Invalid method entry")?,
             )? {
+                Entry::Edition { name, key } => {
+                    let size = rows.len();
+                    rows.retain(|r| r.origin != Origin::Given || r.name != name);
+                    if rows.len() != size {
+                        indexes = rows
+                            .iter()
+                            .enumerate()
+                            .map(|(i, r)| (r.id.clone(), i))
+                            .collect();
+                    }
+                    history.editions.insert(name, (key, index));
+                }
                 Entry::Statement(s) => {
                     if let Some(&i) = indexes.get(&s.id) {
                         rows[i] = *s;
@@ -410,10 +365,10 @@ impl<'a> Library<'a> {
             }
         }
         if uses.is_empty() {
-            return Ok(rows);
+            return Ok(history);
         }
         let ledger = Ledger::read(self.db, self.now)?;
-        for row in &mut rows {
+        for row in rows {
             let Some(ids) = uses.get(&row.id) else {
                 continue;
             };
@@ -444,7 +399,7 @@ impl<'a> Library<'a> {
                 }
             }
         }
-        Ok(rows)
+        Ok(history)
     }
 
     fn find(&self, id: &str, state: State) -> Result<Statement> {
