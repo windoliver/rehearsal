@@ -103,6 +103,9 @@ pub fn jobs() -> Vec<JobModule> {
         // 2.1 · records in: sync every 30 minutes. 2.4 wires in scoring.
         ingest::job::module::<server::live::Live>(),
         server::live::handoff::jobs(),
+        // #127 · asks: a model reads for an ask the messages the rule found none in, when
+        // local-model.json allows records; before the pass, which writes the people events.
+        server::asks::jobs::<server::local_model::Records>(),
         // 4.2 · situations: the triggers run right after every sync, before settle.
         server::situations::jobs(),
         // 2.4 · scoring: settle every 30 minutes.

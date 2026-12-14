@@ -23,6 +23,8 @@ base64 = "0.23"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 url = "2"
+# Reminders and questions in transcript text are found by pattern (issue 135).
+regex = "1"
 # 6.2: recordings are decoded and transcribed on this machine (Whisper on candle, CPU).
 symphonia = { version = "0.5.5", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff", "caf", "mkv"] }
 candle-core = "0.11.1"

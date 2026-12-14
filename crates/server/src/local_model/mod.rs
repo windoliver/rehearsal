@@ -81,6 +81,7 @@ impl Config {
             intake::methods::recall_prompt(),
             intake::naming_prompt(),
             memory::extraction_prompt(),
+            advisor::situations::asks::prompt(),
         ] {
             let name = p.name.clone();
             let version = p.version;
@@ -176,6 +177,10 @@ impl<'a> Model<'a> {
 impl rehearse::Wire for Local {
     fn voice(db: &Db) -> Option<Box<dyn Voice + '_>> {
         Some(Box::new(Model::open(db)?))
+    }
+    /// A first draft reads a record, so it needs the records opt-in.
+    fn writer(db: &Db) -> Option<Gateway> {
+        Records::gateway(db).ok().flatten()
     }
 }
 

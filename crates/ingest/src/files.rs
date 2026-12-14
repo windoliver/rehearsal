@@ -1,6 +1,8 @@
 //! `rehearsal add <file>` (sentence 9): one file read through an importer of package 1.2
 //! and stored as one sync of its source. The file is kept by hash for an unrestricted
-//! source. For a restricted one each permitted record has its own blob (7, 10).
+//! source. For a restricted one each permitted record has its own blob (7, 10). A session
+//! log is not kept at all: it holds tool calls and their output, which are never imported
+//! (issue 135).
 //!
 //! A file handed in for a source not yet added adds it, reading everyone in the file:
 //! you chose the file. Its scope can then be narrowed with `rehearsal scope`.
@@ -76,6 +78,9 @@ pub fn add_file(db: &Db, add: &AddFile, hooks: &dyn Hooks, now: Time) -> Result<
         let mut part = ingest.read_page(&add.source, &reader, &cursor, now)?;
         let expected = format!("blob://{}", receipt.sha256);
         for s in &mut part.staged {
+            if !add.format.keeps_original() {
+                continue;
+            }
             if s.record
                 .fields
                 .get("raw_ref")
@@ -93,7 +98,10 @@ pub fn add_file(db: &Db, add: &AddFile, hooks: &dyn Hooks, now: Time) -> Result<
         }
         let batch = ingest.batch(vec![part])?;
         let committed = ingest.commit(&batch, hooks, now)?;
-        Ok((committed, batch.may_keep_archive))
+        Ok((
+            committed,
+            batch.may_keep_archive && add.format.keeps_original(),
+        ))
     })();
     job::finish(
         db,

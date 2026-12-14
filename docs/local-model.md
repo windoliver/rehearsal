@@ -17,7 +17,7 @@ This enables title or topic recall in **World → Methods → Add a method**. Ch
 
 | Setting | Default | What enabling it authorizes |
 |---|---|---|
-| `allow_records` | false | Local extraction and naming from records in this folder, including work records. World uses cached names. The scheduled memory job tries up to four new names per pass and stops on failure. Use only with a service approved for this data. |
+| `allow_records` | false | Local extraction and naming from records in this folder, including work records, and first drafts of a reply in Rehearse. World uses cached names. The scheduled memory job tries up to four new names per pass and stops on failure. Use only with a service approved for this data. |
 | `evaluate_voice` | false | The scheduled fidelity check and eligible rehearsal replies. Requires `allow_records`. Model evaluation can involve thousands of calls. |
 
 An invalid configuration leaves record processing and voice evaluation offline. Correct the file before asking for title recall.

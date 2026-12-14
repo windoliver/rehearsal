@@ -32,10 +32,15 @@
 //!   records behind it, with the rows it used, in the app's own voice ([`Asked`]). It
 //!   asks no model and reads the same with the gate open or closed.
 //!
+//! A situation's choice that sends them a message or asks them can also start from a
+//! first draft ([`first`], issue #132): a suggestion that answers the ask in the record
+//! the situation cites, with what it assumed. It is never a forecast and commits nothing.
+//!
 //! Nothing here sends anything. A draft is your words in a table; a reply is text in the
 //! gateway's cache.
 
 mod ask;
+mod first;
 mod notes;
 mod persona;
 mod tables;
@@ -56,6 +61,7 @@ use crate::situations::{Advisor, Cue, Fc, Situation, State};
 use crate::triggers;
 
 pub use ask::{Asked, Origin, Said, Used};
+pub use first::{FIRST, FirstDraft, SUGGESTION, WRITES, Written};
 pub use notes::{DRAFT, LONG, Note, Variation, Varied, notes, vary};
 pub use persona::{Card, PROMPT, Reply, STANCES, Unwired, Voice, Wire, means, prompt, register};
 pub use timing::{Expect, Timing, span_words};

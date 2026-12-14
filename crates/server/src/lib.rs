@@ -35,6 +35,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod asks;
 pub mod client;
 pub mod code_routes;
 pub mod commands;

@@ -19,6 +19,7 @@ pub mod audio;
 pub mod automated;
 pub mod decimal;
 pub mod envelope;
+pub mod session;
 pub mod sniff;
 pub mod table;
 
@@ -61,6 +62,8 @@ pub enum Format {
     Pdf,
     /// A CSV file or a spreadsheet read through a column mapping.
     Table(Box<Mapping>),
+    /// A coding-agent session log from Claude Code or Codex (issue 135).
+    AgentSession,
 }
 
 impl Format {
@@ -78,7 +81,14 @@ impl Format {
             Format::Hledger => "hledger",
             Format::Pdf => "pdf",
             Format::Table(m) => &m.source,
+            Format::AgentSession => "agent-session",
         }
+    }
+
+    /// Whether the file itself is kept as the original of its records. A session log is
+    /// not: it holds the tool calls and their output that are never imported.
+    pub fn keeps_original(&self) -> bool {
+        !matches!(self, Format::AgentSession)
     }
 }
 
@@ -318,6 +328,7 @@ impl FileSource {
             Format::Hledger => ledger::parse(&bytes, &cx, ledger::Dialect::Hledger),
             Format::Pdf => pdf::parse(&bytes, &cx),
             Format::Table(mapping) => table::parse(&bytes, &self.path, mapping, &cx),
+            Format::AgentSession => session::parse(&bytes, &cx),
         };
         let parsed = match parsed {
             Ok(p) => p,
@@ -336,17 +347,15 @@ impl FileSource {
             fetched_at: self.fetched_at,
             raw_ref: format!("blob://{}", receipt.sha256),
         };
-        let mut seen: std::collections::HashMap<String, usize> = Default::default();
-        let events: Vec<Event> = parsed
-            .records
-            .into_iter()
-            .map(|r| {
-                let n = seen.entry(r.content_key()).or_insert(0);
-                let e = envelope(r, *n, &origin);
-                *n += 1;
-                e
-            })
-            .collect();
+        let mut events = enveloped(parsed.records, &origin);
+        if !self.format.keeps_original() {
+            for e in &mut events {
+                e.fields.remove("raw_ref");
+            }
+        }
+        if self.format == Format::AgentSession {
+            session::annotate(&mut events);
+        }
         receipt.read = events.len();
         receipt.skipped = parsed.skipped;
         let import = Import { events, receipt };
@@ -360,6 +369,21 @@ impl FileSource {
             .filter(|i| i.receipt.sha256 == sha256)
             .cloned()
     }
+}
+
+/// Records in the envelope, in order. A record with the same content key as an earlier
+/// one is a second occurrence: the second identical coffee of a day is a second record.
+pub(crate) fn enveloped(records: Vec<Record>, origin: &Origin) -> Vec<Event> {
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    records
+        .into_iter()
+        .map(|r| {
+            let n = seen.entry(r.content_key()).or_insert(0);
+            let e = envelope(r, *n, origin);
+            *n += 1;
+            e
+        })
+        .collect()
 }
 
 /// Where a file source has read to: the hash of the file it read, and the index of the

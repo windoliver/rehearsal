@@ -367,6 +367,33 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await expect(editor).toHaveValue(draft);
 });
 
+// #132: opened from a situation's send-now choice, Rehearse puts a first draft in the
+// draft box that exists, lists what it assumed, and lets you copy it. The drafts are the
+// stored ones of crates/advisor/tests/rehearse_support.
+test("a send-now choice fills the draft box with a first draft to copy", async ({ page, change, context }) => {
+  void change;
+  const sendDraft = "Here are the launch dates you asked for: [dates]. I will confirm them in writing by [day].";
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await button(page, "Describe a situation").click();
+  await page.getByLabel("Situation in your words").fill("Ann asked for the launch dates in writing");
+  await page.getByLabel("About whom").selectOption("ann");
+  await button(page, "Add situation").click();
+  await link(page, "Compare choices").first().click();
+  await page.getByRole("form", { name: /send them the message now/i }).getByRole("link", { name: "Rehearse" }).click();
+  const editor = page.getByLabel("Your draft");
+  await expect(editor).toHaveValue(sendDraft);
+  const notes = page.locator('[data-panel="rehearse.notes"]');
+  await expect(notes).toContainText("The suggested draft assumes:");
+  await expect(notes).toContainText("The launch dates are settled on your side.");
+  await expect(page.locator("main")).not.toContainText(forbidden);
+  await capture(page, "first-draft");
+  await button(page, "Copy my draft").click();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(sendDraft);
+  // Still no rehearsal: a draft is only a suggestion until you practise or copy it.
+  expect(new URL(page.url()).searchParams.get("id")).toBeNull();
+});
+
 test("Today offers editable examples for the selected subject without replacing my words", async ({ page, change }) => {
   void change;
   await button(page, "Describe a situation").click();

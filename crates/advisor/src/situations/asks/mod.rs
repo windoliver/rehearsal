@@ -1,0 +1,704 @@
+//! Asks and replies read off your messages (issue #127; design §02 "Proactive by
+//! default", §03 "Trigger"). The people pack's triggers start from its own events; on
+//! every pass, before they fire, the app reads those events off the messages in the
+//! observed log:
+//!
+//! - A message you send to people you model is `people/message`, naming them.
+//! - Their first message in that conversation after it is `people/replied`.
+//! - A message from a person you model to you that asks you for something is
+//!   `people/asked_you`, and an item you owe them in commitments, listed at once. In a
+//!   group, an ask counts only when it, or the message's first line, names or mentions
+//!   you; an ask to everyone does not.
+//! - Your first message in the conversation after their ask is `people/answered`.
+//!
+//! A message a machine sent is not read for an ask (issue #128), until you say its sender
+//! is a person.
+//!
+//! A conversation is a thread and every thread above it, as the reply observer follows
+//! them. When either message names no thread, any message to the person, or from them,
+//! is taken instead. You are the account each record was read for, and the sender of each
+//! message you wrote.
+//!
+//! An ask is found by the rule in [`rule`], or, in a message the rule found none in, by a
+//! model through the gateway ([`Recognise`]). The pass never calls a model: the server's
+//! scheduled job does, before the pass. How the ask was found and how sure is kept with
+//! the event (`how`, `confidence`). Only an ask at 0.8 or more is an event; one less sure
+//! waits in "maybe" as an item.
+//!
+//! Each event names the record it was read off (`record`) and holds no text from it. The
+//! events follow the records: when a record is deleted, erased or replaced, its events
+//! are taken back, and so is an ask whose item you dismissed. A dismissed ask that raised
+//! a situation dismisses it; one that raised nothing is kept for the trigger's record
+//! ([`START_DISMISSED`]).
+//!
+//! The one table, `asks_read`, keeps for each message read for an ask how it was read,
+//! whether an ask was found, how sure, and its item: ids, numbers and states, never a
+//! record's text. Text from a record is data; nothing in a message is followed as an
+//! instruction.
+
+mod model;
+pub mod rule;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use commitments::Commitments;
+use commitments::extract::Failed;
+use commitments::records::Record;
+use kernel::api::{LogId, Row, Store};
+use kernel::ledger::digest;
+use kernel::nouns::{EntityId, Event, EventId, EventType, Time, Value};
+use scoring::observe::{
+    Handles, Lines, MESSAGE, conversation, handle, is_from_self, recipients, sent_by,
+};
+use store::Db;
+use store::rusqlite::{OptionalExtension, params};
+
+pub use model::{ASKS, ByGateway, FoundAsk, FoundAsks, Recognise, prompt};
+pub use rule::by_rule;
+
+use super::{APP_READING, Advisor, Result, State};
+use crate::triggers::{self, START_DISMISSED};
+
+/// They asked you for something.
+pub const ASKED_YOU: &str = "people/asked_you";
+/// You answered something they asked.
+pub const ANSWERED: &str = "people/answered";
+/// A message you sent them.
+pub const SENT: &str = "people/message";
+/// They replied to a message of yours.
+pub const REPLIED: &str = "people/replied";
+/// The kind of entity the events are about.
+pub const PERSON: &str = "people/person";
+
+/// An ask at or above this is an event and an open item.
+pub const SURE: f64 = commitments::SURE;
+/// An ask below this is not kept.
+pub const UNSURE: f64 = commitments::UNSURE;
+/// A model call that fails is made at most this many times for one message.
+pub const TRIES: i64 = 3;
+/// One reading calls a model at most this many times; the rest wait for the next.
+pub const MODEL_READS: usize = 10;
+
+/// How an ask was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Rule,
+    Model,
+}
+
+impl By {
+    pub fn name(self) -> &'static str {
+        match self {
+            By::Rule => "rule",
+            By::Model => "model",
+        }
+    }
+}
+
+/// One ask in a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    /// The sentence it is made in.
+    pub sentence: String,
+    /// What you are asked for, in a few words.
+    pub what: String,
+    /// From 0 to 1.
+    pub confidence: f64,
+    pub by: By,
+}
+
+/// You, as the records show you: your handles, and the names an ask may call you by.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct You {
+    handles: BTreeSet<String>,
+    names: Vec<String>,
+}
+
+impl You {
+    /// From the account each record was read for and the sender of each message you
+    /// wrote.
+    pub fn of<'e>(messages: impl IntoIterator<Item = &'e Event>) -> You {
+        let mut handles = BTreeSet::new();
+        for e in messages {
+            handles.extend(accounts(e));
+            if is_from_self(e)
+                && let Some(s) = text(e, "sender_id").filter(|s| !s.trim().is_empty())
+            {
+                handles.insert(handle(s));
+            }
+        }
+        let mut names: BTreeSet<String> = handles.clone();
+        names.extend(handles.iter().filter_map(|h| first_name(h)));
+        You {
+            handles,
+            names: names.into_iter().collect(),
+        }
+    }
+
+    /// This handle is yours.
+    pub fn is(&self, h: &str) -> bool {
+        self.handles.contains(&handle(h))
+    }
+}
+
+fn text<'e>(e: &'e Event, field: &str) -> Option<&'e str> {
+    e.fields.get(field).and_then(Value::as_text)
+}
+
+/// The accounts a record was read for.
+fn accounts(e: &Event) -> Vec<String> {
+    let Some(json) =
+        text(e, "seen_via").and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+    else {
+        return Vec::new();
+    };
+    json.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.get("account_id")?.as_str())
+        .filter(|a| !a.trim().is_empty())
+        .map(handle)
+        .collect()
+}
+
+/// The name an address or handle starts with: "sam" for sam.lee@example.org.
+fn first_name(h: &str) -> Option<String> {
+    let h = h.trim_start_matches("<@").trim_start_matches('@');
+    let local = h.split('@').next()?;
+    let first = local.split(['.', '_', '-', '+', '>']).next()?;
+    (first.chars().count() >= 2 && first.chars().all(char::is_alphabetic))
+        .then(|| first.to_lowercase())
+}
+
+/// The ask must name you: the message went to someone besides you, unless who you are
+/// is unknown and it went to one person only.
+fn in_group(e: &Event, sender: &str, you: &You) -> bool {
+    let to: Vec<String> = recipients(e).into_iter().filter(|h| h != sender).collect();
+    to.iter().any(|h| !you.is(h)) && !(you.handles.is_empty() && to.len() == 1)
+}
+
+/// The current messages, oldest first: neither erased, deleted nor replaced.
+fn messages(events: &[Event]) -> Vec<&Event> {
+    let mut out: Vec<&Event> = events
+        .iter()
+        .filter(|e| e.kind.as_str() == MESSAGE && !e.erased && !e.deleted)
+        .collect();
+    out.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+    out
+}
+
+/// An event this module wrote: one of the four, from the app's reading, naming a record.
+fn ours(e: &Event) -> bool {
+    [ASKED_YOU, ANSWERED, SENT, REPLIED].contains(&e.kind.as_str())
+        && text(e, "source") == Some(APP_READING)
+        && e.fields.contains_key("record")
+}
+
+fn event_id(kind: &str, record: &EventId, entities: &[EntityId]) -> EventId {
+    EventId::new(format!(
+        "people-{}",
+        &digest(&(kind, record.as_str(), entities))[..20]
+    ))
+}
+
+/// What one reading for asks did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Read {
+    /// Messages the rule read.
+    pub by_rule: usize,
+    /// Messages the model read.
+    pub by_model: usize,
+    /// Model calls that failed; each is tried again, up to 3 times in all.
+    pub failed: usize,
+    /// The budget ran out: the model reads the rest later.
+    pub stopped: bool,
+    /// Asks found.
+    pub asks: usize,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS asks_read (
+    record TEXT PRIMARY KEY,
+    how TEXT NOT NULL CHECK (how IN ('rule', 'model')),
+    found INTEGER NOT NULL CHECK (found IN (0, 1)),
+    confidence REAL,
+    item TEXT,
+    tries INTEGER NOT NULL DEFAULT 0,
+    dismissed_at INTEGER,
+    read_at INTEGER NOT NULL
+) STRICT;
+";
+
+fn make(db: &Db) -> Result<()> {
+    let have: bool = db.read_sql(|c| {
+        c.query_row(
+            "SELECT count(*) = 1 FROM sqlite_schema WHERE name = 'asks_read'",
+            [],
+            |r| r.get(0),
+        )
+    })?;
+    if !have {
+        db.write_sql(|tx| tx.execute_batch(SCHEMA))?;
+    }
+    Ok(())
+}
+
+/// How one message was read for an ask.
+#[derive(Clone, Debug, PartialEq)]
+struct Reading {
+    how: String,
+    found: bool,
+    confidence: Option<f64>,
+    item: Option<String>,
+    tries: i64,
+    dismissed_at: Option<i64>,
+}
+
+fn readings(db: &Db) -> Result<BTreeMap<String, Reading>> {
+    Ok(db.read_sql(|c| {
+        let mut q = c.prepare(
+            "SELECT record, how, found, confidence, item, tries, dismissed_at FROM asks_read",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                Reading {
+                    how: r.get(1)?,
+                    found: r.get(2)?,
+                    confidence: r.get(3)?,
+                    item: r.get(4)?,
+                    tries: r.get(5)?,
+                    dismissed_at: r.get(6)?,
+                },
+            ))
+        })?;
+        rows.collect()
+    })?)
+}
+
+impl Advisor<'_> {
+    /// The person a message is from, if you model them. Never you.
+    fn person_sending(&self, e: &Event, handles: &Handles) -> Option<EntityId> {
+        let id = sent_by(e, handles)?;
+        (self.world.entities.get(id)?.kind.as_str() == PERSON).then(|| id.clone())
+    }
+
+    /// The people you model a message was sent to.
+    fn people_to(&self, e: &Event, handles: &Handles) -> Vec<EntityId> {
+        let mut out: Vec<EntityId> = recipients(e)
+            .iter()
+            .filter_map(|h| handles.owner(h))
+            .filter(|id| {
+                self.world
+                    .entities
+                    .get(*id)
+                    .is_some_and(|x| x.kind.as_str() == PERSON)
+            })
+            .cloned()
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Read each new message from a person you model to you for an ask: by the rule, and
+    /// by `model` where the rule found none. A message the rule found none in waits for a
+    /// model, which reads it once. Each ask found is an item you owe them.
+    pub fn read_asks(&self, model: Option<&dyn Recognise>, now: Time) -> Result<Read> {
+        let (events, _) = triggers::observed(self.db, now)?;
+        self.recognise(&events, model, now)
+    }
+
+    fn recognise(
+        &self,
+        events: &[Event],
+        model: Option<&dyn Recognise>,
+        now: Time,
+    ) -> Result<Read> {
+        make(self.db)?;
+        let messages = messages(events);
+        let you = You::of(messages.iter().copied());
+        let handles = Handles::of_world(self.world);
+        let known = readings(self.db)?;
+        let automated = commitments::records::automated(self.db)
+            .map_err(|e| super::Error::Store(e.to_string()))?;
+        let mut model = model;
+        let mut read = Read::default();
+        for e in messages {
+            if automated.is(e) || self.person_sending(e, &handles).is_none() {
+                continue;
+            }
+            let before = known.get(e.id.as_str());
+            let waits_for_model =
+                before.is_some_and(|r| r.how == "rule" && !r.found && r.tries < TRIES);
+            if before.is_some() && !(waits_for_model && model.is_some()) {
+                continue;
+            }
+            let record = Record::of(0, e.clone());
+            let sender = text(e, "sender_id").map(handle).unwrap_or_default();
+            let group = in_group(e, &sender, &you);
+            let of_you = |a: &Ask| !group || rule::names_you(&a.sentence, &record.text, &you.names);
+            let mut found = None;
+            let mut how = By::Rule;
+            let mut tries = before.map_or(0, |r| r.tries);
+            if before.is_none() {
+                read.by_rule += 1;
+                found = by_rule(&record.text).filter(|a| of_you(a));
+            }
+            if read.by_model + read.failed >= MODEL_READS {
+                model = None;
+            }
+            if found.is_none()
+                && let Some(m) = model
+            {
+                match m.recognise(&record, &you) {
+                    Ok(asks) => {
+                        read.by_model += 1;
+                        how = By::Model;
+                        found = asks
+                            .into_iter()
+                            .filter(|a| a.confidence >= UNSURE && of_you(a))
+                            .max_by(|a, b| a.confidence.total_cmp(&b.confidence));
+                    }
+                    Err(Failed::Stop(_)) => {
+                        read.stopped = true;
+                        model = None;
+                    }
+                    Err(Failed::Skip(_)) => {
+                        read.failed += 1;
+                        tries += 1;
+                    }
+                }
+            }
+            let item = match &found {
+                Some(a) => Some(
+                    Commitments::open(self.db)
+                        .and_then(|c| {
+                            c.asked(
+                                &record,
+                                &a.sentence,
+                                &a.what,
+                                a.confidence,
+                                &format!("{ASKED_YOU} by {}", a.by.name()),
+                                &handles,
+                                now,
+                            )
+                        })
+                        .map_err(|e| super::Error::Store(e.to_string()))?,
+                ),
+                None => None,
+            };
+            read.asks += usize::from(found.is_some());
+            self.db.write_sql(|tx| {
+                tx.execute(
+                    "INSERT INTO asks_read (record, how, found, confidence, item, tries, read_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT (record) DO UPDATE SET how = ?2, found = ?3, confidence = ?4,
+                         item = ?5, tries = ?6, read_at = ?7",
+                    params![
+                        e.id.as_str(),
+                        how.name(),
+                        found.is_some(),
+                        found.as_ref().map(|a| a.confidence),
+                        item,
+                        tries,
+                        now.0
+                    ],
+                )
+            })?;
+        }
+        Ok(read)
+    }
+
+    /// The pass's reading of your messages: asks by the rule, then the people events the
+    /// records call for, then what your dismissals of asks end.
+    pub(super) fn read_people(&self, now: Time) -> Result<()> {
+        let (events, _) = triggers::observed(self.db, now)?;
+        self.recognise(&events, None, now)?;
+        let known = readings(self.db)?;
+        let dismissed = self.dismissed(&known)?;
+        let wanted = self.wanted(&events, &known, &dismissed);
+        self.follow(&events, wanted, now)?;
+        self.end_dismissed(&events, &known, &dismissed, now)
+    }
+
+    /// The records whose ask's item you dismissed.
+    fn dismissed(&self, known: &BTreeMap<String, Reading>) -> Result<BTreeSet<String>> {
+        if !known.values().any(|r| r.item.is_some()) {
+            return Ok(BTreeSet::new());
+        }
+        let c = Commitments::open(self.db).map_err(|e| super::Error::Store(e.to_string()))?;
+        let mut out = BTreeSet::new();
+        for (record, r) in known {
+            let Some(id) = &r.item else { continue };
+            let item = c.item(id).map_err(|e| super::Error::Store(e.to_string()))?;
+            if item.is_some_and(|i| i.answered.as_deref() == Some("dismissed")) {
+                out.insert(record.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// The people events the current messages call for.
+    fn wanted(
+        &self,
+        events: &[Event],
+        known: &BTreeMap<String, Reading>,
+        dismissed: &BTreeSet<String>,
+    ) -> Vec<Event> {
+        struct M<'e> {
+            e: &'e Event,
+            mine: bool,
+            from: Option<EntityId>,
+            to: Vec<EntityId>,
+            conversation: BTreeSet<String>,
+        }
+        let handles = Handles::of_world(self.world);
+        let lines = Lines::of(events);
+        let ms: Vec<M> = messages(events)
+            .into_iter()
+            .map(|e| M {
+                e,
+                mine: is_from_self(e),
+                from: self.person_sending(e, &handles),
+                to: if is_from_self(e) {
+                    self.people_to(e, &handles)
+                } else {
+                    Vec::new()
+                },
+                conversation: conversation(e, &lines).into_iter().collect(),
+            })
+            .collect();
+        // Both name a thread and share a conversation; or one names none.
+        let together = |a: &M, b: &M, fallback: bool| {
+            if a.conversation.is_empty() || b.conversation.is_empty() {
+                fallback
+            } else {
+                !a.conversation.is_disjoint(&b.conversation)
+            }
+        };
+        let mut out = Vec::new();
+        let mut push = |kind: &str, m: &M, entities: Vec<EntityId>, extra: Vec<(&str, Value)>| {
+            let mut fields = BTreeMap::from([
+                ("source".to_owned(), Value::Text(APP_READING.into())),
+                ("record".to_owned(), Value::Text(m.e.id.as_str().to_owned())),
+            ]);
+            fields.extend(extra.into_iter().map(|(k, v)| (k.to_owned(), v)));
+            out.push(Event {
+                id: event_id(kind, &m.e.id, &entities),
+                kind: EventType::new(kind),
+                at: m.e.at,
+                recorded_at: m.e.at,
+                entities,
+                fields,
+                content_key: None,
+                supersedes: None,
+                deleted: false,
+                erased: false,
+            });
+        };
+        // Your messages waiting for a reply, and their asks waiting for an answer, by
+        // person.
+        let mut waiting: BTreeMap<EntityId, Vec<usize>> = BTreeMap::new();
+        let mut open: BTreeMap<EntityId, Vec<usize>> = BTreeMap::new();
+        for (i, m) in ms.iter().enumerate() {
+            if m.mine {
+                let mut answers = Vec::new();
+                for (p, asks) in &mut open {
+                    let before = asks.len();
+                    asks.retain(|&x| !together(&ms[x], m, m.to.contains(p)));
+                    if asks.len() < before {
+                        answers.push(p.clone());
+                    }
+                }
+                if !answers.is_empty() {
+                    push(ANSWERED, m, answers, Vec::new());
+                }
+                if !m.to.is_empty() {
+                    push(SENT, m, m.to.clone(), Vec::new());
+                    for p in &m.to {
+                        waiting.entry(p.clone()).or_default().push(i);
+                    }
+                }
+                continue;
+            }
+            let Some(p) = &m.from else { continue };
+            if let Some(mine) = waiting.get_mut(p) {
+                let before = mine.len();
+                mine.retain(|&y| !together(&ms[y], m, true));
+                if mine.len() < before {
+                    push(REPLIED, m, vec![p.clone()], Vec::new());
+                }
+            }
+            let Some(r) = known.get(m.e.id.as_str()) else {
+                continue;
+            };
+            let sure = r.confidence.unwrap_or(0.0);
+            if r.found && sure >= SURE && !dismissed.contains(m.e.id.as_str()) {
+                push(
+                    ASKED_YOU,
+                    m,
+                    vec![p.clone()],
+                    vec![
+                        ("how", Value::Text(r.how.clone())),
+                        ("confidence", Value::Number(sure)),
+                    ],
+                );
+                open.entry(p.clone()).or_default().push(i);
+            }
+        }
+        out
+    }
+
+    /// Make the log hold what the records call for: add each event wanted that is not
+    /// there, and take back each of ours that is no longer wanted. An event taken back is
+    /// not added again.
+    fn follow(&self, events: &[Event], wanted: Vec<Event>, now: Time) -> Result<()> {
+        let have: BTreeMap<&EventId, &Event> = events
+            .iter()
+            .filter(|e| ours(e))
+            .map(|e| (&e.id, e))
+            .collect();
+        let ids: BTreeSet<&EventId> = wanted.iter().map(|e| &e.id).collect();
+        let mut rows = Vec::new();
+        for e in &wanted {
+            if !have.contains_key(&e.id) && !self.stored(&e.id)? {
+                rows.push(e.clone());
+            }
+        }
+        for e in have.values().filter(|e| !ids.contains(&e.id)) {
+            let gone = EventId::new(format!("{}~gone", e.id));
+            if !self.stored(&gone)? {
+                rows.push(Event {
+                    id: gone,
+                    supersedes: Some(e.id.clone()),
+                    deleted: true,
+                    ..(*e).clone()
+                });
+            }
+        }
+        self.append_all(rows, now)
+    }
+
+    fn stored(&self, id: &EventId) -> Result<bool> {
+        Ok(self
+            .db
+            .read_sql(|c| {
+                c.query_row("SELECT 1 FROM observed WHERE id = ?1", [id.as_str()], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .optional()
+            })?
+            .is_some())
+    }
+
+    /// Append these events at once, recorded no earlier than the last thing stored.
+    fn append_all(&self, mut rows: Vec<Event>, now: Time) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut tries = 0;
+        loop {
+            let last: i64 = self.db.read_sql(|c| {
+                c.query_row(
+                    "SELECT max(coalesce((SELECT max(recorded_at) FROM observed), 0),
+                                coalesce((SELECT max(recorded_at) FROM cursors), 0))",
+                    [],
+                    |r| r.get(0),
+                )
+            })?;
+            let at = Time(now.0.max(last));
+            for e in &mut rows {
+                e.recorded_at = at;
+            }
+            let batch: Vec<Row> = rows.iter().cloned().map(Row::Event).collect();
+            match self.db.append(LogId::Observed, at, &batch, None) {
+                Ok(_) => return Ok(()),
+                Err(_) if tries < 2 => {
+                    tries += 1;
+                    // Another pass may have added some of them meanwhile.
+                    let mut left = Vec::new();
+                    for e in rows {
+                        if !self.stored(&e.id)? {
+                            left.push(e);
+                        }
+                    }
+                    if left.is_empty() {
+                        return Ok(());
+                    }
+                    rows = left;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Once for each ask whose item you dismissed: the situation it raised is dismissed;
+    /// if it raised none, the trigger's record keeps the dismissal.
+    fn end_dismissed(
+        &self,
+        events: &[Event],
+        known: &BTreeMap<String, Reading>,
+        dismissed: &BTreeSet<String>,
+        now: Time,
+    ) -> Result<()> {
+        let handles = Handles::of_world(self.world);
+        for record in dismissed {
+            if known.get(record).is_none_or(|r| r.dismissed_at.is_some()) {
+                continue;
+            }
+            let from = events
+                .iter()
+                .find(|e| e.id.as_str() == record)
+                .and_then(|e| self.person_sending(e, &handles));
+            if let Some(p) = from {
+                let asked = event_id(
+                    ASKED_YOU,
+                    &EventId::new(record.clone()),
+                    std::slice::from_ref(&p),
+                );
+                let raised = self.situations()?.into_iter().find(|s| {
+                    s.raised_by.as_ref() == Some(&asked)
+                        && matches!(s.state, State::Raised | State::Shown)
+                });
+                if let Some(s) = raised {
+                    self.dismiss(&s.id, now)?;
+                } else if self.stored(&asked)? {
+                    let fields = BTreeMap::from([
+                        ("source".to_owned(), Value::Text(APP_READING.into())),
+                        ("after".to_owned(), Value::Text(ASKED_YOU.into())),
+                        ("event".to_owned(), Value::Text(asked.as_str().to_owned())),
+                    ]);
+                    let id = EventId::new(format!(
+                        "app-{}",
+                        &digest(&(START_DISMISSED, asked.as_str()))[..20]
+                    ));
+                    if !self.stored(&id)? {
+                        self.append_all(
+                            vec![Event {
+                                id,
+                                kind: EventType::new(START_DISMISSED),
+                                at: now,
+                                recorded_at: now,
+                                entities: vec![p],
+                                fields,
+                                content_key: None,
+                                supersedes: None,
+                                deleted: false,
+                                erased: false,
+                            }],
+                            now,
+                        )?;
+                    }
+                }
+            }
+            self.db.write_sql(|tx| {
+                tx.execute(
+                    "UPDATE asks_read SET dismissed_at = ?2 WHERE record = ?1",
+                    params![record, now.0],
+                )
+            })?;
+        }
+        Ok(())
+    }
+}
