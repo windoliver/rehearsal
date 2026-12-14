@@ -10,7 +10,7 @@ use ingest::{Episodes, NoHooks, Outcome, hand_in, sync};
 use kernel::api::Source;
 use kernel::nouns::{Event, SourceId, Time};
 use kernel::schema::load_pack;
-use privacy::{Book, On, Rule};
+use privacy::{Book, Effect, On, Rule};
 use sources::files::envelope::Mapped;
 use sources::files::{Notices, pack_mappings};
 use support::*;
@@ -214,16 +214,10 @@ fn layouts() -> Layouts {
     Layouts(Notices::of(&pack_mappings(&work).unwrap()).unwrap())
 }
 
-// #131. An event read out of a message of a restricted file has its own evidence, as the
-// message has: neither names the whole file, which also holds the refused messages, and
-// the retention review finds nothing to clean. Where the file is kept, both name it.
-#[test]
-fn an_event_read_from_a_restricted_file_never_points_at_the_whole_file() {
-    use ingest::retention::Inventory;
-    use ingest::{AddFile, add_file};
-    use sources::files::{Format, Options};
+const HOST: &str = "notices@code.example.invalid";
 
-    const HOST: &str = "notices@code.example.invalid";
+/// An invented mailbox: a code host's notice, and Ben's invoice.
+fn notice_and_invoice() -> (std::path::PathBuf, String) {
     let letter = |id: &str, from: &str, body: &str| {
         format!(
             "From {from} Wed Mar 25 09:00:00 2026\nMessage-ID: <{id}@example.invalid>\n\
@@ -236,8 +230,21 @@ fn an_event_read_from_a_restricted_file_never_points_at_the_whole_file() {
         HOST,
         "You asked tomas to review storage/atlas!42.",
     ) + &letter("roof", "ben@example.net", "Invoice for the shed roof");
-    let path = scratch("restricted-notices").with_extension("mbox");
+    let path = scratch("notice-and-invoice").with_extension("mbox");
     std::fs::write(&path, &mbox).unwrap();
+    (path, mbox)
+}
+
+// #131. An event read out of a message of a restricted file has its own evidence, as the
+// message has: neither names the whole file, which also holds the refused messages, and
+// the retention review finds nothing to clean. Where the file is kept, both name it.
+#[test]
+fn an_event_read_from_a_restricted_file_never_points_at_the_whole_file() {
+    use ingest::retention::Inventory;
+    use ingest::{AddFile, add_file};
+    use sources::files::{Format, Options};
+
+    let (path, mbox) = notice_and_invoice();
     let archive = sha256(mbox.as_bytes());
 
     for restricted in [true, false] {
@@ -285,6 +292,63 @@ fn an_event_read_from_a_restricted_file_never_points_at_the_whole_file() {
         add_file(&db, &add, &layouts(), now).unwrap();
         assert_eq!(observed(&db).len(), 2, "read again, it is the same");
         assert_eq!(blobs(&db), before);
+    }
+}
+
+// #131. A source's rules are narrowed after its file was read. The cleanup gives an event
+// read out of a message the message's own outcome: it names no sender to be judged by.
+#[test]
+fn a_cleanup_after_the_rules_are_narrowed_keeps_or_erases_an_event_with_its_message() {
+    use ingest::retention::Inventory;
+    use ingest::{AddFile, add_file};
+    use sources::files::{Format, Options};
+
+    let (path, mbox) = notice_and_invoice();
+    let archive = sha256(mbox.as_bytes());
+    for (block, left) in [
+        (HOST, vec!["message"]),
+        ("ben@example.net", vec!["message", "work/review_waiting"]),
+    ] {
+        // The same people, refused by a block rule and by an allow-list without them.
+        for by_list in [false, true] {
+            let db = folder("narrowed-notices");
+            let mail = open_source(&db, "mail");
+            let now = t("2026-12-10T12:00:00Z");
+            let add = AddFile {
+                path: path.clone(),
+                format: Format::Mbox,
+                options: Options::default(),
+                source: mail.clone(),
+            };
+            add_file(&db, &add, &layouts(), now).unwrap();
+            assert_eq!(observed(&db).len(), 3);
+
+            let book = Book::open(&db).unwrap();
+            if by_list {
+                let other = [HOST, "ben@example.net"].into_iter().find(|p| *p != block);
+                book.remove(&mail, Effect::Allow, &Rule::new(On::All, ""))
+                    .unwrap();
+                book.allow(&mail, &Rule::new(On::Person, other.unwrap()))
+                    .unwrap();
+            } else {
+                book.block(&mail, &Rule::new(On::Person, block)).unwrap();
+            }
+            let inspect = || Inventory::inspect(db.root(), |_| false).unwrap();
+            inspect().apply(db.root(), |_| false).unwrap();
+
+            let events: Vec<Event> = observed(&db).into_iter().filter(|e| !e.erased).collect();
+            let mut kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+            kinds.sort();
+            assert_eq!(kinds, left, "without {block}, by an allow-list: {by_list}");
+            for event in &events {
+                let hash = text(event, "raw_ref").strip_prefix("blob://").unwrap();
+                let bytes = db.blob(hash).unwrap().expect("its evidence is kept");
+                let kept: Event = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(kept.id, event.id);
+            }
+            assert!(db.blob(&archive).unwrap().is_none());
+            assert!(inspect().is_empty(), "nothing is left to clean");
+        }
     }
 }
 

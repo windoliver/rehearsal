@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use kernel::api::{Cursor, Source};
 use kernel::nouns::{Event, EventId, SourceId, Time, Value};
+use kernel::schema::records::is_record_type;
 use sources::files::envelope::{self, Body, Mapped, Origin, Record, id_of};
 
 use crate::{Hooks, Ingest, IngestError, Line, Result, credentials};
@@ -208,6 +209,20 @@ pub(crate) fn first_line(e: &Event) -> Option<Line> {
     let text = e.fields.get("seen_via").and_then(Value::as_text)?;
     let lines: Vec<Line> = serde_json::from_str(text).ok()?;
     lines.into_iter().next()
+}
+
+/// The line of the message an event was read out of (#131, [`Ingest::derive`]), from the
+/// event's own. None for a message, or for an event that came by a line of its own.
+pub(crate) fn message_line(e: &Event) -> Option<Line> {
+    if is_record_type(&e.kind) {
+        return None;
+    }
+    let line = first_line(e)?;
+    let (native, _layout) = line.native_id.rsplit_once('#')?;
+    Some(Line {
+        native_id: native.to_owned(),
+        ..line
+    })
 }
 
 /// A place in a file rather than an id the source gives: a chat export's line, a mail

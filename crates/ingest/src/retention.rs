@@ -4,7 +4,7 @@
 
 mod derived;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,10 @@ use kernel::nouns::{Event, Time};
 use privacy::{Book, SourceScope, Verdict};
 use sha2::{Digest, Sha256};
 use sources::files::envelope::{METHOD, hex};
+use store::rusqlite::params;
 use store::{Db, folder};
 
-use crate::stage::first_line;
+use crate::stage::{first_line, message_line};
 use crate::{IngestError, Result};
 
 type Ids = BTreeSet<String>;
@@ -80,7 +81,39 @@ fn original_blob(db: &Db, hash: &str, event: &Event) -> Result<bool> {
         .is_ok_and(|e| e.id == event.id && !e.fields.contains_key("raw_ref")))
 }
 
+/// Every record read from a file, as it is held.
 fn records(db: &Db) -> Result<impl Iterator<Item = Event>> {
+    Ok(held(db)?.filter(from_a_file))
+}
+
+fn from_a_file(e: &Event) -> bool {
+    e.fields.get("method").and_then(|v| v.as_text()) == Some(METHOD)
+}
+
+/// The message an event was read out of (#131), as it is held; none for any other record.
+fn message_of<'e>(
+    db: &Db,
+    event: &Event,
+    by_id: &HashMap<&str, &'e Event>,
+) -> Result<Option<&'e Event>> {
+    let Some(line) = message_line(event) else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = db.read_sql(|c| {
+        c.prepare(
+            "SELECT l.record FROM ingest_lines l JOIN observed o ON o.id = l.record
+             WHERE l.source = ?1 AND l.account = ?2 AND l.native = ?3 ORDER BY o.seq DESC",
+        )?
+        .query_map(params![line.source, line.account_id, line.native_id], |r| {
+            r.get(0)
+        })?
+        .collect()
+    })?;
+    Ok(ids.iter().find_map(|id| by_id.get(id.as_str()).copied()))
+}
+
+/// Every record that is not erased, however it came.
+fn held(db: &Db) -> Result<impl Iterator<Item = Event>> {
     let rows = db.read(
         LogId::Observed,
         &Cut {
@@ -88,11 +121,7 @@ fn records(db: &Db) -> Result<impl Iterator<Item = Event>> {
         },
     )?;
     Ok(rows.rows.into_iter().filter_map(|row| match row {
-        Row::Event(e)
-            if !e.erased && e.fields.get("method").and_then(|v| v.as_text()) == Some(METHOD) =>
-        {
-            Some(e)
-        }
+        Row::Event(e) if !e.erased => Some(e),
         _ => None,
     }))
 }
@@ -231,7 +260,10 @@ impl Inventory {
         scopes: &BTreeMap<String, SourceScope>,
     ) -> Result<()> {
         let mut changes = Changes::default();
-        for e in records(db)? {
+        let held: Vec<Event> = held(db)?.collect();
+        let by_id: HashMap<&str, &Event> = held.iter().map(|e| (e.id.as_str(), e)).collect();
+        let scope_of = |e: &Event| first_line(e).and_then(|l| scopes.get(&l.source));
+        for e in held.iter().filter(|e| from_a_file(e)) {
             let Some(hash) = e
                 .fields
                 .get("raw_ref")
@@ -241,17 +273,19 @@ impl Inventory {
             else {
                 continue;
             };
-            let scope = first_line(&e).and_then(|l| scopes.get(&l.source));
             if !candidates.contains(hash) {
                 // An interrupted export can have a committed first message
                 // but no file cursor yet. Its raw_ref still identifies the
                 // original. Already split evidence must survive a second run.
-                if scope.is_none() || !original_blob(db, hash, &e)? {
+                if scope_of(e).is_none() || !original_blob(db, hash, e)? {
                     continue;
                 }
                 candidates.insert(hash.into());
             }
-            let erase = scope.is_some_and(|scope| scope.judge(&e) != Verdict::Read);
+            // An event read out of a message follows it, as it did when it came in: it
+            // names no sender to be judged by.
+            let judged = message_of(db, e, &by_id)?.unwrap_or(e);
+            let erase = scope_of(judged).is_some_and(|scope| scope.judge(judged) != Verdict::Read);
             let id = e.id.to_string();
             self.records.insert(id.clone(), (hash.into(), erase));
             self.originals.insert(hash.into());
