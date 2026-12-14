@@ -8,8 +8,11 @@ mod support;
 use base64::Engine;
 use ingest::{Episodes, NoHooks, Outcome, hand_in, sync};
 use kernel::api::Source;
-use kernel::nouns::SourceId;
+use kernel::nouns::{Event, SourceId, Time};
+use kernel::schema::load_pack;
 use privacy::{Book, On, Rule};
+use sources::files::envelope::Mapped;
+use sources::files::{Notices, pack_mappings};
 use support::*;
 
 fn page(records: serde_json::Value) -> ingest::handoff::Page {
@@ -183,6 +186,104 @@ fn restricted_file_imports_keep_only_the_permitted_records() {
         }
         let before = blobs(&db);
         assert_eq!(add_file(&db, &add, &NoHooks, now).unwrap().counts.added, 0);
+        assert_eq!(blobs(&db), before);
+    }
+}
+
+/// Reads each message through the work pack's mail layouts, as the app's wiring does.
+struct Layouts(Notices);
+
+impl ingest::Hooks for Layouts {
+    fn open(&self, _: &store::Db, _: &Event, _: Time) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn settle(&self, _: &store::Db, _: Time) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn derive(&self, record: &Event) -> Vec<(String, Mapped)> {
+        self.0.read(record)
+    }
+}
+
+fn layouts() -> Layouts {
+    let packs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+    let people = load_pack(&packs.join("people"), &[]).unwrap();
+    let work = load_pack(&packs.join("work"), &[&people]).unwrap();
+    Layouts(Notices::of(&pack_mappings(&work).unwrap()).unwrap())
+}
+
+// #131. An event read out of a message of a restricted file has its own evidence, as the
+// message has: neither names the whole file, which also holds the refused messages, and
+// the retention review finds nothing to clean. Where the file is kept, both name it.
+#[test]
+fn an_event_read_from_a_restricted_file_never_points_at_the_whole_file() {
+    use ingest::retention::Inventory;
+    use ingest::{AddFile, add_file};
+    use sources::files::{Format, Options};
+
+    const HOST: &str = "notices@code.example.invalid";
+    let letter = |id: &str, from: &str, body: &str| {
+        format!(
+            "From {from} Wed Mar 25 09:00:00 2026\nMessage-ID: <{id}@example.invalid>\n\
+             Date: Wed, 25 Mar 2026 09:00:00 +0000\nFrom: {from}\nTo: {ME}\n\
+             Subject: {id}\nContent-Type: text/plain; charset=utf-8\n\n{body}\n\n"
+        )
+    };
+    let mbox = letter(
+        "notice",
+        HOST,
+        "You asked tomas to review storage/atlas!42.",
+    ) + &letter("roof", "ben@example.net", "Invoice for the shed roof");
+    let path = scratch("restricted-notices").with_extension("mbox");
+    std::fs::write(&path, &mbox).unwrap();
+    let archive = sha256(mbox.as_bytes());
+
+    for restricted in [true, false] {
+        let db = folder("restricted-notices");
+        let mail = SourceId::new("mail");
+        let now = t("2026-12-10T12:00:00Z");
+        let book = Book::open(&db).unwrap();
+        book.add(&mail, Default::default(), now).unwrap();
+        let rule = match restricted {
+            true => Rule::new(On::Person, HOST),
+            false => Rule::new(On::All, ""),
+        };
+        book.allow(&mail, &rule).unwrap();
+        let add = AddFile {
+            path: path.clone(),
+            format: Format::Mbox,
+            options: Options::default(),
+            source: mail,
+        };
+        add_file(&db, &add, &layouts(), now).unwrap();
+
+        let events = observed(&db);
+        let review = events
+            .iter()
+            .find(|e| e.kind.as_str() == "work/review_waiting")
+            .expect("the notice is read into its event");
+        assert_eq!(events.len(), if restricted { 2 } else { 3 });
+        if !restricted {
+            assert_eq!(text(review, "raw_ref"), format!("blob://{archive}"));
+            assert_eq!(blobs(&db), [archive.clone()], "the file is kept once");
+            continue;
+        }
+        for event in &events {
+            let hash = text(event, "raw_ref").strip_prefix("blob://").unwrap();
+            assert_ne!(hash, archive, "{} names the whole file", event.kind);
+            let bytes = db.blob(hash).unwrap().expect("its evidence is kept");
+            let kept: Event = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!((&kept.id, &kept.entities), (&event.id, &event.entities));
+        }
+        assert!(!everything(&db).contains("Invoice for the shed roof"));
+        let plan = Inventory::inspect(db.root(), |_| false).unwrap();
+        assert!(plan.is_empty(), "nothing to clean:\n{}", plan.report());
+
+        let before = blobs(&db);
+        add_file(&db, &add, &layouts(), now).unwrap();
+        assert_eq!(observed(&db).len(), 2, "read again, it is the same");
         assert_eq!(blobs(&db), before);
     }
 }

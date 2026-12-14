@@ -171,7 +171,13 @@ impl Ingest<'_> {
         if let Some(method) = parent.record.fields.get("method") {
             e.fields.insert("method".into(), method.clone());
         }
-        self.staged(e, line, Raw::None, false)
+        // The file it came from, so that a restricted one leaves it evidence of its own
+        // too. Any other raw item is kept with the record itself.
+        let raw = match &parent.raw {
+            file @ Raw::File { .. } => file.clone(),
+            _ => Raw::None,
+        };
+        self.staged(e, line, raw, false)
     }
 
     /// A staged record with its credentials masked (#129) and its identity set as the
