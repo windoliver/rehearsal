@@ -486,14 +486,23 @@ impl<'a> Intake<'a> {
             let memory = Memory::open(self.db)?;
             for s in &p.statements {
                 if !prior.contains(s) {
-                    memory.state(
-                        &Claim {
-                            about: id.clone(),
-                            situation: s.when.clone(),
-                            behaviour: s.then.clone(),
-                        },
-                        self.now,
-                    )?;
+                    let claim = Claim {
+                        about: id.clone(),
+                        situation: s.when.clone(),
+                        behaviour: s.then.clone(),
+                    };
+                    let row = memory.state(&claim, self.now)?;
+                    // Memory tells statements apart by their words alone. An edit of only
+                    // capitals or punctuation gives back the row it replaces, which closes
+                    // below: close it first, so the new wording gets a row of its own.
+                    let was = memory.belief(&row)?.map(|b| Statement {
+                        when: b.claim.situation,
+                        then: b.claim.behaviour,
+                    });
+                    if was.is_some_and(|was| !p.statements.contains(&was)) {
+                        memory.contradict(&row, self.now)?;
+                        memory.state(&claim, self.now)?;
+                    }
                 }
             }
             for belief in closing {
