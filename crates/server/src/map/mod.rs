@@ -8,6 +8,7 @@
 //! Its written shape is `web/src/view/map.ts` and the JSON Schemas made from it.
 
 pub mod ask;
+mod attached;
 mod detail;
 mod join;
 mod leads;
@@ -16,16 +17,19 @@ mod records;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use advisor::situations::Situation;
 use anyhow::Result;
-use commitments::{Commitments, Party};
+use commitments::{Commitments, Item, Party};
 use intake::Intake;
 use intake::packs::map::Tuning;
 use kernel::api::{Cut, LogId, Row, Store};
+use kernel::ledger::Forecast;
 use kernel::nouns::{Belief, BeliefState, Event, Span, Time};
 use kernel::schema::Grounding;
 use scoring::ledger::{Ledger, is_live};
 use serde::{Deserialize, Serialize};
 
+pub use attached::{Attached, Wanted};
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
 use join::{Join, Part, Parties};
 pub use records::{Page, Place, PlaceList, Places};
@@ -34,7 +38,7 @@ use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -74,12 +78,14 @@ pub struct Caps {
     pub statements: usize,
     /// Threads, files or links its records name.
     pub places: usize,
-    /// Rows on a page of its statements, links or records.
+    /// Rows on a page of anything attached to it.
     pub page: usize,
     /// Its newest records.
     pub records: usize,
     /// Its most used subjects.
     pub topics: usize,
+    /// What is drawn around an expanded entity, of each type.
+    pub attached: usize,
     /// The most entities on one record that links each pair of them.
     pub crowd: usize,
     /// Pairs seen together in `links`. A busy world has tens of thousands, and each read
@@ -97,6 +103,7 @@ pub const CAPS: Caps = Caps {
     page: 20,
     records: 4,
     topics: 4,
+    attached: 3,
     crowd: 12,
     pairs: 500,
 };
@@ -239,7 +246,7 @@ pub struct Model<'a> {
 }
 
 /// An open decision still waits for an answer, has not been put aside and has time left.
-pub(crate) fn waiting(s: &advisor::situations::Situation, now: Time) -> bool {
+pub(crate) fn waiting(s: &Situation, now: Time) -> bool {
     s.state.pending() && s.state != advisor::situations::State::Dismissed && s.deadline >= now
 }
 
@@ -690,45 +697,68 @@ fn count_open<'a>(
     tallies: &mut BTreeMap<&'a str, Tally>,
     now: Time,
 ) -> Result<()> {
-    if advisor::situations::present(s.db())? {
-        let world = i.world();
-        let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
-        for open in advisor.situations()?.iter().filter(|x| waiting(x, now)) {
-            if let Some(id) = join.entity(open.subject.as_str()) {
-                tallies.entry(id).or_default().totals.decisions += 1;
-            }
-        }
+    for (id, _) in decisions(s, i, join, now)? {
+        tallies.entry(id).or_default().totals.decisions += 1;
     }
-    if commitments::present(s.db())? {
-        let who = |p: &Party| match p {
-            Party::Person { handle, entity } => entity
-                .as_ref()
-                .and_then(|e| join.entity(e.as_str()))
-                .or_else(|| join.owner(handle))
-                .or_else(|| join.entity(handle)),
-            _ => None,
-        };
-        for item in Commitments::open(s.db())?.all()? {
+    for (id, _) in promises(s, join)? {
+        tallies.entry(id).or_default().totals.promises += 1;
+    }
+    for (id, _) in forecasts(&Ledger::read(s.db(), now)?, join) {
+        tallies.entry(id).or_default().totals.forecasts += 1;
+    }
+    Ok(())
+}
+
+/// Every open decision, with the entity it is about.
+fn decisions<'a>(
+    s: &Shared,
+    i: &Intake<'_>,
+    join: &Join<'a>,
+    now: Time,
+) -> Result<Vec<(&'a str, Situation)>> {
+    if !advisor::situations::present(s.db())? {
+        return Ok(vec![]);
+    }
+    let world = i.world();
+    let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
+    let all = advisor.situations()?.into_iter();
+    Ok(all
+        .filter(|x| waiting(x, now))
+        .filter_map(|x| Some((join.entity(x.subject.as_str())?, x)))
+        .collect())
+}
+
+/// Every open request and promise between you and an entity, with that entity.
+fn promises<'a>(s: &Shared, join: &Join<'a>) -> Result<Vec<(&'a str, Item)>> {
+    if !commitments::present(s.db())? {
+        return Ok(vec![]);
+    }
+    let who = |p: &Party| match p {
+        Party::Person { handle, entity } => entity
+            .as_ref()
+            .and_then(|e| join.entity(e.as_str()))
+            .or_else(|| join.owner(handle))
+            .or_else(|| join.entity(handle)),
+        _ => None,
+    };
+    let all = Commitments::open(s.db())?.all()?.into_iter();
+    Ok(all
+        .filter(|item| item.state == commitments::State::Open)
+        .filter_map(|item| {
             let other = match (item.owner.is_you(), item.to.is_you()) {
                 (true, false) => who(&item.to),
                 (false, true) => who(&item.owner),
                 _ => None,
             };
-            if item.state == commitments::State::Open
-                && let Some(id) = other
-            {
-                tallies.entry(id).or_default().totals.promises += 1;
-            }
-        }
-    }
-    let ledger = Ledger::read(s.db(), now)?;
-    for f in ledger.forecasts() {
-        if is_live(f)
-            && ledger.current(&f.id).is_none()
-            && let Some(id) = join.entity(f.question.subject.as_str())
-        {
-            tallies.entry(id).or_default().totals.forecasts += 1;
-        }
-    }
-    Ok(())
+            Some((other?, item))
+        })
+        .collect())
+}
+
+/// Every open forecast, with the entity it is about.
+fn forecasts<'a, 'l>(ledger: &'l Ledger, join: &Join<'a>) -> Vec<(&'a str, &'l Forecast)> {
+    let all = ledger.forecasts().iter();
+    all.filter(|f| is_live(f) && ledger.current(&f.id).is_none())
+        .filter_map(|f| Some((join.entity(f.question.subject.as_str())?, f)))
+        .collect()
 }

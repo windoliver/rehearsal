@@ -121,6 +121,8 @@ test("an entity's details say if it is active, what is attached and where to rea
     await expect(cedar).toContainText(/0 records · \d+ statements? · 1 link · /);
     await expect(cedar).toContainText("No record names a thread, file or link.");
     await expect(detail.getByRole("link", { name: "Open Cedar’s card ↗" })).toHaveAttribute("href", "/world/project/cedar");
+    // Choosing it also expands it in place (#165). Folded again, the map is as it was.
+    await page.keyboard.press("Escape");
     expect(await pins()).toEqual(place);
     expect(page.url()).toBe(address);
 

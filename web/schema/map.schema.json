@@ -101,7 +101,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 2,
+          "const": 3,
           "description": "The version of the model it was read from."
         },
         "ask": {

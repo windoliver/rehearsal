@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 2,
+          "const": 3,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -278,7 +278,7 @@
         "page": {
           "type": "number",
           "minimum": 0,
-          "description": "Rows on a page of its statements, links or records."
+          "description": "Rows on a page of anything attached to it."
         },
         "records": {
           "type": "number",
@@ -287,6 +287,11 @@
         "topics": {
           "type": "number",
           "minimum": 0
+        },
+        "attached": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of each type of what is attached to an expanded entity."
         },
         "crowd": {
           "type": "number",
@@ -309,6 +314,7 @@
         "page",
         "records",
         "topics",
+        "attached",
         "crowd",
         "pairs"
       ],

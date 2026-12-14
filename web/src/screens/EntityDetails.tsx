@@ -2,7 +2,7 @@
 // read more. Read-only, from the same view as the card, for an entity of any kind. A
 // thread, file or link is text from a record, so it is never made into something to open.
 import { useCallback, useState, type ReactNode } from "react";
-import { useView, variant } from "../data/source";
+import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
 import type { Details, EntityView, Linked, MapCaps, Places, RecordPage, Statement } from "../view";
 import { date, linkLabel, recordName, shortLabel } from "./Connections";
@@ -12,13 +12,13 @@ const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
-const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
+export const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
 
 /** How a link is known. A link only seen in records is never worded as a relation. */
 const known = (l: Linked) =>
   line(l.known === "confirmed" ? "Confirmed by you" : "Seen in records, not confirmed as a relation", l.since && "since " + date(l.since));
 
-function Statements({ rows }: { rows: Statement[] }) {
+export function Statements({ rows }: { rows: Statement[] }) {
   return rows.map((s, i) => (
     <div className="km-claim" key={i}>
       <p>
@@ -94,7 +94,7 @@ function ReadMore({ places }: { places: Places }) {
   );
 }
 
-function Pager({ what, page, pages, go }: { what: string; page: number; pages: number; go: (page: number) => void }) {
+export function Pager({ what, page, pages, go }: { what: string; page: number; pages: number; go: (page: number) => void }) {
   if (pages < 2) return null;
   return (
     <div className="km-pages">
@@ -220,8 +220,12 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
 }
 
 /** The details of an entity the map shows but is not centred on, so it need not move. */
-export function AttachedEntity({ id, caps }: { id: string; caps: MapCaps }) {
-  const state = useView<EntityView>("entity", id);
+export function ReadEntity({ id, caps }: { id: string; caps: MapCaps }) {
+  return <AttachedEntity state={useView<EntityView>("entity", id)} caps={caps} />;
+}
+
+/** The same, for one the map has read already. */
+export function AttachedEntity({ state, caps }: { state: ViewState<EntityView>; caps: MapCaps }) {
   if (state.status === "loading") return <p role="status">Loading details…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   return (

@@ -161,8 +161,21 @@ impl World {
         self.get("/view/world")["panels"]["graph"]["data"].clone()
     }
 
+    /// An entity's part of the map. Whatever its kind, what is attached to it adds up to
+    /// the totals on its node.
     fn card(&self, id: &str) -> Value {
-        self.get(&format!("/view/entity/{id}"))["overview"].clone()
+        let card = self.get(&format!("/view/entity/{id}"))["overview"].clone();
+        for g in card["attached"].as_array().unwrap() {
+            let kind = g["type"].as_str().unwrap();
+            let total = match kind {
+                "topics" => continue,
+                _ => &card["node"]["totals"][kind],
+            };
+            assert_eq!(g["total"], *total, "{kind} of {id}");
+            let shown = total.as_u64().unwrap().min(3);
+            assert_eq!(g["items"].as_array().unwrap().len() as u64, shown);
+        }
+        card
     }
 
     fn page(&self, id: &str, page: usize) -> Value {
@@ -1346,6 +1359,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         "question",
         "received",
         "decisions",
+        "due",
         "held",
         "change",
         "merged",
@@ -1366,6 +1380,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
     let mut files = vec![
         repo("web/src/screens/EntityDetails.tsx"),
         repo("web/src/screens/KnowledgeMap.tsx"),
+        repo("web/src/screens/Attached.tsx"),
         repo("web/src/view/map.ts"),
     ];
     files.extend(
@@ -1397,7 +1412,7 @@ fn fields(v: &Value) -> Vec<&str> {
 
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_two_of_the_model_has_this_shape() {
+fn version_three_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -1435,7 +1450,7 @@ fn version_two_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        2,
+        3,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -1450,6 +1465,7 @@ fn version_two_of_the_model_has_this_shape() {
     shape.insert("details", fields(&card["details"]));
     shape.insert("attribute", fields(&card["details"]["attributes"][0]));
     shape.insert("event", fields(&card["details"]["events"][0]));
+    shape.insert("attached", fields(&card["attached"][0]));
     let page = w.page("maya", 1);
     shape.insert("places", fields(&card["places"]));
     shape.insert("place", fields(&card["places"]["threads"]["items"][0]));
@@ -1473,6 +1489,7 @@ fn version_two_of_the_model_has_this_shape() {
         (
             "caps",
             vec![
+                "attached",
                 "contacts",
                 "crowd",
                 "links",
@@ -1531,6 +1548,7 @@ fn version_two_of_the_model_has_this_shape() {
         ("details", vec!["about", "attributes", "events"]),
         ("attribute", vec!["about", "known", "name", "unit", "value"]),
         ("event", vec!["about", "count", "kind", "last", "name"]),
+        ("attached", vec!["items", "sorted", "total", "type"]),
         ("places", vec!["files", "links", "threads"]),
         ("place", vec!["at", "name", "records", "source"]),
         ("page", vec!["items", "page", "pages", "total"]),

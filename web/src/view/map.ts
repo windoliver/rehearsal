@@ -19,10 +19,12 @@ export interface MapCaps {
   statements: Count;
   /** Threads, files or links its records name. */
   places: Count;
-  /** Rows on a page of its statements, links or records. */
+  /** Rows on a page of anything attached to it. */
   page: Count;
   records: Count;
   topics: Count;
+  /** Of each type of what is attached to an expanded entity. */
+  attached: Count;
   /** The most entities on one record that links each pair of them. */
   crowd: Count;
   /** Pairs seen together in `links`. */
@@ -118,7 +120,7 @@ export interface GraphLink {
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 2;
+  version: 3;
   /** The graph in words, for a screen reader. */
   description: Text;
   /** Where the map opens: the last exchange, or with none the newest record. */
@@ -240,7 +242,7 @@ export interface Lead {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 2;
+  version: 3;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads";
   /** The question and its filters, in words. */
   asked: Text;

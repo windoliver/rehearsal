@@ -1,20 +1,21 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
-import { useCallback, useState, type ReactNode } from "react";
+// Choosing an entity expands it in place (#165): Attached.tsx draws what is attached.
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
-import { pick, served, useView } from "../data/source";
+import { pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
-import type { EntityView, Graph, GraphNode, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
+import type { Attached, EntityView, Graph, GraphNode, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
+import { attachment, Ring, stamp, type Expanded } from "./Attached";
 import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
-import { AttachedEntity, EntityDetails } from "./EntityDetails";
+import { AttachedEntity, EntityDetails, ReadEntity } from "./EntityDetails";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import "../styles/knowledge.css";
 
 const focusUrl = (id: string) => "/world?focus=" + encodeURIComponent(id);
 const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
-const stamp = (at: string) => at.slice(0, 10) + " · " + at.slice(11, 16) + " UTC";
 
 /**
  * The question in the page's address, such as `?ask=top&kind=…`, as the server reads it.
@@ -170,6 +171,8 @@ type Pin = {
   icon?: Icon;
   caption?: string;
   compact?: string;
+  /** The id of the entity it stands for. Choosing the pin expands it. */
+  entity?: string;
 };
 
 // "You" is a view of your exchanges, never a synthetic contact or a
@@ -238,7 +241,7 @@ function MyConnections({ graph }: { graph: Graph }) {
           </div>
           <p>Includes only messages matched to this contact. Missing threads can change these counts.</p>
           <Link href={cardUrl(contact)}>Open {name}’s card ↗</Link>
-          <AttachedEntity key={contact.id} id={contact.id} caps={graph.caps} />
+          <ReadEntity key={contact.id} id={contact.id} caps={graph.caps} />
         </>
       ),
     });
@@ -266,6 +269,9 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
   const state = useView<EntityView>("entity", focus.id);
   const [selection, select] = useState("focus");
   const [walking, walk] = useState(false);
+  // The expanded entity. One at a time: expanding another folds it.
+  const [open, expand] = useState<{ pin: string; id: string } | null>(null);
+  const linked = useView<EntityView>("entity", open?.id, undefined, undefined, open !== null && open.id !== focus.id);
   if (state.status === "loading") return <p role="status">Loading context…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const v = state.view,
@@ -352,6 +358,7 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
     y: 48,
     symbol: "◆",
     icon: kindIcon(focus.kind),
+    entity: focus.id,
     body: (
       <EntityDetails view={v} caps={caps}>
         {o.topics.map((t) => (
@@ -423,10 +430,10 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
       ),
     });
   }
-  const linkBody = (l: Overview["links"][number]) => (
+  const linkBody = (l: Overview["links"][number], from = name) => (
     <div className="km-claim">
       <h3>
-        {l.incoming ? shortLabel(l.name) : name} {l.known === "observed" ? "↔" : "→"} {l.incoming ? name : shortLabel(l.name)}
+        {l.incoming ? shortLabel(l.name) : from} {l.known === "observed" ? "↔" : "→"} {l.incoming ? from : shortLabel(l.name)}
       </h3>
       <p>{linkLabel(l)}</p>
       {l.known === "confirmed" && <small>Modelled since {stamp(l.since)}</small>}
@@ -452,10 +459,11 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
       y: i ? 83 : 18,
       relation: l.known === "observed" ? "shared" : l.relation,
       symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
+      entity: l.id,
       body: (
         <>
           {linkBody(l)}
-          <AttachedEntity key={l.id} id={l.id} caps={caps} />
+          {open?.id === l.id ? <AttachedEntity key={l.id} state={linked} caps={caps} /> : <ReadEntity key={l.id} id={l.id} caps={caps} />}
           <p>
             <Link href={cardUrl(l)}>Open {shortLabel(l.name)}’s card ↗</Link>
           </p>
@@ -548,21 +556,47 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
       ),
     });
   }
-  const selected = pins.find((p) => p.id === selection) ?? pins.find((p) => p.id === "focus")!;
+  // A change in the records can move a link to another pin, or off the map.
+  const around = open && (pins.find((p) => p.id === open.pin && p.entity === open.id) ?? pins.find((p) => p.entity === open.id));
+  const its: Overview | undefined =
+    around?.entity === focus.id ? o : linked.status === "ready" && linked.view.overview?.node.id === open?.id ? linked.view.overview : undefined;
+  const selected = pins.find((p) => p.id === selection) ?? around ?? pins.find((p) => p.id === "focus")!;
   const index = pins.indexOf(selected);
   const shared = o.links.filter((l) => l.records > 0);
+  const bodies: Expanded["bodies"] = {
+    link: (l) => linkBody(l, its && shortLabel(its.node.name)),
+    question: (q) => (served("compare") ? <Decision decision={q} /> : <h3>{q.text}</h3>),
+  };
+  const groups: ViewState<Attached[]> = its
+    ? { status: "ready", view: its.attached }
+    : linked.status === "failed"
+      ? linked
+      : { status: "loading" };
+  const shown = (around && its && attachment(its.attached, selection, its.node.id, caps.page, bodies)) || selected;
+  const choose = (id: string) => {
+    select(id);
+    walk(false);
+  };
+  function fold() {
+    if (around) select(around.id);
+    expand(null);
+  }
+  function chooseEntity(pin: Pin) {
+    if (around === pin && shown === pin) return fold();
+    choose(pin.id);
+    expand({ pin: pin.id, id: pin.entity! });
+  }
   return (
     <>
       <div className="km-workspace">
         <div className="km-board">
           <MapDiagram
             pins={pins}
-            active={selected}
+            active={shown === selected ? selected : undefined}
             focusPin={focusPin}
-            choose={(id) => {
-              select(id);
-              walk(false);
-            }}
+            choose={choose}
+            chooseEntity={chooseEntity}
+            expanded={around ? { name: around.label, x: around.x, y: around.y, groups, bodies, selected: selection, choose, fold } : undefined}
           />
           <div className="km-guide">
             {walking ? (
@@ -592,12 +626,13 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
             ) : (
               <>
                 <span>
-                  {pins.length} nodes · {name}
+                  {around ? `${around.label} is expanded. Escape or a click on the background folds it.` : `${pins.length} nodes · ${name}`}
                 </span>
                 {pins.length > 1 && (
                   <button
                     className="btn"
                     onClick={() => {
+                      expand(null);
                       walk(true);
                       select(pins[0].id);
                     }}
@@ -609,9 +644,9 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
             )}
           </div>
         </div>
-        <section className="km-detail" aria-label="Selected context" aria-live="polite" data-tone={selected.tone}>
-          <small className="km-kicker">{selected.title}</small>
-          {selected.body}
+        <section className="km-detail" aria-label="Selected context" aria-live="polite" data-tone={shown.tone}>
+          <small className="km-kicker">{shown.title}</small>
+          {shown.body}
           <Link className="km-open" data-scored={String(focus.scored)} href={cardUrl(focus)}>
             Open {name}’s card ↗ · <span>{focus.scored ? "scored or exact" : "assumed"}</span>
           </Link>
@@ -684,69 +719,92 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
   );
 }
 
-function MapDiagram({ pins, active, choose, focusPin = false }: {
+function MapDiagram({ pins, active, choose, chooseEntity, expanded, focusPin = false }: {
   pins: Pin[];
-  active: Pin;
+  /** None while the panel shows something attached to the expanded entity. */
+  active?: Pin;
   choose: (id: string) => void;
+  chooseEntity?: (pin: Pin) => void;
+  expanded?: Expanded;
   focusPin?: boolean;
 }) {
-  const edges = pins
+  const plane = useRef<HTMLDivElement>(null);
+  // What is attached takes the place of the few items drawn here. The entities stay put.
+  const drawn = expanded ? pins.filter((p) => p.entity) : pins;
+  const edges = drawn
     .filter((p) => p.id !== "focus")
     .map((child) => ({ child, parent: pins.find((p) => p.id === (child.parent ?? "focus"))! }));
-  const source = pins.find((p) => p.id === "source");
-  const reply = pins.find((p) => p.id === "record1");
+  const source = drawn.find((p) => p.id === "source");
+  const reply = drawn.find((p) => p.id === "record1");
   if (source && reply) edges.push({ child: reply, parent: source });
+  const at = drawn.find((p) => p.x === expanded?.x && p.y === expanded.y);
+  function fold() {
+    // Its cards are about to go, and the focus with them.
+    plane.current?.querySelector<HTMLElement>(".km-pin[aria-expanded=true]")?.focus({ preventScroll: true });
+    expanded?.fold();
+  }
   return (
-    <div className="km-plane" role="group" aria-label="Evidence and connections">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        {edges.map(({ child: c, parent: p }) => (
-          <line
-            key={c.id + p.id}
-            x1={p.x}
-            y1={p.y}
-            x2={c.x}
-            y2={c.y}
-            data-tone={c.tone}
-            data-active={active === c || active === p}
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
-      </svg>
-      {pins
-        .filter((p) => p.relation && Math.abs(p.x - 48) > 12)
-        .map((p) => (
+    <div
+      className="km-plane"
+      role="group"
+      aria-label="Evidence and connections"
+      ref={plane}
+      onClick={expanded && ((e) => !(e.target as Element).closest("button, .km-group") && fold())}
+    >
+      <div className="km-stage">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {edges.map(({ child: c, parent: p }) => (
+            <line
+              key={c.id + p.id}
+              x1={p.x}
+              y1={p.y}
+              x2={c.x}
+              y2={c.y}
+              data-tone={c.tone}
+              data-active={active === c || active === p}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
+        {!expanded &&
+          pins
+            .filter((p) => p.relation && Math.abs(p.x - 48) > 12)
+            .map((p) => (
+              <button
+                type="button"
+                key={"edge" + p.id}
+                className="km-edge"
+                aria-label={"Show " + p.relation + " · " + p.label}
+                onClick={() => choose(p.id)}
+                style={{ left: (48 + p.x) / 2 + "%", top: (48 + p.y) / 2 + "%" }}
+              >
+                {p.relation}
+              </button>
+            ))}
+        {drawn.map((p) => (
           <button
             type="button"
-            key={"edge" + p.id}
-            className="km-edge"
-            aria-label={"Show " + p.relation + " · " + p.label}
-            onClick={() => choose(p.id)}
-            style={{ left: (48 + p.x) / 2 + "%", top: (48 + p.y) / 2 + "%" }}
+            key={p.id}
+            className="km-pin"
+            autoFocus={p.id === "focus" && focusPin}
+            style={{ left: p.x + "%", top: p.y + "%" }}
+            data-tone={p.tone}
+            aria-label={p.title + " · " + p.label}
+            aria-pressed={active === p}
+            aria-expanded={p.entity && chooseEntity ? at === p : undefined}
+            onClick={() => (p.entity && chooseEntity ? chooseEntity(p) : choose(p.id))}
           >
-            {p.relation}
+            <span className="km-dot" aria-hidden="true">
+              {p.icon ? <Pixel icon={p.icon} /> : p.symbol}
+            </span>
+            <span className="km-label" title={p.label}>
+              <span>{p.caption ?? p.label}</span>
+              <span>{p.compact ?? p.caption ?? p.label}</span>
+            </span>
           </button>
         ))}
-      {pins.map((p) => (
-        <button
-          type="button"
-          key={p.id}
-          className="km-pin"
-          autoFocus={p.id === "focus" && focusPin}
-          style={{ left: p.x + "%", top: p.y + "%" }}
-          data-tone={p.tone}
-          aria-label={p.title + " · " + p.label}
-          aria-pressed={active === p}
-          onClick={() => choose(p.id)}
-        >
-          <span className="km-dot" aria-hidden="true">
-            {p.icon ? <Pixel icon={p.icon} /> : p.symbol}
-          </span>
-          <span className="km-label" title={p.label}>
-            <span>{p.caption ?? p.label}</span>
-            <span>{p.compact ?? p.caption ?? p.label}</span>
-          </span>
-        </button>
-      ))}
+      </div>
+      {expanded && <Ring {...expanded} fold={fold} clear={drawn.some((p) => p.x > 60) ? 142 : undefined} />}
     </div>
   );
 }
