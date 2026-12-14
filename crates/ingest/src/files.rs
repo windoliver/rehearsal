@@ -96,6 +96,7 @@ pub fn add_file(db: &Db, add: &AddFile, hooks: &dyn Hooks, now: Time) -> Result<
                 hash: receipt.sha256.clone(),
             };
         }
+        ingest.derive(&mut part, hooks, now);
         let batch = ingest.batch(vec![part])?;
         let committed = ingest.commit(&batch, hooks, now)?;
         Ok((

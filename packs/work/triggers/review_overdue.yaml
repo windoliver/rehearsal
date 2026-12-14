@@ -1,0 +1,15 @@
+# A review asked of you is not done: a day after the request, it has been neither
+# reviewed nor merged. It raises a situation whose choices all open "is it reviewed
+# within two days?": review it now, tell its author when, hand it on, or leave it.
+trigger: work/review_overdue-v1
+about: work/change
+text: a review was asked of you a day ago and it is not done
+after: work/review_asked
+within: 1d
+fires_unless: {first_of: {events: {reviewed: work/reviewed, merged: work/merged}, otherwise: "no"}}
+raises: situation
+opens:
+  questions: [work/reviewed_within-v1]
+  choices: [work/review_now, work/say_when, work/hand_on, work/leave_review]
+weights:
+  work/reviewed_within-v1/yes: 1.0

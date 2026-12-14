@@ -15,7 +15,8 @@
 //!   until the record is); then the forecasts it opens ([`Hooks::open`]); then the record,
 //!   its cursor and its watermark in one transaction; then its raw file or attachment
 //!   kept in `blobs/`; then what it answers is settled ([`Hooks::settle`]). Package 2.2
-//!   fills the two hooks and 2.4 wires them in.
+//!   fills the two hooks and 2.4 wires them in. Before any of that, the rows a pack's
+//!   mail layouts read out of a message ([`Hooks::derive`]) are staged beside it.
 //! - [`identity`]: handles linked to entities beside the records, versioned and undoable.
 //! - [`episodes`]: records threaded into episodes, and the gaps scope leaves in them.
 //! - [`job`]: each source syncs as a job on the server's job table, one per source at a
@@ -35,6 +36,7 @@ use std::fmt;
 
 use kernel::api::{Cursor, Row, StoreError};
 use kernel::nouns::{Event, EventId, SourceId, Time};
+use sources::files::envelope::Mapped;
 use store::Db;
 use store::rusqlite::{OptionalExtension, params};
 
@@ -83,6 +85,15 @@ pub trait Hooks {
         _cursor: Option<&Cursor>,
     ) -> Result<(), String> {
         self.settle(db, now)
+    }
+
+    /// The rows a pack's layouts read out of a record as it is staged, each with the
+    /// name of the layout that read it: a code host's notice read into a work event by
+    /// a mail layout, say (#131). Each becomes a record that follows this one's scope and
+    /// episode, as the records read from an attachment do. None unless a wiring reads
+    /// some.
+    fn derive(&self, _record: &Event) -> Vec<(String, Mapped)> {
+        Vec::new()
     }
 }
 

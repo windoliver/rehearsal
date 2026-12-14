@@ -36,6 +36,7 @@ use crate::observe::{
     Automated, Handles, Lines, MESSAGE, carriers, conversation, is_about, is_from, recipients,
     reply_key, sent_by, sources_of, thread_of,
 };
+use crate::own::Own;
 use crate::wording::Wording;
 
 /// Which records open a question, and the window it is given.
@@ -76,7 +77,8 @@ pub trait Predictor {
 /// from the frame with the stimulus put on the clock, and the question asked of each
 /// run. Everything a run plays follows from the stimulus, so a message it plays that
 /// names no thread is put in the stimulus's, and the reply observer reads a run by the
-/// same rule as the observed log.
+/// same rule as the observed log. A stimulus that names a party besides the subject, such
+/// as the reviewer a change waits on, plays that party's own record ([`crate::own`]).
 pub struct Engine<'a, 'o> {
     pub world: &'a World,
     pub forms: &'a Forms,
@@ -101,8 +103,18 @@ impl Predictor for Engine<'_, '_> {
                 fields: seen.stimulus.fields.clone(),
             }]),
         };
-        let mut runs = engine::run_set(
+        // A request that names someone besides the subject plays that party's own
+        // record (#131).
+        let own = Own::fit(
             self.world,
+            &question.subject,
+            seen.history,
+            Some(seen.stimulus),
+            frame.as_of,
+        )
+        .world(self.world);
+        let mut runs = engine::run_set(
+            own.as_ref().unwrap_or(self.world),
             self.forms,
             seen.history,
             frame,

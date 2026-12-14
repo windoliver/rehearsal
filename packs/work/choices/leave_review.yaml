@@ -1,0 +1,5 @@
+choice: work/leave_review
+for: work/change
+about: leave it as it is for now and wait
+change: nothing
+opens: [work/reviewed_within-v1]
