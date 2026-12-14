@@ -8,7 +8,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         for &field in fields {
             props[field] = match field {
                 "records" => json!({"type":"array","items":{"type":"object"}}),
-                "choices" => json!({"type":"array","items":{"type":"string"}}),
+                "choices" | "candidates" => json!({"type":"array","items":{"type":"string"}}),
                 "cursor" | "runs" | "weights" => json!({"type":"object"}),
                 "turn" | "seed" | "from" => json!({"type":"integer","minimum":0}),
                 _ => json!({"type":"string"}),
@@ -70,8 +70,8 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         );
         tool(
             "list_situations",
-            "List waiting situations and picks, or frame a situation in words.",
-            &["text", "about"],
+            "List waiting situations and picks, or frame a situation in words: about one entity, or one ask put to two to four candidates.",
+            &["text", "about", "candidates"],
             &[],
         );
         tool(

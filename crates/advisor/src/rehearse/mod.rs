@@ -400,10 +400,15 @@ impl<'a> Rehearse<'a> {
         }
         if let Some(id) = &start.situation {
             let s = self.situation(id)?;
-            if s.subject != start.person {
+            // A choice that asks one candidate is rehearsed with that candidate.
+            let about = start
+                .choice
+                .as_ref()
+                .and_then(|choice| s.choices.iter().find(|c| c.choice == *choice))
+                .map_or(&s.subject, |c| c.subject(&s.subject));
+            if *about != start.person {
                 return Err(Error::Invalid(format!(
-                    "{id} is about {}: rehearse its choice with them",
-                    s.subject
+                    "{id} is about {about}: rehearse its choice with them"
                 )));
             }
             let Some(choice) = &start.choice else {

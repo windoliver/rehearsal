@@ -341,7 +341,7 @@ fn leader(plan: &Plan, scores: &[Option<f64>]) -> Option<ChoiceTemplateId> {
             best = Some((i, *s));
         }
     }
-    best.map(|(i, _)| plan.choices[i].template.clone())
+    best.map(|(i, _)| plan.name(i))
 }
 
 fn spread(unit: &str, mut xs: Vec<f64>) -> Option<Spread> {
@@ -433,7 +433,7 @@ pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
     let mut ranked = Vec::new();
     let weights = plan.weights();
     let mut count = None;
-    for (i, choice) in plan.choices.iter().enumerate() {
+    for i in 0..plan.choices.len() {
         let mut tally = Tally::of(input, Variant::Base, i);
         let n = tally.n() as u32;
         if !scheduled(n) || count.replace(n).is_some_and(|prev| prev != n) {
@@ -456,7 +456,7 @@ pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
         if !value.is_finite() {
             return None;
         }
-        ranked.push((value, &choice.template, tally));
+        ranked.push((value, plan.name(i), tally));
     }
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
     let scores = |tally: &Tally| {
@@ -598,7 +598,7 @@ pub(crate) fn shown(input: &Inputs) -> Shown {
 
     let mut choices = Vec::new();
     let mut scores = Vec::new();
-    for (c, choice) in plan.choices.iter().enumerate() {
+    for c in 0..plan.choices.len() {
         let tally = Tally::of(input, Variant::Base, c);
         let mine: Vec<&&SeedNow> = base.iter().filter(|s| s.of.choice == c).collect();
         let with = |want: SeedState| -> Vec<u32> {
@@ -619,7 +619,7 @@ pub(crate) fn shown(input: &Inputs) -> Shown {
         let score_of = score(input, &tally);
         scores.push((tally.n() > 0).then_some(score_of));
         choices.push(ChoiceShown {
-            choice: choice.template.clone(),
+            choice: plan.name(c),
             asked: if input.drop_failed {
                 (mine.len() - with(SeedState::Failed).len()) as u32
             } else {
@@ -888,6 +888,7 @@ mod tests {
                 wider: false,
                 seed: 7,
                 runs: Runs::default(),
+                candidates: Vec::new(),
             },
             None,
             now,

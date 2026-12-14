@@ -74,6 +74,9 @@ struct Prepared {
     plan: Plan,
     history: Vec<Event>,
     worlds: BTreeMap<Variant, World>,
+    /// When the choices ask different people: each candidate's world, by variant and
+    /// choice, in which their runs play at their own reply rate.
+    rated: BTreeMap<(Variant, usize), World>,
     forms: Forms,
     channel: Option<Arc<Channel>>,
 }
@@ -241,6 +244,12 @@ impl<'a> Runner<'a> {
             .into_iter()
             .map(|v| (v, plan.world(self.world, v)))
             .collect();
+        let rated = plan
+            .variants()
+            .into_iter()
+            .flat_map(|v| (0..plan.ask.candidates.len()).map(move |i| (v, i)))
+            .map(|(v, i)| ((v, i), plan.world_for(self.world, v, i)))
+            .collect();
         let channel = match &self.gateway {
             Some(g) => Some(Arc::new(self.channel(g.clone(), &plan, &history)?)),
             None => None,
@@ -249,6 +258,7 @@ impl<'a> Runner<'a> {
             plan,
             history,
             worlds,
+            rated,
             forms: voice::forms(),
             channel,
         })
@@ -368,7 +378,10 @@ impl<'a> Runner<'a> {
 
     /// Play one run: its log, and what its voices said.
     fn run_one(&self, p: &Prepared, of: SeedOf) -> (Result<Run, String>, Spoken) {
-        let world = &p.worlds[&of.variant];
+        let world = p
+            .rated
+            .get(&(of.variant, of.choice))
+            .unwrap_or(&p.worlds[&of.variant]);
         let choice = &p.plan.choices[of.choice];
         let play = || {
             engine::simulate_run(world, &p.forms, &p.history, &p.plan.frame, choice, of.run)
