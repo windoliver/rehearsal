@@ -39,7 +39,8 @@ test("Today drafts the week's status note by project, and you edit and copy it w
     await expect(panel).toContainText("the project with the latest record first");
     await expect(panel).toContainText("Nothing is sent.");
     const draft = panel.getByLabel("Draft for someone else");
-    await expect(draft).toHaveValue(/^Status, .*\n\nCedar\n- Decided: .*“Check on the Cedar milestone\?”.*\[[^\]]+\]\n$/s);
+    await expect(draft).toHaveValue(/^Status, .*\n\nCedar\n- Decided: .*“Check on the Cedar milestone\?”.*\[Source 1\]\n$/s);
+    await expect(panel.getByRole("link", { name: /Source 1.*You.*Decision/ })).toHaveAttribute("href", /^\/s\//);
     await expect(draft).not.toHaveValue(/%/);
 
     // Your edit stays when the draft refreshes.

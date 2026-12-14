@@ -5,6 +5,7 @@ import { ShareBar } from "../../parts/ShareBar";
 import { RunTimeline } from "../../parts/RunTimeline";
 import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
+import { Citation, evidenceDay, type Source } from "./Citation";
 
 type Rehearsal = { person: string; rehearsal: string };
 type Predictions = {
@@ -25,7 +26,7 @@ type Turn = {
 };
 type Step =
   | { at: string; engine: string; who: string[]; fields: Record<string, unknown> }
-  | { at: string; speaker: string; speech: string; trigger: string; cites: string[] };
+  | { at: string; speaker: string; speech: string; trigger: string; cites: (Source | null)[] };
 type Chat = Base & {
   person: string;
   why: string;
@@ -61,18 +62,16 @@ type Simulation = Base & {
 };
 /** A first draft: a suggestion for the draft box, never a forecast. */
 type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string };
-type Citation = { record: string; text?: string | null; at: string; source?: string | null; from?: string | null };
+type EvidenceLine = Source & { record: string; text?: string | null };
 type Answer = {
   question: string;
   as_of: string;
   answer: string;
-  rows: { belief: string; origin: "records" | "stated"; line: string; records: Citation[] }[];
-  words: Citation[];
+  rows: { belief: string; origin: "records" | "stated"; line: string; records: EvidenceLine[] }[];
+  words: EvidenceLine[];
   basis: string;
 };
-// Card summaries use UTC dates. Keep each quote on the same day as its summary.
-const evidenceDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
-function Evidence({ lines }: { lines: Citation[] }) {
+function Evidence({ lines }: { lines: EvidenceLine[] }) {
   if (!lines.length) return null;
   return (
     <ul className="learn">
@@ -80,7 +79,7 @@ function Evidence({ lines }: { lines: Citation[] }) {
         <li key={c.record}>
           {c.text && <q className="ev">{c.text}</q>}
           <span className="src">
-            {[c.from, c.source, evidenceDay.format(new Date(c.at)), c.record].filter(Boolean).join(" · ")}
+            <Citation source={c} />
           </span>
         </li>
       ))}
@@ -144,7 +143,9 @@ function Timeline({ steps }: { steps: Step[] }) {
               <b>{sentence(e.speaker)} · simulated</b>
               <p>{e.speech}</p>
               <span className="src" data-grounded="">
-                Grounded in {pretty(e.trigger)} · {e.cites.join(", ") || "simulation rules only"}
+                Grounded in {pretty(e.trigger)} · {e.cites.length ? e.cites.map((c, n) => (
+                  <span key={n}>{n > 0 && ", "}<Citation source={c} /></span>
+                )) : "simulation rules only"}
               </span>
             </div>
           )}

@@ -10,7 +10,8 @@ import { Table } from "../parts/Table";
 import { connectors, LiveSource } from "./LiveSource";
 import { Figures } from "../parts/Lists";
 import { AskTwice, post, useErase, type Asked } from "./erase";
-import { useRemote } from "./decision/shared";
+import { key, Section, useRemote } from "./decision/shared";
+import { sourceLabel, type Source } from "./decision/Citation";
 import { useLocation } from "../app/router";
 import { AgentRequest } from "../parts/AgentRequest";
 
@@ -200,7 +201,8 @@ async function dropFile(f: File, addresses: string): Promise<string> {
 /** What the inbox made of something you handed it: its receipt. */
 async function receipt(res: Response, what: string): Promise<string> {
   if (!res.ok) return `${what} was not taken: ${await refusal(res)}.`;
-  return `${((await res.json()) as { receipt: string }).receipt}.`;
+  const item = await res.json() as { screen_receipt: string };
+  return item.screen_receipt + ".";
 }
 
 /** A file dropped on the inbox. It is recognised by its content, not its name. */
@@ -343,6 +345,22 @@ function WatchStatus() {
   </section>
 }
 
+function CitedRecord({ record }: { record: string }) {
+  const { data, vs } = useRemote<(Source & { text: string }) | null>("/view/sources/record/" + key(record));
+  return (
+    <Section id="sources.record" title="Cited record">
+      {data ? (
+        <>
+          <p className="src">{sourceLabel(data)}</p>
+          <q className="ev">{data.text}</q>
+        </>
+      ) : (
+        <p role="status">{vs.status === "loading" ? "Loading record…" : "This record is no longer available."}</p>
+      )}
+    </Section>
+  );
+}
+
 export function Sources({ which }: { which: string }) {
   const vs = useView<SourcesView>("sources", undefined, which);
   const p = <T,>(f: (v: SourcesView) => PanelState<T>) => pick(vs, f);
@@ -353,6 +371,7 @@ export function Sources({ which }: { which: string }) {
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
   const params = new URLSearchParams(useLocation().search);
+  const record = params.get("record");
   const requested = params.get("need");
   const connect = params.get("connect");
   const initial = connect === "gmail" || connect === "graph_mail" || connect === "slack" ? connect : "file";
@@ -464,6 +483,7 @@ export function Sources({ which }: { which: string }) {
         </p>
       )}
       <div className="stack">
+        {live && record && <CitedRecord key={record} record={record} />}
         {review && (
           <div className="review-next">
             <div><b>What did the import reveal?</b><p>Review recurring contacts and see how your conversations connect. You decide who to add.</p></div>

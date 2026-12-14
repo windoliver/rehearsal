@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Section, useRemote } from "./shared";
+import { Citation, type Source } from "./Citation";
 
 /** What `GET /status-note` returns (issue 137). */
-type Note = { limit: number; order: string; left_out: number; text: string };
+type Note = { limit: number; order: string; left_out: number; text: string; sources: (Source | null)[] };
 
 /** Rows for a browser that cannot size the box to its text: each line, wrapped at about
  * the narrow column's width. */
@@ -13,11 +14,13 @@ const rows = (text: string) =>
  * and the rule that orders its lines. Your edits stay while the draft refreshes. Nothing
  * is sent. */
 export function StatusNote() {
-  const { data: note } = useRemote<Note>("/status-note");
-  const [edited, edit] = useState<string | null>(null);
+  const { data } = useRemote<Note>("/status-note?citations=numbered");
+  // An edit keeps the source numbers it started with, even if a sync reorders the week.
+  const [edited, edit] = useState<Note | null>(null);
   const [copied, copy] = useState("");
+  const note = edited ?? data;
   if (!note) return null;
-  const text = edited ?? note.text;
+  const { text } = note;
   return (
     <Section id="today.note" title="Status note" note="Last 7 days">
       <div className="interview status-note">
@@ -28,7 +31,7 @@ export function StatusNote() {
             rows={rows(text)}
             value={text}
             onChange={(e) => {
-              edit(e.target.value);
+              edit({ ...note, text: e.target.value });
               copy("");
             }}
           />
@@ -56,6 +59,13 @@ export function StatusNote() {
             {copied || "Nothing is sent."}
           </span>
         </div>
+        {note.sources.length > 0 && (
+          <ul className="learn" aria-label="Note sources">
+            {note.sources.map((source, i) => (
+              <li key={i} className="src"><Citation source={source} number={i + 1} /></li>
+            ))}
+          </ul>
+        )}
         {note.left_out > 0 && (
           <p className="src">
             {note.left_out} more {note.left_out === 1 ? "line is" : "lines are"} left out, past the limit of {note.limit}.
