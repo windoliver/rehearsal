@@ -125,7 +125,7 @@ test("an entity's details say if it is active, what is attached and where to rea
 
     await map.getByRole("searchbox").fill("Tomas");
     await map.getByRole("button", { name: "Show Tomas" }).click();
-    await expect(detail).toContainText("Quiet since " + day(90));
+    await expect(detail.locator(".km-state")).toHaveText(`Quiet since ${day(90)}Last record ${day(90)}`);
     await page.setViewportSize({ width: 360, height: 810 });
     await detail.getByText("All details", { exact: true }).click();
     await expect(detail).toContainText("Records · 1");
