@@ -93,7 +93,11 @@ fn masking_an_episode_rewrites_its_lines_index_vector_and_every_snapshot() {
         );
     }
 
-    assert_eq!(mask_lines(&db, masker).unwrap(), 1, "one episode held it");
+    assert_eq!(
+        mask_lines(&db, &db.snapshots().unwrap(), masker).unwrap(),
+        1,
+        "one episode held it"
+    );
 
     for (path, bytes) in bytes_on_disk(&db) {
         let at = path.display();
@@ -121,14 +125,20 @@ fn masking_an_episode_rewrites_its_lines_index_vector_and_every_snapshot() {
 
     // Masking again changes nothing.
     let once = bytes_on_disk(&db);
-    assert_eq!(mask_lines(&db, masker).unwrap(), 0);
+    assert_eq!(
+        mask_lines(&db, &db.snapshots().unwrap(), masker).unwrap(),
+        0
+    );
     assert!(bytes_on_disk(&db) == once, "every file is as it was");
 }
 
 #[test]
 fn a_folder_without_memory_is_left_without_it() {
     let db = folder("mask-none");
-    assert_eq!(mask_lines(&db, masker).unwrap(), 0);
+    assert_eq!(
+        mask_lines(&db, &db.snapshots().unwrap(), masker).unwrap(),
+        0
+    );
     let tables: i64 = db
         .read_sql(|c| {
             c.query_row(

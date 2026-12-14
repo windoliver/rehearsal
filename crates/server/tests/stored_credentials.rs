@@ -238,3 +238,53 @@ fn a_server_started_on_an_old_folder_masks_its_records_before_it_serves() {
         }
     }
 }
+
+#[test]
+fn a_snapshot_that_cannot_be_masked_does_not_stop_the_server_or_the_rest_of_the_pass() {
+    let root = old_folder();
+    let snapshots = root.join(store::folder::SNAPSHOTS);
+    let sound = fs::read_dir(&snapshots).unwrap().next().unwrap().unwrap();
+    let sound = sound.path();
+    let copy = fs::read(&sound).unwrap();
+    // One that is no database, one a crash left half written, one with a damaged page, and
+    // one that may not be written; each is older than the sound one, so it is reached
+    // first.
+    let junk = snapshots.join("2026-11-26T14-00-00Z.db");
+    fs::write(&junk, b"in the way").unwrap();
+    let half = snapshots.join("2026-11-27T14-00-00Z.db");
+    fs::write(&half, &copy[..copy.len() / 2]).unwrap();
+    let torn = snapshots.join("2026-11-25T14-00-00Z.db");
+    let mut damaged = copy.clone();
+    let at = (0..copy.len())
+        .find(|&i| copy[i..].starts_with(SECRET.as_bytes()))
+        .unwrap();
+    let page = at / 4096 * 4096;
+    damaged[page..page + 4096].fill(0x5a);
+    fs::write(&torn, &damaged).unwrap();
+    let locked = snapshots.join("2026-11-28T14-00-00Z.db");
+    fs::write(&locked, &copy).unwrap();
+    let mut mode = fs::metadata(&locked).unwrap().permissions();
+    mode.set_readonly(true);
+    fs::set_permissions(&locked, mode).unwrap();
+    let bad = [&junk, &half, &torn, &locked].map(|p| (p.clone(), fs::read(p).unwrap()));
+
+    let running = start_with(&root, vec![], vec![]);
+    running.stop();
+
+    let masked = "Kite login password: [masked credential] (change it after Saturday)";
+    assert_eq!(remembered(&root), vec![masked]);
+    assert_eq!(promised(&root), vec![(masked.into(), masked.into())]);
+    for path in [root.join(store::folder::DB_FILE), sound] {
+        let bytes = fs::read(&path).unwrap();
+        for needle in [SECRET, WORDS] {
+            assert!(
+                !contains(&bytes, needle.as_bytes()),
+                "{} keeps the credential",
+                path.display()
+            );
+        }
+    }
+    for (path, before) in bad {
+        assert!(fs::read(&path).unwrap() == before, "{}", path.display());
+    }
+}

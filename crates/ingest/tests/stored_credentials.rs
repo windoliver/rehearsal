@@ -10,7 +10,7 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ingest::credentials::{self, FIELD, mask_record};
+use ingest::credentials::{self, FIELD, Pass, mask_record};
 use ingest::{Ingest, NoHooks, Outcome, Raw};
 use kernel::nouns::{Event, EventId, SourceId, Time, Value};
 use sha2::{Digest, Sha256};
@@ -162,7 +162,7 @@ fn an_old_folder_is_masked_in_place_and_adding_its_items_again_adds_nothing() {
         .collect();
     assert_eq!(kept.len(), 2);
 
-    let done = credentials::mask_stored(&db).unwrap();
+    let done = credentials::mask_stored(&db, &db.snapshots().unwrap()).unwrap();
     assert_eq!(done.records, 2);
 
     let after = observed(&db);
@@ -204,11 +204,19 @@ fn masking_an_old_folder_twice_changes_nothing() {
     let db = folder("stored-twice");
     let chat = open_source(&db, "chat");
     store_unmasked(&db, &chat, items(), t("2026-12-10T12:00:00Z"));
-    assert_eq!(credentials::mask_stored(&db).unwrap().records, 2);
+    assert_eq!(
+        credentials::mask_stored(&db, &db.snapshots().unwrap())
+            .unwrap()
+            .records,
+        2
+    );
     let file = db.root().join(store::folder::DB_FILE);
     let once = std::fs::read(&file).unwrap();
 
-    assert_eq!(credentials::mask_stored(&db).unwrap(), Masked::default());
+    assert_eq!(
+        credentials::mask_stored(&db, &db.snapshots().unwrap()).unwrap(),
+        Masked::default()
+    );
     assert!(
         std::fs::read(&file).unwrap() == once,
         "the database is as it was"
@@ -217,17 +225,17 @@ fn masking_an_old_folder_twice_changes_nothing() {
     // The server runs the pass once per folder, and never again.
     let now = t("2026-12-11T12:00:00Z");
     // One whose copies could not be masked has not run.
-    let failed = credentials::mask_stored_once(&db, now, |_| Err("no room".into()));
+    let failed = credentials::mask_stored_once(&db, now, |_, _| Err("no room".into()));
     assert!(failed.is_err(), "{failed:?}");
     let mut copies = Vec::new();
     let mut once = || {
-        credentials::mask_stored_once(&db, now, |mask| {
+        credentials::mask_stored_once(&db, now, |_, mask| {
             copies.push(mask(&format!("password: {SECRET}")));
             Ok(())
         })
         .unwrap()
     };
-    assert_eq!(once(), Some(Masked::default()));
+    assert_eq!(once(), Some(Pass::default()));
     assert_eq!(once(), None);
     assert_eq!(copies, [format!("password: {}", credentials::MARKER)]);
 }
@@ -246,7 +254,7 @@ fn an_item_added_again_before_the_pass_keeps_one_identity_after_it() {
     assert_eq!(stored, 4);
 
     // The old records are masked; the masked key stays with the record that holds it.
-    let done = credentials::mask_stored(&db).unwrap();
+    let done = credentials::mask_stored(&db, &db.snapshots().unwrap()).unwrap();
     assert_eq!((done.records, done.keys_dropped), (2, 2));
     assert!(observed(&db).iter().all(|e| !holds_secret(e)));
     assert!(!outside_blobs(&db).contains(SECRET));
@@ -262,7 +270,12 @@ fn a_masked_meeting_added_again_is_the_meeting_held() {
     let db = folder("stored-meeting");
     let chat = open_source(&db, "chat");
     store_unmasked(&db, &chat, vec![meeting()], now);
-    assert_eq!(credentials::mask_stored(&db).unwrap().records, 1);
+    assert_eq!(
+        credentials::mask_stored(&db, &db.snapshots().unwrap())
+            .unwrap()
+            .records,
+        1
+    );
     let masked = observed(&db);
     let again = add_again(&db, &chat, vec![meeting()], t("2026-12-11T12:00:00Z"));
     assert_eq!(again, vec![Outcome::Unchanged]);
@@ -274,7 +287,12 @@ fn a_masked_meeting_added_again_is_the_meeting_held() {
     store_unmasked(&db, &chat, vec![meeting()], now);
     let early = add_again(&db, &chat, vec![meeting()], t("2026-12-11T12:00:00Z"));
     assert_eq!(early, vec![Outcome::Version]);
-    assert_eq!(credentials::mask_stored(&db).unwrap().records, 1);
+    assert_eq!(
+        credentials::mask_stored(&db, &db.snapshots().unwrap())
+            .unwrap()
+            .records,
+        1
+    );
     assert!(observed(&db).iter().all(|e| !holds_secret(e)));
     let later = add_again(&db, &chat, vec![meeting()], t("2026-12-12T12:00:00Z"));
     assert_eq!(later, vec![Outcome::Unchanged]);
@@ -313,7 +331,7 @@ fn a_record_whose_evidence_was_redirected_keeps_its_own_provenance() {
     let shown = format!("blob://{evidence}");
     assert_eq!(text(&observed(&db)[0], "raw_ref"), shown);
 
-    credentials::mask_stored(&db).unwrap();
+    credentials::mask_stored(&db, &db.snapshots().unwrap()).unwrap();
     assert!(!holds_secret(&observed(&db)[0]));
     assert_eq!(stored_ref(), own, "the row keeps its own provenance");
     assert_eq!(text(&observed(&db)[0], "raw_ref"), shown);

@@ -7,13 +7,13 @@
 //! The record keeps its row and its id, so everything that cites it still finds it. Its
 //! text fields and content key take the masked ones; the full-text index is rewritten
 //! from them and merged, so no old segment keeps a term; embeddings of the old text are
-//! dropped; the entities it names are read again; and every snapshot is masked the same
-//! way. Raw items in `blobs/` are the restricted originals, and stay.
+//! dropped; the entities it names are read again; and the snapshots given are masked the
+//! same way. Raw items in `blobs/` are the restricted originals, and stay.
 //!
 //! What a credential is, and the masked text, are the caller's (`ingest::credentials`).
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use kernel::api::StoreError;
 use kernel::nouns::Event;
@@ -41,19 +41,22 @@ impl Db {
     /// key, found by its id. A record already as given, or
     /// erased, or not stored, is left. Given in the order to apply them: of records
     /// whose masked keys are the same, the first keeps the key. The database refuses a
-    /// change that is not masking. Snapshots are rewritten first, so masking that stops
+    /// change that is not masking. `snapshots` are rewritten first, so masking that stops
     /// part way can be asked for again and finish.
-    pub fn mask(&self, masked: &[Event]) -> Result<Masked, StoreError> {
-        let mut snapshots = 0;
+    pub fn mask(&self, masked: &[Event], snapshots: &[PathBuf]) -> Result<Masked, StoreError> {
+        let mut rewritten = 0;
         if !masked.is_empty() {
-            for snapshot in self.snapshots()? {
-                if mask_file(&snapshot, self.key(), masked)? {
-                    snapshots += 1;
+            for snapshot in snapshots {
+                if mask_file(snapshot, self.key(), masked)? {
+                    rewritten += 1;
                 }
             }
         }
         let done = self.tx(|tx| mask_rows(tx, masked))?;
-        Ok(Masked { snapshots, ..done })
+        Ok(Masked {
+            snapshots: rewritten,
+            ..done
+        })
     }
 }
 

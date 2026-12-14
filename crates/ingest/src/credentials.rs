@@ -27,6 +27,7 @@
 //! masked in the same pass, by each package. Its raw item stays in `blobs/`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use kernel::nouns::{Event, EventId, Time, Value};
@@ -198,9 +199,9 @@ fn mask_key(key: &str) -> String {
 /// masked as ingest masks a new one ([`mask_record`]), newest first, so of records that
 /// mask to the same content key the newest keeps it; [`FIELD`] adds what was found to
 /// what was counted before. The store rewrites each in place, in every copy of its text
-/// ([`Db::mask`]). A record with nothing to mask is left as it is, so running this again
-/// changes nothing.
-pub fn mask_stored(db: &Db) -> Result<Masked> {
+/// and in the `snapshots` given ([`Db::mask`]). A record with nothing to mask is left as
+/// it is, so running this again changes nothing.
+pub fn mask_stored(db: &Db, snapshots: &[PathBuf]) -> Result<Masked> {
     // The fields as stored: a read through the store shows evidence retention
     // redirected, which is not the record's own provenance.
     let rows: Vec<(String, String, Option<String>)> = db.read_sql(|c| {
@@ -225,22 +226,32 @@ pub fn mask_stored(db: &Db) -> Result<Masked> {
             masked.push(e);
         }
     }
-    Ok(db.mask(&masked)?)
+    Ok(db.mask(&masked, snapshots)?)
 }
 
 /// The name [`mask_stored`] is kept under once it has run on a folder. A change to what
 /// is taken for a credential takes a new name, so folders are masked again with it.
 const PASS: &str = "credentials masked in stored records and their copies (#147)";
 
+/// What [`mask_stored_once`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pass {
+    pub records: Masked,
+    /// Snapshots left as they were, and why. Each may still hold a credential, until the
+    /// daily snapshot drops it as the oldest.
+    pub left: Vec<(PathBuf, String)>,
+}
+
 /// [`mask_stored`], then `copies`, once per data folder: the server runs it at start,
-/// before it serves. `copies` masks the text other packages copied from records, with the
-/// masker it is given. What was done to the records, or `None` when it had run already.
-/// One that stops part way runs again from the start.
+/// before it serves. `copies` masks the text other packages copied from records, in the
+/// snapshots and with the masker it is given. What was done, or `None` when it had run
+/// already. One that stops part way runs again from the start. A snapshot that cannot be
+/// rewritten does not stop it: the server must start beside a damaged one.
 pub fn mask_stored_once(
     db: &Db,
     now: Time,
-    copies: impl FnOnce(&dyn Fn(&str) -> String) -> std::result::Result<(), String>,
-) -> Result<Option<Masked>> {
+    copies: impl FnOnce(&[PathBuf], &dyn Fn(&str) -> String) -> std::result::Result<(), String>,
+) -> Result<Option<Pass>> {
     db.write_sql(|tx| {
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS ingest_passes (
@@ -260,13 +271,17 @@ pub fn mask_stored_once(
     if done.is_some() {
         return Ok(None);
     }
-    let masked = mask_stored(db)?;
-    copies(&|text| mask(text).0).map_err(IngestError::Store)?;
+    let snapshots = db.check_snapshots()?;
+    let records = mask_stored(db, &snapshots.sound)?;
+    copies(&snapshots.sound, &|text| mask(text).0).map_err(IngestError::Store)?;
     db.write_sql(|tx| {
         tx.execute(
             "INSERT INTO ingest_passes (name, done_at) VALUES (?1, ?2)",
             params![PASS, now.0],
         )
     })?;
-    Ok(Some(masked))
+    Ok(Some(Pass {
+        records,
+        left: snapshots.unusable,
+    }))
 }

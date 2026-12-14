@@ -85,7 +85,11 @@ fn masking_a_promise_rewrites_its_item_its_mentions_its_key_and_every_snapshot()
     assert_eq!(files(&folder).len(), 2, "the database and a snapshot");
     assert!(files(&folder).iter().all(|(_, bytes)| holds(bytes)));
 
-    assert_eq!(mask_sentences(&folder, masker).unwrap(), 1, "one item");
+    assert_eq!(
+        mask_sentences(&folder, &folder.snapshots().unwrap(), masker).unwrap(),
+        1,
+        "one item"
+    );
 
     for (path, bytes) in files(&folder) {
         assert!(!holds(&bytes), "left in {}", path.display());
@@ -114,13 +118,19 @@ fn masking_a_promise_rewrites_its_item_its_mentions_its_key_and_every_snapshot()
 
     // Masking again changes nothing.
     let once = files(&folder);
-    assert_eq!(mask_sentences(&folder, masker).unwrap(), 0);
+    assert_eq!(
+        mask_sentences(&folder, &folder.snapshots().unwrap(), masker).unwrap(),
+        0
+    );
     assert!(files(&folder) == once, "every file is as it was");
 }
 
 #[test]
 fn a_folder_without_promises_is_left_without_them() {
     let folder = Folder::new("mask-none");
-    assert_eq!(mask_sentences(&folder, masker).unwrap(), 0);
+    assert_eq!(
+        mask_sentences(&folder, &folder.snapshots().unwrap(), masker).unwrap(),
+        0
+    );
     assert!(!commitments::present(&folder).unwrap());
 }

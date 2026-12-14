@@ -1,8 +1,8 @@
 //! Masking a credential in stored promises (#147). An item and each of its mentions quote
 //! the record a promise was read from, and a record stored before ingest masked
 //! credentials was quoted with them. The store masks such a record in place
-//! ([`store::Db::mask`]); this does the same for the quotes, in the database and every
-//! snapshot.
+//! ([`store::Db::mask`]); this does the same for the quotes, in the database and the
+//! snapshots.
 //!
 //! The key an item is matched by holds the words of its "what", so it is made again from
 //! the masked one: the promise said again in a record ingest masked finds the item. An
@@ -10,19 +10,25 @@
 //!
 //! What a credential is, and the masked text, are the caller's (`ingest::credentials`).
 
+use std::path::PathBuf;
+
 use store::Db;
 use store::rusqlite::{self, Transaction, params};
 
 use crate::extract::words;
 use crate::{CommitmentsError, Result};
 
-/// Replace the text of each stored item and mention by what `mask` makes of it, in every
-/// snapshot and then in the database, so masking that stops part way can be asked for
-/// again and finish. Returns the items rewritten in the database; a folder commitments
+/// Replace the text of each stored item and mention by what `mask` makes of it, in the
+/// `snapshots` given and then in the database, so masking that stops part way can be
+/// asked for again and finish. Returns the items rewritten in the database; a folder commitments
 /// has no tables in is left without them.
-pub fn mask_sentences(db: &Db, mask: impl Fn(&str) -> String) -> Result<usize> {
-    for path in db.snapshots()? {
-        let mut conn = db.open_copy(&path)?;
+pub fn mask_sentences(
+    db: &Db,
+    snapshots: &[PathBuf],
+    mask: impl Fn(&str) -> String,
+) -> Result<usize> {
+    for path in snapshots {
+        let mut conn = db.open_copy(path)?;
         conn.transaction()
             .and_then(|tx| {
                 mask_rows(&tx, &mask)?;

@@ -5,13 +5,14 @@
 //! which the store masks in place ([`store::Db::mask`]).
 //!
 //! The lines, the episode's text in the search index and its vector are rewritten, in the
-//! database and every snapshot. Replaced content is overwritten (`secure_delete`) and the
+//! database and the snapshots. Replaced content is overwritten (`secure_delete`) and the
 //! index is merged afterwards. Beliefs and cards are a model's words, not a record's, and
 //! stay as they are.
 //!
 //! What a credential is, and the masked text, are the caller's (`ingest::credentials`).
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use store::Db;
 use store::rusqlite::{self, Transaction, params};
@@ -20,13 +21,13 @@ use crate::episode::{index, item};
 use crate::tables::LAST;
 use crate::{MemoryError, Result};
 
-/// Replace the text of each stored line by what `mask` makes of it, in every snapshot and
-/// then in the database, so masking that stops part way can be asked for again and
-/// finish. Returns the episodes rewritten in the database; a line `mask` leaves as it is
+/// Replace the text of each stored line by what `mask` makes of it, in the
+/// `snapshots` given and then in the database, so masking that stops part way can be
+/// asked for again and finish. Returns the episodes rewritten in the database; a line `mask` leaves as it is
 /// is not written, and a folder memory has no tables in is left without them.
-pub fn mask_lines(db: &Db, mask: impl Fn(&str) -> String) -> Result<usize> {
-    for path in db.snapshots()? {
-        let mut conn = db.open_copy(&path)?;
+pub fn mask_lines(db: &Db, snapshots: &[PathBuf], mask: impl Fn(&str) -> String) -> Result<usize> {
+    for path in snapshots {
+        let mut conn = db.open_copy(path)?;
         conn.transaction()
             .and_then(|tx| {
                 mask_rows(&tx, &mask)?;

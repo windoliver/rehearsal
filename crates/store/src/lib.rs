@@ -65,7 +65,7 @@ pub use mask::Masked;
 pub use migrate::SCHEMA_VERSION;
 pub use project::{Projections, kind_table};
 pub use runs::RunRecord;
-pub use snapshot::SNAPSHOTS_KEPT;
+pub use snapshot::{Checked, SNAPSHOTS_KEPT};
 
 /// One data folder, open.
 pub struct Db {

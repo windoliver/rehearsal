@@ -116,7 +116,9 @@ fn masking_rewrites_a_record_in_place_with_its_index_its_embedding_and_every_sna
     db.snapshot(t("2026-03-03T03:00:00Z")).unwrap();
     assert_eq!(db.search(SECRET).unwrap(), vec![e.id.clone()]);
 
-    let done = db.mask(&[masked(&e, "key:e-1:masked")]).unwrap();
+    let done = db
+        .mask(&[masked(&e, "key:e-1:masked")], &db.snapshots().unwrap())
+        .unwrap();
     assert_eq!(
         done,
         Masked {
@@ -141,7 +143,9 @@ fn masking_rewrites_a_record_in_place_with_its_index_its_embedding_and_every_sna
     assert_eq!(db.projections().unwrap(), live);
 
     // Masked again, nothing changes.
-    let again = db.mask(&[masked(&e, "key:e-1:masked")]).unwrap();
+    let again = db
+        .mask(&[masked(&e, "key:e-1:masked")], &db.snapshots().unwrap())
+        .unwrap();
     assert_eq!(again, Masked::default());
 
     // No file of the folder keeps the credential: not the database, its index or its
@@ -174,7 +178,9 @@ fn a_masked_key_another_record_holds_is_left_to_that_record() {
     )
     .unwrap();
 
-    let done = db.mask(&[masked(&old, "key:masked")]).unwrap();
+    let done = db
+        .mask(&[masked(&old, "key:masked")], &db.snapshots().unwrap())
+        .unwrap();
     assert_eq!((done.records, done.keys_dropped), (1, 1));
     let rows = observed(&db);
     let mut expected = masked(&old, "key:masked");
