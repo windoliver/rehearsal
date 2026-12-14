@@ -26,6 +26,7 @@ dependencies = [
  "evals",
  "forms",
  "gateway",
+ "ingest",
  "jiff",
  "kernel",
  "learn",

@@ -1,0 +1,12 @@
+/node_modules/
+/craft/
+/effects.m4a
+/effects.raw
+/storm-silent.mp4
+/actor[0-9].png
+/i[0-9]*.png
+/p[0-9]*.png
+/play[0-9]*.png
+/screen.png
+/projection.png
+/mobile.png

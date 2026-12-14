@@ -107,6 +107,7 @@ pub fn message(
             subject: None,
             body_text: body.into(),
             is_from_self: from == ME,
+            automated: None,
             channel_id: None,
         }),
     };

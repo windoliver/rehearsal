@@ -458,3 +458,54 @@ fn the_promises_between_you_and_an_entity_are_found_by_its_handles() {
         "no one said the handle is hers"
     );
 }
+
+/// Issue #128, sentence 2: a message a machine sent is passed over without a model call,
+/// and is kept as passed over, so the next pass does not read it either.
+#[test]
+fn a_message_a_machine_sent_costs_no_model_call() {
+    let folder = Folder::graduated("extract-automated");
+    let model = Stored::default();
+    let gateway = gateway(folder.db.clone(), &model);
+    let c = folder.commitments();
+    let mut notice = message(
+        "n1",
+        start(),
+        MAIL,
+        "builds@code.test",
+        &[YOU],
+        "build-41",
+        "Pipeline 41 passed. I will retry the job by Friday.",
+    );
+    notice
+        .fields
+        .insert("automated".into(), kernel::nouns::Value::Bool(true));
+    let person = message(
+        "m1",
+        start().plus(hours(1)),
+        MAIL,
+        MAYA,
+        &[YOU],
+        THREAD,
+        "Thanks.",
+    );
+    model.finds("m1", &[]);
+    put(&folder, &notice, start());
+    put(&folder, &person, start().plus(hours(1)));
+
+    let done = c
+        .extract(&ByGateway(&gateway), &NoPeople, start().plus(hours(2)))
+        .unwrap();
+    assert_eq!((done.records, done.automated, done.failed), (1, 1, 0));
+    let read: Vec<String> = model
+        .calls()
+        .iter()
+        .filter_map(|call| support::first_record(&call.prompt).map(str::to_owned))
+        .collect();
+    assert_eq!(read, ["m1"], "only the person's message reaches the model");
+
+    let again = c
+        .extract(&ByGateway(&gateway), &NoPeople, start().plus(hours(3)))
+        .unwrap();
+    assert_eq!((again.records, again.automated), (0, 0));
+    assert_eq!(model.calls().len(), 1);
+}

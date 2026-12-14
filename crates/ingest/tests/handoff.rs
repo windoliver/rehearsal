@@ -199,6 +199,67 @@ fn a_work_source_stores_nothing_until_enabled_and_a_sensitive_one_never_by_hand_
     assert!(!everything(&db).contains("Lab results"));
 }
 
+/// Issue #128, sentence 1: the hand-off accepts the agent's mark, and the server marks a
+/// no-reply sender whatever the agent says. A person's message is not marked.
+#[test]
+fn a_message_is_marked_automated_by_the_agent_or_by_its_sender_address() {
+    let db = folder("handoff-automated");
+    open_source(&db, "mail");
+    let mut notice = m("1", "2026-12-08T09:00:00Z", "Pipeline 41 passed.");
+    notice["sender_id"] = "builds@code.test".into();
+    notice["automated"] = true.into();
+    let mut no_reply = m("2", "2026-12-08T09:01:00Z", "Your password expires soon.");
+    no_reply["sender_id"] = "noreply@it.example.org".into();
+    no_reply["automated"] = false.into();
+    let person = m("3", "2026-12-08T09:02:00Z", "Lunch on Friday?");
+    hand_in(
+        &db,
+        &page("mail", serde_json::json!([notice, no_reply, person])),
+        &NoHooks,
+        t("2026-12-10T12:00:00Z"),
+    )
+    .unwrap();
+    let marks: Vec<(String, Option<kernel::nouns::Value>, String)> = observed(&db)
+        .iter()
+        .map(|e| {
+            (
+                text(e, "body_text").to_owned(),
+                e.fields.get("automated").cloned(),
+                text(e, "automated_by").to_owned(),
+            )
+        })
+        .collect();
+    let yes = Some(kernel::nouns::Value::Bool(true));
+    assert_eq!(
+        marks,
+        [
+            (
+                "Pipeline 41 passed.".to_owned(),
+                yes.clone(),
+                "marked by the agent".to_owned()
+            ),
+            (
+                "Your password expires soon.".to_owned(),
+                yes,
+                "no-reply address".to_owned()
+            ),
+            ("Lunch on Friday?".to_owned(), None, String::new()),
+        ]
+    );
+
+    let mut bad = m("4", "2026-12-08T09:03:00Z", "Unclear.");
+    bad["automated"] = "yes".into();
+    let why = hand_in(
+        &db,
+        &page("mail", serde_json::json!([bad])),
+        &NoHooks,
+        t("2026-12-10T12:00:00Z"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(why.contains("`automated` is not true or false"), "{why}");
+}
+
 // ---------------------------------------------------------------------------
 // #130: the chat mapping the sync skills give an agent is the Slack reader's.
 

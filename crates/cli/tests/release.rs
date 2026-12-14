@@ -3,7 +3,8 @@
 //! identity), a server on 127.0.0.1 stands in for the download site, and the Claude
 //! Code plugin's launcher runs on an empty home folder with only the system's own
 //! tools on PATH. It fetches the archive, checks its pinned hash, and its `up` serves
-//! Today. An archive that does not match its pinned hash is never run.
+//! Today. An archive that does not match its pinned hash is never run. `install.sh` puts
+//! the same checked binary in `~/.local/bin`.
 //!
 //! Keys are files: cargo sets `$REHEARSAL_KEYCHAIN`, so nothing touches this computer's
 //! keychain. Needs the screens built first (web/dist), as the binary embeds them.
@@ -108,7 +109,6 @@ fn release(at: &Path) -> Release {
     fs::create_dir_all(plugin.join("bin")).unwrap();
     let src = repo().join("integrations/claude");
     fs::copy(src.join("bin/rehearsal"), plugin.join("bin/rehearsal")).unwrap();
-    fs::copy(src.join("release.pins"), plugin.join("release.pins")).unwrap();
     let out = Command::new(repo().join("release/build"))
         .args(["--unsigned", "--binary", env!("CARGO_BIN_EXE_rehearsal")])
         .arg("--out")
@@ -224,17 +224,7 @@ fn from_download_to_today_with_nothing_else_installed() {
 fn an_archive_that_does_not_match_its_pinned_hash_is_never_run() {
     let at = scratch("tampered");
     let r = release(&at);
-    let archive = fs::read_dir(&r.archives)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| p.to_string_lossy().ends_with(".tar.gz"))
-        .unwrap();
-    // The download site serves a different archive under the same name.
-    let mut bytes = fs::read(&archive).unwrap();
-    let last = bytes.len() - 1;
-    bytes[last] ^= 0x55;
-    fs::write(&archive, bytes).unwrap();
+    tamper(&r);
     let site = serve(r.archives.clone());
     let home = at.join("home");
     fs::create_dir_all(&home).unwrap();
@@ -252,6 +242,77 @@ fn an_archive_that_does_not_match_its_pinned_hash_is_never_run() {
         "nothing was installed: {installed:?}"
     );
     assert!(!home.join("Rehearsal").exists(), "nothing ran");
+}
+
+/// `install.sh` as a fresh machine runs it: an empty home folder and the system's own
+/// tools only. The plugin's folder stands in for the repository, `site` for the download.
+fn installer(r: &Release, home: &Path, site: &str) -> Output {
+    Command::new("/bin/sh")
+        .arg(repo().join("install.sh"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env(
+            "REHEARSAL_INSTALL_FROM",
+            format!("file://{}", r.plugin.canonicalize().unwrap().display()),
+        )
+        .env("REHEARSAL_RELEASE_URL", site)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_installer_keeps_the_checked_binary_when_an_update_does_not_match() {
+    let at = scratch("installer");
+    let r = release(&at);
+    let home = at.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let site = serve(r.archives.clone());
+    let bin = home.join(".local/bin/rehearsal");
+
+    let out = installer(&r, &home, &site);
+    assert!(out.status.success(), "{}", text(&out));
+    // Nothing else is left in the home folder, and no data folder is made.
+    assert_eq!(walk(&home), [bin.clone()]);
+    let run = Command::new(&bin).arg("--version").output().unwrap();
+    assert!(text(&run).starts_with("rehearsal "), "{}", text(&run));
+    // The folder is not on PATH, so it says how to put it there.
+    assert!(
+        text(&out).contains(&format!(
+            "export PATH=\"{}:$PATH\"",
+            home.join(".local/bin").display()
+        )),
+        "{}",
+        text(&out)
+    );
+
+    // The same command updates it, unless the download is not the pinned one.
+    tamper(&r);
+    fs::write(&bin, "the installed binary").unwrap();
+    let out = installer(&r, &home, &site);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("does not match its pinned hash, so it is not run"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(walk(&home), [bin.clone()]);
+    assert_eq!(fs::read_to_string(&bin).unwrap(), "the installed binary");
+}
+
+/// The download site serves a different archive under the same name.
+fn tamper(r: &Release) {
+    let archive = fs::read_dir(&r.archives)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.to_string_lossy().ends_with(".tar.gz"))
+        .unwrap();
+    let mut bytes = fs::read(&archive).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0x55;
+    fs::write(&archive, bytes).unwrap();
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {

@@ -26,6 +26,8 @@
 //!   Rebuild and compare flags a card that differs from what its beliefs rebuild to.
 //! - [`forget`]: erasing a person removes their episodes, beliefs, card versions and
 //!   vectors, from the database and every snapshot.
+//! - [`mask_lines`]: a credential in an episode stored before ingest masked them is
+//!   replaced by a marker, in every copy of its text (#147).
 //! - [`job`]: the consolidate and rebuild jobs, for the scheduler.
 //! - [`persona`]: the persona builder and tie strength the people pack reads (package
 //!   3.3).
@@ -55,6 +57,7 @@ mod embed;
 pub mod episode;
 pub mod forget;
 pub mod job;
+mod mask;
 pub mod persona;
 pub mod retrieve;
 pub mod step;
@@ -68,6 +71,7 @@ pub use card::{Card, CardRow, CardWritten, Dropped, Goal};
 pub use consolidate::{Consolidated, Edit, Flag, Proposal, Rebuilt, Trigger};
 pub use episode::{Episode, Line};
 pub use forget::Erased;
+pub use mask::mask_lines;
 pub use retrieve::{Item, Purpose, Query, Retrieved};
 pub use step::{Citation, Outcome, Settled, Step};
 pub use write::{EXTRACT, Op, Written, extraction_prompt};

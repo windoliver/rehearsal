@@ -3,6 +3,10 @@
 //! and the place to drop a file are on the screen; they call `POST /sync` and
 //! `POST /drop`.
 //!
+//! Automated senders (issue #128, sentence 3): how many records were marked as a
+//! machine's, by sender and why, and your word on a sender either way, which the screen
+//! changes with `POST /senders`.
+//!
 //! A source is stale when nothing new has reached it in [`STALE_AFTER`]: how far it has
 //! been read, its watermark, lags the clock (§08 "Source": nothing new in its expected
 //! period). While it lags, a silence it could have carried is not settled.
@@ -32,6 +36,7 @@ pub struct SourcesView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Panels {
     pub sources: Panel<SourceList>,
+    pub automated: Panel<AutomatedSenders>,
     pub inbox: Panel<Inbox>,
     pub home: Panel<DataHome>,
     pub never: Panel<NeverRead>,
@@ -61,6 +66,79 @@ pub struct SourceRow {
 pub struct SourceList {
     pub rows: Vec<SourceRow>,
     pub footnote: String,
+}
+
+/// Records a machine sent (issue #128): each sender with a record marked automated, or
+/// that you overruled, most records read as automated first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AutomatedSenders {
+    pub rows: Vec<SenderRow>,
+    /// "53 records from 4 senders are read as automated."
+    pub summary: String,
+    pub footnote: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SenderRow {
+    pub sender: String,
+    /// The records from this sender.
+    pub records: String,
+    /// Why they are read as a machine's, or your word on the sender.
+    pub why: String,
+    /// How its records are read now: `automated` or `person`.
+    pub reads_as: &'static str,
+    /// You overruled the marks; undoing it lets them stand.
+    pub yours: bool,
+}
+
+pub const AUTOMATED_FOOTNOTE: &str = "Marked records are kept and can be cited. Promise finding, person suggestions and reply forecasts skip them.";
+
+fn automated(db: &Db) -> Result<AutomatedSenders, String> {
+    let senders = ingest::Senders::open(db)
+        .and_then(|s| s.list())
+        .map_err(|e| e.to_string())?;
+    let (records, machines) = senders
+        .iter()
+        .filter(|s| s.automated() > 0)
+        .fold((0, 0), |(r, m), s| (r + s.automated(), m + 1));
+    let plural = |n: usize, one: &str, many: &str| {
+        format!("{} {}", format::count(n), if n == 1 { one } else { many })
+    };
+    let rows = senders
+        .into_iter()
+        .map(|s| {
+            let marked = s.why.join(" · ");
+            let (why, reads_as) = match s.overrule {
+                Some(true) => ("you said it is a machine".to_owned(), "automated"),
+                Some(false) if marked.is_empty() => {
+                    ("you said it is a person".to_owned(), "person")
+                }
+                Some(false) => (
+                    format!("you said it is a person · marked for {marked}"),
+                    "person",
+                ),
+                None => (marked, "automated"),
+            };
+            SenderRow {
+                records: format::count(s.records),
+                why,
+                reads_as,
+                yours: s.overrule.is_some(),
+                sender: s.sender,
+            }
+        })
+        .collect();
+    Ok(AutomatedSenders {
+        rows,
+        summary: format!(
+            "{} from {} {} read as automated",
+            plural(records, "record", "records"),
+            plural(machines, "sender", "senders"),
+            if records == 1 { "is" } else { "are" }
+        ),
+        footnote: AUTOMATED_FOOTNOTE.into(),
+    })
 }
 
 /// Inbox receipts (package 6.2): each item, what it was taken to be, where it was routed,
@@ -478,6 +556,7 @@ pub fn view(db: &Db, now: Time) -> Result<SourcesView, String> {
                 rows,
                 footnote: FOOTNOTE.into(),
             }),
+            automated: Panel::ready(automated(db)?),
             inbox: Panel::ready(Inbox {
                 items: crate::inbox_routes::panel(db).map_err(|e| e.to_string())?,
             }),

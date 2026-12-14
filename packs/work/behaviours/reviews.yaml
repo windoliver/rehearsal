@@ -1,0 +1,21 @@
+# Whether and when a change is reviewed once a review is asked: the timing fit on the 18
+# review requests in fixtures/world.yaml, asked of you or waiting on a reviewer, read as
+# of 30 March 2026. Each wait runs from the request to the change's first review after
+# it, censored where the change was merged first or where the fixtures end, over the
+# two-day window of "is it reviewed within two days?", in hours. These are the pooled
+# figures. A run or a forecast about a change waiting on someone plays that person's own
+# record in their place, pulled towards these until they have enough reviews of their own.
+# A nudge, or a word to the author about when you will review, puts the review in front
+# of whoever owes it again: the same timing, drawn afresh from that moment.
+behaviour: work/reviews-v1
+kind: work/change
+about: once a review is asked, or a nudge puts it in front of its reviewer again, it is done with the chance reviews were done inside two days, after a delay drawn from how long they took
+governs: {event: work/reviewed}
+form: timing
+form_version: "1"
+grounding: fitted
+backtest: fitted on the 18 review requests of the fixtures; a run about one reviewer plays their own record, pooled with these figures
+on: [work/review_asked, work/review_waiting, work/question]
+resumes: true
+emits: [work/reviewed]
+params: {reply: 0.6363636363636364, q0: 1.5, q10: 3, q25: 3, q50: 6, q75: 20, q90: 24, q100: 36, unit: hours}

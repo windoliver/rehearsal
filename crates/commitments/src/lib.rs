@@ -15,6 +15,8 @@
 //!   no date is reviewed 14 days out and never counts in a kept rate.
 //! - [`kept`]: each open item with a date carries its owner's kept-by-date forecast,
 //!   committed and settled through the kernel's verbs and scored like any other.
+//! - [`mask_sentences`]: a credential in a promise read before ingest masked them is
+//!   replaced by a marker, in every copy of its text (#147).
 //! - [`view`]: the lists the `items` command shows, and the promises between you and one
 //!   entity for its context.
 //!
@@ -26,6 +28,7 @@ pub mod extract;
 pub mod item;
 pub mod job;
 pub mod kept;
+mod mask;
 pub mod read;
 pub mod records;
 pub mod review;
@@ -43,6 +46,7 @@ pub use actions::Correction;
 pub use extract::{ByGateway, Extracted, Extraction, Extractor, Failed, Found, NoPeople, People};
 pub use item::{Item, Party, State};
 pub use kept::{KeptObserver, KeptRate};
+pub use mask::mask_sentences;
 pub use read::Reader;
 pub use tables::present;
 

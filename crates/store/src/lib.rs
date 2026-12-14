@@ -10,7 +10,8 @@
 //!   each filed under its set-up key) and belief versions. One call writes records and
 //!   their cursor in one transaction.
 //! - The database itself refuses an update or a delete on a log row, except the one
-//!   update erasure makes (`src/sql/0001.sql`).
+//!   update erasure makes (`src/sql/0001.sql`) and, on an observed row, the one masking
+//!   makes (`src/sql/0006.sql`).
 //! - Relations ([`Db::put_relation`]): typed, dated links between stored entities, kept
 //!   beside them and checked against the kinds stored (`src/sql/0004.sql`).
 //! - The pack install record ([`Db::archive_pack`]): which packs are archived
@@ -20,6 +21,8 @@
 //! - Snapshots: local copies of the database, seven kept.
 //! - Erasure ([`Db::erase`]): content goes from every copy, each row stays with a
 //!   content-free marker, and runs that used the content are marked not replayable.
+//! - Masking ([`Db::mask`], #147): a credential in a stored observed record is
+//!   replaced by a marker in place, in every copy of its text; the row and its id stay.
 //! - Encryption at rest ([`key`], package 6.3): with a key for the folder, the database
 //!   and its snapshots are SQLCipher files and each blob is sealed on its own. A folder
 //!   written before encryption is encrypted in place with [`encrypt_in_place`].
@@ -44,6 +47,7 @@ mod erase;
 pub mod folder;
 pub mod key;
 mod logs;
+mod mask;
 mod migrate;
 mod packs;
 mod project;
@@ -57,10 +61,11 @@ pub use copies::read_blob;
 #[cfg(feature = "first-wording")]
 pub use erase::FirstWording;
 pub use erase::{Erased, Target};
+pub use mask::Masked;
 pub use migrate::SCHEMA_VERSION;
 pub use project::{Projections, kind_table};
 pub use runs::RunRecord;
-pub use snapshot::SNAPSHOTS_KEPT;
+pub use snapshot::{Checked, SNAPSHOTS_KEPT};
 
 /// One data folder, open.
 pub struct Db {
