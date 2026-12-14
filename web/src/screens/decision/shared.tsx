@@ -57,7 +57,7 @@ export const date = (s: string) => {
 };
 export const key = encodeURIComponent;
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+export async function request<T>(path: string, init: RequestInit): Promise<T> {
   const r = await fetch(path, { ...init, cache: "no-store", headers: { accept: "application/json", "Content-Type": "application/json" } });
   if (!r.ok) {
     const why = await r.json().catch(() => null);

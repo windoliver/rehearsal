@@ -152,7 +152,7 @@ test("How Rehearsal thinks replays an estimate correction without writing to the
 test("the link up prints opens Today on an empty folder, with its first action, and survives a reload", async ({ page, up, seen }) => {
   await enter(page, up);
   await firstScreen(page);
-  await expect(page.getByRole("button", { name: "Add situation" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm and save" })).toHaveCount(0);
   expect(views(seen)).toEqual(["/view/today"]);
   expect(seen.failed, "requests the server refused").toEqual([]);
 
@@ -185,10 +185,12 @@ test("add a person by keyboard, review the draft and describe the first decision
   await expect(confirm).toBeInViewport();
   await expect(panel(page, "world", "graph")).not.toContainText("Maya");
   await confirm.press("Enter");
-  await expect(page.getByLabel("Situation in your words")).toBeFocused();
+  await expect(page.getByLabel(/in your words/)).toBeFocused();
   await expect(page.getByLabel("About whom")).toHaveValue("maya");
-  await page.getByLabel("Situation in your words").fill("Should I ask for a review today?");
-  await page.getByRole("button", { name: "Add situation" }).press("Enter");
+  await page.getByLabel(/in your words/).fill("Should I ask for a review today?");
+  await page.getByRole("button", { name: "Sort it" }).press("Enter");
+  await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Maya");
+  await page.getByRole("button", { name: "Confirm and save" }).press("Enter");
   await expect(page.getByRole("article").getByRole("link", { name: "Compare choices" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("link", { name: "Add a person" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -1337,7 +1339,7 @@ test("slash commands navigate locally and never intercept a draft or run a shell
     await command("/map");
     await expect(page.getByRole("searchbox")).toBeVisible();
     await command("/simulate");
-    await expect(page.getByLabel("Situation in your words")).toBeVisible();
+    await expect(page.getByLabel(/in your words/)).toBeVisible();
     await page.getByRole("button",{name:"Commands",exact:true}).click();
     await input.fill("/agent");
     await input.press("Enter");
@@ -1416,14 +1418,20 @@ test("a reviewed chat excerpt suggests an estimate correction on the existing ca
 });
 
 test("a crowded map explains its limits and opens hidden links without leaving the subject", async ({page}) => {
-  await withLauncher(page, "map", async () => {
+  await withLauncher(page, "map", async folder => {
+    // The map now opens the linked card in place. Give the selected fixture
+    // a real subject so the attached details come through the normal route.
+    execFileSync(BINARY, ["--data", folder, "intake"], {
+      input: ["A survey site.", "thing", "Orchard 7", "work/project", "A milestone slips",
+        "The survey runs late", "Will it land on time?", "demo-mail", "yes", ""].join("\n"),
+    });
     await page.route("**/view/entity/maya", async route => {
       const response = await route.fetch();
       const view = await response.json();
       view.overview.links = [
         ...view.overview.links.slice(0,1),
         ...Array.from({length:8}, (_, i) => ({
-          observed:true, incoming:false, kind:"project", label:"1 shared record",
+          known:"observed", records:1, incoming:false, kind:"project", label:"1 shared record",
           name:"Orchard " + i, id:"orchard-" + i,
         })),
       ];
@@ -1434,7 +1442,7 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     const map = page.getByRole("region",{name:"Knowledge map"});
     const detail = map.getByRole("region",{name:"Selected context"});
     await expect(detail).toContainText("Last record", {timeout:15000});
-    await expect(detail.locator(".km-meta").first()).toHaveText(/^Last record · \d{4}-\d{2}-\d{2}$/);
+    await expect(detail.locator(".km-state")).toContainText("Last record Dec 7, 2026");
     await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
     await expect(map.getByRole("button",{name:/Reviews.*Cedar/}).last()).toHaveAccessibleDescription(/assumption/i);
     await detail.getByText("2 more model parts").click();
@@ -1442,6 +1450,7 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     await detail.getByText("All 9 connections").click();
     await detail.getByRole("button",{name:/Orchard 7/}).press("Enter");
     await expect(detail).toContainText("No influence is implied");
+    await expect(detail.getByRole("region", { name: "About Orchard 7" })).toBeVisible();
     await expect(map.locator('.km-pin[aria-pressed=true]')).toHaveAccessibleName(/Orchard 7/);
     await expect(map.locator('.km-pin[aria-pressed=true]')).toBeFocused();
     await expect(detail.locator(".km-open")).toContainText("Maya");

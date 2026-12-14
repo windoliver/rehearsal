@@ -9,7 +9,9 @@
 //!
 //! 1. fills the question: its due time in working time; its carriers, the sources that
 //!    carried a record from the subject in the 90 days before the stimulus; the record
-//!    that opened it, and its conversation, which a reply must come in;
+//!    that opened it, and its conversation, which a reply must come in. Where the record
+//!    stands for an event of the pack's own ([`OpenRule::plays`]), the engine plays that
+//!    event, and the reply message itself settles the question;
 //! 2. reads only records dated before the stimulus and stored by now, and the beliefs as
 //!    they stood at the stimulus, and asks the [`Predictor`] for a distribution;
 //! 3. calibrates it with the map in force for its set-up, so the probability committed
@@ -18,7 +20,9 @@
 //!    backfilled: its window has closed, a record about the subject dated after it is
 //!    already stored, or the answer is already held.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
 
 use kernel::api::{self, Cut, KernelError, LogId, ObserverFor, Row, Store};
 use kernel::engine::{self, Forms, Frame, View, World};
@@ -27,14 +31,15 @@ use kernel::nouns::{
     Belief, Change, Choice, ChoiceTemplateId, EntityId, Event, EventId, EventType, Inject,
     QuestionTemplateId, SourceId, Span, Time, Value,
 };
-use kernel::questions::{Distribution, Question};
+use kernel::questions::{Distribution, Predicate, Question};
+use kernel::schema::records::is_record_type;
 
 use crate::calendar::{Calendars, Window};
 use crate::calibrate;
-use crate::ledger::Ledger;
+use crate::logs::Logs;
 use crate::observe::{
-    Automated, Handles, Lines, MESSAGE, carriers, conversation, is_about, is_from, recipients,
-    reply_key, sent_by, sources_of, thread_of,
+    Automated, CARRIER_DAYS, Handles, MESSAGE, REPLY, carriers, conversation, is_from, recipients,
+    reply_key, sources_of, thread_of,
 };
 use crate::own::Own;
 use crate::wording::Wording;
@@ -52,10 +57,17 @@ pub struct OpenRule {
     /// is sent to or names.
     pub opens: QuestionTemplateId,
     pub window: Window,
+    /// The pack's own event the record stands for, such as `people/message` for a message
+    /// you send (issue #151). The predictor is given that event, with no field of the
+    /// record, and the template's question. The question kept is settled by the reply
+    /// observer instead of the template's predicate: a reply is read from the messages
+    /// themselves, and only in the conversation.
+    pub plays: Option<EventType>,
 }
 
 /// What a forecast may see: records dated before its stimulus and stored by its commit,
-/// and the subject's view as of the stimulus. The stimulus itself is not yet stored.
+/// and the subject's view as of the stimulus. The stimulus itself is not yet stored; for a
+/// rule that [plays](OpenRule::plays) the pack's own event, it is that event.
 pub struct Seen<'a> {
     pub stimulus: &'a Event,
     pub history: &'a [Event],
@@ -65,12 +77,14 @@ pub struct Seen<'a> {
 /// The model a set-up names: a distribution over a question's answer from what the
 /// forecast may see.
 pub trait Predictor {
+    /// None when it has no answer to give, such as a delay when no run saw a reply. Then
+    /// nothing is committed.
     fn predict(
         &self,
         question: &Question,
         frame: &Frame,
         seen: &Seen,
-    ) -> Result<Distribution, String>;
+    ) -> Result<Option<Distribution>, String>;
 }
 
 /// The kernel's engine as the predictor: the world's active behaviours played forward
@@ -93,7 +107,7 @@ impl Predictor for Engine<'_, '_> {
         question: &Question,
         frame: &Frame,
         seen: &Seen,
-    ) -> Result<Distribution, String> {
+    ) -> Result<Option<Distribution>, String> {
         let choice = Choice {
             template: ChoiceTemplateId::new("scoring/stimulus"),
             subject: question.subject.clone(),
@@ -132,11 +146,10 @@ impl Predictor for Engine<'_, '_> {
             }
         }
         let logs: Vec<_> = runs.iter().map(|r| r.log(seen.history, frame)).collect();
-        question
+        Ok(question
             .ask(self.observers, &logs)
             .map_err(|e| e.to_string())?
-            .distribution
-            .ok_or_else(|| format!("no run answered {}", question.template))
+            .distribution)
     }
 }
 
@@ -177,6 +190,7 @@ pub struct Scoring<'w> {
     /// declared here is not forecast, since its key could not follow what the observer
     /// reads.
     pub observer_keys: Vec<ObserverKey>,
+    logs: Option<&'w RefCell<Logs>>,
     /// Which records a machine sent: they open nothing.
     pub(crate) automated: Automated,
     pub(crate) wording: Wording,
@@ -193,6 +207,7 @@ impl<'w> Scoring<'w> {
             model: None,
             prompts: None,
             observer_keys: vec![reply_key()],
+            logs: None,
             automated: Automated::default(),
             wording: Wording::default(),
         }
@@ -213,6 +228,13 @@ impl<'w> Scoring<'w> {
         self
     }
 
+    /// Open from logs already read, instead of reading the store for each record, and tell
+    /// them of each forecast committed.
+    pub fn with_logs(mut self, logs: &'w RefCell<Logs>) -> Scoring<'w> {
+        self.logs = Some(logs);
+        self
+    }
+
     /// Read which records a machine sent with your overrules per sender (issue #128).
     pub fn with_automated(mut self, automated: Automated) -> Scoring<'w> {
         self.automated = automated;
@@ -226,6 +248,16 @@ impl<'w> Scoring<'w> {
         self
     }
 
+    /// Whether `record` opens a question about anyone: no machine sent it, it matches a
+    /// rule, and is sent to or names an entity of the template's kind.
+    pub fn opens(&self, record: &Event) -> bool {
+        !self.automated.is(record)
+            && self
+                .rules
+                .iter()
+                .any(|r| self.matches(r, record) && !self.targets(r, record).is_empty())
+    }
+
     /// Commit the forecasts `record` opens, before it is stored. `now` is the time of
     /// the sync; nothing is committed for a question the ledger already holds.
     pub fn open(
@@ -235,28 +267,31 @@ impl<'w> Scoring<'w> {
         now: Time,
         predictor: &dyn Predictor,
     ) -> Result<Vec<Opened>, KernelError> {
-        let cut = Cut { recorded_at: now };
-        let events: Vec<Event> = store
-            .read(LogId::Observed, &cut)?
-            .rows
-            .into_iter()
-            .filter_map(|r| match r {
-                Row::Event(e) => Some(e),
-                _ => None,
-            })
-            .collect();
-        let ledger = Ledger::read(store, now)?;
-        let observers = self.observers();
-        // Each stored record's line back, read once, and only for a stimulus in a thread.
-        let mut lines: Option<Lines> = None;
+        match self.logs {
+            Some(logs) => self.open_from(store, &mut logs.borrow_mut(), record, predictor),
+            None => {
+                let mut logs = Logs::read(store, now, &self.handles)?;
+                self.open_from(store, &mut logs, record, predictor)
+            }
+        }
+    }
+
+    fn open_from(
+        &self,
+        store: &dyn Store,
+        logs: &mut Logs,
+        record: &Event,
+        predictor: &dyn Predictor,
+    ) -> Result<Vec<Opened>, KernelError> {
+        let now = logs.now();
         let mut held: BTreeSet<(QuestionTemplateId, EntityId, EventId)> = BTreeSet::new();
         let mut opened = Vec::new();
-        for (rule, subject, stimulus) in self.stimuli(record, &events, &ledger) {
+        for (rule, subject, stimulus) in self.stimuli(record, logs) {
             let template = &self.world.schema.questions[&rule.opens];
-            let versions = versions(&stimulus, &events);
+            let versions = versions(&stimulus, logs);
             let first = versions.last().unwrap_or(&stimulus.id).clone();
             let key = (template.question.clone(), subject.clone(), first);
-            if ledger.holds(&key.0, &key.1, &versions, stimulus.at) || !held.insert(key) {
+            if logs.ledger().holds(&key.0, &key.1, &versions, stimulus.at) || !held.insert(key) {
                 continue;
             }
             let s = stimulus.at;
@@ -264,16 +299,29 @@ impl<'w> Scoring<'w> {
                 .window
                 .due(s, template.horizon, &subject, &self.calendars)
                 .map_err(KernelError::Invalid)?;
-            let carriers = carriers(&events, &subject, s, &self.handles)
-                .into_iter()
-                .map(SourceId::new)
-                .collect();
+            let since = s.plus(Span(-CARRIER_DAYS * 86_400));
+            let mut carriers = carriers(logs.about(&subject, since..s), &subject, s, &self.handles);
+            if rule.plays.is_some() {
+                // A reply comes where the message went, even from someone who never wrote.
+                carriers.extend(sources_of(&stimulus));
+            }
+            let carriers = carriers.into_iter().map(SourceId::new).collect();
             let mut question = template.fill(subject.clone(), s, carriers);
             question.due = due;
+            // What the predictor is asked, and given as the stimulus.
+            let played = rule.plays.as_ref().map(|event| {
+                let mut e = Event::draft(event.as_str(), s, vec![subject.clone()], BTreeMap::new());
+                e.id = stimulus.id.clone();
+                e.recorded_at = stimulus.recorded_at;
+                (question.clone(), e)
+            });
+            if rule.plays.is_some() {
+                question.settle = None;
+                question.observer = Some(REPLY.into());
+            }
             question.stimulus = Some(stimulus.id.clone());
             if thread_of(&stimulus).is_some() {
-                let lines = lines.get_or_insert_with(|| Lines::of(&events));
-                question.conversation = conversation(&stimulus, lines);
+                question.conversation = conversation(&stimulus, &logs.known);
             }
             let setup = SetupKey::for_template(
                 &self.world.schema,
@@ -299,7 +347,11 @@ impl<'w> Scoring<'w> {
             } else {
                 (s, s.plus(Span(-1)))
             };
-            let history = engine::history(&events, as_of, now);
+            let history = if rule.plays.is_some() {
+                engine::history(self.played_by(logs, &subject, as_of), as_of, now)
+            } else {
+                engine::history(&logs.events, as_of, now)
+            };
             let beliefs: Vec<Belief> = store
                 .read(
                     LogId::Beliefs,
@@ -315,26 +367,36 @@ impl<'w> Scoring<'w> {
                 })
                 .collect();
             let view = engine::view_of(self.world, &subject, as_of, &history, &beliefs)?;
+            let (asked, stands_for) = match &played {
+                Some((asked, e)) => (asked, e),
+                None => (&question, &stimulus),
+            };
             let seen = Seen {
-                stimulus: &stimulus,
+                stimulus: stands_for,
                 history: &history,
                 view: &view,
             };
-            let said = predictor
-                .predict(&question, &frame, &seen)
-                .map_err(KernelError::Engine)?;
-            let calibration = calibrate::calibration(&ledger, &digest, now);
+            let Some(said) = predictor
+                .predict(asked, &frame, &seen)
+                .map_err(KernelError::Engine)?
+            else {
+                continue;
+            };
+            let calibration = calibrate::calibration(logs.ledger(), &digest, now);
             let distribution = match &calibration {
                 Some(c) => calibrate::apply(c, &said, &question.answer),
                 None => said,
             };
-            let shown = calibrate::shows(&calibrate::display(&ledger, &digest, now), &distribution);
+            let shown = calibrate::shows(
+                &calibrate::display(logs.ledger(), &digest, now),
+                &distribution,
+            );
 
             // Late or backfilled: its window has closed, or something about the subject
             // dated after the stimulus is already stored.
-            let later = events
-                .iter()
-                .any(|e| e.at > s && e.id != stimulus.id && is_about(e, &subject, &self.handles));
+            let later = logs
+                .about(&subject, (Excluded(s), Unbounded))
+                .any(|e| e.id != stimulus.id);
             let live = now < due && !later;
             let origin = if live {
                 Origin::Shadow
@@ -342,7 +404,9 @@ impl<'w> Scoring<'w> {
                 Origin::Backtest
             };
             let forecast = Forecast::new(question, frame, distribution, origin, now);
-            let (forecast, live) = match api::commit(store, &forecast, &*observers) {
+            let one = logs.one(store, &forecast.question, Time::LATEST, Vec::new());
+            let observers = self.observers_by(Some(&logs.standing));
+            let (forecast, live) = match api::commit(&one, &forecast, &*observers) {
                 Ok(()) => (forecast, live),
                 // The answer is already stored: the backtest ledger only.
                 Err(KernelError::Refused(_)) if live => {
@@ -353,11 +417,13 @@ impl<'w> Scoring<'w> {
                         Origin::Backtest,
                         now,
                     );
-                    api::commit(store, &f, &*observers)?;
+                    api::commit(&one, &f, &*observers)?;
                     (f, false)
                 }
                 Err(e) => return Err(e),
             };
+            drop(observers);
+            one.tell(logs);
             opened.push(Opened {
                 forecast,
                 live,
@@ -368,14 +434,44 @@ impl<'w> Scoring<'w> {
         Ok(opened)
     }
 
+    /// What a run that plays a pack's event for `subject` can read: the events about it
+    /// and those it is linked to by relations, near or far. A raw record is left out
+    /// unless a behaviour or an attribute of the world reads its type, since the pack's
+    /// own event stands for it.
+    fn played_by<'l>(&self, logs: &'l Logs, subject: &EntityId, before: Time) -> Vec<&'l Event> {
+        let schema = &self.world.schema;
+        let read: BTreeSet<&EventType> = schema
+            .behaviours
+            .values()
+            .flat_map(|b| b.on.iter().chain(&b.emits))
+            .chain(
+                schema
+                    .kinds
+                    .values()
+                    .flat_map(|k| k.attributes.values())
+                    .filter_map(|a| a.observer.as_ref())
+                    .flat_map(Predicate::reads),
+            )
+            .collect();
+        let mut near = BTreeSet::from([subject.clone()]);
+        let mut grown = true;
+        while grown {
+            grown = false;
+            for r in &self.world.relations {
+                if near.contains(&r.from) != near.contains(&r.to) {
+                    near.extend([r.from.clone(), r.to.clone()]);
+                    grown = true;
+                }
+            }
+        }
+        logs.history(&near, before, |e| {
+            !is_record_type(&e.kind) || read.contains(&e.kind)
+        })
+    }
+
     /// The questions `record` opens: each rule it matches, for each entity it is sent to
     /// or names, other than you and whoever sent it. A record a machine sent opens none.
-    fn stimuli<'r>(
-        &'r self,
-        record: &Event,
-        stored: &[Event],
-        ledger: &Ledger,
-    ) -> Vec<(&'r OpenRule, EntityId, Event)> {
+    fn stimuli<'r>(&'r self, record: &Event, logs: &Logs) -> Vec<(&'r OpenRule, EntityId, Event)> {
         let mut out = Vec::new();
         if self.automated.is(record) {
             return out;
@@ -388,13 +484,17 @@ impl<'w> Scoring<'w> {
                     if !is_from(record, &subject.id, &self.handles) {
                         continue;
                     }
-                    let answered = stored
+                    let answered = logs
+                        .events
                         .iter()
                         .filter(|e| {
                             self.matches(rule, e) && self.targets(rule, e).contains(&subject.id)
                         })
                         .filter(|e| {
-                            !ledger.holds(&rule.opens, &subject.id, &versions(e, stored), e.at)
+                            let versions = versions(e, logs);
+                            !logs
+                                .ledger()
+                                .holds(&rule.opens, &subject.id, &versions, e.at)
                         })
                         .max_by_key(|e| e.at);
                     if let Some(e) = answered {
@@ -419,8 +519,9 @@ impl<'w> Scoring<'w> {
             && self.world.schema.questions.contains_key(&rule.opens)
     }
 
-    /// The entities of the template's kind a record is sent to or names. Never you, and
-    /// never whoever sent it: a reply opens nothing.
+    /// The entities of the template's kind a record is sent to or names. Never you, whom
+    /// your own address names when you copy yourself, and never whoever sent it: a reply
+    /// opens nothing.
     fn targets(&self, rule: &OpenRule, e: &Event) -> Vec<EntityId> {
         let Some(template) = self.world.schema.questions.get(&rule.opens) else {
             return Vec::new();
@@ -432,7 +533,8 @@ impl<'w> Scoring<'w> {
                 .filter_map(|h| self.handles.owner(h))
                 .cloned(),
         );
-        let sender = sent_by(e, &self.handles);
+        let sender = e.fields.get("sender_id").and_then(Value::as_text);
+        let sender = sender.and_then(|s| self.handles.owner(s));
         ids.into_iter()
             .filter(|id| Some(id) != self.you.as_ref() && Some(id) != sender)
             .filter(|id| {
@@ -448,18 +550,15 @@ impl<'w> Scoring<'w> {
 /// A stimulus's id and the ids of the versions it replaces, newest first, back to its
 /// first version: one request whatever route or format it came by, since its id is the
 /// hash of its content key (§10), and whatever edits it had at its source. The versions
-/// it replaces are followed through `stored`.
-fn versions(stimulus: &Event, stored: &[Event]) -> Vec<EventId> {
+/// it replaces are followed through the events stored.
+fn versions(stimulus: &Event, stored: &Logs) -> Vec<EventId> {
     let mut out = vec![stimulus.id.clone()];
     let mut replaces = stimulus.supersedes.as_ref();
     while let Some(id) = replaces
         && !out.contains(id)
     {
         out.push(id.clone());
-        replaces = stored
-            .iter()
-            .find(|e| e.id == *id)
-            .and_then(|e| e.supersedes.as_ref());
+        replaces = stored.event(id).and_then(|e| e.supersedes.as_ref());
     }
     out
 }

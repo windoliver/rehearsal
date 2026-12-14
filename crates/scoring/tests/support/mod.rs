@@ -178,6 +178,7 @@ pub fn rule(source: &str, opens: &str, window: Window) -> OpenRule {
         via: vec![source.to_owned()],
         opens: QuestionTemplateId::new(opens),
         window,
+        plays: None,
     }
 }
 
@@ -369,7 +370,7 @@ impl Predictor for Stub {
         question: &Question,
         frame: &Frame,
         seen: &Seen,
-    ) -> Result<Distribution, String> {
+    ) -> Result<Option<Distribution>, String> {
         self.shown.borrow_mut().push(Shown {
             subject: question.subject.clone(),
             opened: question.opened,
@@ -382,7 +383,7 @@ impl Predictor for Stub {
                 .map(|b| b.estimate.clone())
                 .collect(),
         });
-        Ok(yes_no(self.yes))
+        Ok(Some(yes_no(self.yes)))
     }
 }
 
@@ -390,8 +391,13 @@ impl Predictor for Stub {
 pub struct By<F: Fn(&Question) -> f64>(pub F);
 
 impl<F: Fn(&Question) -> f64> Predictor for By<F> {
-    fn predict(&self, question: &Question, _: &Frame, _: &Seen) -> Result<Distribution, String> {
-        Ok(yes_no((self.0)(question)))
+    fn predict(
+        &self,
+        question: &Question,
+        _: &Frame,
+        _: &Seen,
+    ) -> Result<Option<Distribution>, String> {
+        Ok(Some(yes_no((self.0)(question))))
     }
 }
 

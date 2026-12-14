@@ -199,7 +199,7 @@ If the screens are missing or old, stop that folder’s server, build the web fi
 <details>
 <summary>More about the screens</summary>
 
-Choose **Describe a situation** on **Today** and select a person, project or account to see editable examples. In **Compare**, open **How to read these numbers** for help with the chart. In **Rehearse**, use **Ask about** to check past messages. Choose **Back to draft** to keep the evidence in view while editing.
+On **Today**, write what happened in your own words under **What happened today?** and choose **Sort it**. Review the people, projects, links and decisions it found before anything is saved. Once somebody is in **World**, **Describe a situation** opens the same box. Select a person, project or account there to see editable examples. In **Compare**, open **How to read these numbers** for help with the chart. In **Rehearse**, use **Ask about** to check past messages. Choose **Back to draft** to keep the evidence in view while editing.
 
 [Explore all eight screens](../web/README.md#fixture-preview) · [See light and dark themes](../web/README.md#screenshots) · [Read the design](design.html)
 

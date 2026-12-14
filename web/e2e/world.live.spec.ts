@@ -1,7 +1,7 @@
 // #23 · an invented supplier, an estimate and the link between them, on a fresh store.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -125,6 +125,58 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await expect(page.locator("main")).toContainText("Minutes per crate · 8 to 32, best 20");
     await expect(page.locator("main .gb-assumed:visible").first()).toHaveText("assumed");
     await expect(page.locator("main")).not.toContainText(/Fidelity|Between you|in their own words|enough messages/i);
+  } finally {
+    cli("down");
+    rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// #173, sentence 12: an answer's address shows the same answer on the map.
+test("an answer from the terminal opens on the map with its selection, filters and count", async ({ page }) => {
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-ask-"));
+  const binary = join(import.meta.dirname, "../../target/debug/rehearsal");
+  const cli = (...args: string[]) => execFileSync(binary, ["--data", data, ...args], { encoding: "utf8" });
+  const ask = (...args: string[]) => JSON.parse(cli("map", ...args, "--json"));
+  const thing = (name: string, kind: string) => ({ mode: "thing", kind, name, sentence: name + " in the invented survey.",
+    event: "Reports", dependencies: "Weather", prediction: "Will it report?", source: "Site log" });
+  const link = (from: string, to: string) => ({ from, to, label: "Relays to", direction: "up", strength: "strong", sentence: "It passes the signal on." });
+  try {
+    const file = join(data, "world.json");
+    writeFileSync(file, JSON.stringify({
+      entities: [thing("North Relay", "relay"), thing("South Relay", "relay"), thing("Field Desk", "desk")],
+      links: [link("north-relay", "south-relay"), link("south-relay", "field-desk")],
+    }));
+    cli("intake", "import", file, "--apply");
+    const up = cli("up").match(/Open the screens: (\S+)/)![1];
+    cli("set", "endpoints.default", "hosted");
+    await page.goto(up);
+    const answer = page.getByRole("group", { name: "Answer" });
+
+    const top = ask("top", "--kind", "relay");
+    expect(top.matched).toBe(2);
+    await page.goto(top.address);
+    await expect(answer).toContainText("kind relay");
+    await expect(answer).toContainText(`${top.matched} matched`);
+    await expect(answer.getByRole("link")).toHaveText(["Show every link", ...top.entities.map((n: { name: string }) => n.name)]);
+    await expect(answer).toContainText(top.entities[0].why);
+    await expect(answer).not.toContainText("Field Desk");
+    // With no entity asked about, the map is on the first one listed.
+    await expect(page.getByRole("heading", { name: top.entities[0].name })).toBeVisible();
+
+    const path = ask("path", "North Relay", "Field Desk");
+    expect(path.paths[0]).toHaveLength(2);
+    await page.goto(path.address);
+    await expect(answer).toContainText("North Relay → South Relay");
+    await expect(answer).toContainText("South Relay → Field Desk");
+    // The map is on the entity asked about.
+    await expect(page.getByRole("heading", { name: "North Relay" })).toBeVisible();
+
+    await page.goto(ask("find", "relay", "--limit", "1").address);
+    await expect(answer).toContainText("2 matched, 1 shown");
+    await expect(page.getByLabel("Find an entity")).toHaveValue("relay");
+    await answer.getByRole("link", { name: "Show every link" }).click();
+    await expect(answer).toHaveCount(0);
+    await expect(page.locator('[data-panel="world.graph"] .relation-list')).toContainText("Relays to");
   } finally {
     cli("down");
     rmSync(data, { recursive: true, force: true });

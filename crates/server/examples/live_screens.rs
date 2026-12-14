@@ -60,16 +60,16 @@ struct Fixed;
 struct Says;
 
 impl Predictor for Says {
-    fn predict(&self, q: &Question, _: &Frame, _: &Seen) -> Result<Distribution, String> {
+    fn predict(&self, q: &Question, _: &Frame, _: &Seen) -> Result<Option<Distribution>, String> {
         let yes = match q.subject.as_str() {
             "maya" => 0.62,
             "dan" => 0.27,
             _ => 0.5,
         };
-        Ok(Distribution::Outcomes(BTreeMap::from([
+        Ok(Some(Distribution::Outcomes(BTreeMap::from([
             ("yes".into(), yes),
             ("no".into(), 1.0 - yes),
-        ])))
+        ]))))
     }
 }
 

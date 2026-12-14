@@ -32,6 +32,7 @@ Claude Code invokes this project skill with `/rehearsal`. Codex invokes it with 
 | `kind <type>`, `entity <name> as <type>`, `link <from> to <to>` | Reuse confirmed IDs. Infer the interview answers from approved context. Draft the requested change for review. Ask for a missing fact only when it blocks the draft. A link requires two confirmed cards. |
 | `context <subject>` | Resolve the name in the current world. Open the card and trace one claim to evidence. Respect a local-only link. |
 | `chat <person>`, `rehearse <person>` | Open a [private rehearsal](../../README.md#practise-a-conversation) with the confirmed person. Keep follow-ups in the same conversation. |
+| `map <question>`, such as `map top` | `map` alone is the launcher mode above. With a question, ask the map one of the questions below. Show the count, how each link and statement is known, and the address that opens the same answer. |
 | `hypothesis <claim or question>` | Identify an observable test, strongest alternative, supporting and conflicting sources. Preview a hypothesis card and links. Follow the public decision guide. |
 | `method <file>` | Draft guidance from an approved passage. Show how it could map to an executable model. |
 | `replay <example>` | Run `./start replay NAME` for `order`, `personal`, `watch`, `chat`, `policy`, `evidence` or `money` in the source checkout. This guided Chromium walkthrough uses invented data and closes automatically. Chat uses stored replies. For an exact recorded result, open the [gallery](../../../docs/media/demos/README.md). Read numbers from the current run. Isolated launcher examples use fixed seeds. Never promise those percentages for a personal decision. |
@@ -39,6 +40,22 @@ Claude Code invokes this project skill with `/rehearsal`. Codex invokes it with 
 | `simulate <question>` | Resolve the subject, choices and outcome. Use the comparison instructions below. If no rule can answer it, identify the missing behavior. |
 | `feedback <observation>`, `ledger` | Review the corresponding card and suggest a correction, or inspect recorded outcomes. Confirm before changing anything. |
 | `help` | Offer setup or a demo and show a few relevant commands. |
+
+### Questions of the map
+
+Each is `map <question>` in the CLI, with `--json` for the whole answer, and a `map_<question>` tool. They only read.
+
+| Question | Answers |
+|---|---|
+| `map find <words>` | Entities whose name, kind, topics or statements hold the words. Message text is not searched. |
+| `map about <entity>` | Its state, last record, totals, why it ranks where it does, key statements and links. |
+| `map links <entity>` | Its links. Filter with `--relation`, `--kind`, `--known`, `--strength`, `--direction` and `--since`. |
+| `map path <a> <b>` | The shortest chains of confirmed links between two entities. No path is an answer. |
+| `map top` | The most important entities now, and why. Filter with `--kind`, `--group`, `--state` and `--since`. |
+| `map quiet` | Entities with nothing open and no record in `--days`, 60 unless you say. |
+| `map leads` | Links and entities that may be missing, and entities much rests on. Worth a look, never a fact. |
+
+If the answer has candidates, ask which one is meant. Never pick one. Report withheld matches as a count with the address, and never guess who they are.
 
 ## Choose the right folder
 

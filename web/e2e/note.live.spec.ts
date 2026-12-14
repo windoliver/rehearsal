@@ -25,9 +25,9 @@ test("Today drafts the week's status note by project, and you edit and copy it w
 
     // A choice you take on the project this week.
     await page.getByRole("button", { name: "Describe a situation" }).click();
-    await page.getByLabel("About whom").selectOption("cedar");
-    await page.getByLabel("Situation in your words").fill("Check on the Cedar milestone?");
-    await page.getByRole("button", { name: "Add situation" }).click();
+    await page.getByLabel(/in your words/).fill("Check on the Cedar milestone?");
+    await page.getByRole("button", { name: "Sort it" }).click();
+    await page.getByRole("button", { name: "Confirm and save" }).click();
     await page.getByRole("article").filter({ hasText: "Cedar milestone" }).getByRole("link", { name: "Compare choices" }).click();
     await page.getByRole("button", { name: "I’m taking this" }).first().click();
     await expect(page.getByRole("heading", { name: "Ledger", level: 1 })).toBeVisible();

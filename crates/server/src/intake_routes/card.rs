@@ -4,18 +4,18 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
-    settings,
     views::{Figure, Panel},
 };
 use anyhow::{Context, Result, ensure};
 use intake::{Intake, Profile};
 use kernel::api::StoreError;
 use kernel::ledger::Loss;
-use kernel::nouns::{BeliefState, Time};
+use kernel::nouns::{BeliefState, KindId, Time};
 use kernel::schema::Target;
 use learn::{
     Learn,
     fidelity::{Fidelity, Verdict},
+    ladder::Rungs,
 };
 use memory::{BeliefOrigin, Memory};
 use scoring::ledger::Ledger;
@@ -44,78 +44,27 @@ fn resolve<'a>(i: &'a Intake, query: &str) -> Result<&'a Profile> {
 }
 
 fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
-    let db = s.db();
     let id = &p.entity.id;
-    let local = || -> Result<Access> {
-        let url = format!(
-            "http://127.0.0.1:{}/world/{}/{}",
-            s.info().port,
-            kind_name(p.entity.kind.as_str()),
-            id
-        );
-        Ok(Access::LocalOnly(url.parse()?))
-    };
-    let Ok(settings) = settings::read(s.root()) else {
-        return local();
-    };
-    let scopes = privacy::Book::stored(db)?;
-    let mut sources = BTreeSet::new();
-    Memory::open(db)?;
-    let links = ingest::Identities::open(db)?;
-    let ingest = ingest::Ingest::open(db)?;
-    for member in std::iter::once(id.as_str()).chain(
-        i.merged
-            .iter()
-            .filter(|(_, v)| v.as_str() == id.as_str())
-            .map(|(k, _)| k.as_str()),
-    ) {
-        let profile = &i.profiles[member];
-        sources.extend(profile.sources.iter().cloned());
-        let from_memory:Vec<String>=db.read_sql(|c|c.prepare(
-            "SELECT DISTINCT l.source FROM memory_people p JOIN memory_lines l ON p.episode=l.episode WHERE p.entity=?")?
-            .query_map([member],|r|r.get(0))?.collect())?;
-        sources.extend(from_memory);
-        let records: BTreeSet<_> = links.records_of(&profile.entity.id)?.into_iter().collect();
-        let handles: BTreeSet<_> = profile
-            .entity
-            .keys
-            .values()
-            .map(|v| privacy::handle(v))
-            .collect();
-        for e in i.records()? {
-            if records.contains(&e.id)
-                || privacy::author(&e)
-                    .into_iter()
-                    .chain(privacy::others(&e))
-                    .any(|h| handles.contains(&h))
-            {
-                sources.extend(intake::sources(&e));
-                sources.extend(ingest.seen_via(&e.id)?.into_iter().map(|line| line.source));
-            }
-        }
+    let local = super::access::local(s, i, &i.records()?, |_| vec![])?;
+    if !local.contains(id.as_str()) {
+        return Ok(Access::Text);
     }
-    if sources.is_empty() {
-        sources.insert("default".to_string());
-    }
-    for name in sources {
-        let scope = scopes.iter().find(|sc| sc.source.as_str() == name);
-        if scope.is_some_and(|sc| sc.marks.sensitive || !sc.enabled) {
-            return local();
-        }
-        let fallback = if scope.is_some_and(|sc| sc.marks.work) {
-            "work"
-        } else {
-            "default"
-        };
-        let endpoint = settings
-            .endpoints
-            .get(&name)
-            .or_else(|| settings.endpoints.get(fallback));
-        if endpoint.is_none_or(|v| v.trim().eq_ignore_ascii_case("local")) {
-            return local();
-        }
-    }
-    Ok(Access::Text)
+    let url = format!(
+        "http://127.0.0.1:{}/world/{}/{}",
+        s.info().port,
+        kind_name(p.entity.kind.as_str()),
+        id
+    );
+    Ok(Access::LocalOnly(url.parse()?))
+}
+
+/// One page of the records behind an entity, newest first. `query` is `page=N`, from 1.
+pub(super) fn records(s: &Shared, i: &Intake, of: &str, query: Option<&str>) -> Result<Value> {
+    let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
+    let page = page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))?;
+    let id = resolve(i, of)?.entity.id.as_str();
+    let records = i.records()?;
+    Ok(json!(crate::map::read(s, i, &records)?.page(i, id, page)?))
 }
 
 pub(super) fn context(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> Result<Value> {
@@ -192,18 +141,15 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
     let mut card = base(s, i, p, items, &records)?;
     // Keep message excerpts local. The agent context path uses base() behind
     // its own access checks and does not include the local relationship view.
-    let mut overview = super::connections::overview(i, &records, Some(p.entity.id.as_str()));
+    let model = crate::map::read(s, i, &records)?;
+    let mut overview = json!(model.entity(s, i, p.entity.id.as_str())?);
     if advisor::situations::present(s.db())? {
         let world = i.world();
         let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
         let situations = advisor.situations()?;
         let for_entity = || situations.iter().filter(|sit| sit.subject == p.entity.id);
         if let Some(existing) = for_entity()
-            .filter(|sit| {
-                sit.state.pending()
-                    && sit.state != advisor::situations::State::Dismissed
-                    && sit.deadline >= s.now()
-            })
+            .filter(|sit| crate::map::waiting(sit, s.now()))
             .max_by_key(|sit| sit.raised_at)
         {
             overview["decision"] = json!({"id":existing.id,"text":existing.text,"at":existing.raised_at.to_string(),"simulated":existing.job.is_some()});
@@ -223,6 +169,7 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
+    overview["statements"] = json!(statements(&card, &stated_on(s, p)?));
     if let Some(range) = &p.range {
         overview["estimate"] = json!(range);
     }
@@ -275,6 +222,80 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
     }
     card["overview"] = overview;
     Ok(card)
+}
+
+/// The day you stated each part you did: that of the oldest version since which it has
+/// stood unchanged. The first version is from when the app first read the entity, which
+/// can be after it was added.
+fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
+    let parts = |p: &Profile| -> BTreeSet<String> {
+        let stated = stated(p).into_iter();
+        stated
+            .filter_map(|m| m["part"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (mut open, mut on) = (parts(p), BTreeMap::new());
+    if open.is_empty() {
+        return Ok(on);
+    }
+    let id = p.entity.id.as_str();
+    let (added, versions): (i64, Vec<(i64, String)>) = s.db().read_sql(|c| {
+        Ok((
+            c.query_row("SELECT recorded_at FROM entities WHERE id=?", [id], |r| r.get(0))?,
+            c.prepare("SELECT recorded_at,body FROM intake_versions WHERE object=? AND recorded_at<=? ORDER BY seq DESC")?
+                .query_map(params![format!("entity:{id}"), s.now().0], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?,
+        ))
+    })?;
+    let first = versions.len().saturating_sub(1);
+    for (n, (at, body)) in versions.into_iter().enumerate() {
+        let Ok(version) = serde_json::from_str::<Profile>(&body) else {
+            break;
+        };
+        let at = if n == first { at.min(added) } else { at };
+        let then = parts(&version);
+        open.retain(|part| then.contains(part));
+        on.extend(open.iter().map(|part| (part.clone(), day(Time(at)))));
+        if open.is_empty() {
+            break;
+        }
+    }
+    Ok(on)
+}
+
+/// Every statement the map counts for an entity: what memory holds about it, most
+/// confident first, then what you stated and what its kind models. A part its kind
+/// models is not from a day, so it has none.
+fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> {
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let mut rows = list(&card["panels"]["beliefs"]["data"]["rows"]);
+    rows.sort_by(|a, b| {
+        let confidence = |v: &Value| v["confidence"].as_f64().unwrap_or_default();
+        confidence(b)
+            .total_cmp(&confidence(a))
+            .then_with(|| b["lastSeen"].as_str().cmp(&a["lastSeen"].as_str()))
+    });
+    let held = rows.iter().map(|r| {
+        json!({"when":r["when"],"then":r["then"],"grounding":r["grounding"],"at":r["lastSeen"],
+            "basis":format!("{} · {} · {:.0}% confidence",
+                r["evidence"].as_str().unwrap_or_default(),
+                r["state"]["text"].as_str().unwrap_or_default(),
+                100. * r["confidence"].as_f64().unwrap_or_default())})
+    });
+    let parts = list(&card["modelled"]);
+    let modelled = parts
+        .iter()
+        // What the card says when nothing is modelled.
+        .filter(|m| m["part"] != "Behaviour")
+        .map(|m| {
+            let at = m["part"].as_str().and_then(|part| stated_on.get(part));
+            let basis = match at {
+                Some(_) => "Your statement",
+                None => "From its kind",
+            };
+            json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
+        });
+    held.chain(modelled).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<String>) -> Figure {
@@ -377,22 +398,13 @@ fn base(
         if untested.contains(&belief.id) {
             untested_count += 1;
         }
-        rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,
+        let grounding = if b.support > 0 { "observed" } else { "assumed" };
+        rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,"grounding":grounding,
             "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":day(b.last_seen.unwrap_or(belief.valid_from))}));
     }
     let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":format!("{} · {}",day(g.said_at),g.record)})).collect();
     let mut figures = vec![];
-    let mut modelled = vec![];
-    if let Some(r) = &p.range {
-        modelled.push(json!({"range":true,"part":format!("{} · {} to {}, best {} ({:.0}% stated confidence)",r.param,r.low,r.high,r.best,r.sure*100.),"grounding":"assumed"}));
-    } else if let Some(prediction) = &p.prediction {
-        modelled.push(json!({"part":prediction,"grounding":"assumed"}));
-    }
-    for (key, value) in &p.entity.stated {
-        if key != "estimate" || p.range.is_none() {
-            modelled.push(json!({"part":format!("{key} · {value}"),"grounding":"assumed"}));
-        }
-    }
+    let mut modelled = stated(p);
     behaviours(s, i, p, &mut figures, &mut modelled)?;
     if modelled.is_empty() {
         modelled.push(json!({"part":"Behaviour","grounding":"assumed"}));
@@ -496,6 +508,36 @@ fn track(s: &Shared, p: &Profile, figures: &mut Vec<Figure>) -> Result<()> {
     Ok(())
 }
 
+/// What you stated about an entity, as the first parts of its model.
+pub(crate) fn stated(p: &Profile) -> Vec<Value> {
+    let mut parts = vec![];
+    if let Some(r) = &p.range {
+        parts.push(json!({"range":true,"part":format!("{} · {} to {}, best {} ({:.0}% stated confidence)",r.param,r.low,r.high,r.best,r.sure*100.),"grounding":"assumed"}));
+    } else if let Some(prediction) = &p.prediction {
+        parts.push(json!({"part":prediction,"grounding":"assumed"}));
+    }
+    for (key, value) in &p.entity.stated {
+        if key != "estimate" || p.range.is_none() {
+            parts.push(json!({"part":format!("{key} · {value}"),"grounding":"assumed"}));
+        }
+    }
+    parts
+}
+
+/// What the packs model for every entity of a kind: the targets with a behaviour that can
+/// answer for them.
+pub(crate) fn targets<'a>(i: &'a Intake, kind: &KindId) -> BTreeSet<&'a Target> {
+    let behaviours = i.schema.behaviours.values();
+    behaviours
+        .filter(|b| b.kind == *kind)
+        .map(|b| &b.governs)
+        .filter(|target| {
+            let rungs = Rungs::of(&i.schema, kind, target);
+            rungs.rule.is_some() || !rungs.steps.is_empty()
+        })
+        .collect()
+}
+
 fn behaviours(
     s: &Shared,
     i: &Intake,
@@ -506,14 +548,7 @@ fn behaviours(
     let learn = Learn::open(s.db())?;
     let kind = &p.entity.kind;
     let entity = &p.entity.id;
-    let targets: BTreeSet<_> = i
-        .schema
-        .behaviours
-        .values()
-        .filter(|b| b.kind == *kind)
-        .map(|b| &b.governs)
-        .collect();
-    for target in targets {
+    for target in targets(i, kind) {
         let Some(id) = learn.active(&i.schema, entity, kind, target, s.now())? else {
             continue;
         };

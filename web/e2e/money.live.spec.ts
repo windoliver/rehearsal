@@ -133,5 +133,5 @@ test("Today can start a question from an account or a contract", async ({ page, 
   await subject.selectOption({ label: "Power tariff · contract" });
   await expect(cut).toHaveCount(0);
   await page.getByRole("button", { name: /Should I let it renew/ }).click();
-  await expect(page.getByLabel("Situation in your words")).toHaveValue("Should I let it renew on its terms?");
+  await expect(page.getByLabel(/in your words/)).toHaveValue("Should I let it renew on its terms?");
 });
