@@ -169,6 +169,42 @@ fn add_scope_ingest_and_sync_from_the_command_line() {
 }
 
 #[test]
+fn sync_finds_asks_even_when_no_source_reads_by_itself() {
+    let folder = Folder(scratch("sync-asks"));
+    let root = &folder.0;
+    ok(rehearsal(
+        root,
+        &["intake"],
+        Some(
+            "Maya reviews surveys.\nperson\nMaya\nI asked for notes.\nWhen asked for notes\nSent a draft\nmaya@example.invalid\nMail\nyes\n",
+        ),
+    ));
+    // Import a file so the hand-off timer cannot do the command's work for it.
+    // Delivery also runs a pass on the first scheduler tick.
+    let start = std::time::Instant::now();
+    while !ok(rehearsal(root, &["status"], None))
+        .lines()
+        .any(|line| line.contains("deliver ") && line.contains("last run"))
+    {
+        assert!(start.elapsed().as_secs() < 30, "waiting for the first tick");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/tests/fixtures/mail/asks.mbox");
+    ok(rehearsal(
+        root,
+        &["add", path.to_str().unwrap(), "--me", "sam@example.invalid"],
+        None,
+    ));
+    let items = || ok(rehearsal(root, &["items", "--json"], None));
+    let ask = "Could you send me the cedar survey notes before Thursday?";
+    assert!(!items().contains(ask));
+    let out = ok(rehearsal(root, &["sync"], None));
+    assert!(items().contains(ask), "{out}");
+    assert!(out.contains("Checked for asks and situations"), "{out}");
+}
+
+#[test]
 fn a_bad_page_is_refused_and_says_which_record() {
     let folder = Folder(scratch("bad-page"));
     let root = folder.0.clone();
