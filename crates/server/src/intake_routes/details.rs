@@ -8,12 +8,11 @@ use super::{
     kind_name,
 };
 use crate::Shared;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use commitments::{Commitments, item::State};
 use intake::Intake;
 use kernel::nouns::{EntityId, Event, Span, Time, Value as Field};
 use scoring::observe::Handles;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,12 +23,6 @@ const RECENT_DAYS: i64 = 30;
 const SHOWN: usize = 5;
 /// Records on one page.
 const PAGE: usize = 20;
-
-#[derive(Deserialize)]
-pub(super) struct At {
-    #[serde(default)]
-    page: usize,
-}
 
 /// Active or quiet as of `now`. With no record and nothing open there is no date to tell by.
 fn state(last: Option<Time>, open: bool, now: Time) -> Option<&'static str> {
@@ -319,12 +312,17 @@ fn what(e: &Event) -> String {
     }
 }
 
-/// One page of an entity's records, newest first.
-pub(super) fn records(i: &Intake, query: &str, at: At) -> Result<Value> {
-    let id = resolve(i, query)?.entity.id.as_str();
+/// One page of an entity's records, newest first. `query` is `page=N`, from 1.
+pub(super) fn records(i: &Intake, entity: &str, query: Option<&str>) -> Result<Value> {
+    let page: usize =
+        match query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page="))) {
+            Some(n) => n.parse().context("page takes a whole number")?,
+            None => 1,
+        }
+        .max(1);
+    let id = resolve(i, entity)?.entity.id.as_str();
     let all = i.records()?;
     let (_, named) = super::connections::overview(i, &all, Some(id));
-    let page = at.page.max(1);
     let items: Vec<_> = named
         .iter()
         .skip((page - 1).saturating_mul(PAGE))

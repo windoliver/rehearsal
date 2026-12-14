@@ -9,7 +9,7 @@ use crate::{Route, RouteModule, Shared, context_items::ContextItems, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
-    extract::{Path, Query as Params, State},
+    extract::{Path, RawQuery, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -53,8 +53,8 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
             ),
             Route::get(
                 "/view/entity/{entity}/records",
-                move |State(s), Path(id): Path<String>, Params(at): Params<details::At>| {
-                    records.run(s, move |_, i| details::records(i, &id, at))
+                move |State(s), Path(id): Path<String>, RawQuery(query)| {
+                    records.run(s, move |_, i| details::records(i, &id, query.as_deref()))
                 },
             ),
             Route::post("/context", move |State(s), Json(q): Json<Query>| {
