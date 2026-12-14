@@ -68,6 +68,9 @@ fn money_server() {
         if std::io::stdin().read_line(&mut command).unwrap() == 0 {
             break;
         }
+        if command.trim() == "stale" {
+            clock.set(t("2026-02-10T09:00:00Z"));
+        }
         if command.trim() == "statement" {
             clock.set(t("2026-04-02T09:00:00Z"));
             add(

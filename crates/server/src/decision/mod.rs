@@ -294,6 +294,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 data["verdict"] = json!(sit.verdict);
                 data["gaps"] = json!(card.gaps);
                 data["sensitivity"] = json!(card.sensitivity);
+                data["participants"] = json!(runs::participants(s, &w, &plan)?);
                 let questions = shown.choices.iter().flat_map(|c| &c.questions)
                     .filter_map(|q| w.schema.questions.get(&q.template))
                     .filter(|q| !q.text.is_empty())

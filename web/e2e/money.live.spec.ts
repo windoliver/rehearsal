@@ -78,7 +78,7 @@ async function capture(page: Page, name: string) {
 test("a money situation opens Compare in the money view, and its balance question settles from a later statement", async ({ page, served }) => {
   await page.goto(new URL("/s/" + encodeURIComponent(served.situation), page.url()).href);
   const main = page.locator("main");
-  await expect(main).toContainText("the bank warned a day ago that its balance is running low");
+  await expect.soft(main).toContainText("The bank flagged a low balance", {timeout:2200});
   const paths = page.locator('[data-panel="compare.paths"]');
   await expect(paths).toContainText("Balance over the next 12 months, 500 paths per choice");
   const jan31 = "(31 Jan 2026|Jan 31, 2026)";
@@ -116,6 +116,10 @@ test("a money situation opens Compare in the money view, and its balance questio
   await expect(explanation).toContainText("500");
   await expect(explanation).toContainText("sample data");
   await expect(explanation).toContainText("$6,845");
+  await expect(paths).not.toContainText("out of date");
+  await served.step("stale");
+  await page.reload();
+  await expect(paths).toContainText(/balance (is|may be) out of date/i, {timeout:4500});
   await capture(page, "compare");
 
   await served.step("statement");

@@ -129,7 +129,7 @@ elif [[ ${1:-} == demo || ${1:-} == map || ${1:-} == updates ]]; then
     "$bin" --data "$data" scope allow demo-operations person dispatch@example.org >/dev/null
     "$bin" --data "$data" ingest --stdin < integrations/examples/cedar-operations.json >/dev/null
   else
-    "$bin" --data "$data" recommend "Demo · Should I ask Maya to review section two today?" --about maya --wait 0 >/dev/null
+    "$bin" --data "$data" recommend "Demo · Should I ask Maya to review section two today?" --about maya --project cedar --wait 0 >/dev/null
   fi
 else
   data=${REHEARSAL_HOME:-"$HOME/Rehearsal"}

@@ -553,6 +553,27 @@ impl<'a> Advisor<'a> {
     /// `about`; its choices come from the trigger templates for that entity's kind, or
     /// every choice for the kind when none raises a situation.
     pub fn describe(&self, words: &str, about: Option<&EntityId>, now: Time) -> Result<Situation> {
+        self.describe_in_project(words, about, None, now)
+    }
+
+    /// A confirmed project groups the description in a status note. It does
+    /// not replace the person or thing whose behaviour is being compared.
+    pub fn describe_in_project(
+        &self,
+        words: &str,
+        about: Option<&EntityId>,
+        project: Option<&EntityId>,
+        now: Time,
+    ) -> Result<Situation> {
+        if let Some(id) = project
+            && !self
+                .world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.kind.as_str() == "work/project")
+        {
+            return Err(Error::Invalid("Choose an existing project".into()));
+        }
         let words = words.trim();
         if words.is_empty() {
             return Err(Error::Invalid(
@@ -602,7 +623,13 @@ impl<'a> Advisor<'a> {
             "subject".to_owned(),
             Value::Text(subject.as_str().to_owned()),
         );
-        let event = self.append_action(DESCRIBED_EVENT, Vec::new(), fields, now, now)?;
+        let event = self.append_action(
+            DESCRIBED_EVENT,
+            project.cloned().into_iter().collect(),
+            fields,
+            now,
+            now,
+        )?;
         self.raise(Raise {
             trigger: DESCRIBED,
             text: words.to_owned(),

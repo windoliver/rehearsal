@@ -179,6 +179,25 @@ pub(super) async fn saved<V: Wire>(
     super::read(s, move |s| rehearsal::<V>(s, &id, Some(&person), None)).await
 }
 
+// Preserve the machine-facing participant keys for replay. Resolve labels only
+// after the same evidence checks as the events and never expose unrelated cards.
+pub(super) fn participants(
+    s: &Shared,
+    w: &World,
+    plan: &Plan,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut names = std::collections::BTreeMap::new();
+    for c in &plan.choices {
+        if !names.contains_key(c.subject.as_str()) {
+            names.insert(
+                c.subject.to_string(),
+                situations::display_name(s.db(), w, &c.subject)?,
+            );
+        }
+    }
+    Ok(names)
+}
+
 pub(crate) fn simulation<V: Wire>(
     s: &Shared,
     id: &str,
@@ -219,10 +238,18 @@ pub(crate) fn simulation<V: Wire>(
         )
     })?;
     let mut steps = vec![];
+    let mut participants = participants(s, &w, &plan)?;
     for e in serde_json::from_str::<Vec<kernel::nouns::Event>>(&events)? {
+        let mut names = Vec::new();
+        for id in &e.entities {
+            if !participants.contains_key(id.as_str()) {
+                participants.insert(id.to_string(), situations::display_name(s.db(), &w, id)?);
+            }
+            names.push(participants[id.as_str()].clone());
+        }
         steps.push((
             e.at,
-            json!({"engine":e.kind,"who":e.entities,"at":e.at,"fields":e.fields}),
+            json!({"engine":e.kind,"who":e.entities,"names":names,"at":e.at,"fields":e.fields}),
         ));
     }
     let voice = V::voice(s.db());
@@ -249,6 +276,7 @@ pub(crate) fn simulation<V: Wire>(
         return Ok(data);
     }
     data["steps"] = json!(steps.into_iter().map(|(_, line)| line).collect::<Vec<_>>());
+    data["participants"] = json!(participants);
     data["paths"] = json!(choice.paths);
     data["seeds"] = json!(choice.seeds_done);
     Ok(data)

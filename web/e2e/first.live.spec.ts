@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, readdirSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { shotTheme } from "./shotTheme";
 import { checkAgentLinks } from "./agentLinks";
 
 const run = promisify(execFile);
@@ -108,21 +109,6 @@ async function sourcesScreen(page: Page) {
   // No live link names an example situation, run or entity.
   const hrefs = await page.locator("a[href]").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""));
   expect(hrefs.filter((h) => h !== "/world" && h !== "/today" && /^\/(today|s|chat|world)(\/|$)/.test(h))).toEqual([]);
-}
-
-// The app remembers its own theme. A browser color preference alone
-// leaves both recordings dark. Check what the user actually sees.
-async function shotTheme(page: Page, theme: "dark" | "light") {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const html = page.locator("html");
-  if (await html.getAttribute("data-theme") !== theme) {
-    await page.getByRole("button", { name: "Commands", exact: true }).click();
-    const input = page.getByRole("textbox", { name: "Command", exact: true });
-    await input.fill("/theme");
-    await input.press("Enter");
-  }
-  await expect(html).toHaveAttribute("data-theme", theme);
-  await expect(html).toHaveCSS("color-scheme", theme);
 }
 
 test("How Rehearsal thinks replays an estimate correction without writing to the personal folder", async ({ page, up, seen }) => {
@@ -353,6 +339,10 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect.soft(reasoning).toContainText("Reply time · 1 hour", {timeout:1200});
     await expect(reasoning).toContainText(/reply within two days/i);
     await expect(reasoning).toContainText("agreement");
+    const replyTime = page.locator(".cmp tr").filter({hasText:"Median among replies"});
+    await expect.soft(replyTime).toContainText("37 minutes",{timeout:1800});
+    await expect.soft(replyTime).toContainText("21 minutes to 17 hours 13 minutes",{timeout:1800});
+    await expect.soft(replyTime).not.toContainText(/\d+\.\d+ hours/,{timeout:900});
     const send = page.getByRole("form", { name: /send them the message now/i });
     await send.getByRole("link", { name: "Rehearse" }).click();
     await expect(page.locator("main")).toContainText("Nothing is sent");
@@ -628,7 +618,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await select(/Received message/);
     await expect(detail).toContainText("one section at a time");
     await expect(detail).toContainText("demo-mail");
-    const received = new Date("2026-12-07T14:00:00Z");
+    const received = new Date("2026-12-07T22:00:00Z");
     await expect.soft(detail).toContainText(received.toTimeString().slice(0,5), {timeout:1200});
     await expect.soft(detail).not.toContainText(" UTC", {timeout:1200});
     await expect.soft(map.getByRole("button",{name:/^Statement.*Replied/}).first()).not.toContainText("Observation");
@@ -637,7 +627,9 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect(detail).toContainText("When the draft was ready");
     await expect(detail).toContainText("Your statement");
     const quiet = map.getByRole("switch", { name: "Show quiet entities" });
-    await expect(map).toContainText("3 quiet entities hidden");
+    await expect(map).toContainText("2 quiet entities hidden");
+    await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
+    await expect(map.locator(".relation-list")).not.toContainText("Cedar Mill");
     await quiet.check();
     await select(/Reviews.*Cedar/);
     await expect(detail).toContainText("medium");
@@ -661,7 +653,8 @@ test("the knowledge map walks from a dated message to a statement, model link an
     expect(full.shown.choices.length).toBeGreaterThan(1);
     expect(full.forecasts.data.rows.length).toBeGreaterThan(0);
     await quiet.uncheck();
-    await expect(map.locator(".relation-list")).toHaveCount(0);
+    await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
+    await expect(map.locator(".relation-list")).not.toContainText("Cedar Mill");
     await expect(detail).toContainText(/runs · done/);
     expect(await snapshot()).toEqual(full);
     await quiet.check();
@@ -808,7 +801,7 @@ test("an agent can propose cited guidance and the reader can change its use with
     await methods.getByLabel("Working wording").fill("Check which date works first.");
     await methods.getByLabel("Pack template").selectOption("people/person_ask_them");
     await methods.getByRole("button", {name:"Accept",exact:true}).click();
-    await expect(methods).toContainText("Choice · people/person_ask_them");
+    await expect(methods).toContainText("Choice · Ask them · People",{timeout:1800});
     await page.reload();
     await expect(methods).toContainText("Check which date works first.");
     await methods.getByText("Source passage").click();
@@ -947,7 +940,8 @@ test("field demo opens a four-choice simulation for a new kind and checks the or
     const explanation = page.getByRole("region",{name:"Behind this comparison"});
     await expect(explanation).toContainText("4 hours");
     await expect.soft(explanation).toContainText("Hours per upload · 4 hours",{timeout:1200});
-    await expect.soft(panel(page,"compare","ranking")).not.toContainText("delay of transfer",{timeout:1200});
+    await expect.soft(panel(page,"compare","ranking")).toContainText("If hours per upload were", {timeout:1600});
+    await expect.soft(panel(page,"compare","split")).not.toContainText("Cedar-ridge", {timeout:1200});
     await page.getByRole("link",{name:"Open map"}).click();
     await page.getByRole("link",{name:/Open Cedar Ridge/}).click();
     const info = page.getByRole("region",{name:"At a glance"});
@@ -1556,12 +1550,15 @@ test("a reviewed chat excerpt suggests an estimate correction on the existing ca
 
 test("a crowded map explains its limits and opens hidden links without leaving the subject", async ({page}) => {
   await withLauncher(page, "map", async folder => {
-    // The map now opens the linked card in place. Give the selected fixture
-    // a real subject so the attached details come through the normal route.
-    execFileSync(BINARY, ["--data", folder, "intake"], {
-      input: ["A survey site.", "thing", "Orchard 7", "work/project", "A milestone slips",
-        "The survey runs late", "Will it land on time?", "demo-mail", "yes", ""].join("\n"),
-    });
+    // Every linked subject needs a real card. Quiet subjects are hidden by
+    // default, so include them explicitly before exercising the connection cap.
+    const file = join(folder, "orchards.json");
+    writeFileSync(file, JSON.stringify({entities: Array.from({length: 8}, (_, i) => ({
+      mode: "thing", name: "Orchard " + i, kind: "work/project", sentence: "A survey site.",
+      event: "A milestone slips", dependencies: "The survey runs late",
+      prediction: "Will it land on time?", source: "demo-mail",
+    }))}));
+    execFileSync(BINARY, ["--data", folder, "intake", "import", file, "--apply"]);
     await page.route("**/view/entity/maya", async route => {
       const response = await route.fetch();
       const view = await response.json();
@@ -1580,6 +1577,7 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     const detail = map.getByRole("region",{name:"Selected context"});
     await expect(detail).toContainText("Last record", {timeout:15000});
     await expect(detail.locator(".km-state")).toContainText("Last record Dec 7, 2026");
+    await map.getByRole("switch", {name:"Show quiet entities"}).check();
     await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
     await expect(map.getByRole("button",{name:/Reviews.*Cedar/}).last()).toHaveAccessibleDescription(/assumption/i);
     await detail.getByText("2 more model parts").click();
@@ -1655,6 +1653,10 @@ test("personal walkthrough follows seven sent messages through a recorded choice
     const cli = (args: string[], input?: string) =>
       execFileSync(BINARY, ["--data", folder, ...args], { input, encoding: "utf8" });
     const native = JSON.parse(readFileSync(join(ROOT, "integrations/examples/cedar-review.json"), "utf8"));
+    // The sample setup has already been reviewed. Watch only this exercise's changes.
+    const baseline = page.getByRole("region", { name: "What changed" });
+    await baseline.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(baseline).toHaveCount(0);
     // Keep the original exchange within the rolling activity window,
     // even when running the walkthrough months after the sample was written.
     const day = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
@@ -1689,7 +1691,7 @@ test("personal walkthrough follows seven sent messages through a recorded choice
           ...native.records[0],
           native_id: name + j + "-out",
           thread_id: name + j,
-          source_ts: date + "T09:00:00Z",
+          source_ts: date + "T17:00:00Z",
           recipients: { to: [addr], cc: [] },
           subject: topic,
           body_text: request,
@@ -1698,7 +1700,7 @@ test("personal walkthrough follows seven sent messages through a recorded choice
           ...native.records[1],
           native_id: name + j + "-in",
           thread_id: name + j,
-          source_ts: date + "T11:00:00Z",
+          source_ts: date + "T19:00:00Z",
           sender_id: addr,
           subject: "Re: " + topic,
           body_text: response,
@@ -1711,6 +1713,8 @@ test("personal walkthrough follows seven sent messages through a recorded choice
     const focus = me.getByLabel("My priority");
     await expect(me).toBeVisible();
     await expect(me).toContainText("7 sent");
+    await expect(page.locator("main")).not.toContainText("Cedar Mill");
+    await expect.soft(page.getByLabel("Draft for someone else")).toHaveValue(/\nCedar\n- Next: answer Maya/, {timeout:1500});
     await me.getByText("What shaped this suggestion?").click();
     await me.getByText("What shaped this suggestion?").click();
     await focus.selectOption("review");
@@ -1736,6 +1740,8 @@ test("personal walkthrough follows seven sent messages through a recorded choice
     await expect(me).toContainText("1 choice");
     await focus.selectOption("review");
     await expect(me).toContainText("You chose");
+    await expect(page.getByLabel("Draft for someone else")).not.toHaveValue(/\nOther\n/);
+    await expect(page.getByLabel("Draft for someone else")).toHaveValue(/\nCedar\n- Decided: .*section two.*\[Source 1\]/, {timeout:3500});
     expect(seen.failed).toEqual([]);
   });
 });

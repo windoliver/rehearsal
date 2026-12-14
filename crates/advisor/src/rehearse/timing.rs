@@ -87,6 +87,7 @@ impl Timing {
                 (0, m) => format!("{m} min"),
                 (1, 0) => "1 hour".to_owned(),
                 (h, 0) => format!("{h} hours"),
+                (h, _) if h >= 3 => format!("about {} hours", (minutes + 30) / 60),
                 (h, m) => format!("{h} h {m} min"),
             }
         });
@@ -322,6 +323,20 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_approximate_reply_median_does_not_imply_minute_precision_for_long_waits() {
+        let measured = Timing::measured(
+            Span(172800),
+            0.6,
+            Some(6.05),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(measured.delay.as_deref(), Some("about 6 hours"));
+        assert_eq!(measured.delay_seconds, Some(21780));
+    }
 
     #[test]
     fn spans_in_words() {

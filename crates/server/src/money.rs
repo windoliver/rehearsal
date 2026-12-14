@@ -129,15 +129,31 @@ pub fn money_view(db: &Db, id: &str, now: Time) -> Result<Json_, Refusal> {
         }));
     };
     let floor = text("floor").and_then(|f| f.parse::<Decimal>().ok());
-    let balance_at = history
+    let latest = history
         .iter()
         .filter(|e| {
             e.kind.as_str() == BALANCE
                 && e.entities.contains(subject)
                 && e.fields.contains_key("amount")
         })
-        .map(|e| e.at)
-        .max();
+        .max_by_key(|e| e.at);
+    let balance_at = latest.map(|e| e.at);
+    // An unrelated stale calendar or a newer transaction cannot tell us
+    // whether this particular balance source is current.
+    let stale = crate::views::sources::stale(db, now).map_err(internal)?;
+    let balance_stale = latest.is_some_and(|event| {
+        let lines = event
+            .fields
+            .get("seen_via")
+            .and_then(Value::as_text)
+            .and_then(|s| serde_json::from_str::<Vec<ingest::Line>>(s).ok())
+            .unwrap_or_default();
+        if lines.is_empty() {
+            now.since(event.at) > crate::views::sources::STALE_AFTER
+        } else {
+            lines.iter().all(|line| stale.contains(&line.source))
+        }
+    });
 
     let frame = Frame {
         as_of: now,
@@ -253,7 +269,7 @@ pub fn money_view(db: &Db, id: &str, now: Time) -> Result<Json_, Refusal> {
         "months": MONTHS,
         "paths": PATHS,
         "as_of": now,
-        "balance": { "amount": balance.to_string(), "at": balance_at },
+        "balance": { "amount": balance.to_string(), "at": balance_at, "stale": balance_stale },
         "floor": floor.map(|f| f.to_string()),
         "flow": flow,
         "cut": cut,

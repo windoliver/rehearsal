@@ -5,7 +5,7 @@
     {
       "type": "message",
       "native_id": "cedar-request",
-      "source_ts": "2026-12-07T09:00:00Z",
+      "source_ts": "2026-12-07T17:00:00Z",
       "thread_id": "cedar-survey",
       "sender_id": "sam@example.com",
       "recipients": { "to": ["maya@example.org"], "cc": [] },
@@ -16,7 +16,7 @@
     {
       "type": "message",
       "native_id": "cedar-reply",
-      "source_ts": "2026-12-07T14:00:00Z",
+      "source_ts": "2026-12-07T22:00:00Z",
       "thread_id": "cedar-survey",
       "sender_id": "maya@example.org",
       "recipients": { "to": ["sam@example.com"], "cc": [] },

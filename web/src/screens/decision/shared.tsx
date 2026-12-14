@@ -28,9 +28,11 @@ export const pretty = (s: string) =>
     .replace(/-v\d+$/, "")
     .replaceAll("_", " ");
 export const sentence = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
-export function pathSummary(text: string) {
+export function pathSummary(text: string, names: Record<string, string> = {}) {
   // Step names contain the participants followed by the pack's event ID.
-  return text.replace(/([\w.-]+) ([\w-]+\/[\w-]+)/g, (_, who, what) => sentence(who) + " " + pretty(what));
+  return text.replace(/([\w.-]+(?:, [\w.-]+)*) ([\w-]+\/[\w-]+)/g, (_, who: string, what: string) =>
+    who.split(", ").map(id => Object.hasOwn(names, id) ? names[id] : sentence(id)).join(", ") + " " + pretty(what)
+  );
 }
 export function fidelityReason(why: string) {
   if (why === "no model and prompt set are wired yet") return "Personal replies are unavailable because no model is connected";

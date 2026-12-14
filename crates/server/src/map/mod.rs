@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 pub use attached::{Attached, Wanted};
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
+pub(crate) use join::Bindings;
 use join::{Join, Part, Parties};
 pub use records::{Page, Place, PlaceList, Places};
 

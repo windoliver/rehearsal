@@ -55,6 +55,7 @@ export type Comparison = Base & {
   subject: string;
   canRehearse: boolean;
   subjectName?: string;
+  participants?: Record<string, string>;
   text: string;
   open: boolean;
   taken?: { choice?: string | null; by: "you" | "message" | "deadline" } | null;
@@ -100,6 +101,16 @@ function answers(q: Question, except?: string) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** Durations stay numeric in the saved comparison and export. */
+export function duration(hours: number) {
+  const minutes = Math.round(hours * 60);
+  if (minutes === 0 && hours > 0) return "under a minute";
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  const hrs = h === 1 ? "1 hour" : h + " hours";
+  const mins = m === 1 ? "1 minute" : m + " minutes";
+  return !h ? mins : !m ? hrs : hrs + " " + mins;
 }
 
 function Outcomes({ v }: { v: Comparison }) {
@@ -191,13 +202,15 @@ function Outcomes({ v }: { v: Comparison }) {
           if (!q) return "Not forecast";
           if (!c.done) return pending;
           if (!q.spread) return answers(q);
+          const { median, low, high, unit } = q.spread;
+          const hours = unit === "hours" || unit === "hour";
           return (
             <>
               <b>
-                {number.format(q.spread.median)} {q.spread.unit}
+                {hours ? duration(median) : number.format(median) + " " + unit}
               </b>
               <small>
-                80% interval · {number.format(q.spread.low)}–{number.format(q.spread.high)}
+                80% interval · {hours ? duration(low) + " to " + duration(high) : number.format(low) + "–" + number.format(high)}
               </small>
             </>
           );
@@ -340,7 +353,10 @@ export function LiveCompare({ id }: { id: string }) {
   const explain = (text?: string) => text?.replace(/^[Uu]ntested: /, "").replace(/\b[\w-]+\/[\w-]+/g, name);
   const behaviour = v?.basis?.timingBehaviour;
   const sensitivity = v && behaviour
-    ? explain(v.sensitivity?.replaceAll("delay of " + behaviour, () => timingName(v)))
+    ? explain(v.sensitivity)?.replaceAll("delay of " + name(behaviour), () => {
+        const label = timingName(v);
+        return /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+      })
     : explain(v?.sensitivity);
   const gapLeader = v?.gaps?.[0]?.lead;
   // A situation about an account is drawn in the money view, in place of the outcomes.
@@ -607,7 +623,7 @@ export function LiveCompare({ id }: { id: string }) {
                         : shown.lead.question === "people/replies_within-v1" ? "Reply in time" : "Yes"}/>
                       <span>
                         {c.paths.why
-                          ? pathSummary(c.paths.why)
+                          ? pathSummary(c.paths.why, v.participants)
                           : c.done
                             ? "No split among completed paths."
                             : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}

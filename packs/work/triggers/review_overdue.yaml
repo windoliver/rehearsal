@@ -3,7 +3,7 @@
 # within two days?": review it now, tell its author when, hand it on, or leave it.
 trigger: work/review_overdue-v1
 about: work/change
-text: a review was asked of you a day ago and it is not done
+text: A requested review is still waiting for you.
 after: work/review_asked
 within: 1d
 fires_unless: {first_of: {events: {reviewed: work/reviewed, merged: work/merged}, otherwise: "no"}}

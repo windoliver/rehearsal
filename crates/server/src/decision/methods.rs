@@ -165,7 +165,13 @@ pub(super) fn applicable(s: &Shared, sit: &situations::Situation) -> Result<Vec<
         .filter(|r| r.state == Standing::InUse)
         .map(|r| {
             json!({
-                "id":r.id,"name":r.name,"text":r.text,"title":title(r),
+                "id":r.id,"name":r.name,"text":r.text,"title":match &r.compiled {
+                    Some(Compiled::Move(c)) if c.opens.is_empty() => "Choice · Not forecast".to_owned(),
+                    Some(Compiled::Move(_)) => "Choice".to_owned(),
+                    Some(Compiled::Cue(_)) => "Trigger".to_owned(),
+                    Some(Compiled::Measure(_)) => "Question".to_owned(),
+                    _ => title(r),
+                },
                 "choices":sit.choices.iter().filter(|c|matches(r,sit,c)).map(|c|&c.choice).collect::<Vec<_>>()
             })
         })

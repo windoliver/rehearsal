@@ -25,7 +25,7 @@ type Turn = {
   reply: { predictions?: Predictions; why?: string };
 };
 type Step =
-  | { at: string; engine: string; who: string[]; fields: Record<string, unknown> }
+  | { at: string; engine: string; who: string[]; names?: string[]; fields: Record<string, unknown> }
   | { at: string; speaker: string; speech: string; trigger: string; cites: string[] };
 type Chat = Base & {
   person: string;
@@ -54,6 +54,7 @@ type Simulation = Base & {
   text: string;
   person: string;
   paths?: Paths;
+  participants?: Record<string, string>;
   steps?: Step[];
   failed: number;
   asked: number;
@@ -132,7 +133,7 @@ function Timeline({ steps, run }: { steps: Step[]; run?: Simulation }) {
           {"engine" in e ? (
             <div className="gm" data-state-line="">
               <b>Engine · {sentence(pretty(e.engine))}</b>
-              {e.who.length > 0 && " · " + e.who.map(sentence).join(", ")}
+              {e.who.length > 0 && " · " + (e.names ?? e.who.map(sentence)).join(", ")}
               {Object.entries(e.fields).map(([k, v]) => (
                 <span key={k}>
                   {" "}
@@ -769,7 +770,7 @@ export function LiveRuns({ id, seed }: { id: string; seed: string }) {
                     ))}
                   </div>
                 )}
-                {run.paths?.why && <p className="reply-basis">{pathSummary(run.paths.why)}</p>}
+                {run.paths?.why && <p className="reply-basis">{pathSummary(run.paths.why, run.participants)}</p>}
               </>
             )}
             {chat && (p ? <Spread p={p} /> : <p>No simulated reply for this turn.</p>)}

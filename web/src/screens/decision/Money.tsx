@@ -23,7 +23,7 @@ export type Money = {
   unit?: string | null;
   months: number;
   paths: number;
-  balance?: { amount: string; at?: string | null };
+  balance?: { amount: string; at?: string | null; stale?: boolean };
   floor?: string | null;
   flow?: { low?: string | null; median?: string | null; high?: string | null; grounding: string } | null;
   cut?: string | null;
@@ -86,7 +86,11 @@ export function toPaths(m: Money): ComparePathsView {
     panels: {
       paths: ready({
         heading: `Balance over the next ${N} months, ${m.paths.toLocaleString()} paths per choice`,
-        note: [m.unit, at && `from the balance on ${day(at)}`].filter(Boolean).join(" · "),
+        note: [
+          m.unit,
+          at && `from the balance on ${day(at)}`,
+          m.balance?.stale && "This balance may be out of date. Check your latest statement before choosing.",
+        ].filter(Boolean).join(" · "),
         floor: floor === undefined ? undefined : { value: floor, label: `your floor, ${money(floor)}` },
         max: top * 1.05,
         min: bottom < 0 ? bottom * 1.05 : 0,

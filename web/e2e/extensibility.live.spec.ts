@@ -1,4 +1,5 @@
 // The real field demo. Only the fixed, invented example authorizes automatic import.
+import { shotTheme } from "./shotTheme";
 import { expect, test, type Locator } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -69,7 +70,7 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     if (process.env.FIELD_SHOTS) {
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["dark", "light"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await shotTheme(page, theme);
         await panel.screenshot({ path: join(root, "web/shots/live/field-" + name + "-" + theme + ".png") });
       }
     }
@@ -102,9 +103,10 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await expect(methods.locator(".method-source")).toContainText("Ask for a signal check");
     await methods.getByText("Edit mapping").click();
     await methods.getByLabel("Pack template").selectOption("fieldsite/check_signal");
+    await expect(methods.locator("select[name=target] option:checked")).toHaveText("Check signal · Fieldsite");
     await show(methods, "method");
     await methods.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(move).toContainText("Choice · fieldsite/check_signal");
+    await expect(move).toContainText("Choice · Check signal · Fieldsite");
     await page.getByRole("link", { name: "Today", exact: true }).first().click();
     await page.getByRole("article").getByRole("link", { name: "Compare choices" }).click();
     await expect(page.locator(".cmp")).toContainText("80% interval", { timeout: 120_000 });
@@ -125,7 +127,8 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await expect(page.getByText("Guidance used")).toHaveCount(0);
     await page.getByRole("radio", { name: /Ask for a signal check/ }).check();
     await page.getByText("Guidance used").click();
-    const choice = page.getByRole("checkbox", { name: /fieldsite\/check_signal/ });
+    const choice = page.getByRole("checkbox", { name: /Ask for a signal check/i });
+    await expect.soft(choice).not.toHaveAccessibleName(/fieldsite\//, {timeout:1200});
     await expect(choice).toBeVisible();
     await expect(choice).not.toBeChecked();
     await show(page.locator('[data-panel="compare.take"]'), "choice");
@@ -137,6 +140,7 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await expect(scene.locator("[data-actor]")).toHaveAttribute("data-actor", "operator", {timeout:3000});
     await expect(scene.locator("[data-actor] img")).toHaveJSProperty("naturalWidth", 256);
     const events = page.locator('[data-panel="runs.run"] [data-state-line]');
+    await expect(events.first()).toContainText("Cedar Ridge",{timeout:2200});
     const received = (await events.allTextContents()).some(line => /received/i.test(line));
     await expect(scene).toHaveAttribute("data-phase", received ? "arrived" : "outbound");
     // A live sample can be a whole percentage. Measure a decimal in the same grid.

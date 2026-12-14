@@ -277,6 +277,8 @@ struct RecommendBody {
     text: Option<String>,
     #[serde(default)]
     about: Option<EntityId>,
+    #[serde(default)]
+    project: Option<EntityId>,
     /// Two to four people to put the ask in `text` to (issue #134).
     #[serde(default)]
     candidates: Vec<EntityId>,
@@ -295,6 +297,12 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
         Err(r) => return r,
     };
     blocking(shared, move |shared| {
+        if b.project.is_some() && b.about.is_none() {
+            return Err(refused(
+                StatusCode::BAD_REQUEST,
+                "A project needs a decision subject",
+            ));
+        }
         if b.about.is_some() && b.text.is_none() {
             return Err(refused(
                 StatusCode::BAD_REQUEST,
@@ -315,7 +323,10 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
                 Some(words) if !b.candidates.is_empty() => {
                     Some(a.describe_candidates(words, &b.candidates, now)?.id)
                 }
-                Some(words) => Some(a.describe(words, b.about.as_ref(), now)?.id),
+                Some(words) => Some(
+                    a.describe_in_project(words, b.about.as_ref(), b.project.as_ref(), now)?
+                        .id,
+                ),
                 None => None,
             };
             Ok((passed, described))

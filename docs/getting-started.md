@@ -33,6 +33,8 @@ Choose a person, project or other entity on the map to see everything attached t
 
 Blue nodes show records and topics. Model links show assumptions. Green nodes show the decision and results. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
 
+**Keep a decision with its project.** Tell your agent “Compare how to ask Maya about section two and file the decision under Cedar.” For a project and person already in your folder, the command is `rehearsal recommend "Should I ask Maya to review section two?" --about maya --project cedar`. Maya is the person in the comparison. Cedar is the heading in your weekly status note after you choose. Rehearsal sends nothing.
+
 **Why did this rank first?** The map weighs open decisions, requests, forecasts, recent records and the strength of confirmed dependencies at either end of an arrow. Sharing a record alone adds no dependency weight. In `./start case`, the hypothesis has two outgoing links to evidence. Each source has just one incoming link. The rank helps you decide what to inspect first. It says nothing about whether the hypothesis is true.
 
 Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.

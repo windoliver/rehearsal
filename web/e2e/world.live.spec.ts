@@ -1,7 +1,7 @@
 // #23 · an invented supplier, an estimate and the link between them, on a fresh store.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,13 +14,16 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
       encoding: "utf8", input, env: { ...process.env, REHEARSAL_EXAMPLE_ROOT: data, REHEARSAL_EXAMPLE_SEED: "42" },
     });
   try {
-    for (const [name, kind] of [["Kestrel", "supplier"], ["PO-201", "order"]]) {
-      cli(["intake"], [name + " for the box shipment.", "thing", name, "delivery/" + kind,
+    for (const [name, kind] of [["Kestrel", "supplier"], ["Box shipment", "order"]]) {
+      cli(["intake"], [kind === "order" ? "Boxes for the survey." : name + " for the box shipment.", "thing", name, "delivery/" + kind,
         "Order placed", "Supplier lead time", "Arrival within 14 days", "Quotes", "yes", ""].join("\n"));
     }
-    cli(["add", join(import.meta.dirname, "../../packs/delivery/fixtures/exports/quotes.csv"),
+    // Use the order's readable name in the interview and its stable key in the quote.
+    const quotes = join(data, "box-quotes.csv");
+    writeFileSync(quotes, readFileSync(join(import.meta.dirname, "../../packs/delivery/fixtures/exports/quotes.csv"), "utf8").replace("po-201,", "box-shipment,"));
+    cli(["add", quotes,
       "--as", "delivery/quotes_csv", "--source", "quotes"]);
-    const { described } = JSON.parse(cli(["recommend", "Order the boxes today?", "--about", "po-201", "--wait", "0", "--json"]));
+    const { described } = JSON.parse(cli(["recommend", "Order the boxes today?", "--about", "box-shipment", "--wait", "0", "--json"]));
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     await page.goto(new URL("/s/" + described, page.url()).href);
     await expect(page.locator(".cmp")).toContainText(/within 14 days/i, { timeout: 120_000 });
@@ -30,7 +33,7 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect(take.getByRole("button",{name:"I’m taking this"})).toBeEnabled({timeout:120_000});
     await expect(page.locator(".cmp")).toContainText("80% interval");
     await expect(page.locator('[data-panel="compare.trust"]')).not.toContainText(/replies|personal|voice/i);
-    await expect(page.locator('[data-panel="compare.trust"]')).toContainText("PO-201");
+    await expect(page.locator('[data-panel="compare.trust"]')).toContainText("Box shipment");
     for (const choice of await choices.all()) {
       await choice.check();
       await expect(take.getByRole("button", { name: "I’m taking this" })).toHaveCount(1);
@@ -42,6 +45,7 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await take.getByRole("radio",{name:/ask the supplier/i}).check();
     await take.getByRole("link",{name:"Open the runs"}).click();
     await expect(page.locator("main")).toContainText(/where the runs went/i);
+    await expect(page.locator("[data-state-line]").first()).toContainText("Box shipment", {timeout:2500});
     await expect(take.getByRole("link", { name: "Rehearse" })).toHaveCount(0);
   } finally {
     cli(["down"]);

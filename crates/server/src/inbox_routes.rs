@@ -206,8 +206,8 @@ async fn blocking(
 /// meeting its speakers and the names its invite suggests.
 fn shown(inbox: &Inbox<'_>, item: &Item) -> Value {
     let mut v = json!(item);
-    v["receipt"] = json!(if document_saved(item) {
-        format!("{} · Saved as a document", item.name)
+    v["receipt"] = json!(if let Some(message) = filed_message(item) {
+        format!("{} · {message}", item.name)
     } else {
         item.to_string()
     });
@@ -545,10 +545,29 @@ fn sentence(text: &str) -> String {
 }
 
 // File hashes remain available to clients on the structured item.
-fn document_saved(item: &Item) -> bool {
-    item.state == ItemState::Filed
-        && item.source.as_deref() == Some("documents")
-        && item.stored.starts_with("a document under its hash,")
+fn filed_message(item: &Item) -> Option<String> {
+    if item.state != ItemState::Filed {
+        return None;
+    }
+    if item.route == Some(Route::Method) {
+        let count = item
+            .stored
+            .split_whitespace()
+            .next()?
+            .parse::<usize>()
+            .ok()?;
+        let noun = if count == 1 {
+            "statement"
+        } else {
+            "statements"
+        };
+        return Some(format!(
+            "{count} draft method {noun} ready for review. Only accepted statements are used"
+        ));
+    }
+    (item.source.as_deref() == Some("documents")
+        && item.stored.starts_with("a document under its hash,"))
+    .then(|| "Saved as a document".into())
 }
 
 /// One item as the Sources screen lists it: its receipt and what it waits for.
@@ -556,8 +575,9 @@ fn row(inbox: &Inbox<'_>, item: &Item) -> Value {
     use ingest::inbox::Audio;
     let route = item.route.map(Route::name).unwrap_or_default();
     let detail = match item.state {
-        ItemState::Filed if document_saved(item) => "Saved as a document".to_owned(),
-        ItemState::Filed => format!("Routed: {route} · {}", item.stored),
+        ItemState::Filed => {
+            filed_message(item).unwrap_or_else(|| format!("Routed: {route} · {}", item.stored))
+        }
         ItemState::Proposed => format!("Proposed: {route} · it waits for your yes"),
         _ => sentence(&item.stored),
     };
