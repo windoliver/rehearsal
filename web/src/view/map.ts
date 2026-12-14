@@ -236,6 +236,30 @@ export interface Lead {
   records: { id: Text; at: Text; kind: Text; source: string }[];
 }
 
+/** Open asks in either direction, with the day of the last exchange if known. */
+export interface BothWays {
+  entity: Named;
+  you_owe: Count;
+  owed_to_you: Count;
+  last_exchange: string;
+  /** You are waiting on them and they have no open ask of you. */
+  one_way: boolean;
+}
+
+/** Someone on records with the same intermediary. */
+export interface SharedWith {
+  entity: Named;
+  count: Count;
+  records: Lead["records"];
+}
+
+/** A lead. Count distinct pairs who share no record, with examples from each side. */
+export interface Passage {
+  via: Named;
+  count: Count;
+  pairs: [SharedWith, SharedWith][];
+}
+
 /**
  * The answer to a question about the map (issue 173). The CLI and the agent tools get the
  * same one, without what is kept on this machine.
@@ -243,7 +267,7 @@ export interface Lead {
 export interface MapAnswer {
   /** The version of the model it was read from. */
   version: 3;
-  ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads";
+  ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;
   /** How many match, listed here or not. For `about`, how many links it has. */
@@ -272,6 +296,8 @@ export interface MapAnswer {
   /** Each chain of links in order, from the first entity to the second. */
   paths: Tie[][];
   leads: Lead[];
+  both_ways: BothWays[];
+  passes_through: Passage[];
   /** The entities a name may mean, when it names no entity or more than one. */
   candidates: Named[];
   /** What a reader should know that the rows do not say. */
