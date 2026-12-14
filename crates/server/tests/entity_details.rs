@@ -225,7 +225,8 @@ fn the_details_count_what_is_attached_and_name_where_to_read_more() {
                 MAYA,
                 &[SAM],
                 "I'll send the tide table.",
-                json!({"subject": "Tides"})
+                // A thread's id can be an address. Nobody wrote it to be read.
+                json!({"subject": "Tides", "thread_id": "https://mail.example.org/t/9"})
             ),
             // Maya is copied in, so it is one of her records, though not an exchange with her.
             message(

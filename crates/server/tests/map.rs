@@ -546,6 +546,7 @@ fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
             ("account", "00004217"),
             ("counterparty", "Invented Press"),
             ("memo", "Invoice at https://press.example.org/17."),
+            ("raw_ref", "https://bank.example.org/raw/1"),
             ("source", "bank"),
         ],
     );
@@ -582,6 +583,11 @@ fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
         json!([{"name": "https://press.example.org/17", "at": LATELY, "source": "bank", "records": 1}])
     );
     assert_eq!(places["files"]["total"], 0);
+    assert_eq!(
+        w.card("office")["statements"],
+        json!([]),
+        "nothing is known of it, and nothing is modelled"
+    );
     w.running.stop();
 }
 
@@ -1213,6 +1219,8 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         "received",
         "decisions",
         "held",
+        "merged",
+        "change",
     ];
     let packs = pack_words();
     for probe in [

@@ -130,8 +130,28 @@ test("an entity's details say if it is active, what is attached and where to rea
     await detail.getByText("All details", { exact: true }).click();
     await expect(detail).toContainText("Records · 1");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    // A contact in My connections has the same details.
+    await page.goto(new URL("/world?me", page.url()).href);
+    await map.getByRole("button", { name: /Messages · Maya/ }).click();
+    await expect(detail.getByRole("region", { name: "About Maya" })).toContainText("Last record " + day(1));
     expect(asked).toEqual([]);
     expect(writes).toEqual([]);
+
+    // Five key statements at most, and every one of them under All details.
+    for (const then of ["asks for the date in writing", "replies within one day", "sends notes in the margin", "asks for one section at a time", "sends a short list"])
+      await page.evaluate(async (then) => {
+        const body = JSON.stringify({ action: "observe", entity: "maya", when: "a draft is long", then });
+        const reply = await fetch("/intake", { method: "POST", headers: { "content-type": "application/json" }, body });
+        if (!reply.ok) throw new Error(await reply.text());
+      }, then);
+    await page.goto(new URL("/world?focus=maya", page.url()).href);
+    await expect(detail).toContainText("5 of 7, most confident first");
+    await expect(detail.locator(".km-claim")).toHaveCount(5);
+    await detail.getByText("All details", { exact: true }).click();
+    await expect(detail).toContainText("Statements · 7");
+    await expect(detail.locator(".km-claim")).toHaveCount(5 + 7);
   } finally {
     cli(["down"]);
     rmSync(data, { recursive: true, force: true });
