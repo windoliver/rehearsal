@@ -221,6 +221,49 @@ fn a_candidate_with_no_record_is_held_back_with_the_reason_and_never_ranked() {
     );
 }
 
+/// A quick reply is known before silence is. Counting it early would leave only the asks
+/// that were answered in the record.
+#[test]
+fn an_ask_counts_only_once_its_whole_window_is_read_whether_or_not_it_was_answered() {
+    let db = fresh("candidates-open-window");
+    let world = world_with(&["priya", "omar"]);
+    for who in ["priya", "omar"] {
+        let at = later(-2);
+        record(
+            &db,
+            &format!("ask-{who}"),
+            "people/message",
+            at,
+            &[who],
+            &[],
+        );
+        let at = later(-1);
+        record(
+            &db,
+            &format!("back-{who}"),
+            "people/replied",
+            at,
+            &[who],
+            &[],
+        );
+    }
+    let at = later(-96);
+    record(&db, "ask-omar-old", "people/message", at, &["omar"], &[]);
+    let advisor = advisor(&db, &world, runs());
+
+    // Now, and three days on with nothing more read: the clock alone closes no window.
+    for now in [raised(), later(72)] {
+        let who = [id("priya"), id("omar")];
+        let s = advisor.describe_candidates(WORDS, &who, now).unwrap();
+        let record = |i: usize| {
+            let c = s.choices[i].candidate.as_ref().unwrap();
+            (c.asks, c.replied, c.held_back.is_some())
+        };
+        assert_eq!(record(0), (0, 0, true), "Priya's only window is open");
+        assert_eq!(record(1), (1, 0, false), "Omar's old ask went unanswered");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 3. Taking a candidate commits that candidate's forecasts only. The others go void.
 

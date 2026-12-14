@@ -6,8 +6,8 @@
 //!   and an active behaviour of their kind emits that event when they are asked. Every
 //!   candidate is of one kind, so one question ranks them all.
 //! - Their own record: each ask you sent them (an event that such a behaviour answers)
-//!   whose window has passed, read by the question's own rule, as a forecast of it would
-//!   be settled: answered inside the window, or not. A void one does not count.
+//!   whose window has passed and been read, by the question's own rule, as a forecast of
+//!   it would be settled: answered inside the window, or not. A void one does not count.
 //! - Each candidate with a record is played at their own reply rate. One with none is
 //!   held back, with the reason, and not played: it is never ranked. With no candidate
 //!   played there is no run set, and so no pick.
@@ -93,8 +93,8 @@ pub(super) fn asking(world: &World, kind: &KindId) -> std::result::Result<Asking
     ))
 }
 
-/// A candidate's own record at `now`: the asks you sent them whose window has passed,
-/// and how many they answered inside it.
+/// A candidate's own record as `log` holds it: the asks you sent them whose window has
+/// passed and been read, and how many they answered inside it.
 pub(super) fn record(world: &World, asking: &Asking, who: &EntityId, log: &Log) -> (u32, u32) {
     let Some(qt) = world.schema.questions.get(&asking.question) else {
         return (0, 0);
@@ -103,9 +103,15 @@ pub(super) fn record(world: &World, asking: &Asking, who: &EntityId, log: &Log) 
     let sent = log
         .events
         .iter()
-        .filter(|e| asking.asks.contains(&e.kind) && e.touches(who) && e.at < log.now);
+        .filter(|e| asking.asks.contains(&e.kind) && e.touches(who));
     for e in sent {
-        let Some(observer) = qt.fill(who.clone(), e.at, Vec::new()).predicate_observer() else {
+        let q = qt.fill(who.clone(), e.at, Vec::new());
+        // A reply is known at once, silence only when the window has been read to its end.
+        // An ask counts from then on, so the rate is not only of those answered.
+        if q.due > log.now.min(log.read_to) {
+            continue;
+        }
+        let Some(observer) = q.predicate_observer() else {
             continue;
         };
         if let Reading::Value { value, .. } = observer.read(log) {
@@ -209,7 +215,7 @@ impl Advisor<'_> {
             let (asks, replied) = record(self.world, asking, who, &log);
             let held_back = (asks == 0).then(|| {
                 "no record of their own: no ask you sent them has a reply window that has \
-                 passed"
+                 passed and been read"
                     .to_owned()
             });
             let why = match &held_back {

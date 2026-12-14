@@ -295,7 +295,7 @@ fn recommend_puts_one_ask_to_candidates_each_on_their_own_record() {
     assert_eq!(
         why,
         "held back, not ranked: no record of their own: no ask you sent them has a reply \
-         window that has passed"
+         window that has passed and been read"
     );
 
     let out = ok(rehearsal(
