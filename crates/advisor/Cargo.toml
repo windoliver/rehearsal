@@ -46,3 +46,5 @@ advisor = { path = ".", features = ["first-wording"] }
 spec = { path = "../../spec" }
 # Rehearsal's tests run package 3.5's fidelity test first, on stored persona replies.
 evals = { path = "../../evals" }
+# Coding-agent session check-ins read transcripts through the real importer (issue 135).
+sources = { path = "../sources" }

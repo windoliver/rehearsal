@@ -15,8 +15,6 @@ serde-saphyr = "3.0.0"
 sha2 = "0.11.0"
 csv = "1.4.0"
 mail-parser = "0.11"
-# Mail layouts (#131): the patterns a pack's layout reads a message's columns with.
-regex = "1.13"
 outlook-pst = "1.2.0"
 calamine = "0.40.0"
 lopdf = { version = "0.48.0", default-features = false }
@@ -25,6 +23,9 @@ base64 = "0.23"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 url = "2"
+# Reminders and questions in transcript text are found by pattern (issue 135), and a
+# pack's mail layouts read a message's columns by pattern (#131).
+regex = "1"
 # 6.2: recordings are decoded and transcribed on this machine (Whisper on candle, CPU).
 symphonia = { version = "0.5.5", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff", "caf", "mkv"] }
 candle-core = "0.11.1"

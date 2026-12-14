@@ -7,7 +7,7 @@ mod rehearse_support;
 
 use advisor::rehearse::{Voice, Wire};
 use fidelity_support::{days, prompts, t0};
-use rehearse_support::{HOSTED, LOCAL, Wired, fixture, leaks, served};
+use rehearse_support::{ASSUMED, HOSTED, LOCAL, SEND_DRAFT, Wired, fixture, leaks, served, writer};
 use schedule::ManualClock;
 use serde_json::{Value, json};
 use server::{Bind, Options};
@@ -25,6 +25,9 @@ struct Voiced;
 impl Wire for Voiced {
     fn voice(_: &Db) -> Option<Box<dyn Voice + '_>> {
         Some(Box::new(WIRED.get().unwrap()))
+    }
+    fn writer(db: &Db) -> Option<gateway::Gateway> {
+        Some(writer(db, &Arc::default()))
     }
 }
 
@@ -197,6 +200,70 @@ fn stdio_rechecks_practice_saved_turns_and_local_only_on_every_read() {
     running.stop();
 }
 
+// Issue #132, sentence 5: the agent door returns the same first draft for a situation
+// and a choice as the page gets, and only the link for a local-only folder.
+#[test]
+fn first_draft_gives_an_agent_the_pages_words_and_a_local_only_folder_the_link() {
+    use advisor::rehearse::{Channel, Rehearse};
+    use schedule::Clock;
+    let root = served("mcp-first-draft", HOSTED);
+    WIRED.get_or_init(|| Wired::new(Arc::new(fixture("A"))));
+    let clock = Arc::new(ManualClock::new(t0().plus(days(1))));
+    let world = rehearse_support::world();
+    let s = advisor::situations::Advisor::new(&Db::open(&root).unwrap(), &world, Vec::new())
+        .unwrap()
+        .describe(
+            "Ann asked for the launch dates in writing",
+            Some(&kernel::nouns::EntityId::new("ann")),
+            clock.now(),
+        )
+        .unwrap();
+    let options = Options::new(&root, "test")
+        .clock(clock.clone())
+        .routes(vec![
+            server::core_routes(),
+            server::mcp::routes::<Voiced>(),
+            server::rehearse::routes::<ingest::Unwired, Voiced>(),
+        ]);
+    let Bind::Bound(bound) = server::bind(options).unwrap() else {
+        panic!()
+    };
+    let running = bound.publish().unwrap();
+    let args = json!({"situation": s.id, "choice": "people/person_send_now"});
+    let v = both(call(&root, "first_draft", args.clone()));
+    assert_eq!(v["draft"], SEND_DRAFT, "{v}");
+    assert_eq!(v["assumed"], json!(ASSUMED), "{v}");
+    assert_eq!(v["basis"], "suggestion", "{v}");
+    // What the page is given for the same situation and choice.
+    let db = Db::open(&root).unwrap();
+    let page = Rehearse::open(&db, &world, None)
+        .unwrap()
+        .first_draft(
+            Some(&writer(&db, &Arc::default())),
+            &s.id,
+            &kernel::nouns::ChoiceTemplateId::new("people/person_send_now"),
+            Channel::Message,
+            clock.now(),
+        )
+        .unwrap();
+    assert_eq!(v, serde_json::to_value(&page).unwrap());
+    // A caller cannot choose the page's door.
+    let mut paged = args.clone();
+    paged["door"] = json!("page");
+    assert_eq!(call(&root, "first_draft", paged)["isError"], true);
+    fs::write(root.join("settings.toml"), LOCAL).unwrap();
+    let v = both(call(&root, "first_draft", args));
+    let link = v["link"].as_str().unwrap();
+    assert!(
+        link.ends_with(&format!(
+            "/chat/ann?situation={}&choice=people%2Fperson_send_now",
+            s.id
+        )),
+        "{v}"
+    );
+    running.stop();
+}
+
 #[test]
 fn only_section_eleven_tools_and_server_checked_hand_in() {
     let root = served("mcp-tools", LOCAL);
@@ -224,6 +291,7 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
             "chat_turn",
             "confirm_item",
             "dismiss",
+            "first_draft",
             "get_context",
             "get_run",
             "get_scope",

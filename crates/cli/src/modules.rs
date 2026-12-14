@@ -56,6 +56,8 @@ pub fn routes() -> Vec<RouteModule> {
         // 6.3 · privacy: forget, purge, export, snapshot and wipe, each erasure asked
         // twice, from the CLI and from Sources · Where data lives.
         server::privacy_routes::routes(),
+        // #133 · your own card: /voice, and edit or remove a line.
+        server::voice_routes::routes(),
     ]
 }
 
@@ -92,6 +94,8 @@ pub fn commands() -> Vec<CommandModule> {
         // install.
         crate::privacy::module(),
         crate::service::module(),
+        // #133 · your own card: voice, voice edit, voice remove.
+        crate::voice::module(),
     ]
 }
 
@@ -103,6 +107,9 @@ pub fn jobs() -> Vec<JobModule> {
         // 2.1 · records in: sync every 30 minutes. 2.4 wires in scoring.
         ingest::job::module::<server::live::Live>(),
         server::live::handoff::jobs(),
+        // #127 · asks: a model reads for an ask the messages the rule found none in, when
+        // local-model.json allows records; before the pass, which writes the people events.
+        server::asks::jobs::<server::local_model::Records>(),
         // 4.2 · situations: the triggers run right after every sync, before settle.
         server::situations::jobs(),
         // 2.4 · scoring: settle every 30 minutes.

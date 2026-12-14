@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "../../app/Link";
 import { navigate } from "../../app/router";
 import { ShareBar } from "../../parts/ShareBar";
@@ -59,6 +59,8 @@ type Simulation = Base & {
   partial: boolean;
   withheld?: string;
 };
+/** A first draft: a suggestion for the draft box, never a forecast. */
+type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string };
 type Citation = { record: string; text?: string | null; at: string; source?: string | null; from?: string | null };
 type Answer = {
   question: string;
@@ -223,7 +225,20 @@ export function LiveRehearse({ person }: { person: string }) {
     [answer, show] = useState<Answer>();
   const [question, setQuestion] = useState("");
   const [copied, copy] = useState("");
+  const [first, setFirst] = useState<First>();
+  const askedFirst = useRef(false);
   const editor = useRef<HTMLTextAreaElement>(null);
+  // Opened from a situation's choice before any turn: ask once for a first draft and put
+  // it in the empty draft box. Words already typed are kept. Nothing is sent.
+  useEffect(() => {
+    if (askedFirst.current || id || !sit || !choice || !v) return;
+    askedFirst.current = true;
+    void post<First>("/rehearse/draft", { situation: sit, choice, channel }, false).then((result) => {
+      if (!result) return;
+      setFirst(result);
+      if (result.draft) edit((text) => text || result.draft!);
+    });
+  }, [v, id, sit, choice]);
   function revise(text: string, channel: string) {
     edit(text);
     via(channel);
@@ -465,15 +480,41 @@ export function LiveRehearse({ person }: { person: string }) {
               <Section
                 id="rehearse.notes"
                 title="Notes on your wording"
-                empty={!last ? "Practise a draft to get wording notes." : !last.notes.length ? "No wording changes suggested." : undefined}
+                empty={
+                  last
+                    ? !last.notes.length
+                      ? "No wording changes suggested."
+                      : undefined
+                    : first?.assumed.length || first?.voice
+                      ? undefined
+                      : first?.why
+                        ? "No suggested draft: " + first.why + "."
+                        : "Practise a draft to get wording notes."
+                }
               >
-                <ul className="learn">
-                  {last?.notes.map((n, i) => (
-                    <li key={i}>
-                      {n.words && <q className="ev">{n.words}</q>} {n.note}
-                    </li>
-                  ))}
-                </ul>
+                {last ? (
+                  <ul className="learn">
+                    {last.notes.map((n, i) => (
+                      <li key={i}>
+                        {n.words && <q className="ev">{n.words}</q>} {n.note}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <>
+                    {first?.voice && <p>{first.voice}</p>}
+                    {!!first?.assumed.length && (
+                      <>
+                        <p>The suggested draft assumes:</p>
+                        <ul className="learn">
+                          {first.assumed.map((a, i) => (
+                            <li key={i}>{a}</li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </>
+                )}
               </Section>
               <Section id="rehearse.variations" title="Try a variation" empty={!last ? "Practise a draft to try other wording." : undefined}>
                 <div className="chips">

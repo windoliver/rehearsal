@@ -35,6 +35,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod asks;
 pub mod client;
 pub mod code_routes;
 pub mod commands;
@@ -65,6 +66,7 @@ pub mod situations;
 pub mod status;
 mod token;
 pub mod views;
+pub mod voice_routes;
 pub mod wire;
 
 pub use down::{Down, DownError, down};

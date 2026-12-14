@@ -144,6 +144,27 @@ pub(crate) fn in_thread(db: &Db, thread: &str, from: Time, to: Time) -> Result<V
     })?)
 }
 
+/// Your decisions in coding-agent sessions made after `from` and by `to`, earliest
+/// first: what you typed in answer to a question the session asked (issue 135). The
+/// session importer marks them; nothing else said in a session is among them.
+pub(crate) fn decisions(db: &Db, from: Time, to: Time) -> Result<Vec<Record>> {
+    Ok(db.read_sql(|c| {
+        records(
+            c,
+            "json_extract(o.fields, '$.decision') = 1
+             AND json_extract(o.fields, '$.is_from_self') = 1
+             AND o.at > ?1 AND o.at <= ?2
+             ORDER BY o.at, o.seq",
+            &[&from.0, &to.0],
+        )
+    })?)
+}
+
+/// A record from a coding-agent session: the session importer names the agent.
+pub(crate) fn is_session(r: &Record) -> bool {
+    r.event.fields.contains_key("agent")
+}
+
 /// The messages made after `from` and by `to` that are from one of two parties to the
 /// other, for an item whose record names no thread.
 pub(crate) fn exchanged(

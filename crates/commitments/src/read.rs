@@ -33,12 +33,21 @@ pub struct Read {
 
 /// The later records an item's outcome would show in, up to `until`: the messages of
 /// its thread, or for an item with no thread, those between its owner and the person it
-/// was promised to. Records that state it are not among them.
+/// was promised to. For an item you owe that is more than writing back, your decisions in
+/// coding-agent sessions are among them too (issue 135). Records that state it are not.
 pub(crate) fn later(c: &Commitments<'_>, item: &Item, until: Time) -> Result<Vec<Record>> {
-    let found = match &item.thread {
+    let mut found = match &item.thread {
         Some(thread) => records::in_thread(c.db, thread, item.found_at, until)?,
         None => records::exchanged(c.db, &item.owner, &item.to, item.found_at, until)?,
     };
+    if item.owner.is_you() && item.shows_as != ShowsAs::Reply {
+        for r in records::decisions(c.db, item.found_at, until)? {
+            if !found.iter().any(|f| f.id() == r.id()) {
+                found.push(r);
+            }
+        }
+        found.sort_by_key(|r| (r.at(), r.seq));
+    }
     let mentions: Vec<String> = c.db.read_sql(|c| {
         let mut q = c.prepare("SELECT record FROM commitments_mentions WHERE item = ?1")?;
         let rows = q.query_map([&item.id], |r| r.get(0))?;

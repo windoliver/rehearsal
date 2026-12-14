@@ -149,7 +149,7 @@ async fn ingest_page<W: Wire + 'static>(
 struct AddBody {
     path: PathBuf,
     /// The importer: mbox, takeout, pst, whatsapp, telegram, calendar, ofx, qfx,
-    /// beancount, hledger or pdf.
+    /// beancount, hledger, pdf or agent-session.
     format: String,
     source: String,
     #[serde(default)]
@@ -176,6 +176,7 @@ pub fn format(name: &str) -> Option<Format> {
         "beancount" => Format::Beancount,
         "hledger" | "ledger" => Format::Hledger,
         "pdf" => Format::Pdf,
+        "agent-session" => Format::AgentSession,
         _ => return None,
     })
 }

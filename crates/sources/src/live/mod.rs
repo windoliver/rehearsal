@@ -7,6 +7,7 @@ mod imessage;
 pub mod link;
 mod mcp;
 mod other;
+mod sessions;
 mod transport;
 pub use transport::{Http, Request, Response, Transport};
 
@@ -38,6 +39,8 @@ pub enum Kind {
     Whatsapp,
     Mcp,
     Link,
+    /// Claude Code and Codex session logs in one project folder (issue 135).
+    AgentSessions,
 }
 impl Kind {
     pub fn scope(self) -> &'static str {
@@ -67,6 +70,7 @@ impl Kind {
             Self::Whatsapp => "WhatsApp bridge",
             Self::Mcp => "MCP",
             Self::Link => "Link",
+            Self::AgentSessions => "Coding-agent sessions",
         }
     }
     pub fn oauth(self) -> bool {
@@ -118,6 +122,14 @@ impl Config {
                 Ok(())
             }
             Link => link::public_url(&self.address).map(|_| ()),
+            AgentSessions => {
+                let folder = std::path::Path::new(&self.container);
+                if folder.is_absolute() && folder.parent().is_some() {
+                    Ok(())
+                } else {
+                    Err("Enter the full path of one project folder.".into())
+                }
+            }
             _ => Ok(()),
         }
     }
@@ -151,6 +163,7 @@ impl Source for Reader<'_> {
             Kind::Whatsapp => self.whatsapp(from),
             Kind::Mcp => self.mcp(from),
             Kind::Link => self.link(from),
+            Kind::AgentSessions => self.agent_sessions(from),
         }
         .map_err(SourceError)?;
         self.done.set(true);

@@ -9,7 +9,9 @@
 //!   what happened; before a date it offers the comparison one working day ahead; the
 //!   weekly review runs at the time set (Monday 09:00 by default); a plan record fires at
 //!   its cue and lapses at its expiry; and a pack's trigger that raises a check-in fires
-//!   here, one open check-in per trigger and subject. When no record can show a result,
+//!   here, one open check-in per trigger and subject; and a coding-agent session whose
+//!   last turn asks you to decide or approve, once it has waited past
+//!   [`SESSION_WAITS`] (issue 135). When no record can show a result,
 //!   a check-in asks one question with fixed answers. Your answer is stored as an
 //!   observed event from "you, in the app"; left unanswered for 3 days, the forecast goes
 //!   void with the reason "unanswered", and nothing else changes.
@@ -55,6 +57,10 @@ pub use notify::{Desktop, Note, Notify, Silent};
 
 /// How long a check-in question waits for your answer before its forecast goes void.
 pub const UNANSWERED_AFTER: Span = Span(3 * 86_400);
+
+/// How long a coding-agent session waits on a question of its own before it raises a
+/// check-in (issue 135).
+pub const SESSION_WAITS: Span = Span(3_600);
 
 /// What delivery reads from `settings.toml`, and the zone it reads the clock in.
 #[derive(Clone, Debug)]

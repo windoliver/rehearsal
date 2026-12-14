@@ -25,4 +25,5 @@ pub mod service;
 mod session;
 pub mod shell;
 pub mod simulate;
+mod voice;
 mod watch;

@@ -46,6 +46,10 @@ impl Wire for Voiced {
     fn voice(_: &Db) -> Option<Box<dyn Voice + '_>> {
         Some(Box::new(voice()))
     }
+    // First drafts (#132) replay stored drafts, apart from the persona replies' count.
+    fn writer(db: &Db) -> Option<gateway::Gateway> {
+        Some(rehearse_support::writer(db, &Arc::default()))
+    }
 }
 
 #[test]

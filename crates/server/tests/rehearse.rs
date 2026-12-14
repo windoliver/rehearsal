@@ -19,7 +19,9 @@ use std::sync::{Arc, OnceLock};
 use advisor::rehearse::{Voice, Wire};
 use fidelity_support::t0;
 use kernel::nouns::{SourceId, Span, Time};
-use rehearse_support::{HOSTED, LOCAL, Wired, fixture, leaks, served};
+use rehearse_support::{
+    ASSUMED, HOSTED, LOCAL, SEND_DRAFT, Wired, first_draft_log, fixture, leaks, served, writer,
+};
 use schedule::{Clock, ManualClock};
 use serde_json::{Value, json};
 use server::ServerFile;
@@ -36,6 +38,9 @@ impl Wire for Voiced {
         Some(Box::new(
             WIRED.get_or_init(|| Wired::new(Arc::new(fixture("A")))),
         ))
+    }
+    fn writer(db: &Db) -> Option<gateway::Gateway> {
+        Some(writer(db, &Arc::default()))
     }
 }
 
@@ -218,5 +223,77 @@ fn build_7_resampling_without_a_pass_is_refused() {
     );
     assert_eq!(code, 400, "{bad}");
     let (code, missing) = post(&file, "/rehearse/reh-0/turn", &json!({ "draft": DRAFT }));
+    assert_eq!(code, 404, "{missing}");
+}
+
+// ---------------------------------------------------------------------------
+// Issue #132, sentences 3 and 5: a first draft through the route. The page and the
+// terminal get the same words from one model call; for a folder whose records may only
+// reach a local model, the terminal gets the page's link, opened on the choice.
+
+#[test]
+fn issue_132_every_door_gets_the_same_first_draft_and_a_local_only_terminal_the_link() {
+    let root = served("rehearse-first-draft", HOSTED);
+    let clock = Arc::new(ManualClock::new(t0().plus(Span(3_600))));
+    let s = advisor::situations::Advisor::new(
+        &Db::open(&root).unwrap(),
+        &rehearse_support::world(),
+        Vec::new(),
+    )
+    .unwrap()
+    .describe(
+        "Ann asked for the launch dates in writing",
+        Some(&kernel::nouns::EntityId::new("ann")),
+        clock.now(),
+    )
+    .unwrap();
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+
+    let ask = json!({ "situation": s.id, "choice": "people/person_send_now" });
+    let (code, page) = post(&file, "/rehearse/draft", &ask);
+    assert_eq!(code, 200, "{page}");
+    assert_eq!(page["draft"], SEND_DRAFT, "{page}");
+    assert_eq!(page["assumed"], json!(ASSUMED), "{page}");
+    assert_eq!(page["basis"], "suggestion", "{page}");
+    let mut terminal = ask.clone();
+    terminal["door"] = json!("terminal");
+    let (code, from_terminal) = post(&file, "/rehearse/draft", &terminal);
+    assert_eq!(
+        (code, &from_terminal),
+        (200, &page),
+        "the same words by every door"
+    );
+
+    std::fs::write(root.join("settings.toml"), LOCAL).unwrap();
+    let (code, link) = post(&file, "/rehearse/draft", &terminal);
+    let want = format!(
+        "http://127.0.0.1:{}/chat/ann?situation={}&choice=people%2Fperson_send_now",
+        file.port, s.id
+    );
+    assert_eq!(
+        (code, link),
+        (200, json!({ "local_only": true, "link": want })),
+        "the link, and nothing else"
+    );
+    let (code, still) = post(&file, "/rehearse/draft", &ask);
+    assert_eq!(
+        (code, &still),
+        (200, &page),
+        "the page still gets the draft"
+    );
+    let db = Db::open(&root).unwrap();
+    assert_eq!(
+        (first_draft_log(&db, "stored"), first_draft_log(&db, "hit")),
+        (1, 2),
+        "one model call; the other doors read its words from the cache"
+    );
+
+    // "Do nothing" writes to no one, and an unknown situation is not found.
+    let nothing = json!({ "situation": s.id, "choice": "people/person_do_nothing" });
+    let (code, refused) = post(&file, "/rehearse/draft", &nothing);
+    assert_eq!(code, 400, "{refused}");
+    let unknown = json!({ "situation": "sit-0", "choice": "people/person_send_now" });
+    let (code, missing) = post(&file, "/rehearse/draft", &unknown);
     assert_eq!(code, 404, "{missing}");
 }

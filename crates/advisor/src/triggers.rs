@@ -455,6 +455,29 @@ pub fn next(
     }
 }
 
+/// The app's note that you dismissed the record that started a trigger's clock before
+/// the trigger raised anything from it, such as an ask that was not one (issue #127). It
+/// names the event type it was (`after`) and the event (`event`).
+pub const START_DISMISSED: &str = "advisor/start_dismissed";
+
+/// The starting events of `t` you dismissed before it raised anything, as entries of its
+/// record: each a dismissal, at the time you dismissed it.
+pub fn dismissed_starts(t: &Template, events: &[Event]) -> Vec<Past> {
+    events
+        .iter()
+        .filter(|e| {
+            e.kind.as_str() == START_DISMISSED
+                && e.fields.get("after").and_then(Value::as_text) == Some(t.after.as_str())
+        })
+        .map(|e| Past {
+            raised_at: e.at,
+            dismissed: true,
+            ended: true,
+            nudge: None,
+        })
+        .collect()
+}
+
 /// Dismissals among the last 10 situations raised since `from`, and how many there are.
 pub fn dismissals(past: &[Past], from: Time) -> (usize, usize) {
     let counted: Vec<&Past> = past.iter().filter(|p| p.raised_at >= from).collect();
