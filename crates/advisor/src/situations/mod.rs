@@ -691,17 +691,21 @@ impl<'a> Advisor<'a> {
             format!("{}-runs-{}", s.id, n + 1)
         };
         let weights = ranked(self.world, s);
-        // A candidate held back is not played, so never ranked.
+        // Keep held-back candidates and unfinished moves on the card.
+        // Neither participates in forecasts or rankings.
         let played: Vec<&Drafted> = s
             .choices
             .iter()
+            .filter(|c| !c.opens.is_empty())
             .filter(|c| c.candidate.as_ref().is_none_or(|c| c.held_back.is_none()))
             .collect();
         if played.is_empty() {
-            s.note = Some(
+            s.note = Some(if s.choices.iter().any(|c| c.candidate.is_some()) {
                 "no candidate has a record of their own, so none is played and nothing is ranked"
-                    .into(),
-            );
+                    .into()
+            } else {
+                "no choice opens a question, so nothing is forecast".into()
+            });
             return;
         }
         // When a single common outcome defines success, its share and interval

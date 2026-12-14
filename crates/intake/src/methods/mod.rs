@@ -3,6 +3,7 @@
 mod draft;
 mod extract;
 mod guide;
+mod pack;
 use advisor::triggers::{self, Template};
 use anyhow::{Context, Result, ensure};
 pub use extract::Point;
@@ -11,6 +12,7 @@ use kernel::ledger::digest;
 use kernel::nouns::{Belief, BeliefId, BeliefState, EntityId, Event, ForecastId, Time, Value};
 use kernel::questions::QuestionTemplate;
 use kernel::schema::{ChoiceTemplate, Grounding, Pack};
+pub use pack::decision_templates;
 use scoring::ledger::{Ledger, PAST_FREQUENCY};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,15 +146,24 @@ impl Statement {
 
 #[derive(Default)]
 pub struct Catalog {
+    pub kinds: BTreeSet<String>,
     pub moves: BTreeMap<String, ChoiceTemplate>,
     pub cues: BTreeMap<String, Template>,
     pub measures: BTreeMap<String, QuestionTemplate>,
 }
 
 impl Catalog {
+    pub fn installed(db: &Db, mut packs: Vec<Pack>) -> Result<Self> {
+        let archived = db.archived_packs()?;
+        packs.retain(|p| !archived.contains(&p.manifest.pack));
+        Ok(Self::from_packs(&packs))
+    }
+
     pub fn from_packs(packs: &[Pack]) -> Self {
         let mut out = Self::default();
         for pack in packs {
+            out.kinds
+                .extend(pack.schema.kinds.keys().map(ToString::to_string));
             for (k, v) in &pack.schema.choices {
                 out.moves.insert(k.to_string(), v.clone());
             }
@@ -164,6 +175,15 @@ impl Catalog {
             out.cues.insert(t.trigger.clone(), t);
         }
         out
+    }
+
+    fn template(&self, kind: Kind, id: &str) -> Option<Compiled> {
+        match kind {
+            Kind::Move => self.moves.get(id).cloned().map(Compiled::Move),
+            Kind::Cue => self.cues.get(id).cloned().map(Compiled::Cue),
+            Kind::Measure => self.measures.get(id).cloned().map(Compiled::Measure),
+            Kind::Claim => None,
+        }
     }
 
     fn compile(&self, s: &Statement, target: Option<&str>, now: Time) -> Result<Option<Compiled>> {
@@ -188,9 +208,7 @@ impl Catalog {
                 valid_until: None,
                 rolls_back: None,
             })),
-            Kind::Move => self.moves.get(id).cloned().map(Compiled::Move),
-            Kind::Cue => self.cues.get(id).cloned().map(Compiled::Cue),
-            Kind::Measure => self.measures.get(id).cloned().map(Compiled::Measure),
+            kind => self.template(kind, id),
         };
         ensure!(
             target.is_none() || found.is_some(),
@@ -213,21 +231,40 @@ enum Entry {
         id: String,
         forecast: ForecastId,
     },
+    /// A local request to link a note if this exact template is installed.
+    Pack {
+        id: String,
+        target: String,
+        about: String,
+    },
 }
 
 #[derive(Default)]
 struct History {
     rows: Vec<Statement>,
     editions: BTreeMap<String, (String, usize)>,
+    requested: BTreeMap<String, (String, String)>,
 }
 
 pub struct Library<'a> {
     db: &'a Db,
     now: Time,
+    catalog: Option<&'a Catalog>,
 }
 impl<'a> Library<'a> {
     pub fn new(db: &'a Db, now: Time) -> Self {
-        Self { db, now }
+        Self {
+            db,
+            now,
+            catalog: None,
+        }
+    }
+
+    /// Resolve pack drafts against the current installation on each read.
+    /// Upgrading or archiving a pack never rewrites the reviewed point.
+    pub fn with_catalog(mut self, catalog: &'a Catalog) -> Self {
+        self.catalog = Some(catalog);
+        self
     }
 
     fn append(&self, entries: &[Entry]) -> Result<()> {
@@ -266,7 +303,8 @@ impl<'a> Library<'a> {
         );
         let given = source.origin == Origin::Given;
         let key = digest(&(name, source.origin, &source.text));
-        let history = self.history()?;
+        // Carry the reviewed notes forward without freezing an installed pack version.
+        let history = Self::new(self.db, self.now).history()?;
         let mut entries = Vec::new();
         let mut revision = key.clone();
         if given {
@@ -361,6 +399,17 @@ impl<'a> Library<'a> {
                 }
                 Entry::Use { id, forecast } => {
                     uses.entry(id).or_default().insert(forecast);
+                }
+                Entry::Pack { id, target, about } => {
+                    history.requested.insert(target, (id, about));
+                }
+            }
+        }
+        // Only the current edition can supply the point for an installed template.
+        if let Some(cat) = self.catalog {
+            for (target, (id, about)) in &history.requested {
+                if let Some(&index) = indexes.get(id) {
+                    cat.link(&mut rows[index], target, about);
                 }
             }
         }

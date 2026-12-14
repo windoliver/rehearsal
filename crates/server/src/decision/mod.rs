@@ -46,6 +46,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::get("/view/rehearse/{person}/{id}", runs::saved::<V>),
             Route::get("/methods", methods::list),
             Route::post("/methods", methods::draft::<D>),
+            Route::post("/methods/pack", methods::pack),
             Route::post("/methods/{id}", methods::review),
             Route::post("/decision/review/{id}", review),
             Route::post("/decision/priority", personal::priority),
@@ -287,7 +288,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                     let mut goals = vec![];
                     for q in plan.questions.first().into_iter().flatten() {
                         let kernel::questions::AnswerShape::Outcomes(names) = &q.answer else { continue };
-                        if sit.choices.iter().all(|c| c.forecast().any(|id| id == &q.template))
+                        if sit.choices.iter().filter(|c| !c.opens.is_empty()).all(|c| c.forecast().any(|id| id == &q.template))
                             && plan.questions.iter().all(|qs| qs.iter().any(|other| other.template == q.template))
                         {
                             for name in names {

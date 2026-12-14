@@ -123,10 +123,11 @@ async fn body<T: serde::de::DeserializeOwned>(request: Request) -> Result<T, Res
 
 /// The world and the trigger templates of the data folder's packs. A trigger template
 /// that does not load is left out.
-fn setup(db: &Db) -> Result<(World, Vec<triggers::Template>), String> {
-    let world = wire::world(db)?;
+fn setup(db: &Db, now: Time) -> Result<(World, Vec<triggers::Template>), String> {
+    let mut world = wire::world(db)?;
     let packs = wire::packs(db.root())?;
-    let (templates, _) = triggers::load(&packs);
+    let templates = intake::methods::decision_templates(db, now, &mut world, packs)
+        .map_err(|e| e.to_string())?;
     Ok((world, templates))
 }
 
@@ -147,12 +148,13 @@ pub(crate) fn writing(root: &FolderPath) -> Arc<Mutex<()>> {
 
 /// Run `f` on the advisor over this data folder, holding its lock.
 fn with_advisor<T>(
-    db: &Db,
+    shared: &Shared,
     f: impl FnOnce(&Advisor<'_>) -> Result<T, Error>,
 ) -> Result<T, Response> {
+    let db = shared.db();
     let lock = writing(db.root());
     let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
-    let (world, templates) = setup(db).map_err(internal)?;
+    let (world, templates) = setup(db, shared.now()).map_err(internal)?;
     let advisor = Advisor::new(db, &world, templates).map_err(error)?;
     f(&advisor).map_err(error)
 }
@@ -181,11 +183,11 @@ fn sync_if_stale<W: Wire>(shared: &Shared) -> Result<Option<serde_json::Value>, 
 }
 
 /// The run sets of situations still being simulated.
-fn raised_jobs(db: &Db) -> Result<Vec<String>, Response> {
-    if !situations::present(db).map_err(error)? {
+fn raised_jobs(shared: &Shared) -> Result<Vec<String>, Response> {
+    if !situations::present(shared.db()).map_err(error)? {
         return Ok(Vec::new());
     }
-    with_advisor(db, |a| {
+    with_advisor(shared, |a| {
         Ok(a.pending()?
             .into_iter()
             .filter(|s| s.state == Standing::Raised)
@@ -244,7 +246,7 @@ fn play(shared: &Shared, jobs: Vec<String>) -> mpsc::Receiver<()> {
                 serde_json::json!({ "job": job, "state": state }),
             );
         }
-        let shown = with_advisor(shared.db(), |a| a.pass(shared.now()));
+        let shown = with_advisor(&shared, |a| a.pass(shared.now()));
         if let Ok(passed) = shown {
             publish(&shared, &passed);
         }
@@ -313,7 +315,7 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
         }
         let synced = sync_if_stale::<W>(shared)?;
         let now = shared.now();
-        let (passed, described) = with_advisor(shared.db(), |a| {
+        let (passed, described) = with_advisor(shared, |a| {
             let passed = a.pass(now)?;
             let described = match &b.text {
                 Some(words) if !b.candidates.is_empty() => {
@@ -325,13 +327,13 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
             Ok((passed, described))
         })?;
         publish(shared, &passed);
-        let jobs = raised_jobs(shared.db())?;
+        let jobs = raised_jobs(shared)?;
         if !jobs.is_empty() {
             let ended = play(shared, jobs);
             let _ = ended.recv_timeout(Duration::from_millis(b.wait_ms));
         }
         let now = shared.now();
-        let cards = with_advisor(shared.db(), |a| a.cards(now))?;
+        let cards = with_advisor(shared, |a| a.cards(now))?;
         Ok(Json(serde_json::json!({
             "synced": synced,
             "raised": passed.raised,
@@ -351,7 +353,7 @@ async fn list(State(shared): State<Shared>) -> Response {
             return Ok(Json(serde_json::json!({ "situations": [] })).into_response());
         }
         let now = shared.now();
-        let cards = with_advisor(shared.db(), |a| a.cards(now))?;
+        let cards = with_advisor(shared, |a| a.cards(now))?;
         Ok(Json(serde_json::json!({ "situations": cards })).into_response())
     })
     .await
@@ -364,7 +366,7 @@ async fn one(State(shared): State<Shared>, Path(id): Path<String>) -> Response {
             return Err(error(Error::NotFound(id)));
         }
         let now = shared.now();
-        let card = with_advisor(shared.db(), |a| a.card(&id, now))?;
+        let card = with_advisor(shared, |a| a.card(&id, now))?;
         Ok(Json(card).into_response())
     })
     .await
@@ -384,7 +386,7 @@ async fn take(State(shared): State<Shared>, Path(id): Path<String>, request: Req
     };
     blocking(shared, move |shared| {
         let now = shared.now();
-        let card = with_advisor(shared.db(), |a| {
+        let card = with_advisor(shared, |a| {
             a.take(&id, &b.choice, now)?;
             a.card(&id, now)
         })?;
@@ -408,7 +410,7 @@ async fn dismiss(
     }
     blocking(shared, move |shared| {
         let now = shared.now();
-        let card = with_advisor(shared.db(), |a| {
+        let card = with_advisor(shared, |a| {
             a.dismiss(&id, now)?;
             a.card(&id, now)
         })?;
@@ -431,11 +433,11 @@ async fn weigh(State(shared): State<Shared>, Path(id): Path<String>, request: Re
     };
     blocking(shared, move |shared| {
         let now = shared.now();
-        let s = with_advisor(shared.db(), |a| a.weigh(&id, b.weights, now))?;
+        let s = with_advisor(shared, |a| a.weigh(&id, b.weights, now))?;
         if let Some(job) = s.job {
             play(shared, vec![job]);
         }
-        let card = with_advisor(shared.db(), |a| a.card(&id, now))?;
+        let card = with_advisor(shared, |a| a.card(&id, now))?;
         Ok(Json(card).into_response())
     })
     .await
@@ -457,7 +459,7 @@ async fn plan(State(shared): State<Shared>, Path(id): Path<String>, request: Req
     };
     blocking(shared, move |shared| {
         let now = shared.now();
-        let plan = with_advisor(shared.db(), |a| a.plan(&id, b.cue, &b.ask, b.expires, now))?;
+        let plan = with_advisor(shared, |a| a.plan(&id, b.cue, &b.ask, b.expires, now))?;
         Ok(Json(plan).into_response())
     })
     .await
@@ -467,7 +469,7 @@ async fn plan(State(shared): State<Shared>, Path(id): Path<String>, request: Req
 async fn list_triggers(State(shared): State<Shared>) -> Response {
     blocking(shared, |shared| {
         if !situations::present(shared.db()).map_err(error)? {
-            let (_, templates) = setup(shared.db()).map_err(internal)?;
+            let (_, templates) = setup(shared.db(), shared.now()).map_err(internal)?;
             let names: Vec<_> = templates
                 .iter()
                 .map(|t| serde_json::json!({"trigger": t.trigger, "mode": "active"}))
@@ -475,7 +477,7 @@ async fn list_triggers(State(shared): State<Shared>) -> Response {
             return Ok(Json(serde_json::json!({ "triggers": names })).into_response());
         }
         let now = shared.now();
-        let states = with_advisor(shared.db(), |a| a.triggers(now))?;
+        let states = with_advisor(shared, |a| a.triggers(now))?;
         Ok(Json(serde_json::json!({ "triggers": states })).into_response())
     })
     .await
@@ -492,7 +494,7 @@ async fn switch_on(
     }
     blocking(shared, move |shared| {
         let now = shared.now();
-        let state = with_advisor(shared.db(), |a| a.switch_on(&trigger, now))?;
+        let state = with_advisor(shared, |a| a.switch_on(&trigger, now))?;
         Ok(Json(state).into_response())
     })
     .await
@@ -500,7 +502,7 @@ async fn switch_on(
 
 /// The scheduled job: the pass, then the new situations' choices played and shown.
 fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
-    let (world, templates) = setup(cx.db)?;
+    let (world, templates) = setup(cx.db, cx.now)?;
     let advisor = Advisor::new(cx.db, &world, templates).map_err(|e| e.to_string())?;
     let lock = writing(cx.db.root());
     let (passed, pending) = {
