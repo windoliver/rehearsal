@@ -13,11 +13,13 @@ On a new folder, **Today → Add a person** opens a person interview in **World*
 
 ### Pixel characters
 
+The live app opens in Crystal night. Use `/theme` for daylight. The sidebar uses twelve poses of [Nyra from *Twice*](../docs/media/twice/README.md#character-craft). She holds a still pose when reduced motion is enabled. The train and clock share the film’s scenery.
+
 The [chat](../docs/media/demos/chat.md) and [field](../docs/media/demos/relay.md) scenes use three fictional characters. The artwork stays in [public/pixel](public/pixel/). Changing a model or importing a person's records never generates a portrait.
 
 The characters were drawn on a 64 × 64 pixel grid using the [CC0 conversation pose guide](https://github.com/cayden970207/nb3-pixel-character-craft/blob/8cacabad295844f3895642c331fbdcb8c5fbe552/mannequins/actions/uni_chat_skeleton.png) from **nb3-pixel-character-craft**. Its [sheet assembler](https://github.com/cayden970207/nb3-pixel-character-craft/blob/8cacabad295844f3895642c331fbdcb8c5fbe552/tools/assemble_sheet.py) mirrored and checked the frames with `studio_64` and `action2`. The tool is only needed to make new sheets.
 
-Each PNG contains four right-facing poses across the top and their left-facing counterparts below. Keep the feet on row 58. [StoryScene](src/screens/decision/StoryScene.tsx) selects the active role. [The animation](src/styles/story-scene.css) plays each gesture twice and holds the first pose when reduced motion is enabled.
+Each of the three actor sheets contains four right-facing poses across the top and their left-facing counterparts below. Keep the feet on row 58. [StoryScene](src/screens/decision/StoryScene.tsx) selects the active role. [The animation](src/styles/story-scene.css) plays each gesture twice and holds the first pose when reduced motion is enabled.
 
 ### First-use design and checks
 

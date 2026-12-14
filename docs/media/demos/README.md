@@ -1,26 +1,28 @@
 # Rehearsal in action
 
-[Start with the delivery example](order.md) or [follow Maya’s request](map.md). Each recording uses the running app and invented data. Open a story to watch it inline or download the captioned MP4.
+Start with [a delivery decision](order.md), [trace a message on the map](map.md) or [practise a conversation](chat.md).
+
+These 16 silent recordings use invented data in the running app. Each includes captions, a transcript and an MP4. Some waits are shortened. Each comparison has its own starting conditions.
+
+**Watching locally?** Open [index.html](index.html) in your browser to choose a story and jump to any step.
 
 | Watch | Length |
 |---|---:|
-| [Compare four ways to handle a delivery](order.md) | 0:28 |
-| [See how one assumption changes the result](thinking.md) | 0:25 |
-| [Trace Maya’s request back to the message](map.md) | 0:35 |
-| [Compare asking now, asking first and waiting](review.md) | 0:39 |
-| [Practise a live chat and try a follow-up](chat.md) | 0:20 |
-| [Choose your priority and inspect your own activity](personal.md) | 0:48 |
-| [See a changed deadline arrive in Today](watch.md) | 0:28 |
-| [Correct an estimate from a supplier message](supplier.md) | 0:25 |
-| [Connect a station, a guide and a simulation](field.md) | 0:33 |
-| [Follow one upload across the mountains](relay.md) | 0:20 |
-| [Replay an upload with new evidence](feedback.md) | 0:37 |
-| [Weigh two conflicting sources](hypothesis.md) | 0:36 |
-| [Turn a policy into reviewable guidance](policy.md) | 0:47 |
-| [Check a corrected reply time against a forecast](evidence.md) | 0:15 |
-| [Explore three months of forecast accuracy](calibration.md) | 0:19 |
-| [Compare choices for a cash buffer](money.md) | 0:22 |
+| [Compare four ways to handle a delivery](order.md) | 0:34 |
+| [See how one assumption changes the result](thinking.md) | 0:29 |
+| [Trace Maya’s request back to the message](map.md) | 0:42 |
+| [Compare asking now, asking first and waiting](review.md) | 0:44 |
+| [Practise a live chat and try a follow-up](chat.md) | 0:28 |
+| [Choose your priority and inspect your own activity](personal.md) | 0:53 |
+| [See a changed deadline arrive in Today](watch.md) | 0:36 |
+| [Correct an estimate from a supplier message](supplier.md) | 0:32 |
+| [Connect a station, a guide and a simulation](field.md) | 0:40 |
+| [Follow one upload across the mountains](relay.md) | 0:28 |
+| [Replay an upload with new evidence](feedback.md) | 0:46 |
+| [Weigh two conflicting sources](hypothesis.md) | 0:35 |
+| [Turn a policy into reviewable guidance](policy.md) | 0:50 |
+| [Check a corrected reply time against a forecast](evidence.md) | 0:23 |
+| [Explore three months of forecast accuracy](calibration.md) | 0:23 |
+| [Compare choices for a cash buffer](money.md) | 0:30 |
 
-The recordings are silent. Some waits are shortened. Each story has a transcript, and each simulation uses its own starting conditions.
-
-[Get started](../../../README.md#quickstart) · [Try the examples yourself](../../getting-started.md)
+[Try the examples](../../getting-started.md) · [Twice](../twice/README.md) · [The Birthday Kite](../birthday-kite/README.md)

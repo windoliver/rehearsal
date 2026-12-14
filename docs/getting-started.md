@@ -68,7 +68,7 @@ This is one run of the demo. The percentages are shares of simulated outcomes. T
 
 ### Try another story
 
-**[Practise a live chat · 20s](media/demos/chat.md)** shows a simulated reply and a follow-up. Open a person’s card and choose **Rehearse**. Use **Ask about** for past messages or **Talk to** for private practice. [Chat commands and model requirements](../integrations/README.md#practise-a-conversation)
+**[Practise a live chat · 28s](media/demos/chat.md)** shows a simulated reply and a follow-up. Open a person’s card and choose **Rehearse**. Use **Ask about** for past messages or **Talk to** for private practice. [Chat commands and model requirements](../integrations/README.md#practise-a-conversation)
 
 Try [a custom field station](custom-scenario.md) with `./start field`, or [an approved sequence of new messages](connector-watch.md). For a supplier update that is already waiting for review, run `./start updates`. Open **Packing time** in Today. The source reports 25 minutes per crate. Confirm the estimate or enter a correction and inspect the change log.
 

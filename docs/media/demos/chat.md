@@ -1,6 +1,6 @@
 # Can we move the review?
 
-[All demos](README.md) · [Try chat](../../../integrations/README.md#practise-a-conversation) · [Download MP4 · 20s](chat.mp4?raw=1)
+[All demos](README.md) · [Try chat](../../../integrations/README.md#practise-a-conversation) · [Download MP4 · 28s](chat.mp4?raw=1)
 
 Ask Ann for two more weeks. When the first simulated reply keeps Friday on the table, try Monday. Watch how the next turn uses that exchange.
 
@@ -15,12 +15,14 @@ This [browser test](../../../web/e2e/decision.live.spec.ts) uses invented histor
 <details>
 <summary>Read the transcript</summary>
 
-- `0:00` **Draft** · Ask to move the review by two weeks.
-- `0:04` **Live reply** · The first sample agrees on the condition that the review stays on Friday.
-- `0:08` **Follow-up** · Type “I can do Monday” while the remaining samples run.
-- `0:12` **Possible replies** · The first answer sounds promising. The most common response across 20 samples is a refusal.
-- `0:16` **Same chat** · The second simulated reply declines Monday and suggests keeping Friday.
+- `0:00` **Can we move the review?** · Practise two private turns with Ann.
+- `0:03` **Draft** · Ask Ann for two more weeks. The character in headphones is you.
+- `0:07` **First reply** · One simulated reply accepts the delay if the review stays on Friday.
+- `0:11` **Follow-up** · Try Monday while the other samples finish. Nothing is sent.
+- `0:15` **20 samples** · Each light is one sample. Nine of the 20 push back on your request.
+- `0:19` **Same chat** · This simulated reply declines Monday and suggests keeping Friday.
+- `0:23` **The first answer is just one example.** · 9 replies — Push back · 6 replies — Lean toward yes · 5 replies — Other positions. First turn · 20 stored model samples. A condition can change the meaning of a yes.
 
 </details>
 
-Personal replies require a [local model and a current reliability check](../../local-model.md#what-the-check-measures) for the selected person. You can always practise wording and look up available records.
+**Up next** · [Choose your priority and inspect your own activity](personal.md)

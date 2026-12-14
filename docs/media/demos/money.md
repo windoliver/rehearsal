@@ -1,6 +1,6 @@
 # Will the balance cross the floor?
 
-[All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 22s](money.mp4?raw=1)
+[All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 30s](money.mp4?raw=1)
 
 Replay 500 paths per choice for an invented account. Compare spending less, asking first and waiting, then inspect a later statement.
 
@@ -9,11 +9,13 @@ Replay 500 paths per choice for an invented account. Compare spending less, aski
 <details>
 <summary>Read the transcript</summary>
 
-- `0:00` **Threshold** · Start at $6,845. How often does the balance dip below $6,000?
-- `0:05` **Paths** · Each band shows the middle 80% of 500 paths over twelve months.
-- `0:09` **Risk** · Spend $250 less a month. Even then, 55.2% cross the floor.
-- `0:12` **Method** · Check what varies in the simulation and which costs stay fixed.
-- `0:16` **Statement** · A later statement settles one question. Others remain open.
+- `0:00` **Could the balance dip below $6,000?** · Follow 500 simulated paths for each choice.
+- `0:03` **Threshold** · Start at $6,845. How often does the balance dip below $6,000?
+- `0:07` **Paths** · Each band shows the middle 80% of 500 paths over twelve months.
+- `0:12` **Risk** · With $250 less spending each month, 55.2% of paths dip below $6,000.
+- `0:17` **Method** · Check what varies in the simulation and which costs stay fixed.
+- `0:21` **Statement** · A later statement settles one question. Others remain open.
+- `0:25` **An ending balance can hide a dip.** · Spend less — 55.2% dip below · Ask first — 88.6% dip below · No change — 90% dip below. The model checks every month. A higher median at year-end can still hide earlier shortfalls.
 
 </details>
 

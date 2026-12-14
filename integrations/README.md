@@ -10,7 +10,7 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 
 ## Commands
 
-**In your agent session**, use `/rehearsal` in Claude Code or `$rehearsal` in Codex, with an optional action. The [quickstart](../README.md#quickstart) includes examples. The agent runs the launcher and keeps track of the selected folder.
+**In your agent session**, use `/rehearsal` in Claude Code or `$rehearsal` in Codex, with an optional action. [Set up Rehearsal](../README.md#quickstart) or [see complete commands](#extend-your-world). The agent runs the launcher and keeps track of the selected folder.
 
 | After the skill name | What opens |
 |---|---|
@@ -28,6 +28,7 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 
 **In the app**, press `/` outside a text field or tap the slash beside Rehearsal. Type a command and press Enter, or choose it from the menu. Escape closes the menu.
 
+- Use `/theme` to switch between Crystal night and daylight. The browser remembers your choice on this origin.
 - Navigate with `/today`, `/world`, `/context maya`, `/methods` and `/ledger`. Use the exact entity ID after `/context`.
 - [Practise a private conversation](#practise-a-conversation) with `/chat maya`. Replace `maya` with the person’s ID.
 - Start a review with `/sources`, `/kind`, `/entity`, `/person`, `/link` or `/hypothesis`. A link needs two confirmed entities.
@@ -63,6 +64,24 @@ If the browser blocks the link or your agent opens in the wrong folder, open the
 Ask **“Open the Rehearsal knowledge map with invented data.”** The agent runs `./start map` in a fresh folder. Select **Walk through** to review the two messages, the stated observation, the project link and the decision. Choose **Simulated results → Open a run**. **Open map** returns to the map from the comparison.
 
 For a scoped import, `intake list --json` returns pending draft IDs. On approval, `intake confirm <draft-id> --json` returns the new entity ID for a confirmed person, number or thing. Pass that exact ID to `recommend --about`. Each job can be inspected with `simulate --job <job-id> --json` without creating another decision.
+
+## Extend your world
+
+Use these commands in your agent chat. Review what your agent proposes before saving.
+
+| Goal | Claude Code | Codex |
+|---|---|---|
+| Try the demo | `/rehearsal demo` | `$rehearsal demo` |
+| Preview a world | `/rehearsal world world.json` | `$rehearsal world world.json` |
+| Add context | `/rehearsal intake notes.txt` | `$rehearsal intake notes.txt` |
+| Define a type | `/rehearsal kind Relay` | `$rehearsal kind Relay` |
+| Add an entity | `/rehearsal entity North Relay as Relay` | `$rehearsal entity North Relay as Relay` |
+| Connect two entities | `/rehearsal link North Relay to Cedar Ridge` | `$rehearsal link North Relay to Cedar Ridge` |
+| Inspect the evidence | `/rehearsal context Cedar Ridge` | `$rehearsal context Cedar Ridge` |
+| [Practise a conversation](#practise-a-conversation) | `/rehearsal chat Maya` | `$rehearsal chat Maya` |
+| Test a [hypothesis](../docs/media/demos/hypothesis.md) | `/rehearsal hypothesis Does a signal check help?` | `$rehearsal hypothesis Does a signal check help?` |
+| Review a [method](../docs/media/demos/field.md) | `/rehearsal method guide.txt` | `$rehearsal method guide.txt` |
+| Run a comparison | `/rehearsal simulate Upload now or wait?` | `$rehearsal simulate Upload now or wait?` |
 
 ## Bring your own world and method
 

@@ -8,7 +8,7 @@ Give Claude Code or Codex this request in the repository.
 
 ## Follow the decision
 
-[Watch one upload cross the mountains · 20s](media/demos/relay.md). In **Why the runs split**, each square is a completed run. Blue means the survey arrived on time. Open **Runs** and choose **Replay run** to follow a single upload. The highlighted step and the picture move together.
+[Watch one upload cross the mountains · 28s](media/demos/relay.md). In **Why the runs split**, each square is a completed run. Blue means the survey arrived on time. Open **Runs** and choose **Replay run** to follow a single upload. The highlighted step and the picture move together.
 
 `./start field` opens an isolated demo with the [invented world](../integrations/examples/fieldsite-world.json), [field guide](../integrations/examples/fieldsite-guide.txt) and [station pack](../integrations/examples/fieldsite/pack.yaml). The [offline tour](tour.html#thinking) shows the same story.
 

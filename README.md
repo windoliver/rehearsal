@@ -2,43 +2,20 @@
 
 **Big decisions should happen twice. Once in Rehearsal. Once in real life.**
 
-Rehearsal runs on your computer. Use your own messages, notes, and files to simulate what might happen if you act now, wait, or try another approach. See the evidence and assumptions behind each option, then check the results against what actually happened.
+Compare what might happen if you act now, wait or try a different approach. See which messages, notes and assumptions shaped each result.
 
 https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
 
-[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
+[Watch 16 app demos](docs/media/demos/README.md) · [Try the station scenario](docs/media/twice/README.md#try-it) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
 
 ## Quickstart
 
-Open this repository and enter **one command in your agent chat**.
+Open this repository in your agent and send one command.
 
 | Claude Code | Codex |
 |---|---|
 | `/rehearsal` | `$rehearsal` |
 
-Your agent opens the app and starts with [your words in this chat](docs/import-and-extend.md#start-with-one-source). You can also choose a saved agent chat, a Gmail, Outlook or Slack thread, a file, or **a sample**. You approve what gets imported.
+Your agent opens Rehearsal locally. Try a sample or approve one conversation or file. Check the evidence, compare your options, then come back to record what happened.
 
-Review the people, projects and links your agent drafts in **World**. [Open a card on the map](docs/media/demos/map.md) to see evidence, assumptions and what’s missing. Your agent suggests one [comparison](docs/media/demos/review.md) and explains when another source could help. Later, [check the result](docs/media/demos/calibration.md).
-
-## Extend your world
-
-**[Import and extend a world step by step](docs/import-and-extend.md)** · [Try it with sample data](docs/import-and-extend.md#add-a-second-station)
-
-Use the same chat. The agent can turn your notes into a world file and preview it for you.
-
-| Goal | Claude Code | Codex |
-|---|---|---|
-| Try the demo | `/rehearsal demo` | `$rehearsal demo` |
-| Preview a world | `/rehearsal world world.json` | `$rehearsal world world.json` |
-| Add context | `/rehearsal intake notes.txt` | `$rehearsal intake notes.txt` |
-| Define a type | `/rehearsal kind Relay` | `$rehearsal kind Relay` |
-| Add an entity | `/rehearsal entity North Relay as Relay` | `$rehearsal entity North Relay as Relay` |
-| Connect two entities | `/rehearsal link North Relay to Cedar Ridge` | `$rehearsal link North Relay to Cedar Ridge` |
-| Inspect the evidence | `/rehearsal context Cedar Ridge` | `$rehearsal context Cedar Ridge` |
-| Test a [hypothesis](docs/media/demos/hypothesis.md) | `/rehearsal hypothesis Does a signal check help?` | `$rehearsal hypothesis Does a signal check help?` |
-| Review a [method](docs/media/demos/field.md) | `/rehearsal method guide.txt` | `$rehearsal method guide.txt` |
-| Run a comparison | `/rehearsal simulate Upload now or wait?` | `$rehearsal simulate Upload now or wait?` |
-
-**In the app**, press **/** or tap the **/** beside Rehearsal. Try `/world`, `/compare`, `/ledger` or `/agent`. [More commands and terminal examples](integrations/README.md#commands)
-
-[Walkthroughs](docs/getting-started.md) · [How to read results](docs/model-coverage.md) · [Setup help](docs/getting-started.md#build-tools) · [Apache 2.0](LICENSE)
+[Setup help](docs/getting-started.md#build-tools) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)
