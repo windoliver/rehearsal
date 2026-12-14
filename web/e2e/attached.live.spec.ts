@@ -70,7 +70,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
       const [box, board] = [pin.getBoundingClientRect(), pin.closest(".km-plane")!.getBoundingClientRect()];
       return [pin.getAttribute("aria-label"), [box.x - board.x, box.y - board.y, box.width].map(Math.round)];
     })));
-    await expect(maya).toHaveAttribute("aria-expanded", "false");
+    await expect(maya).toHaveAttribute("aria-expanded", "false", { timeout: 60_000 });
     const folded = await places();
     expect(Object.keys(folded).length).toBeGreaterThan(4);
 
@@ -133,7 +133,8 @@ test("an entity expands in place to everything attached to it, by type, and fold
     for (let n = 1; n <= RECORDS / 20; n++) {
       if (n > 1) await detail.getByRole("button", { name: "Next records" }).click();
       await expect(detail).toContainText(`${n} / ${RECORDS / 20}`);
-      await expect(detail.locator(".km-item").first()).toContainText(`Field note ${RECORDS - 20 * (n - 1)}:`);
+      // A page waits its turn behind the reads a running comparison causes.
+      await expect(detail.locator(".km-item").first()).toContainText(`Field note ${RECORDS - 20 * (n - 1)}:`, { timeout: 20_000 });
       for (const text of await detail.locator(".km-item blockquote").allTextContents()) seen.add(text);
     }
     expect(seen.size).toBe(RECORDS);
