@@ -1,4 +1,5 @@
 import { ForYou, type Personal } from "./ForYou";
+import { StatusNote } from "./StatusNote";
 import { Thinking } from "./Thinking";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
@@ -555,6 +556,7 @@ export function LiveToday() {
               ))}
               <p className="src">{board.review_at ? "Weekly review · " + date(board.review_at) : "No weekly review scheduled."}</p>
             </Section>
+            <StatusNote />
             <Section id="today.health" title="Model health" note="30 days">
               <Figures
                 figures={[

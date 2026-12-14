@@ -1,12 +1,12 @@
 # Rehearsal
 
-Compare your options before you act. Trace the evidence behind each choice, then check what actually happened.
+**Big decisions should happen twice. Once in Rehearsal. Once in real life.**
 
-**The Birthday Kite** · A birthday is two weeks away. Order the kite today or wait a week?
+Rehearsal runs on your computer. Use your own messages, notes, and files to simulate what might happen if you act now, wait, or try another approach. See the evidence and assumptions behind each option, then check the results against what actually happened.
 
-[![The Birthday Kite. Rewind a late delivery and compare two order dates across 120 simulated deliveries each.](docs/media/birthday-kite/birthday-kite.webp)](docs/media/birthday-kite/film.mp4?raw=1)
+https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
 
-[Film with sound · 42s](docs/media/birthday-kite/film.mp4?raw=1) · [Watch the real app compare deliveries · 28s](docs/media/demos/order.md) · [All 14 demos](docs/media/demos/README.md)
+[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
 
 ## Quickstart
 

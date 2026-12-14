@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; media-src data:">
+<title>Twice · Rehearsal</title>
+<style>/*FONT*/
+/*STYLE*/</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><!--STAMP-->Rehearsal</div><span class="edition">TWICE</span><button id="watch" class="action">▶ &nbsp; Watch film · 1:04</button></header>
+<div id="intro">
+<h1>Can you get 60,000 people across?</h1>
+<p>The bridge floods at 6 PM. The trains need 11 minutes to cross after the gates close.</p>
+</div>
+<div class="layout" id="layout">
+<section id="stage">
+<div class="projection">
+<canvas id="scene" width="1280" height="720" aria-label="A pixel art simulation of the trains in Harbor City"></canvas>
+<button id="motion" class="sm" aria-label="Pause animation">Ⅱ</button>
+</div>
+<div id="tools" hidden>
+<button id="play" class="sm">Pause</button>
+<input aria-label="Film time" id="seek" type="range" min="0" max="64" step="0.05" value="0">
+<span id="current"></span><button id="back" class="sm">Exit film</button>
+</div>
+<div id="insight" aria-live="polite">
+<div><small id="count"></small><h2 id="result"></h2><p id="why"></p></div>
+<button class="action" id="try"></button>
+</div>
+</section>
+<aside>
+<div class="row"><h2>Try a different plan</h2><button class="link" id="reset">Reset</button></div>
+<h3>When do the buses arrive?</h3>
+<div id="inputs" role="group" aria-label="Choose arrival times">
+<button id="schedule" aria-pressed="false"><span>Timetable</span>By 5:40</button>
+<button id="record" aria-pressed="true"><span>Last flood</span>By 5:48</button>
+</div>
+<div id="message"><small id="from"></small><div id="quote"></div></div>
+<div class="row"><label for="slider">Close the gates</label><output id="gate" for="slider"></output></div>
+<div id="line" aria-hidden="true"></div><input type="range" id="slider" min="30" max="59" value="40" step="1">
+<div class="row times"><span>5:30 PM</span><span>5:59 PM</span></div>
+<button id="delay" aria-pressed="false">What if the buses run 1 minute later?</button>
+<button id="compare" class="link" aria-expanded="false" aria-controls="choices">Compare all 30 times ↓</button>
+</aside>
+</div>
+<section id="choices" hidden>
+<h2>Which times get everyone across?</h2><p>Pick a time to replay it above. All times are PM.</p>
+<div id="options"></div>
+</section>
+<details id="notes">
+<summary>Where do these numbers come from?</summary>
+<p>Last year’s station log puts the gates at 5:40 PM. The timetable says everyone should have arrived by then. The bus reports tell a different story. Maya’s last message came at 5:48 PM.</p>
+<p>The model has 60,000 seats. People who arrive in the closing minute can board. The whole crossing takes 11 minutes and must finish strictly before 6 PM. The delay button moves all eight bus groups one minute later. The film always shows the original scenario.</p>
+<table><thead><tr><th>Group</th><th>People</th><th>Timetable</th><th>Last flood</th></tr></thead><tbody id="history"></tbody></table>
+</details>
+<footer><a href="https://github.com/windoliver/rehearsal" target="_blank" rel="noreferrer">Get Rehearsal on GitHub ↗</a> · Fictional example · Simplified timing model · Runs offline<br>Music adapted from J. S. Bach’s Prelude in C major, BWV 846, Kroll edition of 1866.</footer>
+</main>
+<audio id="foley" preload="auto" src="data:audio/mp4;base64,AUDIOFILE"></audio>
+<script>
+;(()=>{
+/*SCRIPT*/
+})()
+</script>
+<!--LICENSES-->
+</body></html>
