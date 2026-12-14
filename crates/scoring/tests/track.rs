@@ -56,6 +56,7 @@ fn pump_rule(opens: &str) -> OpenRule {
         via: Vec::new(),
         opens: QuestionTemplateId::new(opens),
         window: Window::Horizon,
+        plays: None,
     }
 }
 

@@ -19,13 +19,14 @@
 //! named no thread or the question was asked before conversations were kept, is
 //! answered by any message from the subject, as before.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use kernel::api::Observer;
 use kernel::engine::World;
 use kernel::ledger::{ObserverKey, digest};
 use kernel::nouns::{EntityId, Event, EventId, EventType, Span, Time, Value};
-use kernel::questions::{Log, Question, Reading, VoidReason};
+use kernel::questions::{AnswerShape, Log, Question, Reading, VoidReason, time_unit};
 
 /// The observer a question template names to be settled by a reply: "a message from the
 /// subject arrives in the window".
@@ -120,6 +121,19 @@ pub fn is_from(e: &Event, subject: &EntityId, handles: &Handles) -> bool {
     }
 }
 
+/// The entities a record is from, is sent to or names: each it [`is_about`].
+pub(crate) fn about(e: &Event, handles: &Handles) -> BTreeSet<EntityId> {
+    let mut who: BTreeSet<EntityId> = e.entities.iter().cloned().collect();
+    who.extend(sent_by(e, handles).cloned());
+    who.extend(
+        recipients(e)
+            .iter()
+            .filter_map(|h| handles.owner(h))
+            .cloned(),
+    );
+    who
+}
+
 /// The record is from `subject`, is sent to it, or names it.
 pub fn is_about(e: &Event, subject: &EntityId, handles: &Handles) -> bool {
     e.touches(subject)
@@ -183,21 +197,48 @@ fn kept(id: &str) -> String {
 /// names.
 #[derive(Clone, Debug, Default)]
 pub struct Lines {
-    up: BTreeMap<String, BTreeSet<String>>,
+    /// From an id to each thread above it, with how many records say so.
+    up: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 impl Lines {
     pub fn of<'e>(events: impl IntoIterator<Item = &'e Event>) -> Lines {
-        let mut up: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut lines = Lines::default();
         for e in events {
-            let Some(thread) = thread_of(e) else {
-                continue;
-            };
-            for id in seen_via(e, "native_id") {
-                up.entry(id).or_default().insert(thread.to_owned());
+            lines.extend(Lines::steps(e));
+        }
+        lines
+    }
+
+    /// What one record says: each id its sources know it by, under the thread it names.
+    pub(crate) fn steps(e: &Event) -> BTreeSet<(String, String)> {
+        let Some(thread) = thread_of(e) else {
+            return BTreeSet::new();
+        };
+        seen_via(e, "native_id")
+            .into_iter()
+            .map(|id| (id, thread.to_owned()))
+            .collect()
+    }
+
+    pub(crate) fn extend(&mut self, steps: BTreeSet<(String, String)>) {
+        for (id, thread) in steps {
+            *self.up.entry(id).or_default().entry(thread).or_default() += 1;
+        }
+    }
+
+    /// Take back what one record said.
+    pub(crate) fn remove(&mut self, steps: BTreeSet<(String, String)>) {
+        for (id, thread) in steps {
+            if let Some(up) = self.up.get_mut(&id)
+                && let Some(said) = up.get_mut(&thread)
+            {
+                *said -= 1;
+                if *said == 0 {
+                    up.remove(&thread);
+                }
             }
         }
-        Lines { up }
     }
 
     /// A record's own ids, its thread and every thread above them: the line a question it
@@ -220,7 +261,7 @@ impl Lines {
             if found.insert(d)
                 && let Some(up) = up
             {
-                next.extend(up.iter().cloned());
+                next.extend(up.keys().cloned());
             }
         }
         found
@@ -252,8 +293,10 @@ pub fn carriers<'e>(
 
 /// "A message from the subject arrives in the window, in the conversation": `yes` at the
 /// first one, `no` once every source that could carry it is read past the due time, void
-/// after the grace when none is. A void condition of the question in the window before
-/// the answer voids it, as the kernel's predicates do.
+/// after the grace when none is. A question whose answer is a number asks how long until
+/// that first message: the time since it opened, in the answer's unit, and void,
+/// unanswered, when none came. A void condition of the question in the window before the
+/// answer voids it, as the kernel's predicates do.
 ///
 /// A message is in the conversation when its thread, or a thread above it, is one the
 /// question keeps, or one on its stimulus's line as stored now. A message that names no
@@ -269,6 +312,10 @@ pub struct ReplyObserver<'h> {
     pub stimulus: Option<EventId>,
     /// The question's conversation, as it keeps it; empty for any.
     pub conversation: BTreeSet<String>,
+    /// For an answer in a unit of time, the seconds in it. None for yes or no.
+    pub unit_seconds: Option<i64>,
+    /// The lines back of the whole log, when what is read is only a part of it.
+    pub(crate) lines: Option<&'h Lines>,
 }
 
 impl<'h> ReplyObserver<'h> {
@@ -282,6 +329,11 @@ impl<'h> ReplyObserver<'h> {
             handles,
             stimulus: q.stimulus.clone(),
             conversation: q.conversation.iter().cloned().collect(),
+            unit_seconds: match &q.answer {
+                AnswerShape::Number { unit } => Some(time_unit(unit).unwrap_or(1)),
+                AnswerShape::Outcomes(_) => None,
+            },
+            lines: None,
         }
     }
 }
@@ -307,7 +359,10 @@ impl Observer for ReplyObserver<'_> {
                     return false;
                 };
                 let (lines, ours) = known.get_or_insert_with(|| {
-                    let lines = Lines::of(&log.events);
+                    let lines = match self.lines {
+                        Some(lines) => Cow::Borrowed(lines),
+                        None => Cow::Owned(Lines::of(&log.events)),
+                    };
                     let mut ours = self.conversation.clone();
                     // The stimulus as stored now, with what is known above it since.
                     if let Some(s) = log
@@ -335,13 +390,19 @@ impl Observer for ReplyObserver<'_> {
         }
         match reply {
             Some(r) => Reading::Value {
-                value: Value::Text("yes".into()),
+                value: match self.unit_seconds {
+                    Some(unit) => Value::Number(r.at.since(self.opened).0 as f64 / unit as f64),
+                    None => Value::Text("yes".into()),
+                },
                 cites: vec![r.id.clone()],
             },
             None if window.iter().any(|e| e.erased && from(e)) => Reading::Void(VoidReason::Erased),
-            None if log.read_to >= self.due => Reading::Value {
-                value: Value::Text("no".into()),
-                cites: Vec::new(),
+            None if log.read_to >= self.due => match self.unit_seconds {
+                Some(_) => Reading::Void(VoidReason::Unanswered),
+                None => Reading::Value {
+                    value: Value::Text("no".into()),
+                    cites: Vec::new(),
+                },
             },
             None if log.now > self.due.plus(self.grace) => Reading::Void(VoidReason::NotObservable),
             None => Reading::NotYet,

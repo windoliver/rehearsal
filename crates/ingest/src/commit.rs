@@ -12,7 +12,8 @@
 //! 3. `Record`: the record (with the records read from its attachments) and its source's
 //!    cursor and watermark, in one transaction.
 //! 4. `Keep`: its raw item into `blobs/`, by hash.
-//! 5. `Settle`: what it answers ([`Hooks::settle`]).
+//! 5. `Settle`: what it answers ([`Hooks::settle`]). It says how far the batch has got: a
+//!    record still to store may hold an answer, so until then there is no silence.
 //!
 //! A cursor written with a record that is not its source's last in the batch keeps the
 //! position the sync started from, so a crash re-reads the batch; its watermark moves to
@@ -172,7 +173,8 @@ enum Write {
         cursor: Option<Cursor>,
     },
     Keep(Vec<EventId>),
-    Settle,
+    /// The source time of the earliest record still to store after it.
+    Settle(Option<Time>),
 }
 
 /// The durable writes still to make for one batch, in order.
@@ -404,7 +406,7 @@ impl Ingest<'_> {
                 writes.push_back(Write::Keep(keeps));
             }
             if record {
-                writes.push_back(Write::Settle);
+                writes.push_back(Write::Settle(None));
             }
             committed
                 .counts
@@ -424,13 +426,23 @@ impl Ingest<'_> {
                     rows: Vec::new(),
                     cursor: Some(cursor),
                 });
-                writes.push_back(Write::Settle);
+                writes.push_back(Write::Settle(None));
             }
         }
         // A retry after a crash between Record and Settle may have nothing
         // left to append, even though a committed answer still needs settling.
-        if !writes.iter().any(|w| matches!(w, Write::Settle)) {
-            writes.push_back(Write::Settle);
+        if !writes.iter().any(|w| matches!(w, Write::Settle(_))) {
+            writes.push_back(Write::Settle(None));
+        }
+        let mut earliest: Option<Time> = None;
+        for write in writes.iter_mut().rev() {
+            match write {
+                Write::Record { rows, .. } => {
+                    earliest = rows.iter().map(|e| e.at).chain(earliest).min();
+                }
+                Write::Settle(coming) => *coming = earliest,
+                _ => {}
+            }
         }
         committed.done.sort_by_key(|d| (d.part, d.index));
         Ok(Pending {
@@ -467,7 +479,7 @@ impl Ingest<'_> {
                     .db
                     .append(LogId::Observed, at, &rows, cursor.as_ref())?;
                 // A link found at append time means another writer got there
-                // first. In that case only a full settle is safe.
+                // first. Then the settle is told of no append, and finds the log moved.
                 pending.appended = (result.linked == 0).then_some((rows, cursor));
                 pending.floor = at;
             }
@@ -477,11 +489,12 @@ impl Ingest<'_> {
                     self.keep_rows(rows)?;
                 }
             }
-            Write::Settle => match pending.appended.take() {
-                Some((rows, cursor)) => hooks.settle_after(self.db, now, &rows, cursor.as_ref()),
-                None => hooks.settle(self.db, now),
+            Write::Settle(coming) => {
+                let (rows, cursor) = pending.appended.take().unwrap_or_default();
+                hooks
+                    .settle_after(self.db, now, &rows, cursor.as_ref(), coming)
+                    .map_err(IngestError::Hook)?;
             }
-            .map_err(IngestError::Hook)?,
         }
         Ok(!pending.writes.is_empty())
     }

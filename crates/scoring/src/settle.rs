@@ -10,13 +10,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use kernel::api::{self, KernelError, LogId, Observer, ObserverFor, Row, Settled, Store};
-use kernel::ledger::{Correction, Forecast, Resolved, SettledBy, digest};
-use kernel::nouns::{EntityId, ForecastId, QuestionTemplateId, Time};
-use kernel::questions::{Log, Question, Reading};
+use kernel::ledger::{Correction, Forecast, Resolution, Resolved, SettledBy, digest};
+use kernel::nouns::{ForecastId, Time};
+use kernel::questions::{Log, Question, Reading, VoidReason};
 
 use crate::baselines;
-use crate::ledger::{Ledger, Settlement};
-use crate::observe::{REPLY, ReplyObserver};
+use crate::ledger::Settlement;
+use crate::logs::{Logs, read_to};
+use crate::observe::{Lines, REPLY, ReplyObserver};
 use crate::shadow::Scoring;
 
 /// As first worded, `[Settle]`: silence settles when the window closes, whatever has
@@ -41,44 +42,51 @@ impl Observer for Unchanged {
     }
 }
 
-fn key(q: &Question) -> (&QuestionTemplateId, &EntityId, Time) {
-    (&q.template, &q.subject, q.opened)
+/// A question a read in progress can still answer is not past observing, however long ago
+/// its grace ended.
+struct StillReading<'a>(Box<dyn Observer + 'a>);
+
+impl Observer for StillReading<'_> {
+    fn read(&self, log: &Log) -> Reading {
+        match self.0.read(log) {
+            Reading::Void(VoidReason::NotObservable) => Reading::NotYet,
+            found => found,
+        }
+    }
 }
 
-/// The kernel corrects changed values. For an unchanged yes, compare the citation
+/// The kernel corrects changed values. For an unchanged answer, compare the citation
 /// from that very same reading, ordered by (source time, event id) by ReplyObserver.
 /// A different first reply replaces the evidence only, with no new score.
 struct CheckReply<'a> {
     observer: Box<dyn Observer + 'a>,
-    previous: Vec<&'a Settlement>,
+    previous: &'a Settlement,
     revisions: &'a RefCell<BTreeMap<ForecastId, Row>>,
 }
 
 impl Observer for CheckReply<'_> {
     fn read(&self, log: &Log) -> Reading {
         let reading = self.observer.read(log);
+        let row = self.previous;
         if let Reading::Value { value, cites } = &reading
-            && value.as_text() == Some("yes")
+            && !cites.is_empty()
+            && row.cites != *cites
+            && matches!(&row.found, Resolved::Value(v) if v == value)
         {
-            for row in &self.previous {
-                if row.cites == *cites || !matches!(&row.found, Resolved::Value(v) if v == value) {
-                    continue;
-                }
-                let mut c = Correction {
-                    id: String::new(),
-                    forecast: row.forecast.clone(),
-                    replaces: row.id.clone(),
-                    found: row.found.clone(),
-                    by: row.by.clone(),
-                    cites: cites.clone(),
-                    as_of: log.now,
-                    recorded_at: log.now,
-                };
-                c.id = digest(&c);
-                self.revisions
-                    .borrow_mut()
-                    .insert(c.forecast.clone(), Row::Correction(c));
-            }
+            let mut c = Correction {
+                id: String::new(),
+                forecast: row.forecast.clone(),
+                replaces: row.id.clone(),
+                found: row.found.clone(),
+                by: row.by.clone(),
+                cites: cites.clone(),
+                as_of: log.now,
+                recorded_at: log.now,
+            };
+            c.id = digest(&c);
+            self.revisions
+                .borrow_mut()
+                .insert(c.forecast.clone(), Row::Correction(c));
         }
         reading
     }
@@ -88,11 +96,19 @@ impl<'w> Scoring<'w> {
     /// What can settle a question: the reply observer for a template that names it, the
     /// kernel's predicate observer for one with a predicate.
     pub fn observers(&self) -> Box<ObserverFor<'_>> {
+        self.observers_by(None)
+    }
+
+    /// The same, for a log that is a part of the whole: `lines` are the whole log's.
+    pub(crate) fn observers_by<'a>(&'a self, lines: Option<&'a Lines>) -> Box<ObserverFor<'a>> {
         let no_watermark = self.wording.no_watermark;
         let handles = &self.handles;
         Box::new(move |q: &Question| {
             let found: Box<dyn Observer + '_> = match (&q.settle, q.observer.as_deref()) {
-                (None, Some(REPLY)) => Box::new(ReplyObserver::for_question(q, handles)),
+                (None, Some(REPLY)) => Box::new(ReplyObserver {
+                    lines,
+                    ..ReplyObserver::for_question(q, handles)
+                }),
                 _ => Box::new(q.predicate_observer()?),
             };
             Some(if no_watermark {
@@ -106,46 +122,82 @@ impl<'w> Scoring<'w> {
     /// Score new answers and changes of value against the three baselines. A change
     /// of first reply alone counts as a correction but does not score again.
     pub fn settle(&self, store: &dyn Store, now: Time) -> Result<Settled, KernelError> {
-        let ledger = Ledger::read(store, now)?;
-        // Observers receive a question, not a forecast id. Match the full question
-        // and keep all forecasts of it, including those under different set-ups.
-        let mut settled: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for f in ledger.forecasts() {
-            if let Some(row) = ledger.current(&f.id)
-                && (self.wording.no_correction
-                    || matches!(&row.by, SettledBy::Observer(name) if name == REPLY))
-            {
-                settled
-                    .entry(key(&f.question))
-                    .or_default()
-                    .push((&f.question, row));
-            }
-        }
+        let mut logs = Logs::read(store, now, &self.handles)?;
+        self.settle_from(store, &mut logs, None)
+    }
+
+    /// [`Scoring::settle`] over logs already read, for the forecasts that can have changed
+    /// since the last time. `coming` is the source time of the earliest record the read
+    /// in progress has yet to store, if it has one. After an error, read the logs again.
+    pub fn settle_from(
+        &self,
+        store: &dyn Store,
+        logs: &mut Logs,
+        coming: Option<Time>,
+    ) -> Result<Settled, KernelError> {
+        let to = read_to(coming);
+        let now = logs.now();
+        let mut done = Settled::default();
         let revisions = RefCell::new(BTreeMap::new());
-        let found = self.observers();
-        let observers = |q: &Question| -> Option<Box<dyn Observer + '_>> {
-            let Some(candidates) = settled.get(&key(q)) else {
-                return found(q);
+        for i in logs.changed(to, &self.handles) {
+            let one = {
+                let f = logs.forecast(i);
+                let current = logs.ledger().current(&f.id);
+                let by_reply =
+                    |s: &Settlement| matches!(&s.by, SettledBy::Observer(n) if n == REPLY);
+                let mut ledger = vec![Row::Forecast(f.clone())];
+                ledger.extend(current.map(standing));
+                let one = logs.one(store, &f.question, to, ledger);
+                let found = self.observers_by(Some(&logs.standing));
+                let observers = |q: &Question| -> Option<Box<dyn Observer + '_>> {
+                    let observer = found(q)?;
+                    let observer = if q.due > to {
+                        Box::new(StillReading(observer))
+                    } else {
+                        observer
+                    };
+                    Some(match current {
+                        Some(_) if self.wording.no_correction => Box::new(Unchanged),
+                        Some(row) if by_reply(row) => Box::new(CheckReply {
+                            observer,
+                            previous: row,
+                            revisions: &revisions,
+                        }),
+                        _ => observer,
+                    })
+                };
+                let baselines = |f: &Forecast| baselines::three(logs.ledger(), f);
+                let one_done = api::settle(&one, now, &observers, &baselines)?;
+                done.resolved += one_done.resolved;
+                done.voided += one_done.voided;
+                done.corrected += one_done.corrected;
+                done.scored += one_done.scored;
+                done.open += one_done.open;
+                one
             };
-            if self.wording.no_correction {
-                return Some(Box::new(Unchanged));
-            }
-            Some(Box::new(CheckReply {
-                observer: found(q)?,
-                previous: candidates
-                    .iter()
-                    .filter_map(|&(question, row)| (q == question).then_some(row))
-                    .collect(),
-                revisions: &revisions,
-            }))
-        };
-        let baselines = |f: &Forecast| baselines::three(&ledger, f);
-        let mut done = api::settle(store, now, &observers, &baselines)?;
+            one.tell(logs);
+        }
         let rows: Vec<_> = revisions.into_inner().into_values().collect();
         if !rows.is_empty() {
             store.append(LogId::Ledger, now, &rows, None)?;
             done.corrected += rows.len();
+            for row in rows {
+                logs.wrote(row);
+            }
         }
         Ok(done)
     }
+}
+
+/// The row that stands, as the kernel reads it to settle again: its id and what it found.
+fn standing(row: &Settlement) -> Row {
+    Row::Resolution(Resolution {
+        id: row.id.clone(),
+        forecast: row.forecast.clone(),
+        found: row.found.clone(),
+        by: row.by.clone(),
+        cites: row.cites.clone(),
+        as_of: row.recorded_at,
+        recorded_at: row.recorded_at,
+    })
 }
