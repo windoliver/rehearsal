@@ -31,6 +31,7 @@ fn only_verbatim_passages_are_records_and_claims_never_supply_evidence() {
     .unwrap()];
     let catalog = intake::methods::Catalog::from_packs(&packs);
     let claim = lib.accept(&draft[0].id, &catalog, None).unwrap();
+    assert_eq!(claim.state, State::Note);
     let Some(Compiled::Claim(b)) = claim.compiled else {
         panic!()
     };
@@ -104,7 +105,21 @@ fn a_use_counts_once_at_settlement_and_the_tenth_can_retire_a_statement() {
         .remove(0);
     let f = forecast(REPLY, MAYA, now, now.plus(days(1)), yes_no(0.5), vec![]);
     assert!(lib.used(&s.id, &f.id).is_err());
-    lib.accept(&s.id, &Default::default(), None).unwrap();
+    let catalog = intake::methods::Catalog::from_packs(&[load_pack(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people"),
+        &[],
+    )
+    .unwrap()]);
+    lib.accept(&s.id, &catalog, None).unwrap();
+    assert!(lib.used(&s.id, &f.id).is_err());
+    lib.set_tie(
+        &s.id,
+        &catalog,
+        Some(intake::methods::ClaimTie::Kind(kernel::nouns::KindId::new(
+            PERSON,
+        ))),
+    )
+    .unwrap();
     for i in 1..=10 {
         let at = now.plus(days(i));
         let f = forecast(REPLY, MAYA, now, at, yes_no(0.5), vec![]);
@@ -131,6 +146,7 @@ fn a_use_counts_once_at_settlement_and_the_tenth_can_retire_a_statement() {
     }
     let lib = Library::new(&db, now.plus(days(11)));
     assert!(lib.used(&s.id, &f.id).is_err());
+    assert!(lib.set_tie(&s.id, &catalog, None).is_err());
     let s = lib.statements().unwrap().remove(0);
     assert_eq!((s.helped, s.harmed), (3, 7));
 }
