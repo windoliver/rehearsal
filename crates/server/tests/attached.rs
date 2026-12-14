@@ -123,6 +123,7 @@ fn message(id: &str, at: Time, from: &str, to: &[String], subject: &str, body: &
 /// the first `n + 1` of them. Every tenth is about the venue; the rest share 30 subjects.
 fn records(db: &Db, now: Time) {
     let start = now.plus(Span(-86_400 - RECORDS * 60));
+    let read_at = now.plus(Span(-86_400));
     let rows: Vec<Row> = (0..RECORDS)
         .map(|n| {
             let mut to = vec![YOU.to_owned()];
@@ -132,18 +133,19 @@ fn records(db: &Db, now: Time) {
             } else {
                 format!("Section {:02}", n % 30)
             };
-            Row::Event(message(
+            let mut e = message(
                 &format!("m{n}"),
                 start.plus(Span(n * 60)),
                 MAYA,
                 &to,
                 &subject,
                 &format!("Note {n} on the draft."),
-            ))
+            );
+            e.recorded_at = read_at;
+            Row::Event(e)
         })
         .collect();
-    db.append(LogId::Observed, now.plus(Span(-86_400)), &rows, None)
-        .unwrap();
+    db.append(LogId::Observed, read_at, &rows, None).unwrap();
 }
 
 /// Promises both ways, each found in a message between you and Maya that is not one of
@@ -224,7 +226,8 @@ fn questions(db: &Db, now: Time) {
         .unwrap();
 }
 
-/// Six live forecasts about Maya, a backtest about her, and one about a colleague.
+/// Six live forecasts about Maya, a backtest about her, and one about a colleague. They
+/// come before the questions: a dismissal writes to the same log, which keeps time order.
 fn forecasts(db: &Db, now: Time) {
     let world = wire::world(db).unwrap();
     let template = world
@@ -237,7 +240,7 @@ fn forecasts(db: &Db, now: Time) {
     let setup =
         SetupKey::for_template(&world.schema, &template.question, &declared, None, None).unwrap();
     for n in 0..8 {
-        let at = now.plus(Span(-500 + n * 10));
+        let at = now.plus(Span(-900 + n * 10));
         let (about, origin) = match n {
             6 => ("maya", Origin::Backtest),
             7 => ("colleague-1", Origin::Shadow),
@@ -294,8 +297,8 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
     let (db, now) = (running.shared().db(), running.shared().now());
     records(db, now);
     promises(db, now);
-    questions(db, now);
     forecasts(db, now);
+    questions(db, now);
 
     let card = read(file, "/view/entity/maya");
     let schema: Value =
