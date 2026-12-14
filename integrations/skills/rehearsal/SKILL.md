@@ -51,6 +51,8 @@ Each is `map <question>` in the CLI, with `--json` for the whole answer, and a `
 | `map top` | The most important entities now, and why. Filter with `--kind`, `--group`, `--state` and `--since`. |
 | `map quiet` | Entities with nothing open and no record in `--days`, 60 unless you say. |
 | `map leads` | Links and entities that may be missing, and entities much rests on. Worth a look, never a fact. |
+| `map both-ways` (`map_both_ways`) | Open asks you owe each person, what they owe you, and the last exchange. “One way” marks where only you are waiting. |
+| `map passes-through` (`map_passes_through`) | People seen separately with others who share no record. Show the pair count and the evidence on each side. Treat this as a lead. |
 
 If the answer has candidates, ask which one is meant. Never pick one. Report withheld matches as a count with the address, and never guess who they are.
 

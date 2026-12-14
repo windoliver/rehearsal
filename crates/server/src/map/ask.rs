@@ -6,11 +6,11 @@
 //! `context`: an entity kept on this machine is counted and not named, and the address
 //! opens it on the screen. No text of a record is in an answer.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use anyhow::{Context, Result, bail, ensure};
 use intake::Intake;
-use kernel::nouns::{BeliefState, Time};
+use kernel::nouns::{BeliefState, Event, Time};
 use memory::{BeliefOrigin, BeliefView, Memory};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +37,8 @@ pub enum Question {
     Top,
     Quiet,
     Leads,
+    BothWays,
+    PassesThrough,
 }
 
 /// A question as the CLI, the tools and the skill list it.
@@ -48,7 +50,7 @@ pub struct Shape {
     pub takes: &'static [&'static str],
 }
 
-pub const SHAPES: [Shape; 7] = [
+pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Find,
         name: "find",
@@ -107,10 +109,25 @@ pub const SHAPES: [Shape; 7] = [
         needs: &[],
         takes: &["lead", "kind", "group", "limit"],
     },
+    Shape {
+        question: Question::BothWays,
+        name: "both_ways",
+        about: "Open asks in each direction and the last exchange with each of the people involved. One way means only you are waiting.",
+        needs: &[],
+        takes: &["limit"],
+    },
+    Shape {
+        question: Question::PassesThrough,
+        name: "passes_through",
+        about: "People seen separately with others who share no record. Each lead counts distinct pairs and shows the records behind it.",
+        needs: &[],
+        takes: &["limit"],
+    },
 ];
 
 impl Question {
     pub fn named(name: &str) -> Option<Question> {
+        let name = name.replace('-', "_");
         SHAPES.iter().find(|s| s.name == name).map(|s| s.question)
     }
 
@@ -321,6 +338,31 @@ pub struct Tie {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BothWays {
+    pub entity: Named,
+    pub you_owe: usize,
+    pub owed_to_you: usize,
+    pub last_exchange: String,
+    pub one_way: bool,
+}
+
+/// The evidence on one side of a possible connection.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SharedWith {
+    pub entity: Named,
+    pub count: usize,
+    pub records: Vec<leads::Behind>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Passage {
+    pub via: Named,
+    /// Distinct pairs who have no record together. Only the first few are shown.
+    pub count: usize,
+    pub pairs: Vec<[SharedWith; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Answer {
     /// The version of the model it was read from.
     pub version: u32,
@@ -339,6 +381,8 @@ pub struct Answer {
     /// Each chain of links in order, from the first entity to the second.
     pub paths: Vec<Vec<Tie>>,
     pub leads: Vec<Lead>,
+    pub both_ways: Vec<BothWays>,
+    pub passes_through: Vec<Passage>,
     /// The entities a name may mean, when it names no entity or more than one.
     pub candidates: Vec<Named>,
     /// What a reader should know that the rows do not say.
@@ -373,6 +417,8 @@ pub fn answer(
         Question::Top => asked.list(|_| true, None),
         Question::Quiet => asked.quiet(),
         Question::Leads => asked.leads()?,
+        Question::BothWays => asked.both_ways(),
+        Question::PassesThrough => asked.passes_through()?,
         Question::About | Question::Links | Question::Path => {
             let name = ask.entity.as_deref().unwrap_or_default();
             let one = match asked.resolve(name) {
@@ -494,6 +540,8 @@ impl<'m> Asked<'m, '_> {
             links: vec![],
             paths: vec![],
             leads: vec![],
+            both_ways: vec![],
+            passes_through: vec![],
             candidates: vec![],
             note: None,
             address: self.address(one, other),
@@ -666,6 +714,114 @@ impl<'m> Asked<'m, '_> {
                 "Entities kept on this machine are matched by name and kind only. The address matches the rest of what is known of them too.".into(),
             );
         }
+        Ok(out)
+    }
+
+    /// Use the same kinds as the cards, including those from another pack.
+    fn people(&self) -> BTreeSet<&'m str> {
+        let world = self.i.world();
+        self.nodes
+            .keys()
+            .copied()
+            .filter(|id| advisor::rehearse::is_person(&world, &self.i.profiles[*id].entity.id))
+            .collect()
+    }
+
+    fn both_ways(&self) -> Answer {
+        let mut out = self.blank("Both ways · open asks".into(), None, None);
+        let mut open: Vec<_> = self
+            .people()
+            .into_iter()
+            .map(|id| self.nodes[id])
+            .filter(|n| n.totals.promises > 0)
+            .collect();
+        out.matched = open.len();
+        open.retain(|n| !self.kept(&n.id));
+        out.withheld = out.matched - open.len();
+        open.sort_by(|a, b| {
+            b.totals
+                .promises
+                .cmp(&a.totals.promises)
+                .then_with(|| most_important(a, b))
+        });
+        out.both_ways = open
+            .into_iter()
+            .take(self.limit(CAPS.results))
+            .map(|n| BothWays {
+                entity: self.named(&n.id),
+                you_owe: n.you_owe,
+                owed_to_you: n.totals.promises - n.you_owe,
+                last_exchange: n.exchanged.clone(),
+                one_way: n.you_owe == 0,
+            })
+            .collect();
+        out
+    }
+
+    fn passes_through(&self) -> Result<Answer> {
+        let mut out = self.blank("Passes through".into(), None, None);
+        out.note = Some("Each lead counts pairs who appear separately with someone in common. The records cannot show whether anyone passed a request along.".into());
+        let people = self.people();
+        let mut on: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for n in self.model.lead_records(self.s)? {
+            for id in self.model.names(n).filter(|id| people.contains(id)) {
+                on.entry(id).or_default().push(n);
+            }
+        }
+        for (via, records) in on {
+            if records.len() < 2 {
+                continue;
+            }
+            let mut shared: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
+            for n in records {
+                for id in self
+                    .model
+                    .names(n)
+                    .filter(|id| *id != via && people.contains(id))
+                {
+                    shared.entry(id).or_default().push(&self.model.records[n]);
+                }
+            }
+            // A pair counts once, however many times either side appears. Check every
+            // record for a direct connection, even those the map leaves off the page.
+            let others: Vec<_> = shared.keys().copied().collect();
+            let mut count = 0;
+            let mut examples = vec![];
+            let mut held = self.kept(via);
+            for (at, &a) in others.iter().enumerate() {
+                for &b in &others[at + 1..] {
+                    if self.model.together(a, b).is_some() {
+                        continue;
+                    }
+                    count += 1;
+                    held |= self.kept(a) || self.kept(b);
+                    if examples.len() < CAPS.shared {
+                        examples.push([a, b]);
+                    }
+                }
+            }
+            if count == 0 {
+                continue;
+            }
+            out.matched += 1;
+            if held {
+                out.withheld += 1;
+                continue;
+            }
+            let side = |id: &str| SharedWith {
+                entity: self.named(id),
+                count: shared[id].len(),
+                records: leads::behind(shared[id].clone()),
+            };
+            out.passes_through.push(Passage {
+                via: self.named(via),
+                count,
+                pairs: examples.into_iter().map(|pair| pair.map(side)).collect(),
+            });
+        }
+        out.passes_through
+            .sort_by_key(|r| std::cmp::Reverse(r.count));
+        out.passes_through.truncate(self.limit(CAPS.results));
         Ok(out)
     }
 
