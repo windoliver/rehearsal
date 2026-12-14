@@ -32,6 +32,9 @@
             "id": "account",
             "name": "account",
             "about": "",
+            "kinds": [
+              "account"
+            ],
             "entities": 2,
             "active": 2,
             "quiet": 0
@@ -40,6 +43,9 @@
             "id": "contract",
             "name": "contract",
             "about": "",
+            "kinds": [
+              "contract"
+            ],
             "entities": 1,
             "active": 1,
             "quiet": 0
@@ -48,6 +54,9 @@
             "id": "person",
             "name": "person",
             "about": "",
+            "kinds": [
+              "person"
+            ],
             "entities": 4,
             "active": 4,
             "quiet": 0
@@ -56,6 +65,9 @@
             "id": "project",
             "name": "project",
             "about": "",
+            "kinds": [
+              "project"
+            ],
             "entities": 1,
             "active": 1,
             "quiet": 0
@@ -64,6 +76,9 @@
             "id": "team",
             "name": "team",
             "about": "",
+            "kinds": [
+              "team"
+            ],
             "entities": 1,
             "active": 1,
             "quiet": 0
@@ -72,6 +87,9 @@
             "id": "vendor",
             "name": "vendor",
             "about": "",
+            "kinds": [
+              "vendor"
+            ],
             "entities": 1,
             "active": 1,
             "quiet": 0

@@ -265,6 +265,124 @@ assumed: {param: delay, low: 2, best: 4, high: 8, sure: 0.8}
     ),
 ];
 
+/// What the harbour pack says about the map.
+const TUNED: (&str, &str) = (
+    "harbour/map.yaml",
+    "groups: {The waterfront: [harbour/berth, harbour/office]}
+depends_on: [harbour/run_by]
+lead: {harbour/berth: [arrivals]}
+",
+);
+
+/// Point 7: a pack tunes its part of the map with data alone.
+#[test]
+fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
+    let things: &[Thing] = &[
+        ("berth-4", "harbour/berth", &[("berth_no", "B4")], &[]),
+        ("north-office", "harbour/office", &[], &[]),
+        ("south-office", "harbour/office", &[], &[]),
+        ("tank-a", "_toy/tank", &[("tag", "A")], &[]),
+        ("pump-1", "_toy/pump", &[("serial", "P-001")], &[]),
+    ];
+    // Beside `run_by`, a relation that is not a dependency.
+    let mut berth = HARBOUR[1].1.to_owned();
+    berth.push_str(
+        "  harbour/near:
+    version: 1
+    about: the office next to the berth
+    to: harbour/office
+",
+    );
+    let plain = [HARBOUR[0], (HARBOUR[1].0, &*berth), HARBOUR[2], HARBOUR[3]];
+    let read = |name: &str, own: &[(&str, &str)]| {
+        let w = World::new(name, &["_toy"], own, things);
+        for (kind, from, to) in [
+            ("harbour/run_by", "berth-4", "north-office"),
+            ("harbour/near", "berth-4", "south-office"),
+            ("_toy/fed_by", "tank-a", "pump-1"),
+        ] {
+            let r = Relation {
+                kind: kind.into(),
+                from: from.into(),
+                to: to.into(),
+                since: t("2026-10-01T00:00:00Z"),
+                until: None,
+            };
+            let db = w.running.shared().db();
+            db.put_relation(&r, t(ADDED)).unwrap();
+        }
+        let map = w.map();
+        let first = w.card("berth-4")["details"]["attributes"][0]["name"].clone();
+        let groups: Vec<Value> = map["groups"].as_array().unwrap().clone();
+        let names = groups
+            .iter()
+            .map(|g| g["name"].as_str().unwrap().to_owned());
+        let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
+        let scores = ["north-office", "south-office", "pump-1"].map(score);
+        w.running.stop();
+        (names.collect::<Vec<_>>(), groups, scores, first)
+    };
+    let (names, _, [north, south, pump], first) = read("map-untuned", &plain);
+    assert_eq!(names, ["pump", "tank", "berth", "office"]);
+    assert!(
+        north > 0 && north == south && south == pump,
+        "every link counts"
+    );
+    assert_eq!(first, "stay", "the one a behaviour reads");
+
+    let tuned = [&plain[..], &[TUNED]].concat();
+    let (names, groups, [north, south, pump], first) = read("map-tuned", &tuned);
+    assert_eq!(names, ["The waterfront", "pump", "tank"]);
+    assert_eq!(groups[0]["kinds"], json!(["berth", "office"]));
+    assert_eq!(groups[0]["entities"], 3);
+    assert!(
+        north > 0 && south == 0,
+        "only what it lists: {north} {south}"
+    );
+    assert_eq!(pump, north, "another pack's links are not touched");
+    assert_eq!(first, "arrivals");
+}
+
+/// A file that names what its pack does not declare is refused when the pack is added.
+#[test]
+fn a_pack_whose_map_file_is_wrong_is_not_installed() {
+    for (text, says) in [
+        (
+            "groups: {Docks: [harbour/pier]}",
+            "harbour/pier is not a kind",
+        ),
+        (
+            "groups: {Docks: [people/person]}",
+            "people/person is not a kind",
+        ),
+        (
+            "groups: {A: [harbour/berth], B: [harbour/berth]}",
+            "two groups",
+        ),
+        (
+            "depends_on: [harbour/owned_by]",
+            "not a relation of this pack",
+        ),
+        ("lead: {harbour/berth: [depth]}", "has no attribute depth"),
+        ("colour: blue", "`groups`, `depends_on` and `lead`"),
+    ] {
+        let root = folder("map-file");
+        let db = Db::open(&root).unwrap();
+        let add = |text: &str| {
+            let mut pack = intake::packs::Folder::new(&db).unwrap();
+            for (path, text) in HARBOUR.iter().copied().chain([(TUNED.0, text)]) {
+                let path = path.strip_prefix("harbour/").unwrap();
+                pack.put(path, text.as_bytes()).unwrap();
+            }
+            intake::packs::add(&db, pack, &[]).map_err(|e| format!("{e:#}"))
+        };
+        let why = add(text).unwrap_err();
+        assert!(why.contains(says) && why.contains("map.yaml"), "{why}");
+        assert!(!root.join("packs/harbour").exists());
+        add(TUNED.1).unwrap();
+    }
+}
+
 /// Points 1, 5 and 6: nothing in the app's code changes for a pack to be on the map.
 #[test]
 fn every_kind_of_an_installed_pack_is_on_the_map() {
@@ -1148,6 +1266,8 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         "decisions",
         "due",
         "held",
+        "change",
+        "merged",
     ];
     let packs = pack_words();
     for probe in [
@@ -1266,7 +1386,9 @@ fn version_two_of_the_model_has_this_shape() {
         ),
         (
             "group",
-            vec!["about", "active", "entities", "id", "name", "quiet"],
+            vec![
+                "about", "active", "entities", "id", "kinds", "name", "quiet",
+            ],
         ),
         (
             "node",

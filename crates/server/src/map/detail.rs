@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use intake::Intake;
+use intake::packs::map::Tuning;
 use kernel::nouns::{Event, EventType, Time, Value};
 use kernel::questions::read_attribute;
 use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE, is_record_type, record_types};
@@ -35,7 +36,7 @@ pub struct Entity {
 pub struct Details {
     /// What its kind is.
     pub about: String,
-    /// Those its kind's behaviours read, then the rest by name.
+    /// Those its pack says lead, those its kind's behaviours read, then the rest by name.
     pub attributes: Vec<Attribute>,
     /// What happened to it, most often first, then what its kind declares and no record
     /// shows yet.
@@ -126,7 +127,7 @@ fn sentence(s: &str) -> String {
 }
 
 /// The subject of a record that has one.
-fn subject(e: &Event) -> String {
+pub(super) fn subject(e: &Event) -> String {
     let field = if e.kind.as_str() == MESSAGE {
         "subject"
     } else {
@@ -252,7 +253,7 @@ impl<'a> Model<'a> {
         let mut topics = self.topics_of(id);
         topics.truncate(CAPS.topics);
         Ok(Entity {
-            details: details(i, &node, &happened, &mine, s.now()),
+            details: details(i, &self.tuning, &node, &happened, &mine, s.now()),
             links: self.links_of(i, id),
             node,
             recent: newest.into_iter().map(|(_, item)| item).collect(),
@@ -399,6 +400,7 @@ fn excerpt_of(i: &Intake<'_>, e: &Event, part: &Part<'_>, line: &str) -> Recent 
 
 fn details(
     i: &Intake<'_>,
+    tuning: &Tuning,
     node: &Node,
     happened: &BTreeMap<&EventType, (usize, Time)>,
     mine: &[Event],
@@ -441,7 +443,11 @@ fn details(
             }
         })
         .collect();
-    attributes.sort_by_key(|a| !read.contains(a.name.as_str()));
+    let lead = tuning.lead(&entity.kind);
+    attributes.sort_by_key(|a| {
+        let place = lead.iter().position(|name| *name == a.name);
+        (place.unwrap_or(lead.len()), !read.contains(a.name.as_str()))
+    });
     let mut events: Vec<Happened> = kind
         .events
         .keys()

@@ -1,0 +1,14 @@
+# A passed check: the host's notice that a pipeline passed on your change after one
+# failed, such as "Pipeline #812 passed on storage/atlas!42."
+source: work/notice_check_passed
+about: a code host's notice that a pipeline passed on a change
+event: work/check_passed
+mail:
+  From: '^notices@code\.example\.invalid$'
+  Body: '(?m)^Pipeline #(?P<pipeline>[0-9]+) passed on (?P<change>[a-z0-9_.-]+/[a-z0-9_.-]+![0-9]+)\.$'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+fields:
+  pipeline: {column: pipeline}
+key: [change, pipeline]

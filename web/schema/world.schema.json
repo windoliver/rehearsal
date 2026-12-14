@@ -313,13 +313,20 @@
       "properties": {
         "id": {
           "$ref": "#/definitions/Text",
-          "description": "The kind, such as `pack/kind`."
+          "description": "The kind, such as `pack/kind`, or the name a pack gives the group."
         },
         "name": {
           "$ref": "#/definitions/Text"
         },
         "about": {
           "type": "string"
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The kinds inside, as a filter names them."
         },
         "entities": {
           "type": "number",
@@ -338,12 +345,13 @@
         "id",
         "name",
         "about",
+        "kinds",
         "entities",
         "active",
         "quiet"
       ],
       "additionalProperties": false,
-      "description": "The entities of one kind."
+      "description": "The entities of one kind, or of the kinds a pack puts in one group."
     },
     "GraphNode": {
       "type": "object",

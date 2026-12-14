@@ -1,10 +1,14 @@
-# An invented world: a storage team, its weekly project review, two people, and the
-# projects they ran from August 2025 to March 2026. Ten have finished: four by their
-# date, six after it. Atlas has a plan and has not started. Every name, key and date
-# here is made up.
+# An invented world: a storage team, its weekly project review, four people, the
+# projects they ran from August 2025 to March 2026, and the changes they put up for
+# review in March 2026. Ten projects have finished: four by their date, six after it.
+# Atlas has a plan and has not started. Maya is you: reviews are asked of her, and her
+# changes wait on Dan, Tomas and Ann, each known by a handle on the code host. Every
+# name, key and date here is made up.
 entities:
-  - {id: maya, kind: people/person, keys: {email: maya@example.invalid}}
-  - {id: daniel, kind: people/person, keys: {email: daniel@example.invalid}}
+  - {id: maya, kind: people/person, keys: {email: maya@example.invalid, handle: maya}}
+  - {id: daniel, kind: people/person, keys: {email: daniel@example.invalid, handle: dan}}
+  - {id: tomas, kind: people/person, keys: {email: tomas@example.invalid, handle: tomas}}
+  - {id: ann, kind: people/person, keys: {email: ann@example.invalid, handle: ann}}
   - {id: storage, kind: people/team, keys: {name: storage}}
   - {id: review, kind: people/meeting, keys: {series: weekly project review}}
   - {id: atlas, kind: work/project, keys: {tracker_id: ATL-7, name: Atlas migration}, stated: {planned_days: 30}}
@@ -20,6 +24,24 @@ entities:
   - {id: juniper, kind: work/project, keys: {tracker_id: JNP-3, name: Juniper retention}}
   - {id: kestrel, kind: work/project, keys: {tracker_id: KST-8, name: Kestrel snapshots}}
   - {id: onyx, kind: work/project, keys: {tracker_id: ONX-1, name: Onyx archive}}
+  - {id: atlas-40, kind: work/change, keys: {change_id: storage/atlas!40}}
+  - {id: atlas-41, kind: work/change, keys: {change_id: storage/atlas!41}}
+  - {id: atlas-42, kind: work/change, keys: {change_id: storage/atlas!42}}
+  - {id: atlas-43, kind: work/change, keys: {change_id: storage/atlas!43}}
+  - {id: atlas-44, kind: work/change, keys: {change_id: storage/atlas!44}}
+  - {id: kite-11, kind: work/change, keys: {change_id: storage/kite!11}}
+  - {id: kite-12, kind: work/change, keys: {change_id: storage/kite!12}}
+  - {id: kite-13, kind: work/change, keys: {change_id: storage/kite!13}}
+  - {id: kite-14, kind: work/change, keys: {change_id: storage/kite!14}}
+  - {id: kite-15, kind: work/change, keys: {change_id: storage/kite!15}}
+  - {id: kite-16, kind: work/change, keys: {change_id: storage/kite!16}}
+  - {id: lumen-7, kind: work/change, keys: {change_id: storage/lumen!7}}
+  - {id: lumen-8, kind: work/change, keys: {change_id: storage/lumen!8}}
+  - {id: fjord-20, kind: work/change, keys: {change_id: storage/fjord!20}}
+  - {id: fjord-21, kind: work/change, keys: {change_id: storage/fjord!21}}
+  - {id: fjord-22, kind: work/change, keys: {change_id: storage/fjord!22}}
+  - {id: fjord-23, kind: work/change, keys: {change_id: storage/fjord!23}}
+  - {id: fjord-24, kind: work/change, keys: {change_id: storage/fjord!24}}
 relations:
   - {type: people/member_of, from: maya, to: storage, since: 2025-06-02T00:00:00Z}
   - {type: people/member_of, from: daniel, to: storage, since: 2025-06-02T00:00:00Z}
@@ -75,3 +97,62 @@ events:
   - {id: ev-30, type: work/landed, at: 2026-02-11T15:00:00Z, recorded_at: 2026-02-11T15:30:00Z, entities: [kestrel]}
   # Lumen: started, not landed yet.
   - {id: ev-31, type: work/started, at: 2026-02-16T09:00:00Z, recorded_at: 2026-02-16T09:05:00Z, entities: [lumen]}
+  # The code host's notices, as Maya's mail records them, each recorded a minute after it
+  # was sent. These come after the seeded run's as-of time, so its history holds none.
+  # Kite !11: Maya asked Dan; a pipeline failed and passed; Dan reviewed it three hours later.
+  - {id: ev-32, type: work/review_waiting, at: 2026-03-03T10:00:00Z, recorded_at: 2026-03-03T10:01:00Z, entities: [kite-11, daniel]}
+  - {id: ev-33, type: work/check_failed, at: 2026-03-03T10:20:00Z, recorded_at: 2026-03-03T10:21:00Z, entities: [kite-11]}
+  - {id: ev-34, type: work/check_passed, at: 2026-03-03T11:40:00Z, recorded_at: 2026-03-03T11:41:00Z, entities: [kite-11]}
+  - {id: ev-35, type: work/reviewed, at: 2026-03-03T13:00:00Z, recorded_at: 2026-03-03T13:01:00Z, entities: [kite-11]}
+  - {id: ev-36, type: work/merged, at: 2026-03-03T16:00:00Z, recorded_at: 2026-03-03T16:01:00Z, entities: [kite-11]}
+  # Atlas !40: Maya asked Tomas; he reviewed it 78 hours later.
+  - {id: ev-37, type: work/review_waiting, at: 2026-03-04T09:00:00Z, recorded_at: 2026-03-04T09:01:00Z, entities: [atlas-40, tomas]}
+  - {id: ev-38, type: work/reviewed, at: 2026-03-07T15:00:00Z, recorded_at: 2026-03-07T15:01:00Z, entities: [atlas-40]}
+  - {id: ev-39, type: work/merged, at: 2026-03-09T10:00:00Z, recorded_at: 2026-03-09T10:01:00Z, entities: [atlas-40]}
+  # Fjord !20: a review asked of Maya, done 20 hours later.
+  - {id: ev-40, type: work/review_asked, at: 2026-03-04T15:00:00Z, recorded_at: 2026-03-04T15:01:00Z, entities: [fjord-20, maya]}
+  - {id: ev-41, type: work/reviewed, at: 2026-03-05T11:00:00Z, recorded_at: 2026-03-05T11:01:00Z, entities: [fjord-20]}
+  # Kite !12: Dan, an hour and a half.
+  - {id: ev-42, type: work/review_waiting, at: 2026-03-05T09:00:00Z, recorded_at: 2026-03-05T09:01:00Z, entities: [kite-12, daniel]}
+  - {id: ev-43, type: work/reviewed, at: 2026-03-05T10:30:00Z, recorded_at: 2026-03-05T10:31:00Z, entities: [kite-12]}
+  # Lumen !7: Ann, a day.
+  - {id: ev-44, type: work/review_waiting, at: 2026-03-06T09:00:00Z, recorded_at: 2026-03-06T09:01:00Z, entities: [lumen-7, ann]}
+  - {id: ev-45, type: work/reviewed, at: 2026-03-07T09:00:00Z, recorded_at: 2026-03-07T09:01:00Z, entities: [lumen-7]}
+  # Kite !14: Dan, 19 hours.
+  - {id: ev-46, type: work/review_waiting, at: 2026-03-09T14:00:00Z, recorded_at: 2026-03-09T14:01:00Z, entities: [kite-14, daniel]}
+  - {id: ev-47, type: work/reviewed, at: 2026-03-10T09:00:00Z, recorded_at: 2026-03-10T09:01:00Z, entities: [kite-14]}
+  # Atlas !41: Tomas, 36 hours.
+  - {id: ev-48, type: work/review_waiting, at: 2026-03-10T09:00:00Z, recorded_at: 2026-03-10T09:01:00Z, entities: [atlas-41, tomas]}
+  - {id: ev-49, type: work/reviewed, at: 2026-03-11T21:00:00Z, recorded_at: 2026-03-11T21:01:00Z, entities: [atlas-41]}
+  # Fjord !21: asked of Maya, done in three hours.
+  - {id: ev-50, type: work/review_asked, at: 2026-03-11T09:00:00Z, recorded_at: 2026-03-11T09:01:00Z, entities: [fjord-21, maya]}
+  - {id: ev-51, type: work/reviewed, at: 2026-03-11T12:00:00Z, recorded_at: 2026-03-11T12:01:00Z, entities: [fjord-21]}
+  # Kite !15: Dan, six hours.
+  - {id: ev-52, type: work/review_waiting, at: 2026-03-12T11:00:00Z, recorded_at: 2026-03-12T11:01:00Z, entities: [kite-15, daniel]}
+  - {id: ev-53, type: work/reviewed, at: 2026-03-12T17:00:00Z, recorded_at: 2026-03-12T17:01:00Z, entities: [kite-15]}
+  # Lumen !8: Ann, eleven hours.
+  - {id: ev-54, type: work/review_waiting, at: 2026-03-13T09:00:00Z, recorded_at: 2026-03-13T09:01:00Z, entities: [lumen-8, ann]}
+  - {id: ev-55, type: work/reviewed, at: 2026-03-13T20:00:00Z, recorded_at: 2026-03-13T20:01:00Z, entities: [lumen-8]}
+  # Atlas !43: Tomas never reviewed it; it was merged four days on.
+  - {id: ev-56, type: work/review_waiting, at: 2026-03-16T09:00:00Z, recorded_at: 2026-03-16T09:01:00Z, entities: [atlas-43, tomas]}
+  - {id: ev-57, type: work/merged, at: 2026-03-20T12:00:00Z, recorded_at: 2026-03-20T12:01:00Z, entities: [atlas-43]}
+  # Fjord !22: asked of Maya, done 54 hours later.
+  - {id: ev-58, type: work/review_asked, at: 2026-03-17T09:00:00Z, recorded_at: 2026-03-17T09:01:00Z, entities: [fjord-22, maya]}
+  - {id: ev-59, type: work/reviewed, at: 2026-03-19T15:00:00Z, recorded_at: 2026-03-19T15:01:00Z, entities: [fjord-22]}
+  # Atlas !44: Tomas, four days.
+  - {id: ev-60, type: work/review_waiting, at: 2026-03-18T10:00:00Z, recorded_at: 2026-03-18T10:01:00Z, entities: [atlas-44, tomas]}
+  - {id: ev-61, type: work/reviewed, at: 2026-03-22T10:00:00Z, recorded_at: 2026-03-22T10:01:00Z, entities: [atlas-44]}
+  # Kite !13: Maya asked Ann, and merged it the same afternoon without her review.
+  - {id: ev-62, type: work/review_waiting, at: 2026-03-19T09:00:00Z, recorded_at: 2026-03-19T09:01:00Z, entities: [kite-13, ann]}
+  - {id: ev-63, type: work/merged, at: 2026-03-19T15:00:00Z, recorded_at: 2026-03-19T15:01:00Z, entities: [kite-13]}
+  # Atlas !42: Maya asked Tomas; a pipeline failed; no review yet.
+  - {id: ev-64, type: work/review_waiting, at: 2026-03-25T09:00:00Z, recorded_at: 2026-03-25T09:01:00Z, entities: [atlas-42, tomas]}
+  - {id: ev-65, type: work/check_failed, at: 2026-03-25T09:30:00Z, recorded_at: 2026-03-25T09:31:00Z, entities: [atlas-42]}
+  # Kite !16: Dan, three hours.
+  - {id: ev-66, type: work/review_waiting, at: 2026-03-26T09:00:00Z, recorded_at: 2026-03-26T09:01:00Z, entities: [kite-16, daniel]}
+  - {id: ev-67, type: work/reviewed, at: 2026-03-26T12:00:00Z, recorded_at: 2026-03-26T12:01:00Z, entities: [kite-16]}
+  # Fjord !23: asked of Maya, not done yet.
+  - {id: ev-68, type: work/review_asked, at: 2026-03-26T10:00:00Z, recorded_at: 2026-03-26T10:01:00Z, entities: [fjord-23, maya]}
+  # Fjord !24: asked of Maya, done five hours later.
+  - {id: ev-69, type: work/review_asked, at: 2026-03-26T11:00:00Z, recorded_at: 2026-03-26T11:01:00Z, entities: [fjord-24, maya]}
+  - {id: ev-70, type: work/reviewed, at: 2026-03-26T16:00:00Z, recorded_at: 2026-03-26T16:01:00Z, entities: [fjord-24]}
