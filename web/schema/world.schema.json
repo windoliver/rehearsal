@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 1,
+          "const": 2,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -265,9 +265,20 @@
           "type": "number",
           "minimum": 0
         },
-        "parts": {
+        "statements": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Statements about one entity, before the whole list."
+        },
+        "places": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Threads, files or links its records name."
+        },
+        "page": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Rows on a page of its statements, links or records."
         },
         "records": {
           "type": "number",
@@ -293,7 +304,9 @@
         "contacts",
         "links",
         "shared",
-        "parts",
+        "statements",
+        "places",
+        "page",
         "records",
         "topics",
         "crowd",

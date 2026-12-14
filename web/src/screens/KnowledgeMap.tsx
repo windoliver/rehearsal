@@ -7,14 +7,13 @@ import { served, useView } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import type { EntityView, Graph, GraphNode, MapCaps, Overview } from "../view";
 import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
+import { AttachedEntity, EntityDetails } from "./EntityDetails";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import "../styles/knowledge.css";
 
 const focusUrl = (id: string) => "/world?focus=" + encodeURIComponent(id);
-const cardUrl = (n: GraphNode) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
-/** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
-const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => sentence(name.replaceAll("_", " ")));
+const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
 const stamp = (at: string) => at.slice(0, 10) + " · " + at.slice(11, 16) + " UTC";
 
 export function KnowledgeMap({ graph }: { graph: Graph }) {
@@ -186,6 +185,7 @@ function MyConnections({ graph }: { graph: Graph }) {
           </div>
           <p>Includes only messages matched to this contact. Missing threads can change these counts.</p>
           <Link href={cardUrl(contact)}>Open {name}’s card ↗</Link>
+          <AttachedEntity key={contact.id} id={contact.id} caps={graph.caps} />
         </>
       ),
     });
@@ -300,9 +300,7 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
     symbol: "◆",
     icon: kindIcon(focus.kind),
     body: (
-      <>
-        <h3>{name}</h3>
-        {name !== focus.name && <small>{focus.name}</small>}
+      <EntityDetails view={v} caps={caps}>
         {o.topics.map((t) => (
           <p key={t.name}>
             <b>{t.name}</b> · {t.count}
@@ -324,12 +322,7 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
           </blockquote>
         )}
         {!o.recent.length && <p>{v.summary}</p>}
-        {v.modelled.slice(0, caps.parts).map((m, i) => (
-          <div className="km-meta" key={i}>
-            {partName(m.part)} · {m.grounding}
-          </div>
-        ))}
-      </>
+      </EntityDetails>
     ),
   });
   if (beliefs.length) {
@@ -409,6 +402,10 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
       body: (
         <>
           {linkBody(l)}
+          <AttachedEntity key={l.id} id={l.id} caps={caps} />
+          <p>
+            <Link href={cardUrl(l)}>Open {shortLabel(l.name)}’s card ↗</Link>
+          </p>
           {o.links.length > 1 && (
             <details>
               <summary>Other connections ({o.links.length - 1})</summary>

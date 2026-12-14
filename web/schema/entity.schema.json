@@ -275,6 +275,10 @@
             "additionalProperties": false
           }
         },
+        "places": {
+          "$ref": "#/definitions/Places",
+          "description": "The threads, files and links its records name."
+        },
         "observation": {
           "type": "object",
           "properties": {
@@ -290,6 +294,13 @@
             "then"
           ],
           "additionalProperties": false
+        },
+        "statements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Statement"
+          },
+          "description": "Every one its total counts: the most confident first, then what its kind models."
         },
         "outgoing": {
           "type": "array",
@@ -462,14 +473,16 @@
           "additionalProperties": false
         }
       },
-      "additionalProperties": false,
       "required": [
         "details",
         "links",
         "node",
+        "places",
         "recent",
+        "statements",
         "topics"
-      ]
+      ],
+      "additionalProperties": false
     },
     "GraphNode": {
       "type": "object",
@@ -799,6 +812,106 @@
       ],
       "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
     },
+    "Places": {
+      "type": "object",
+      "properties": {
+        "threads": {
+          "$ref": "#/definitions/Named"
+        },
+        "files": {
+          "$ref": "#/definitions/Named"
+        },
+        "links": {
+          "$ref": "#/definitions/Named"
+        }
+      },
+      "required": [
+        "threads",
+        "files",
+        "links"
+      ],
+      "additionalProperties": false,
+      "description": "Where to read more about an entity."
+    },
+    "Named": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              },
+              "records": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "name",
+              "at",
+              "source",
+              "records"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "total",
+        "items"
+      ],
+      "additionalProperties": false,
+      "description": "The newest few, and how many there are. Text from a record: the app opens none."
+    },
+    "Statement": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/definitions/Text"
+        },
+        "then": {
+          "$ref": "#/definitions/Text"
+        },
+        "grounding": {
+          "$ref": "#/definitions/Grounding"
+        },
+        "basis": {
+          "$ref": "#/definitions/Text"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The day it was last seen or stated. Null if its kind models it."
+        }
+      },
+      "required": [
+        "then",
+        "grounding",
+        "basis",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "One statement about an entity, and how it is known."
+    },
     "Grounding": {
       "type": "string",
       "enum": [
@@ -983,6 +1096,10 @@
         },
         "lastSeen": {
           "$ref": "#/definitions/Text"
+        },
+        "grounding": {
+          "$ref": "#/definitions/Grounding",
+          "description": "Observed when a record supports it, else assumed."
         },
         "state": {
           "$ref": "#/definitions/StateBadge",

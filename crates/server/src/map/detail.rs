@@ -12,6 +12,7 @@ use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE, is_record_type, record_t
 use serde::Serialize;
 
 use super::join::Part;
+use super::records::{self, Places};
 use super::{CAPS, Known, Model, Node, day, plain, seen_together};
 use crate::Shared;
 
@@ -26,6 +27,8 @@ pub struct Entity {
     pub recent: Vec<Recent>,
     /// The subjects of its records, most used first.
     pub topics: Vec<Topic>,
+    /// The threads, files and links its records name.
+    pub places: Places,
     /// A reply a person can keep as an observation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observation: Option<Observation>,
@@ -101,14 +104,14 @@ pub struct Observation {
     pub then: String,
 }
 
-fn text<'a>(e: &'a Event, field: &str) -> &'a str {
+pub(super) fn text<'a>(e: &'a Event, field: &str) -> &'a str {
     e.fields
         .get(field)
         .and_then(Value::as_text)
         .unwrap_or_default()
 }
 
-fn excerpt(raw: &str, n: usize) -> String {
+pub(super) fn excerpt(raw: &str, n: usize) -> String {
     let mut chars = raw.trim().chars();
     let mut s: String = chars.by_ref().take(n).collect();
     if chars.next().is_some() {
@@ -126,7 +129,7 @@ fn sentence(s: &str) -> String {
 }
 
 /// The subject of a record that has one.
-fn subject(e: &Event) -> String {
+pub(super) fn subject(e: &Event) -> String {
     let field = if e.kind.as_str() == MESSAGE {
         "subject"
     } else {
@@ -144,8 +147,13 @@ fn subject(e: &Event) -> String {
     }
 }
 
+/// A field every record has. It says how the record arrived.
+pub(super) fn enveloped(name: &str) -> bool {
+    record_types().values().all(|d| d.fields.contains_key(name))
+}
+
 /// What a record without a text of its own says: the fields its type declares, with
-/// their units. The fields every record has say how it arrived, and are left out.
+/// their units.
 fn facts(i: &Intake<'_>, e: &Event) -> String {
     let Some(def) = i
         .schema
@@ -155,10 +163,9 @@ fn facts(i: &Intake<'_>, e: &Event) -> String {
     else {
         return String::new();
     };
-    let every = |name: &str| record_types().values().all(|d| d.fields.contains_key(name));
     def.fields
         .iter()
-        .filter(|(name, _)| !every(name))
+        .filter(|(name, _)| !enveloped(name))
         .filter_map(|(name, field)| {
             let value = e.fields.get(name).map(ToString::to_string)?;
             let words = plain(name);
@@ -263,6 +270,7 @@ impl<'a> Model<'a> {
         Ok(Entity {
             details: details(i, &node, &happened, &mine, s.now()),
             links: self.links_of(i, id),
+            places: records::places(&self.records_of(id)),
             node,
             recent: newest.into_iter().map(|(_, item)| item).collect(),
             topics,
@@ -338,13 +346,14 @@ impl<'a> Model<'a> {
 }
 
 /// The lines a record adds to the newest ones: one, or the last turns they speak in it.
-fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) -> Vec<Recent> {
+pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) -> Vec<Recent> {
     let kind = e.kind.as_str();
     let direction = match part {
         Part::Spoke(_) => "Transcript",
         Part::Sent => "Sent",
         Part::Received => "Received",
         Part::Invited => "Meeting",
+        Part::Named if kind == MESSAGE => "Message",
         Part::Named if kind == EVENT => "Meeting",
         Part::Named if kind == DOCUMENT => "Document",
         Part::Named if is_record_type(&e.kind) => "Transaction",

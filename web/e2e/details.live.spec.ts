@@ -1,0 +1,139 @@
+// The details beside the knowledge map (#166): the production binary on a fresh folder of
+// invented records. Selecting an entity says if it is active, what is attached and where
+// to read more. The map keeps its place, nothing is written, and no address in a record
+// is opened.
+import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dirname, "..", "..");
+const DAY = 86_400_000;
+
+test("an entity's details say if it is active, what is attached and where to read more, without moving the map", async ({ page }) => {
+  test.setTimeout(180_000);
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-details-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const interview = (...answers: string[]) => cli(["intake"], [...answers, "yes", ""].join("\n"));
+  const at = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 19) + "Z";
+  const message = (from: string, days: number, subject: string, body_text: string, more = {}) => ({
+    type: "message", native_id: subject + days, source_ts: at(days), thread_id: subject, sender_id: from, subject, body_text,
+    recipients: { to: ["sam@example.com"], cc: [] }, is_from_self: false, ...more,
+  });
+  const asked: string[] = [];
+  const writes: string[] = [];
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname === "127.0.0.1") return route.continue();
+    asked.push(url.href);
+    return route.abort();
+  });
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(r.url());
+  });
+  try {
+    cli(["scope", "add", "demo-mail"]);
+    for (const who of ["maya", "tomas"]) cli(["scope", "allow", "demo-mail", "person", who + "@example.org"]);
+    const maya = "maya@example.org";
+    cli(["ingest", "--stdin"], JSON.stringify({
+      source: "demo-mail", account_id: "sam@example.com",
+      records: [
+        message(maya, 1, "Section two", "Could you send me the depth readings for section two?"),
+        message(maya, 2, "Cedar river survey", "The marked-up draft is at https://docs.example.org/cedar/section-one.", {
+          attachments: [{ name: "crossings.csv", media_type: "text/csv", data: Buffer.from("site,depth\nNorth,3\n").toString("base64") }],
+        }),
+        message(maya, 4, "Site map", "The gauge positions are on https://maps.example.org/cedar?layer=gauges."),
+        ...Array.from({ length: 20 }, (_, n) => message(maya, 6 + n, "Cedar river survey", `Field note ${20 - n}: the crossing is clear.`)),
+        message("tomas@example.org", 90, "Boat store", "The oars are back in the store."),
+      ],
+    }));
+    interview("Maya reviews the river survey.", "person", "Maya", "I asked Maya to check the last draft.", "When the draft was ready",
+      "Replied that afternoon", maya, "demo-mail");
+    interview("Tomas looks after the boats.", "person", "Tomas", "I asked Tomas about the oars.", "When the season ended",
+      "Put the boats away", "tomas@example.org", "demo-mail");
+    interview("Cedar is the river survey project.", "thing", "Cedar", "work/project", "A milestone slips", "Maya reviews the draft",
+      "Will it land on time?", "demo-mail");
+    interview("Maya reviews Cedar before publication.", "link", "Reviews", "maya", "cedar", "up", "medium");
+    cli(["recommend", "Should I ask Maya to review section two today?", "--about", "maya", "--wait", "0"]);
+
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/world?focus=maya", page.url()).href);
+    const map = page.getByRole("region", { name: "Knowledge map" });
+    const detail = map.getByRole("region", { name: "Selected context" });
+    const day = (days: number) =>
+      new Date(at(days)).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+    await expect(detail).toContainText("person");
+    await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
+    await expect(detail).toContainText("Active");
+    await expect(detail).toContainText("Last record " + day(1));
+    await expect(detail).toContainText(/23 records · \d+ statements · 1 link · 1 open question · 1 open request or promise/);
+    const key = detail.locator(".km-claim").first();
+    await expect(key).toContainText("When the draft was ready → Replied that afternoon");
+    await expect(key).toContainText(/assumed Your statement · .* · /);
+    await expect(key).toContainText(day(0));
+    const threads = detail.getByRole("group", { name: "Threads" });
+    await expect(threads.getByRole("listitem")).toHaveCount(3);
+    await expect(threads.getByRole("listitem").nth(1)).toContainText("Cedar river survey");
+    await expect(threads.getByRole("listitem").nth(1)).toContainText(`demo-mail · ${day(2)} · 21 records`);
+    await expect(detail.getByRole("group", { name: "Files" })).toContainText("crossings.csv");
+    await expect(detail.getByRole("group", { name: "Links" })).toContainText("https://maps.example.org/cedar?layer=gauges");
+    await expect(detail.locator('a[href*="example.org"]')).toHaveCount(0);
+
+    const pins = () => map.locator(".km-pin").evaluateAll((all) => all.map((p) => p.getAttribute("aria-label") + (p as HTMLElement).style.cssText));
+    const [place, address] = [await pins(), page.url()];
+    const shoot = async (name: string) => {
+      if (!process.env.AGENT_SHOTS) return;
+      await page.evaluate(() => document.fonts.ready);
+      for (const theme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await map.screenshot({ path: join(ROOT, "web/shots/live/map-" + name + "-" + theme + ".png") });
+      }
+    };
+    await shoot("details");
+
+    const all = detail.getByText("All details", { exact: true });
+    await all.focus();
+    await page.keyboard.press("Enter");
+    await expect(detail).toContainText("Records · 23");
+    await expect(detail).toContainText("→ Cedar · Reviews · up medium");
+    await expect(detail).toContainText("Confirmed by you · since " + day(0));
+    await expect(detail).toContainText("Received · demo-mail · " + day(1));
+    await expect(detail).not.toContainText("Received · demo-mail · " + day(25));
+    // What her kind declares: what a record shows, and what none shows yet.
+    await expect(detail.getByRole("listitem").filter({ hasText: /^Asked you · 1/ }).first()).toContainText("last " + day(1));
+    await expect(detail).toContainText("Load · not known yet");
+    await all.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await shoot("all-details");
+    await detail.getByRole("button", { name: "Next records" }).click();
+    await expect(detail).toContainText("2 / 2");
+    await expect(detail).toContainText("Received · demo-mail · " + day(25));
+    await expect(detail).not.toContainText("Received · demo-mail · " + day(1));
+    expect(await pins()).toEqual(place);
+
+    // Cedar is on Maya's map. Its details open beside it and the map stays on Maya.
+    await map.getByRole("button", { name: /^Reviews · Cedar/ }).click();
+    const cedar = detail.getByRole("region", { name: "About Cedar" });
+    await expect(cedar).toContainText("No record yet");
+    await expect(cedar).toContainText(/0 records · \d+ statements? · 1 link · /);
+    await expect(cedar).toContainText("No record names a thread, file or link.");
+    await expect(detail.getByRole("link", { name: "Open Cedar’s card ↗" })).toHaveAttribute("href", "/world/project/cedar");
+    expect(await pins()).toEqual(place);
+    expect(page.url()).toBe(address);
+
+    await map.getByRole("searchbox").fill("Tomas");
+    await map.getByRole("button", { name: "Show Tomas" }).click();
+    await expect(detail).toContainText("Quiet since " + day(90));
+    await page.setViewportSize({ width: 360, height: 810 });
+    await detail.getByText("All details", { exact: true }).click();
+    await expect(detail).toContainText("Records · 1");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    expect(asked).toEqual([]);
+    expect(writes).toEqual([]);
+  } finally {
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true });
+  }
+});

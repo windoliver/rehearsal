@@ -14,6 +14,8 @@ export interface Belief {
   confidence: number;
   evidence: Text;
   lastSeen: Text;
+  /** Observed when a record supports it, else assumed. */
+  grounding?: Grounding;
   /** Active, candidate, expiring, lowered. */
   state: StateBadge;
 }
@@ -67,7 +69,19 @@ export interface Fidelity {
   figures: Figure[];
 }
 
+/** One statement about an entity, and how it is known. */
+export interface Statement {
+  when?: Text;
+  then: Text;
+  grounding: Grounding;
+  basis: Text;
+  /** The day it was last seen or stated. Null if its kind models it. */
+  at: Text | null;
+}
+
 export interface Overview extends GraphEntity {
+  /** Every one its total counts: the most confident first, then what its kind models. */
+  statements: Statement[];
   outgoing?: { name: string; previous: { to: string; label: string; direction: string; strength: string; since: string } }[];
   estimate?: { param: string; low: number; best: number; high: number; sure: number };
   update?: {
