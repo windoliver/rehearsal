@@ -228,6 +228,7 @@ impl<'a> Reader<'a> {
                 to: if sent { vec![] } else { vec![me.clone()] },
                 cc: vec![],
             },
+            automated: None,
         }
     }
     fn deleted(&self, from: &Cursor, id: &str) -> Event {
@@ -352,7 +353,12 @@ fn calendar_event(item: &Json, graph: bool) -> Result<CalendarEvent, String> {
         attendees,
         responses,
         recurrence: (!item["recurrence"].is_null()).then(|| item["recurrence"].to_string()),
-        status: item["status"].as_str().map(String::from),
+        // Graph gives no status; it marks a cancelled meeting and keeps it.
+        status: if graph {
+            (item["isCancelled"] == true).then(|| "cancelled".into())
+        } else {
+            item["status"].as_str().map(String::from)
+        },
     })
 }
 

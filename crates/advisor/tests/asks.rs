@@ -667,3 +667,48 @@ fn a_deleted_message_takes_its_events_with_it() {
     a.pass(closed()).unwrap();
     assert!(a.situations().unwrap().is_empty());
 }
+
+/// Issue #128, sentence 2: a message a machine sent is not read for an ask, though it
+/// comes from a person you model, until you say its sender is a person.
+#[test]
+fn an_automatic_reply_is_not_read_for_an_ask_until_you_say_its_sender_is_a_person() {
+    let db = empty("automatic-reply");
+    let world = world();
+    let a = advisor(&db, &world);
+    let text = |s: &str| Value::Text(s.into());
+    record(
+        &db,
+        "m-away",
+        "message",
+        start(),
+        &[],
+        &[
+            ("sender_id", text(MAYA)),
+            (
+                "recipients",
+                Value::Text(json!({"to": [YOU], "cc": []}).to_string()),
+            ),
+            ("thread_id", text("away")),
+            ("body_text", text("I am away. Can you send it to Dan?")),
+            ("is_from_self", Value::Bool(false)),
+            ("automated", Value::Bool(true)),
+            ("automated_by", text("Auto-Submitted: auto-replied")),
+        ],
+    );
+    let early = start().plus(HOUR);
+    read_to(&db, early, early);
+
+    assert_eq!(a.read_asks(None, early).unwrap(), asks::Read::default());
+    a.pass(early).unwrap();
+    assert!(read_off(&db, "people/asked_you", early).is_empty());
+
+    ingest::Senders::open(&db)
+        .unwrap()
+        .overrule(MAYA, Some(false), early)
+        .unwrap();
+    a.pass(early.plus(HOUR)).unwrap();
+    assert_eq!(
+        cited(&read_off(&db, "people/asked_you", early.plus(HOUR))),
+        ["m-away"]
+    );
+}

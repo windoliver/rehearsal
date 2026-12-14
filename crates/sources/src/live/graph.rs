@@ -30,10 +30,7 @@ impl Reader<'_> {
             let v = r.json()?;
             for item in rows(&v, "value")? {
                 let id = field(item, "id")?;
-                if !item["@removed"].is_null()
-                    || item["deletedDateTime"].is_string()
-                    || item["isCancelled"] == true
-                {
+                if !item["@removed"].is_null() || item["deletedDateTime"].is_string() {
                     events.push(self.deleted(from, id));
                     continue;
                 }
@@ -64,8 +61,12 @@ impl Reader<'_> {
                 if !mail && edited.unwrap_or(at) < from.watermark {
                     continue;
                 }
+                // A chat message an app posted names the app, not a user: its bot id.
+                let bot = !mail && item["from"]["user"].is_null();
                 let sender = if mail {
                     field(&item["from"]["emailAddress"], "address")?
+                } else if bot {
+                    field(&item["from"]["application"], "id")?
                 } else {
                     field(&item["from"]["user"], "id")?
                 };
@@ -90,6 +91,9 @@ impl Reader<'_> {
                         cc: addresses("ccRecipients"),
                     };
                     m.subject = item["subject"].as_str().map(String::from);
+                }
+                if bot {
+                    m.automated = Some(crate::files::automated::BOT_ID.into());
                 }
                 events.push(self.event(from, id, at, edited, Body::Message(m)));
             }

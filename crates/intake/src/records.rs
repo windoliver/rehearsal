@@ -1,14 +1,16 @@
 //! Count observations in code. A name isn't an identity signal. Shared
-//! participants count once, however many messages name the same people.
+//! participants count once, however many messages name the same people. A message a
+//! machine sent is not counted (issue #128): a notice sender is not a person to add.
 use crate::{Draft, Intake, Interview, Mode};
 use anyhow::{Context, Result};
 use gateway::{Content, Kind, Outcome, Prompt, Request, Tier};
-use ingest::{Identities, MergeId};
+use ingest::{Identities, MergeId, Senders};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::engine::history;
 use kernel::ledger::digest;
 use kernel::nouns::{EntityId, Event, Time, Value};
 use privacy::{author, handle, others};
+use scoring::observe::Automated;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -128,8 +130,12 @@ impl Intake<'_> {
             .flat_map(|p| p.entity.keys.values().chain([&p.name]))
             .map(|s| handle(s))
             .collect();
+        let automated = Automated::new(Senders::open(self.db)?.overrules()?);
         let mut counts = BTreeMap::new();
         for e in self.records()? {
+            if automated.is(&e) {
+                continue;
+            }
             let mut seen = BTreeSet::new();
             let sources = sources(&e);
             for speaker in crate::transcript::speakers(&e) {

@@ -11,6 +11,9 @@
 //!   you; an ask to everyone does not.
 //! - Your first message in the conversation after their ask is `people/answered`.
 //!
+//! A message a machine sent is not read for an ask (issue #128), until you say its sender
+//! is a person.
+//!
 //! A conversation is a thread and every thread above it, as the reply observer follows
 //! them. When either message names no thread, any message to the person, or from them,
 //! is taken instead. You are the account each record was read for, and the sender of each
@@ -317,10 +320,12 @@ impl Advisor<'_> {
         let you = You::of(messages.iter().copied());
         let handles = Handles::of_world(self.world);
         let known = readings(self.db)?;
+        let automated = commitments::records::automated(self.db)
+            .map_err(|e| super::Error::Store(e.to_string()))?;
         let mut model = model;
         let mut read = Read::default();
         for e in messages {
-            if self.person_sending(e, &handles).is_none() {
+            if automated.is(e) || self.person_sending(e, &handles).is_none() {
                 continue;
             }
             let before = known.get(e.id.as_str());

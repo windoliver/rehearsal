@@ -48,3 +48,5 @@ spec = { path = "../../spec" }
 evals = { path = "../../evals" }
 # Coding-agent session check-ins read transcripts through the real importer (issue 135).
 sources = { path = "../sources" }
+# Your word on whether a sender is a machine, as Sources keeps it (issue #128).
+ingest = { path = "../ingest" }

@@ -10,6 +10,8 @@
 //!   with the week's one proposal (package 3.2), which you approve or decline;
 //! - a plan record (package 4.2): at its cue, its question; at its expiry, it lapses;
 //! - a pack's trigger that raises a check-in, one open check-in per trigger and subject;
+//! - before a meeting on your calendar, in the batch before it starts: what is open with
+//!   each person in it ([`super::meetings`], #136).
 //! - a coding-agent session whose last turn asks you to decide or approve, and has waited
 //!   past [`SESSION_WAITS`] (issue 135): one check-in per question, which quotes it and
 //!   names the session. You answer in the session; that closes it.
@@ -28,6 +30,7 @@ use kernel::questions::{AnswerShape, Distribution, Reading, VoidReason};
 use scoring::ledger::{Ledger, is_live, void_named};
 use serde::{Deserialize, Serialize};
 
+use super::meetings::{self, Meeting};
 use super::{Delivery, SESSION_WAITS, UNANSWERED_AFTER, clock, tables};
 use crate::situations::{APP_SOURCE, Advisor, Error, Result};
 use crate::triggers::{self, Fired, Raises, Template};
@@ -50,6 +53,7 @@ pub enum CheckInKind {
     Review,
     Plan,
     Trigger,
+    BeforeMeeting,
     /// A coding-agent session waiting on you.
     Session,
 }
@@ -62,6 +66,7 @@ impl CheckInKind {
             CheckInKind::Review => "review",
             CheckInKind::Plan => "plan",
             CheckInKind::Trigger => "trigger",
+            CheckInKind::BeforeMeeting => "before_meeting",
             CheckInKind::Session => "session",
         }
     }
@@ -205,6 +210,9 @@ pub struct CheckIn {
     pub question: Option<Asked>,
     pub review: Option<Review>,
     pub choices: Vec<ChoiceLine>,
+    /// Before a meeting: the meeting, and what is open with each person in it.
+    #[serde(default)]
+    pub meeting: Option<Meeting>,
     pub answer: Option<String>,
     pub answered_at: Option<Time>,
     pub answer_event: Option<EventId>,
@@ -214,7 +222,7 @@ pub struct CheckIn {
 }
 
 impl CheckIn {
-    fn new(
+    pub(super) fn new(
         key: String,
         kind: CheckInKind,
         text: String,
@@ -240,6 +248,7 @@ impl CheckIn {
             question: None,
             review: None,
             choices: Vec::new(),
+            meeting: None,
             answer: None,
             answered_at: None,
             answer_event: None,
@@ -299,12 +308,13 @@ impl Delivery<'_> {
         self.before_date(advisor, now, moved)?;
         self.plans(advisor, now, moved)?;
         self.review(&ledger, now, moved)?;
+        self.before_meeting(advisor, &events, now, moved)?;
         self.trigger_check_ins(templates, &events, read_to, now, moved)?;
         self.waiting_sessions(&events, now, moved)?;
         self.close_check_ins(advisor, templates, &ledger, &events, read_to, now, moved)
     }
 
-    fn fire(&self, c: CheckIn, moved: &mut Moved) -> Result<()> {
+    pub(super) fn fire(&self, c: CheckIn, moved: &mut Moved) -> Result<()> {
         tables::save_checkin(self.db(), &c)?;
         moved.fired.push(c.id);
         Ok(())
@@ -673,7 +683,7 @@ impl Delivery<'_> {
 
     /// Close what is done: a forecast a record settled, a question 3 days unanswered (its
     /// forecast void, "unanswered"), a plan at its expiry, a loop that closed by itself,
-    /// a check-in whose date came.
+    /// a meeting cancelled or moved, a check-in whose date came.
     #[allow(clippy::too_many_arguments)]
     fn close_check_ins(
         &self,
@@ -756,6 +766,22 @@ impl Delivery<'_> {
                             "its date came"
                         } else {
                             "the situation ended"
+                        },
+                        now,
+                    );
+                    moved.closed.push(c.id.clone());
+                }
+                CheckInKind::BeforeMeeting => {
+                    let on = meetings::still_on(&c, events);
+                    if on && now < c.due {
+                        continue;
+                    }
+                    c.close(
+                        CheckInState::Closed,
+                        if on {
+                            "its meeting began"
+                        } else {
+                            "the meeting was cancelled or moved"
                         },
                         now,
                     );
