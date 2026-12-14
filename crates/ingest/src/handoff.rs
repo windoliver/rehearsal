@@ -12,9 +12,9 @@
 //! ```
 //!
 //! Record types and their fields are those of section 10: `message` (`thread_id`,
-//! `sender_id`, `recipients {to, cc}`, `subject`, `body_text`, `is_from_self`, and
-//! `automated` when a machine sent it, issue #128), `event`
-//! (`organiser`, `start`, `end`, `all_day`, `title`, `description`, `location`,
+//! `sender_id`, `recipients {to, cc}`, `subject`, `body_text`, `is_from_self`,
+//! `automated` when a machine sent it, #128, and for a chat message `channel_id`, #130),
+//! `event` (`organiser`, `start`, `end`, `all_day`, `title`, `description`, `location`,
 //! `attendees`, `responses`, `recurrence`, `status`), `transaction` (`account`, `date`,
 //! `amount`, `currency`, `counterparty`, `memo`, `pending`) and `document` (`title`,
 //! `media_type`, `body_text`, `pages`). Every record has `native_id` and `source_ts`, and
@@ -226,6 +226,7 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
                 body_text: string(item, "body_text")?,
                 is_from_self: flag(item, "is_from_self")?,
                 automated: flag(item, "automated")?.then(|| automated::AGENT.to_owned()),
+                channel_id: optional(item, "channel_id")?,
             })
         }
         "event" => {

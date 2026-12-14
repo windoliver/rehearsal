@@ -83,6 +83,7 @@ export type TodayData = Base & {
   starters: {
     subjects: Record<string, { name: string | null; kind: string }>;
     examples: Record<string, string[]>;
+    questions?: Record<string, string>;
   };
   sync?: string;
   board: {
@@ -245,6 +246,8 @@ export function LiveToday() {
   const { vs, data: v, busy, post, notice } = useRemote<TodayData>("/view/today");
   const [describe, open] = useState(() => new URLSearchParams(location.search).has("describe"));
   const [newId, added] = useState("");
+  const [sample, trySample] = useState(false);
+  const handoff = useRef<HTMLDetailsElement>(null);
   const board = v?.board;
   // The delivery schedule controls unsolicited suggestions. Keep a question
   // the user just asked visible while its simulation runs, even between batches.
@@ -266,19 +269,24 @@ export function LiveToday() {
         <Head title="Today" summary="Compare your options and practise a message before you decide." />
         <Section id="today.situations" title="Your first decision" note="You choose what to share">
           <ol className="first-steps">
-            <li><Pixel icon="mail" /><b>Bring one conversation</b>Choose one Gmail, Outlook or Slack thread, a transcript or an export.</li>
-            <li><Pixel icon="map" /><b>Review the people</b>Check who appears, what they discussed and how they connect.</li>
-            <li><Pixel icon="compare" /><b>Compare choices</b>Try a follow-up, ask first or wait. Nothing is sent.</li>
+            <li><Pixel icon="mail" /><b>Bring one conversation</b>Tell your agent “use this chat”, share a file or pick a thread in <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link> or <Link href="/sources?connect=slack">Slack</Link>.</li>
+            <li><Pixel icon="map" /><b>Review the people</b>Confirm who is involved and what they asked for.</li>
+            <li><Pixel icon="compare" /><b>Compare choices</b>See a suggested decision and try two ways to handle it. Nothing is sent.</li>
           </ol>
           <div className="actions">
             {v.hasRecords ? <Link className="btn btn-p" href="/world">Review in World</Link> :
               <Link className="btn btn-p" href="/sources">Add a source</Link>}
-            <span className="src">No records to share? <Link href="/world?add=person">Add a person</Link></span>
+            {!v.hasRecords && <button className="btn" type="button" onClick={() => {
+              trySample(true);
+              if (handoff.current) handoff.current.open = true;
+              handoff.current?.scrollIntoView({block:"nearest"});
+            }}>Try a sample</button>}
+            <Link href="/world?add=person">Add a person</Link>
           </div>
-          <details className="agent-import">
-            <summary>Start intake with an agent</summary>
-            <p>Give your agent a file or choose a connected source. You can also start from a short description.</p>
-            <AgentRequest task="intake" />
+          <details className="agent-import" ref={handoff} onToggle={e=>{if(!e.currentTarget.open) trySample(false);}}>
+            <summary>{sample ? "Try the demo with an agent" : "Start intake with an agent"}</summary>
+            <p>{sample ? "Try Maya’s review request in a separate folder. Your own data stays untouched." : "To use an existing conversation, paste this request in that chat. Your agent previews your words before saving."}</p>
+            <AgentRequest task={sample ? "demo" : "intake"} />
           </details>
         </Section>
         {v.hasRecords && <ForYou v={v} visible={[]} busy={busy} save={goal=>void post("/decision/priority",goal)} />}
@@ -290,9 +298,15 @@ export function LiveToday() {
       </Frame>
     );
   }
-  const subject = v?.people.length === 1 ? v.people[0] : undefined;
+  // A recent change can identify one useful subject. Without that signal,
+  // offer a comparison only if the choice of subject is unambiguous.
+  const candidates = v && !v.cards.length && !describe
+    ? v.people.filter(id => v.starters.questions?.[v.starters.subjects[id]?.kind])
+    : [];
+  const subject = v?.updates?.find(u => candidates.includes(u.entity))?.entity ??
+    (candidates.length === 1 ? candidates[0] : undefined);
   const starter = subject && v?.starters.subjects[subject];
-  const suggest = subject && starter && starter.kind === "people/person" && !v?.cards.length && !describe;
+  const suggest = subject && starter && v?.starters.questions?.[starter.kind];
   const action = (
     <>
       <button
@@ -430,7 +444,8 @@ export function LiveToday() {
               ))}
             {(cards.length > 0 || (!held.length && !describe)) && (
               <Section id="today.situations" title="Situations" bare empty={!cards.length && !suggest ? "No situation needs a decision today." : undefined}>
-                {suggest && <NextDecision id={subject} name={starter.name ?? sentence(subject)} />}
+                {subject && starter && suggest && <NextDecision id={subject} name={starter.name ?? sentence(subject)}
+                  comparison={starter.kind === "people/person" ? undefined : {question:suggest, moves:v.starters.examples[starter.kind]}} />}
                 {cards.map(card)}
               </Section>
             )}

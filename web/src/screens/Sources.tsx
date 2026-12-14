@@ -352,10 +352,14 @@ export function Sources({ which }: { which: string }) {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
-  const requested = new URLSearchParams(useLocation().search).get("need");
+  const params = new URLSearchParams(useLocation().search);
+  const requested = params.get("need");
+  const connect = params.get("connect");
+  const initial = connect === "gmail" || connect === "graph_mail" || connect === "slack" ? connect : "file";
   const need = requested === "conversation" || requested === "measurement" || requested === "evidence" ? requested : undefined;
   const [frequency, setFrequency] = useState<"import" | "monitor">("import");
-  const [kind, choose] = useState<keyof typeof connectors>("file");
+  const [kind, choose] = useState<keyof typeof connectors>(initial);
+  const provider = kind === "gmail" ? "Gmail" : kind === "graph_mail" ? "Outlook" : kind === "slack" ? "Slack" : undefined;
   const [adding, add] = useState(false);
   const chooser = useRef<HTMLInputElement>(null);
   const email = useRef<HTMLInputElement>(null);
@@ -468,7 +472,7 @@ export function Sources({ which }: { which: string }) {
         )}
         {live && <WatchStatus />}
         {live && (
-          <details className="agent-import" open={!!need}>
+          <details className="agent-import" open={!!need || initial !== "file"}>
             <summary>Use a connector in Claude Code or Codex</summary>
             <label>Import frequency
               <select className="btn" value={frequency} onChange={e=>setFrequency(e.target.value === "monitor" ? "monitor" : "import")}>
@@ -484,7 +488,7 @@ export function Sources({ which }: { which: string }) {
                   : need === "evidence"
                     ? "Use one dated example or an excerpt with a page reference. Keep the interpretation separate from the original."
                     : "Your agent reads the approved records through its connector. Your sign-in stays with the agent."}</p>
-            <AgentRequest task={frequency === "monitor" ? frequency : need ?? "import"} />
+            <AgentRequest task={frequency === "monitor" ? frequency : need ?? "import"} provider={provider} />
             <p>After import, review suggestions in <b>World</b>. Sensitive sources block agent hand-off.</p>
           </details>
         )}
@@ -503,7 +507,10 @@ export function Sources({ which }: { which: string }) {
                       {r.howNote && <small>{r.howNote}</small>}
                     </td>
                     <td>{r.scope}</td>
-                    <td className="num">{r.records}</td>
+                    <td className="num">
+                      {r.records}
+                      {r.recordsNote && <small>{r.recordsNote}</small>}
+                    </td>
                     <td>{r.lastSync}</td>
                     <td>
                       <StateBadge badge={r.state} />

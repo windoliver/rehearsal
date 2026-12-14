@@ -259,3 +259,119 @@ fn a_message_is_marked_automated_by_the_agent_or_by_its_sender_address() {
     .to_string();
     assert!(why.contains("`automated` is not true or false"), "{why}");
 }
+
+// ---------------------------------------------------------------------------
+// #130: the chat mapping the sync skills give an agent is the Slack reader's.
+
+/// An invented Slack session of the importers' fixtures, replayed in order.
+struct Recorded(std::cell::RefCell<Vec<(String, serde_json::Value)>>);
+
+impl Recorded {
+    fn of(name: &str) -> Recorded {
+        let bytes = std::fs::read(importer_fixture(&format!("chat/{name}"))).unwrap();
+        let tape: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        Recorded(std::cell::RefCell::new(
+            tape["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_str().unwrap().to_owned(), p[1].clone()))
+                .collect(),
+        ))
+    }
+}
+
+impl sources::live::Transport for Recorded {
+    fn send(&self, r: sources::live::Request) -> Result<sources::live::Response, String> {
+        let (part, body) = self.0.borrow_mut().remove(0);
+        assert!(r.url.contains(&part), "expected {part} in {}", r.url);
+        Ok(sources::live::Response {
+            status: 200,
+            bytes: body.to_string().into_bytes(),
+            ..Default::default()
+        })
+    }
+}
+
+/// The one example page a sync skill shows, as `ingest_records` takes it.
+fn example_page(skill: &str) -> ingest::handoff::Page {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../integrations")
+        .join(skill);
+    let text = std::fs::read_to_string(path).unwrap();
+    let start = text.find("```json\n").expect("the skill shows a page") + "```json\n".len();
+    let end = start + text[start..].find("\n```").unwrap();
+    serde_json::from_str(&text[start..end]).unwrap()
+}
+
+fn native_id(e: &kernel::nouns::Event) -> String {
+    let seen: serde_json::Value = serde_json::from_str(text(e, "seen_via")).unwrap();
+    seen[0]["native_id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn the_sync_skills_example_page_stores_what_the_slack_reader_stores() {
+    use sources::live::{Config, Kind, Reader};
+    let page = example_page("claude/skills/sync/SKILL.md");
+    assert_eq!(
+        page.records.len(),
+        5,
+        "an ask, its reply, an unrelated message, and a direct message and its answer"
+    );
+    let now = t("2026-03-02T12:00:00Z");
+    let handed = folder("handoff-chat-page");
+    open_source(&handed, &page.source);
+    hand_in(&handed, &page, &NoHooks, now).unwrap();
+
+    // The same channel and direct messages, read by the app itself.
+    let read = folder("handoff-chat-reader");
+    let tapes = [
+        ("chat", "C0CEDAR", Recorded::of("slack-cedar.json")),
+        ("chat-direct", "direct", Recorded::of("slack-direct.json")),
+    ];
+    let readers: Vec<(SourceId, Box<dyn Source + '_>)> = tapes
+        .iter()
+        .map(|(source, container, tape)| {
+            let config = Config {
+                kind: Kind::Slack,
+                account: page.account_id.clone(),
+                container: (*container).into(),
+                token: "invented".into(),
+                ..Default::default()
+            };
+            (
+                open_source(&read, source),
+                Box::new(Reader::new(config, tape, now)) as Box<dyn Source + '_>,
+            )
+        })
+        .collect();
+    sync(&read, readers, &NoHooks, now).unwrap();
+    let by_reader: std::collections::BTreeMap<_, _> = observed(&read)
+        .into_iter()
+        .map(|e| (e.id.clone(), e))
+        .collect();
+
+    let stored = observed(&handed);
+    assert_eq!(stored.len(), 5);
+    for e in &stored {
+        let body = text(e, "body_text");
+        let r = by_reader
+            .get(&e.id)
+            .unwrap_or_else(|| panic!("the reader stored nothing like {body:?}"));
+        assert_eq!(native_id(e), native_id(r), "{body}");
+        for field in [
+            "thread_id",
+            "channel_id",
+            "sender_id",
+            "recipients",
+            "is_from_self",
+            "body_text",
+        ] {
+            assert_eq!(
+                e.fields.get(field),
+                r.fields.get(field),
+                "{field} of {body}"
+            );
+        }
+    }
+}

@@ -288,3 +288,21 @@ fn a_place_in_a_file_is_not_an_identity_so_two_texts_at_one_line_are_two_records
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|e| e.supersedes.is_none()));
 }
+
+/// #122. Adding the same file again read its records and accounted for none of them.
+#[test]
+fn a_file_added_twice_counts_its_records_as_unchanged() {
+    let db = folder("added-twice");
+    let now = t("2026-12-10T12:00:00Z");
+    let first = add(&db, "mail/plain.mbox", Format::Mbox, "mbox", now);
+    assert!(first.counts.added >= 3, "{:?}", first.counts);
+    let rows = observed(&db).len();
+    let again = add(&db, "mail/plain.mbox", Format::Mbox, "mbox", now);
+    assert_eq!(again.counts.added, 0, "{:?}", again.counts);
+    assert_eq!(
+        again.counts.unchanged, first.counts.added,
+        "{:?}",
+        again.counts
+    );
+    assert_eq!(observed(&db).len(), rows, "nothing stored twice");
+}

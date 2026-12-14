@@ -442,6 +442,7 @@ const ENVELOPE: &[&str] = &[
     "all_day",
     "amount",
     "attendees",
+    "channel_id",
     "currency",
     "date",
     "edited_at",

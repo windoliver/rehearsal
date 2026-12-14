@@ -49,8 +49,11 @@ fn main() -> ExitCode {
         version: env!("CARGO_PKG_VERSION"),
     };
 
-    match args.first().map(String::as_str) {
-        None | Some("help" | "--help" | "-h") => {
+    // A slash is optional only on the verb. File arguments and free text
+    // pass through unchanged. No command string is evaluated as a shell.
+    let verb = args.first().map(|arg| arg.strip_prefix('/').unwrap_or(arg));
+    match verb {
+        None | Some("" | "help" | "--help" | "-h") => {
             print!("{}", help(&commands));
             ExitCode::SUCCESS
         }
@@ -99,6 +102,7 @@ fn default_folder() -> Option<PathBuf> {
 fn help(commands: &Commands) -> String {
     let mut out = String::from(
         "usage: rehearsal [--data <folder>] <command> [arguments]\n\n\
+         Prefix a command with / if you like, e.g. rehearsal /context maya.\n\
          The data folder is --data, else $REHEARSAL_HOME, else ~/Rehearsal.\n\nCommands:\n",
     );
     let width = commands.listed().map(|c| c.name.len()).max().unwrap_or(0);

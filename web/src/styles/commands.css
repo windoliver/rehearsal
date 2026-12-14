@@ -1,0 +1,13 @@
+.brand-tools { display: flex; align-items: center; justify-content: space-between; padding: 0 0 var(--sp-4) var(--sp-3); }
+.brand-tools .brand { padding: 0; }
+.command-key { cursor: pointer; color: var(--ink-2); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; font: 500 14px var(--f-mono); width: 30px; height: 30px; }
+.commands { background: var(--paper); color: var(--ink); border: 1px solid var(--rule); border-radius: 12px; width: min(460px, 94vw); padding: var(--sp-5); max-height: 85dvh; }
+.commands::backdrop { background: var(--ink); opacity: .32; }
+.command-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-4); }
+.commands input { width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; font: 500 16px var(--f-mono); padding: var(--sp-4); }
+.command-list { margin-top: var(--sp-4); max-height: 49dvh; overflow-y: auto; }
+.command-list button { width: 100%; display: grid; grid-template-columns: minmax(108px, 30%) 1fr; align-items: center; min-height: 44px; text-align: left; border: none; background: transparent; cursor: pointer; font: inherit; border-radius: 6px; color: var(--ink-2); padding: var(--sp-3); }
+.command-list button:focus-visible { outline-offset: -2px; }
+.command-list button code { color: var(--accent); background: transparent; }
+.command-list button:hover, .command-list button:focus-visible, .command-key:hover { background: var(--surface-2); color: var(--ink); }
+@media (width < 720px) { .brand-tools { padding-bottom: var(--sp-1); } .command-key { width: 44px; height: 44px; } }

@@ -108,6 +108,7 @@ pub fn message(
             body_text: body.into(),
             is_from_self: from == ME,
             automated: None,
+            channel_id: None,
         }),
     };
     let mut e = envelope::envelope(

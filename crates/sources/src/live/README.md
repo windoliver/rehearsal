@@ -20,10 +20,18 @@ URLs in plaintext. Keep that folder and its backups private.
 | --- | --- |
 | Gmail or Google Calendar | Your own Cloud project's desktop OAuth client ID and secret. Enable the corresponding API. Use `primary` for your main calendar. |
 | Outlook, Microsoft Calendar or Teams | An Entra public client with a loopback redirect and delegated permission for that source. Choose a mail folder, calendar or chat ID. |
-| Slack | A user token from your workspace's internal app with only `channels:history`, `groups:history`, `im:history` and `mpim:history`. Enter your user ID and one channel ID. |
+| Slack | A user token from your workspace's internal app with only the read scopes `channels:history`, `groups:history`, `im:history`, `mpim:history`, `im:read` and `search:read`. Enter your user ID, then one channel ID, `direct` for your direct messages, or `mentions` for the messages that mention you. |
 | iMessage | On macOS give Rehearsal Full Disk Access. The reader opens `~/Library/Messages/chat.db` read-only and imports rows with a text body. It skips attachment-only and attributed-body-only rows. |
 | SimpleFIN | A read-only access URL from SimpleFIN Bridge. The first request covers 60 days. Subsequent reads are at least an hour apart after a successful sync. |
 | MCP | The Streamable HTTP endpoint and optional bearer token of a trusted server. Select one of the listed tools. It must accept empty arguments and advertise read-only access. Results become untrusted documents. |
+
+Slack reads the replies in each thread. A reply belongs to the thread of the
+message it answers; any other message in a channel starts its own thread, and a
+direct message is one conversation. A message is to the other person in a
+direct message, to the people it mentions in a channel, and to nobody
+otherwise. Each later read looks back seven days for threads with new
+replies. `direct` and `mentions` start 30 days back, and `mentions` also reads
+the rest of each mention's thread.
 
 Gmail starts with up to 50 messages. Later polls check for new changes
 before reading another page of older mail. A busy poll can defer backfill.

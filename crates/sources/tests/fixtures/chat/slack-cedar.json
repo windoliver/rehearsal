@@ -1,0 +1,63 @@
+{
+  "about": "An invented Slack channel, C0CEDAR, read once on Monday 2 March 2026. Sam (U0SAM) asks Maya (U0MAYA) to review the survey in a thread, then asks her about the budget in a second message; Maya posts a lunch order in the channel and answers the first ask inside its thread. Each page is the part of the address the reader asks for and the reply it gets.",
+  "pages": [
+    [
+      "conversations.history?channel=C0CEDAR&limit=100",
+      {
+        "ok": true,
+        "messages": [
+          {
+            "type": "message",
+            "user": "U0MAYA",
+            "ts": "1772446500.000300",
+            "text": "Lunch order: one sandwich, please."
+          },
+          {
+            "type": "message",
+            "user": "U0SAM",
+            "ts": "1772445900.000200",
+            "text": "<@U0MAYA> could you also check the budget table?"
+          },
+          {
+            "type": "message",
+            "user": "U0SAM",
+            "ts": "1772445600.000100",
+            "text": "<@U0MAYA> could you review the first section of the river survey?",
+            "thread_ts": "1772445600.000100",
+            "reply_count": 1,
+            "latest_reply": "1772449200.000400"
+          }
+        ],
+        "has_more": false,
+        "response_metadata": { "next_cursor": "" }
+      }
+    ],
+    [
+      "conversations.replies?channel=C0CEDAR&ts=1772445600.000100&limit=100",
+      {
+        "ok": true,
+        "messages": [
+          {
+            "type": "message",
+            "user": "U0SAM",
+            "ts": "1772445600.000100",
+            "text": "<@U0MAYA> could you review the first section of the river survey?",
+            "thread_ts": "1772445600.000100",
+            "reply_count": 1,
+            "latest_reply": "1772449200.000400"
+          },
+          {
+            "type": "message",
+            "user": "U0MAYA",
+            "ts": "1772449200.000400",
+            "text": "I left notes on section one. Please send the rest one section at a time.",
+            "thread_ts": "1772445600.000100",
+            "parent_user_id": "U0SAM"
+          }
+        ],
+        "has_more": false,
+        "response_metadata": { "next_cursor": "" }
+      }
+    ]
+  ]
+}

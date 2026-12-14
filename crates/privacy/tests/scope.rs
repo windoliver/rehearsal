@@ -117,6 +117,42 @@ fn an_allowed_channel_is_read_whoever_writes_in_it() {
     );
 }
 
+/// A chat message: its own thread inside a channel (#130).
+fn chat(from: &str, thread: &str, channel: &str) -> Event {
+    let mut e = message(from, &[], thread, false);
+    e.fields
+        .insert("channel_id".into(), Value::Text(channel.into()));
+    e
+}
+
+#[test]
+fn a_channel_rule_reads_and_blocks_every_thread_of_a_chat_channel() {
+    let db = db("chat-channel");
+    let book = Book::open(&db).unwrap();
+    let chat_source = source(&book);
+    book.allow(&chat_source, &channel("C0CEDAR")).unwrap();
+    let scope = book.get(&chat_source).unwrap().unwrap();
+    let reply = chat(MAYA, "C0CEDAR/1772445600.000100", "C0CEDAR");
+    assert_eq!(scope.judge(&reply), Verdict::Read);
+    assert_eq!(
+        scope.judge(&chat(MAYA, "C0OTHER/1772445600.000100", "C0OTHER")),
+        Verdict::OutOfScope
+    );
+    // A rule may still name one thread.
+    book.allow(&chat_source, &channel("C0OTHER/1772445600.000100"))
+        .unwrap();
+    let scope = book.get(&chat_source).unwrap().unwrap();
+    assert_eq!(
+        scope.judge(&chat(MAYA, "C0OTHER/1772445600.000100", "C0OTHER")),
+        Verdict::Read
+    );
+
+    book.allow(&chat_source, &Rule::new(On::All, "")).unwrap();
+    book.block(&chat_source, &channel("C0CEDAR")).unwrap();
+    let scope = book.get(&chat_source).unwrap().unwrap();
+    assert_eq!(scope.judge(&reply), Verdict::Blocked);
+}
+
 #[test]
 fn block_rules_come_first_and_always_win() {
     let db = db("block");

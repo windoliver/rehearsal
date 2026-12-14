@@ -1,0 +1,35 @@
+{
+  "about": "Sam's (U0SAM) invented Slack direct messages, read once on Monday 2 March 2026: one with Dan (U0DAN), who asks for the survey budget, and Sam's answer.",
+  "pages": [
+    [
+      "users.conversations?types=im&exclude_archived=true&limit=200",
+      {
+        "ok": true,
+        "channels": [{ "id": "D0DAN", "is_im": true, "user": "U0DAN" }],
+        "response_metadata": { "next_cursor": "" }
+      }
+    ],
+    [
+      "conversations.history?channel=D0DAN&limit=100",
+      {
+        "ok": true,
+        "messages": [
+          {
+            "type": "message",
+            "user": "U0SAM",
+            "ts": "1772444400.000600",
+            "text": "Yes, I will send it on Wednesday."
+          },
+          {
+            "type": "message",
+            "user": "U0DAN",
+            "ts": "1772443800.000500",
+            "text": "Can you send me the survey budget by Thursday?"
+          }
+        ],
+        "has_more": false,
+        "response_metadata": { "next_cursor": "" }
+      }
+    ]
+  ]
+}

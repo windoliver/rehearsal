@@ -22,6 +22,7 @@ pub mod records;
 pub mod rehearse;
 pub mod retention;
 pub mod service;
+mod session;
 pub mod shell;
 pub mod simulate;
 mod watch;

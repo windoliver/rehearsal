@@ -16,8 +16,10 @@
 //! What a record's people and channel are, from the envelope of §10: its author is
 //! `sender_id` (an event's organiser is stored there too); its other people are the
 //! `recipients` and `attendees`; its channel is `thread_id`, or `account` for a
-//! transaction. A record from someone else is allowed by its author or its channel; a
-//! record you sent, by its channel or by any of its recipients.
+//! transaction. A chat message also names the channel its thread is in, `channel_id`
+//! (#130), and a channel rule matches either. A record from someone else is allowed by
+//! its author or its channel; a record you sent, by its channel or by any of its
+//! recipients.
 //!
 //! The book is kept in two tables of this crate's own in the data folder, made when it
 //! opens: `privacy_sources` and `privacy_rules`.
@@ -229,9 +231,12 @@ impl SourceScope {
         let author = author(record);
         let others = others(record);
         let channel = channel(record);
+        let chat = text(record, "channel_id").map(handle);
         let matches = |rule: &Rule, people: &[&String]| match rule.on {
             On::All => true,
-            On::Channel => channel.as_deref() == Some(rule.value.as_str()),
+            On::Channel => [&channel, &chat]
+                .iter()
+                .any(|c| c.as_deref() == Some(rule.value.as_str())),
             On::Person => people.iter().any(|p| **p == rule.value),
         };
         let everyone: Vec<&String> = author.iter().chain(&others).collect();

@@ -53,6 +53,9 @@ pub struct SourceRow {
     pub how_note: Option<String>,
     pub scope: String,
     pub records: String,
+    /// How many of its records had a credential masked at ingest (#129), never what it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub records_note: Option<String>,
     pub last_sync: String,
     pub state: StateBadge,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,6 +165,8 @@ pub const FOOTNOTE: &str =
 /// What the store knows of one source.
 struct Seen {
     records: usize,
+    /// Records with a credential masked.
+    masked: usize,
     methods: Vec<String>,
     watermark: Option<Time>,
     last_sync: Option<Time>,
@@ -174,6 +179,16 @@ fn seen(db: &Db, source: &SourceId) -> Result<Seen, String> {
         let records: i64 = c.query_row(
             "SELECT count(DISTINCT l.record) FROM ingest_lines l
              WHERE l.source = ?1 AND EXISTS (SELECT 1 FROM observed o WHERE o.id = l.record)",
+            [s],
+            |r| r.get(0),
+        )?;
+        let masked: i64 = c.query_row(
+            &format!(
+                "SELECT count(DISTINCT l.record) FROM ingest_lines l
+                 JOIN observed o ON o.id = l.record
+                 WHERE l.source = ?1 AND json_extract(o.fields, '$.{}') > 0",
+                ingest::credentials::FIELD
+            ),
             [s],
             |r| r.get(0),
         )?;
@@ -203,6 +218,7 @@ fn seen(db: &Db, source: &SourceId) -> Result<Seen, String> {
             .optional()?;
         Ok(Seen {
             records: usize::try_from(records).unwrap_or(0),
+            masked: usize::try_from(masked).unwrap_or(0),
             methods,
             watermark: watermark.map(Time).filter(|t| *t != Time::EARLIEST),
             last_sync: last.as_ref().map(|(t, _)| Time(*t)),
@@ -332,6 +348,8 @@ fn row(db: &Db, scope: &SourceScope, now: Time) -> Result<SourceRow, String> {
         how_note,
         scope: scope_text(scope),
         records: format::count(s.records),
+        records_note: (s.masked > 0)
+            .then(|| format!("{} with a credential masked", format::count(s.masked))),
         last_sync: s
             .last_sync
             .map(|t| format::ago(t, now))

@@ -88,6 +88,7 @@ pub(crate) fn mbox(bytes: &[u8], cx: &Context, takeout: bool) -> Parse {
             body: Body::Message(Message {
                 thread_id,
                 is_from_self: labelled_sent || super::is_me(cx.options, &sender),
+                channel_id: None,
                 sender_id: sender,
                 recipients,
                 subject: m.subject().map(str::to_owned),

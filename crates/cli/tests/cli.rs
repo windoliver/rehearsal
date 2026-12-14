@@ -347,3 +347,28 @@ fn the_commands_of_the_server_shell_are_listed_and_an_unknown_one_is_refused() {
     assert!(!out.status.success());
     assert!(text(&out).contains("fly"), "{}", text(&out));
 }
+
+#[test]
+fn slash_prefix_uses_the_existing_registry_and_only_changes_the_command() {
+    let root = scratch("slash");
+    for name in [
+        "status",
+        "intake",
+        "methods",
+        "context",
+        "simulate",
+        "recommend",
+        "rehearse",
+        "ledger",
+    ] {
+        let ordinary = rehearsal(&root, &[name, "--help"]);
+        let slash = rehearsal(&root, &[&format!("/{name}"), "--help"]);
+        assert!(slash.status.success(), "{}", text(&slash));
+        assert_eq!(text(&ordinary), text(&slash));
+    }
+    let help = rehearsal(&root, &["/"]);
+    assert!(help.status.success() && text(&help).contains("/context"));
+    assert!(!rehearsal(&root, &["//status"]).status.success());
+    assert!(!rehearsal(&root, &["/tmp/status"]).status.success());
+    assert!(!root.exists());
+}

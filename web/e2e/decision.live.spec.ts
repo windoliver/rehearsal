@@ -67,8 +67,10 @@ test("a project without a common outcome can be reviewed without waiting for a n
     const start = await page.request.post(new URL("/rehearse", page.url()).href, { data: { person: "cedar" } });
     expect(start.status()).toBe(400);
   } finally {
+    await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    // The server can still be closing its database when down returns.
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 async function capture(page: Page, name: string) {

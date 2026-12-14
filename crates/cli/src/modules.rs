@@ -67,6 +67,7 @@ pub fn commands() -> Vec<CommandModule> {
         crate::mcp::module(),
         // 2.1 · records in: sync, add, ingest --stdin, scope.
         crate::records::module(),
+        crate::session::module(),
         crate::watch::module(),
         crate::retention::module(),
         // 2.4 · screens: ledger.

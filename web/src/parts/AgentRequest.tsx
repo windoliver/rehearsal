@@ -1,5 +1,9 @@
+import { useId } from "react";
+
 // Keep local paths, account details and record text out of external URLs.
 const requests = {
+  demo:
+    "Open the Rehearsal demo with invented data in a separate folder. Show me one choice, what might change it, and how to check the result. Do not use personal records.",
   conversation:
     "Help me check a reply assumption in Rehearsal. Use one comparable conversation from Gmail, Outlook or Slack, or a transcript. Check my personal folder first and keep demos separate. Show the account, dates and scope. Ask before reading or importing anything. Compare the request, reply and elapsed time with what we assumed. Leave changes for review. Never send a message.",
   measurement:
@@ -9,20 +13,23 @@ const requests = {
   method:
     "Help me review a guide in Rehearsal. Check my goal and the file I approve. Extract up to seven useful ideas with exact supporting passages. Map them to assumptions, possible choices, triggers or measurable outcomes. Show what is missing and leave the proposals for me to review. Never infer personal traits from a guide.",
   intake:
-    "Help me compare my first decision in Rehearsal. Ask before importing anything. Use one approved conversation, transcript or file. Draft the people, links and one decision with supporting excerpts. If evidence is missing, suggest the one source that would help most. Show me the assumptions and compare choices after I confirm.",
+    "Help me compare my first decision in Rehearsal. Ask before importing anything. Start with this chat if it contains relevant user messages. Preview just my words. Ask before reading any saved session or connected thread. Otherwise offer one Gmail, Outlook or Slack thread, a file or a sample. Show the proposed map, assumptions and one comparison. Ask for another source only if it could change the answer. Run after I confirm.",
   monitor:
     "Keep one conversation current in Rehearsal. Show me the account, approved scope, export location, refresh schedule and stop date. Wait for my approval before reading or scheduling anything. Use the checkout’s connector-watch guide and a private local snapshot. Check scope on every refresh, report important changes and stop if access changes. Never send a message.",
   import:
-    "Help me import a conversation into Rehearsal. Use my selected file or existing mail or Slack connector. Show me the folder and scope before reading. Limit connected messages to one conversation from the last 7 days. Draft people, projects and links with evidence in World. Ask only about gaps.",
+    "Help me import a conversation into Rehearsal. Offer this chat first, then a selected local session, file or existing connector. Preview only my own words from an agent chat. Ask before reading a saved session or connector and before importing. Limit connected messages to one conversation from the last 7 days. Draft people, projects and links with evidence in World.",
 };
 
-export function AgentRequest({ task }: { task: keyof typeof requests }) {
-  const prompt = requests[task];
+export function AgentRequest({ task, provider }: { task: keyof typeof requests; provider?: "Gmail" | "Slack" | "Outlook" }) {
+  const requestId = useId();
+  const prompt = task === "import" && provider
+    ? `Help me start Rehearsal using one conversation in ${provider} from the last 7 days. Use my existing connector if available. Check the account and thread with me before reading or importing. Suggest one decision and two actions from that conversation. Show the evidence and ask before saving. Only suggest another source if it could change the comparison.`
+    : requests[task];
   const encoded = encodeURIComponent(prompt);
   return (
     <>
-      <label htmlFor="agent-request">Copy this request to your agent</label>
-      <textarea id="agent-request" readOnly rows={4} onFocus={(event) => event.currentTarget.select()} value={prompt} />
+      <label htmlFor={requestId}>Copy this request to your agent</label>
+      <textarea id={requestId} readOnly rows={4} onFocus={(event) => event.currentTarget.select()} value={prompt} />
       <p>Or open a draft below. Check that the Rehearsal repository is selected before you send it.</p>
       <div className="actions">
         <a className="btn" rel="noreferrer" href={`claude-cli://open?repo=windoliver/rehearsal&q=${encoded}`}>

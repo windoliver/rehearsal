@@ -40,6 +40,7 @@ use store::rusqlite::{OptionalExtension, params};
 
 mod attach;
 mod commit;
+pub mod credentials;
 pub mod episodes;
 pub mod files;
 pub mod handoff;

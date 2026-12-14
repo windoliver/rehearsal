@@ -34,6 +34,22 @@ impl Demo {
         );
         String::from_utf8(out.stdout).unwrap()
     }
+
+    fn view(&self, path: &str) -> Value {
+        let file = server::client::running_server(&self.0.path().join("data")).unwrap();
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://127.0.0.1:{}/view/{path}", file.port))
+            .bearer_auth(&file.token)
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .unwrap()
+    }
 }
 
 impl Drop for Demo {
@@ -56,17 +72,6 @@ fn custom_station_offers_four_choices_and_upload_time_changes_the_outcome() {
         .build()
         .unwrap();
     let url = format!("http://127.0.0.1:{}", file.port);
-    let view = |path: &str| {
-        client
-            .get(format!("{url}/view/{path}"))
-            .bearer_auth(&file.token)
-            .send()
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json::<Value>()
-            .unwrap()
-    };
     let post = |path: &str, body: Value| {
         client
             .post(format!("{url}/{path}"))
@@ -77,7 +82,7 @@ fn custom_station_offers_four_choices_and_upload_time_changes_the_outcome() {
             .error_for_status()
             .unwrap()
     };
-    let world = view("world");
+    let world = demo.view("world");
     let packs = world["panels"]["packs"]["data"]["items"]
         .as_array()
         .unwrap();
@@ -88,13 +93,13 @@ fn custom_station_offers_four_choices_and_upload_time_changes_the_outcome() {
     );
     // Seed and order match docs/custom-scenario.md. Starting now and asking
     // for a check tie in this sample. Preserve that result in the walkthrough.
-    let first = simulate(&demo);
+    let first = simulate(&demo, "cedar-ridge");
     assert_eq!(shares(&first), [0.6, 0.6, 0.35, 0.0]);
 
     // The agent hands in a relay log. A new observation alone cannot set the estimate.
     let note = include_str!("../../../integrations/examples/fieldsite-observation.txt");
     post("mcp/document", json!({"text": note}));
-    let card = view("entity/cedar-ridge");
+    let card = demo.view("entity/cedar-ridge");
     let update = &card["overview"]["update"];
     assert_eq!(update["sample"], 7.0);
     assert!(update["token"].is_string());
@@ -114,10 +119,10 @@ fn custom_station_offers_four_choices_and_upload_time_changes_the_outcome() {
             "reviewed":update["token"]
         }),
     );
-    let corrected = view("entity/cedar-ridge");
+    let corrected = demo.view("entity/cedar-ridge");
     assert_eq!(corrected["overview"]["estimate"]["best"], 7.0);
     assert!(corrected["overview"]["update"].is_null());
-    let second = simulate(&demo);
+    let second = simulate(&demo, "cedar-ridge");
     let sensitivity = &second["shown"]["sensitivity"];
     assert_eq!(sensitivity["weakest"]["best"], 7.0);
     assert_eq!(sensitivity["low"]["value"], 3.0);
@@ -138,10 +143,59 @@ fn custom_station_offers_four_choices_and_upload_time_changes_the_outcome() {
     assert_eq!(replay["shown"]["sensitivity"]["weakest"]["best"], 4.0);
 }
 
-fn simulate(demo: &Demo) -> Value {
+#[test]
+fn extend_the_field_demo_with_a_second_station_on_the_same_relay() {
+    let demo = Demo(tempfile::tempdir().unwrap());
+    demo.run(&["pack", "add", "integrations/examples/fieldsite"]);
+    let import = |file: &str, apply: bool| -> Value {
+        let mut args = vec!["intake", "import", file];
+        if apply {
+            args.push("--apply");
+        }
+        args.push("--json");
+        serde_json::from_str(&demo.run(&args)).unwrap()
+    };
+    import("integrations/examples/fieldsite-world.json", true);
+    let extension = "integrations/examples/fieldsite-extension.json";
+    let preview = import(extension, false);
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["kinds"], json!([]));
+    assert_eq!(preview["entities"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["entities"][0]["id"], "harbor-point");
+    assert_eq!(preview["links"][0]["from"], "north-relay");
+    assert_eq!(preview["links"][0]["to"], "harbor-point");
+    let before = demo.view("world");
+    let graph = &before["panels"]["graph"]["data"];
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(graph["edges"].as_array().unwrap().len(), 1);
+    assert_eq!(import(extension, true)["applied"], true);
+
+    // Reopen the map as a user returning to the same folder.
+    demo.run(&["down"]);
+    demo.run(&["context", "north-relay"]);
+    let world = demo.view("world");
+    let graph = &world["panels"]["graph"]["data"];
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+    let edges = graph["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 2);
+    for id in ["cedar-ridge", "harbor-point"] {
+        assert!(
+            edges.contains(&json!({"from":"north-relay","to":id,"label":"Adds delay · up medium"}))
+        );
+    }
+
+    let original = simulate(&demo, "cedar-ridge");
+    assert_eq!(shares(&original), [0.6, 0.6, 0.35, 0.0]);
+    let added = simulate(&demo, "harbor-point");
+    assert_eq!(added["shown"]["sensitivity"]["weakest"]["best"], 5.0);
+    // The fixed-seed example in docs/import-and-extend.md.
+    assert_eq!(shares(&added), [0.45, 0.425, 0.15, 0.0]);
+}
+
+fn simulate(demo: &Demo, subject: &str) -> Value {
     let mut job: Value = serde_json::from_str(&demo.run(&[
         "simulate",
-        "cedar-ridge",
+        subject,
         "fieldsite/upload_now",
         "fieldsite/batch_later",
         "fieldsite/check_signal",

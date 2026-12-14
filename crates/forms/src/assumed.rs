@@ -152,7 +152,11 @@ impl React for Stated {
         // The uncertain parameter first, then whether it happens: two draws, always.
         match self.uncertain {
             Uncertain::Chance => chance = self.range.draw(chance, rng),
-            Uncertain::Delay => delay = self.range.draw(delay, rng).max(0.0),
+            // Never at the trigger's own instant: a question the same choice opens reads
+            // only what comes after it, and one second is the finest step a delay has.
+            Uncertain::Delay => {
+                delay = self.range.draw(delay, rng).max(1.0 / self.unit_seconds);
+            }
             Uncertain::Value => value = value.map(|v| self.range.draw(v, rng)),
         }
         if !rng.chance(chance) || delay < 0.0 {

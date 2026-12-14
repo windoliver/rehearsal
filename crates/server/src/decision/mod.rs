@@ -120,9 +120,10 @@ fn reviewed_names(db: &store::Db) -> Result<std::collections::BTreeMap<String, S
 // Offer the pack's own moves as editable examples. Send the wording once
 // per kind, even when many people or accounts share it. No simulation runs
 // until the user submits the form.
-fn starters(db: &store::Db, w: &World, a: &Advisor<'_>) -> Result<Value> {
+fn starters(db: &store::Db, w: &World, a: &Advisor<'_>, now: Time) -> Result<Value> {
     let names = reviewed_names(db)?;
     let mut kinds = serde_json::Map::new();
+    let mut questions = serde_json::Map::new();
     let mut subjects = serde_json::Map::new();
     for (id, entity) in &w.entities {
         let kind = &entity.kind;
@@ -137,12 +138,21 @@ fn starters(db: &store::Db, w: &World, a: &Advisor<'_>) -> Result<Value> {
                 .filter(|t| t.about == *kind && t.raises == triggers::Raises::Situation)
                 .flat_map(|t| &t.opens.choices)
                 .collect();
-            let moves: Vec<_> = w
-                .schema
-                .choices
-                .values()
-                .filter(|c| c.for_kind == *kind && c.change != Change::Nothing)
-                .filter(|c| listed.is_empty() || listed.contains(&&c.choice))
+            let choices: Vec<_> = w.schema.choices.values()
+                .filter(|c| c.for_kind == *kind && (listed.is_empty() || listed.contains(&&c.choice)))
+                .collect();
+            // Show a prompt only if the pack can measure the same outcome
+            // for all options. This reads template metadata once per kind.
+            if choices.len() >= 2 && let Some(q) = choices[0].opens.iter()
+                .filter(|qid| choices.iter().all(|c| c.opens.contains(qid)))
+                .filter_map(|qid| w.schema.questions.get(qid))
+                .find(|q| !q.text.trim().is_empty()
+                    && matches!(&q.answer, kernel::questions::AnswerShape::Outcomes(names) if !names.is_empty())
+                    && q.fill(id.clone(), now, vec![]).predicate_observer().is_some()) {
+                questions.insert(kind.as_str().into(), json!(q.text));
+            }
+            let moves: Vec<_> = choices.iter()
+                .filter(|c| c.change != Change::Nothing)
                 .map(|c| c.about.trim())
                 .filter(|text| !text.is_empty())
                 .take(3)
@@ -150,7 +160,7 @@ fn starters(db: &store::Db, w: &World, a: &Advisor<'_>) -> Result<Value> {
             json!(moves)
         });
     }
-    Ok(json!({"subjects":subjects, "examples":kinds}))
+    Ok(json!({"subjects":subjects, "examples":kinds, "questions":questions}))
 }
 
 async fn today<V: Wire>(State(s): State<Shared>) -> Response {
@@ -228,7 +238,7 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
                 [now.0], |row| row.get::<_, bool>(0),
             )
         })?;
-        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"board":board,"titles":titles,"starters":starters(db,&w,&a)?,
+        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"board":board,"titles":titles,"starters":starters(db,&w,&a,now)?,
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,

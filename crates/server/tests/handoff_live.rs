@@ -60,6 +60,36 @@ fn launch_is_narrow_attended_throttled_and_sensitive_safe() {
 }
 
 #[test]
+fn a_slack_history_tool_brings_its_thread_reader_and_nothing_that_writes() {
+    let allowed = |read: &str| {
+        let args = arguments(read).unwrap();
+        args[args.iter().position(|s| s == "--allowedTools").unwrap() + 1].clone()
+    };
+    let rest = "mcp__plugin_rehearsal_rehearsal__get_scope,mcp__plugin_rehearsal_rehearsal__ingest_records";
+    assert_eq!(
+        allowed("mcp__slack__conversations_history"),
+        format!("mcp__slack__conversations_history,mcp__slack__conversations_replies,{rest}")
+    );
+    assert_eq!(
+        allowed("mcp__slack__slack_get_channel_history"),
+        format!(
+            "mcp__slack__slack_get_channel_history,mcp__slack__slack_get_thread_replies,{rest}"
+        )
+    );
+    assert_eq!(
+        allowed("mcp__gmail__list_messages"),
+        format!("mcp__gmail__list_messages,{rest}")
+    );
+    for write in [
+        "mcp__slack__slack_reply_to_thread",
+        "mcp__slack__conversations_add_message",
+        "mcp__slack__conversations_replies",
+    ] {
+        assert!(arguments(write).is_err(), "{write}");
+    }
+}
+
+#[test]
 fn personal_sign_in_binds_the_callback_and_requests_one_read_grant() {
     use sources::live::{Config, Kind};
     for kind in [

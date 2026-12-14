@@ -231,6 +231,7 @@ test("the agent opens a personal folder without importing examples and leaves a 
     await firstScreen(page);
     await page.getByText("Start intake with an agent", { exact: true }).click({ timeout: 2500 });
     await checkAgentLinks(page, /first decision.*Ask before importing/);
+    await expect(page.getByLabel("Copy this request to your agent")).toHaveValue(/this chat.*user messages.*preview/i);
     await page.getByRole("link", { name: "Sources", exact: true }).click();
     await sourcesScreen(page);
     const home = panel(page,"sources","home");
@@ -398,7 +399,7 @@ test("the sidebar works by keyboard, holds only screens that work, and a reload 
     if (at === null) break;
     reached.push(at);
   }
-  expect(reached).toEqual(["Rehearsal", "Today", "World", "Ledger", "Sources"]);
+  expect(reached).toEqual(["Rehearsal", "/", "Today", "World", "Ledger", "Sources"]);
 
   await nav(page).filter({ hasText: "Ledger" }).focus();
   await page.keyboard.press("Enter");
@@ -1234,5 +1235,128 @@ test("a public decision case traces competing hypotheses back to dated sources a
     await card.getByRole("link",{name:"Review a source"}).click();
     await checkAgentLinks(page,/hypothesis.*dated source.*alternative explanation/);
     await linger();
+  });
+});
+
+test("slash commands navigate locally and never intercept a draft or run a shell", async ({page}) => {
+  await withLauncher(page,"map",async()=>{
+    const writes:string[]=[];
+    page.on("request",req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname);});
+    const dialog=page.getByRole("dialog",{name:"Commands"});
+    const input=dialog.getByRole("textbox",{name:"Command"});
+    async function command(text:string){
+      await page.keyboard.press("/");
+      await expect(input).toBeFocused();
+      await input.fill(text);
+      await input.press("Enter");
+    }
+    await command("/context maya");
+    await expect(page).toHaveURL(/world\?focus=maya/);
+    await expect(page.locator(".km-open")).toContainText("Maya");
+    await page.getByRole("searchbox").fill("Maya");
+    await page.keyboard.type("/");
+    await expect(page.getByRole("searchbox")).toHaveValue("Maya/");
+    await expect(dialog).not.toBeVisible();
+    await page.getByRole("button",{name:"Commands",exact:true}).click();
+    await input.fill("/unknown");
+    await input.press("Enter");
+    await expect(dialog).toContainText("No matching command");
+    await input.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await command("/hypothesis");
+    await expect(page.getByLabel("What kind is it?")).toHaveValue("hypothesis");
+    await page.getByLabel(/Describe it/).fill("A signal check could help.");
+    await page.keyboard.type("/");
+    await expect(dialog).not.toBeVisible();
+    await page.getByRole("button",{name:"Commands",exact:true}).click();
+    await input.fill("/entity");
+    await input.press("Escape");
+    await expect(page.getByLabel(/Describe it/)).toHaveValue("A signal check could help./");
+    await page.getByRole("heading",{name:"World",exact:true}).click();
+    await command("/link");
+    await expect(page.getByLabel("What are you adding")).toHaveValue("link");
+    await page.setViewportSize({width:375,height:740});
+    await page.getByRole("button",{name:"Commands",exact:true}).click();
+    await input.fill("/met");
+    await dialog.getByRole("button",{name:/^\/methods/}).click();
+    await expect(page.getByRole("heading",{name:"Methods",exact:true}).first()).toBeVisible();
+    await command("/map");
+    await expect(page.getByRole("searchbox")).toBeVisible();
+    await command("/simulate");
+    await expect(page.getByLabel("Situation in your words")).toBeVisible();
+    await page.getByRole("button",{name:"Commands",exact:true}).click();
+    await input.fill("/agent");
+    await input.press("Enter");
+    await checkAgentLinks(page,/first decision.*Ask before importing/);
+    await expect(page.getByLabel("Copy this request to your agent")).not.toHaveValue(/Maya/);
+    await expect(dialog).toBeInViewport();
+    expect(writes).toEqual([]);
+  });
+});
+
+test("one start offers a scoped conversation or sample without reading a connector",async ({page,up})=>{
+  await enter(page,up);
+  const writes:string[]=[];
+  page.on("request",req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname);});
+  await expect(page.locator(".first-steps li").first()).toContainText(/this chat.*Gmail/i);
+  for (const [label,kind] of [["Gmail","gmail"],["Slack","slack"],["Outlook","graph_mail"]]) {
+    await page.getByRole("link",{name:label,exact:true}).click({timeout:3000});
+    await expect(page.getByLabel("Source type")).toHaveValue(kind);
+    await checkAgentLinks(page,/one conversation.*last 7 days/i);
+    await expect(page.getByLabel("Copy this request to your agent")).toHaveValue(new RegExp(label));
+    await page.goBack();
+  }
+  await page.getByRole("button",{name:"Try a sample"}).click();
+  await checkAgentLinks(page,/demo.*invented.*separate/i);
+  await expect(page.getByLabel("Copy this request to your agent")).not.toHaveValue(/@example|name=|token=/);
+  expect(writes).toEqual([]);
+});
+
+test("a first imported station suggests a real comparison without an automatic run",async ({page})=>{
+  await withLauncher(page,"personal",async folder=>{
+    const cli=async(...args:string[])=>(await run(BINARY,["--data",folder,...args],{cwd:ROOT})).stdout;
+    await cli("pack","add","integrations/examples/fieldsite");
+    await cli("intake","import","integrations/examples/fieldsite-world.json","--apply","--json");
+    const runs:string[]=[];
+    page.on("request",req=>{if(req.method()==="POST" && new URL(req.url()).pathname==="/recommend")runs.push(req.method());});
+    await page.reload();
+    const next=page.locator(".review-next");
+    await expect(next).toContainText("Cedar Ridge");
+    await expect(next).toContainText(/relay window/i);
+    await expect(next).not.toContainText(/reply rate|follow up with/i);
+    expect(runs).toEqual([]);
+    await next.getByRole("button",{name:"Compare choices"}).click();
+    await expect(page.locator(".cmp")).toContainText(/relay window/i,{timeout:120000});
+    await expect(page.getByRole("radio")).toHaveCount(4);
+    expect(runs).toEqual(["POST"]);
+  });
+});
+
+test("a reviewed chat excerpt suggests an estimate correction on the existing card", async ({ page }) => {
+  await withLauncher(page, "personal", async folder => {
+    const cli = (args: string[], input?: string) =>
+      execFileSync(BINARY, ["--data", folder, ...args], { cwd: ROOT, encoding: "utf8", input });
+    cli(["pack", "add", "integrations/examples/fieldsite"]);
+    cli(["intake", "import", "integrations/examples/fieldsite-world.json", "--apply", "--json"]);
+    const excerpt = [
+      { role: "assistant", text: "Cedar Ridge: 9 hours per upload" },
+      { role: "user", text: "Cedar Ridge: 7 hours per upload" },
+    ].map(row => JSON.stringify(row)).join("\n");
+    const preview = cli(["session", "--stdin"], excerpt);
+    const { source, records } = JSON.parse(preview);
+    expect(records.map((r: { body_text: string }) => r.body_text)).toEqual(["Cedar Ridge: 7 hours per upload"]);
+    await page.reload();
+    await expect(page.getByRole("region", { name: "What changed" })).toHaveCount(0);
+
+    // Stand in for approval of the exact preview, with no connector or agent process.
+    cli(["scope", "add", source]);
+    cli(["scope", "allow", source, "all"]);
+    expect(JSON.parse(cli(["ingest", "--stdin"], preview)).stored[0].outcome).toBe("added");
+    await page.reload();
+    await page.getByRole("region", { name: "What changed" }).getByRole("link", { name: "Cedar Ridge" }).click();
+    const card = page.getByRole("region", { name: "At a glance" });
+    await expect(card).toContainText("best 4");
+    await card.getByText("Review estimate", { exact: true }).click();
+    await expect(card.getByLabel("Best estimate")).toHaveValue("7");
   });
 });

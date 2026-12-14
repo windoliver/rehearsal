@@ -69,10 +69,13 @@ function Exchange({ data: a, name }: { data: Activity; name: string }) {
   );
 }
 
-export function NextDecision({ id, name, decision }: { id: string; name: string; decision?: Overview["decision"] }) {
+export function NextDecision({ id, name, decision, comparison }: {
+  id: string; name: string; decision?: Overview["decision"];
+  comparison?: { question: string; moves: string[] };
+}) {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState("");
-  const question = decision?.text || `Should I follow up with ${shortLabel(name)} now?`;
+  const question = decision?.text || (comparison ? `${name} · ${comparison.question}` : `Should I follow up with ${shortLabel(name)} now?`);
   async function compare() {
     setWaiting(true);
     setError("");
@@ -90,8 +93,10 @@ export function NextDecision({ id, name, decision }: { id: string; name: string;
       <div>
         <small>{decision ? "Open decision" : "Suggested question"}</small>
         <b>{question}</b>
-        <p>{decision ? "Resume the comparison." : "Compare sending now, asking first and waiting. Nothing is sent."}</p>
-        {!decision && (
+        <p>{decision ? "Resume the comparison." : comparison
+          ? comparison.moves.join(" · ")
+          : "Compare sending now, asking first and waiting. Nothing is sent."}</p>
+        {!decision && !comparison && (
           <details>
             <summary>What will be simulated?</summary>
             <p>

@@ -56,6 +56,17 @@ fn preview_apply_reopen_and_reject_repeat_without_overwriting() {
     let f = Folder(tempfile::tempdir().unwrap());
     let plan = f.load(&example(), false).unwrap();
     assert_eq!(plan["applied"], false);
+    let slash = f.run(&[
+        "/intake",
+        "import",
+        f.0.path().join("input world.json").to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(slash.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&slash.stdout).unwrap(),
+        plan
+    );
     assert_eq!(plan["entities"][0]["id"], "north-relay");
     assert_eq!(plan["links"][0]["to"], "queue-time");
     assert_eq!(f.files(), 0);

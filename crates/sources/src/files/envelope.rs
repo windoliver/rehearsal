@@ -72,6 +72,8 @@ pub struct Message {
     /// Why the reader takes it for a machine's: a header, a bot id, the agent's mark. The
     /// envelope also marks a no-reply or bot sender address by itself.
     pub automated: Option<String>,
+    /// The chat channel a message's thread is in, when a source says (#130).
+    pub channel_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -326,6 +328,9 @@ pub fn envelope(record: Record, occurrence: usize, origin: &Origin) -> Event {
             if let Some(why) = why {
                 fields.insert("automated".into(), Value::Bool(true));
                 fields.insert("automated_by".into(), text(&why));
+            }
+            if let Some(c) = &m.channel_id {
+                fields.insert("channel_id".into(), text(c));
             }
         }
         Body::Event(e) => {

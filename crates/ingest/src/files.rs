@@ -68,7 +68,11 @@ pub fn add_file(db: &Db, add: &AddFile, hooks: &dyn Hooks, now: Time) -> Result<
         }
     };
     let result = (|| {
-        let cursor = ingest.cursor(&add.source)?;
+        // A file you add is staged whole, from its first record, wherever an earlier
+        // read of the same file stopped: what is already held then counts as unchanged
+        // instead of going unmentioned. The watermark is kept.
+        let mut cursor = ingest.cursor(&add.source)?;
+        cursor.position.clear();
         let mut part = ingest.read_page(&add.source, &reader, &cursor, now)?;
         let expected = format!("blob://{}", receipt.sha256);
         for s in &mut part.staged {

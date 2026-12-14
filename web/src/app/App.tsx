@@ -6,6 +6,7 @@ import type { NavEntry, ScreenId, ShellView } from "../view";
 import { isLive, served, useView, variant, type ViewState } from "../data/source";
 import { TipProvider } from "../parts/Tip";
 import { Link } from "./Link";
+import { Commands } from "./Commands";
 import { landing, match, useLocation, type Route } from "./router";
 import { SettingsLinks } from "./common";
 import { Today } from "../screens/Today";
@@ -50,12 +51,12 @@ function and(names: string[]): string {
 
 function Side({ shell, current }: { shell: ViewState<ShellView>; current: ScreenId | "missing" }) {
   const nav = shell.status === "ready" ? shell.view.nav : isLive() ? liveNav() : DEFAULT_NAV;
+  const shortcuts = isLive() && served("today") && served("world") && served("sources") && served("ledger");
+  const brand = <Link className="brand" href={landing()}>Rehearsal</Link>;
   const foot = shell.status === "ready" ? shell.view.foot : ["Local only"];
   return (
     <div className="side">
-      <Link className="brand" href={landing()}>
-        Rehearsal
-      </Link>
+      {shortcuts ? <div className="brand-tools">{brand}<Commands /></div> : brand}
       <nav aria-label="Screens">
         <ul>
           {nav.map((n) => (

@@ -8,6 +8,8 @@ export interface SourceRow {
   /** Scope is per person and per channel. */
   scope: Text;
   records: Text;
+  /** How many records had a credential masked at ingest, never the credential. */
+  recordsNote?: Text;
   lastSync: Text;
   /** Synced, stale, needs sign-in. A stale or signed-out source says so in words. */
   state: StateBadge;

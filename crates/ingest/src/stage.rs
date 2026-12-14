@@ -7,7 +7,7 @@ use kernel::api::{Cursor, Source};
 use kernel::nouns::{Event, EventId, SourceId, Time, Value};
 use sources::files::envelope::id_of;
 
-use crate::{Ingest, IngestError, Line, Result};
+use crate::{Ingest, IngestError, Line, Result, credentials};
 
 /// The raw item a record points at with `raw_ref`, to keep in `blobs/` under its hash.
 #[derive(Clone, Debug, PartialEq)]
@@ -121,13 +121,16 @@ impl Ingest<'_> {
         Ok(self.staged(e, line, Raw::None, delete))
     }
 
-    /// A staged record with its identity set as the wording says: the hash of its content
-    /// key, or (as first worded) of the route it came by.
+    /// A staged record with its credentials masked (#129) and its identity set as the
+    /// wording says: the hash of its masked content key, or (as first worded) of the
+    /// route it came by. Every route in stages here, so nothing is stored unmasked; the
+    /// raw item keeps the original.
     pub(crate) fn staged(&self, mut record: Event, line: Line, raw: Raw, delete: bool) -> Staged {
         if self.wording.route_key {
             let key = serde_json::json!(["route", line.source, line.account_id, line.native_id]);
             record.content_key = Some(key.to_string());
         }
+        credentials::mask_record(&mut record);
         if let Some(key) = &record.content_key {
             record.id = EventId::new(id_of(key));
         }

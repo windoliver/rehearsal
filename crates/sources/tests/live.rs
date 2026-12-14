@@ -203,8 +203,11 @@ fn read_grants_only_and_explicit_bridge_consent() {
     assert_eq!(Kind::Teams.scope(), "offline_access Chat.Read");
     assert_eq!(
         Kind::Slack.scope(),
-        "channels:history groups:history im:history mpim:history"
+        "channels:history groups:history im:history mpim:history im:read search:read"
     );
+    for kind in [Kind::Slack, Kind::Teams, Kind::GraphMail, Kind::Gmail] {
+        assert!(!kind.scope().contains("write"), "{kind:?}");
+    }
     let mut c = config(Kind::Whatsapp);
     c.opt_in = false;
     assert!(c.validate().is_err());
@@ -425,4 +428,176 @@ fn bot_ids_and_machine_headers_mark_a_record_automated() {
             yes
         )]
     );
+}
+
+// ---------------------------------------------------------------------------
+// #130: Slack threads, direct messages and mentions. Every id and text is invented.
+
+/// A recorded session from a fixture: each call's part of the address and its reply, in
+/// the order the reader makes them.
+struct Recorded(RefCell<Vec<(String, Json)>>);
+impl Recorded {
+    fn of(name: &str) -> Recorded {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/chat")
+            .join(name);
+        let tape: Json = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        Recorded::from(&tape["pages"])
+    }
+    fn from(pages: &Json) -> Recorded {
+        Recorded(RefCell::new(
+            pages
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_str().unwrap().to_owned(), p[1].clone()))
+                .collect(),
+        ))
+    }
+}
+impl Transport for Recorded {
+    fn send(&self, r: Request) -> Result<Response, String> {
+        assert!(!self.0.borrow().is_empty(), "an unrecorded call: {}", r.url);
+        let (part, body) = self.0.borrow_mut().remove(0);
+        assert!(r.url.contains(&part), "expected {part} in {}", r.url);
+        Ok(Response {
+            status: 200,
+            bytes: body.to_string().into_bytes(),
+            ..Default::default()
+        })
+    }
+}
+fn slack(container: &str) -> Config {
+    Config {
+        kind: Kind::Slack,
+        account: "U0SAM".into(),
+        container: container.into(),
+        token: "invented".into(),
+        ..Default::default()
+    }
+}
+/// What a record says about its conversation: its thread, channel, sender, whom it was
+/// to and whether you wrote it, by the id its source knows it by.
+fn said(events: &[kernel::nouns::Event]) -> std::collections::BTreeMap<String, Json> {
+    events
+        .iter()
+        .map(|e| {
+            let seen: Json = serde_json::from_str(e.fields["seen_via"].as_text().unwrap()).unwrap();
+            let to: Json = serde_json::from_str(e.fields["recipients"].as_text().unwrap()).unwrap();
+            let text = |k: &str| e.fields.get(k).and_then(Value::as_text);
+            (
+                seen[0]["native_id"].as_str().unwrap().to_owned(),
+                json!({
+                    "thread": text("thread_id"),
+                    "channel": text("channel_id"),
+                    "from": text("sender_id"),
+                    "to": to["to"],
+                    "mine": e.fields["is_from_self"],
+                }),
+            )
+        })
+        .collect()
+}
+fn read_all(c: Config, t: &dyn Transport, from: &Cursor) -> kernel::api::Page {
+    Reader::new(c, t, NOW).read(from).unwrap()
+}
+
+#[test]
+fn slack_reads_thread_replies_into_their_own_thread_and_names_who_each_was_to() {
+    let run = || {
+        let tape = Recorded::of("slack-cedar.json");
+        let page = read_all(slack("C0CEDAR"), &tape, &cursor());
+        assert!(tape.0.borrow().is_empty(), "every recorded call was made");
+        page
+    };
+    let page = run();
+    assert_eq!(page, run(), "a replay gives identical events");
+    let ask = "C0CEDAR/1772445600.000100";
+    assert_eq!(
+        json!(said(&page.events)),
+        json!({
+            // Your ask opens a thread of its own and is to the person it mentions.
+            ask: {"thread": ask, "channel": "C0CEDAR", "from": "U0SAM", "to": ["U0MAYA"], "mine": true},
+            // A second ask, in the channel: another thread.
+            "C0CEDAR/1772445900.000200": {"thread": "C0CEDAR/1772445900.000200", "channel": "C0CEDAR", "from": "U0SAM", "to": ["U0MAYA"], "mine": true},
+            // An unrelated message in the same channel mentions nobody and starts its own.
+            "C0CEDAR/1772446500.000300": {"thread": "C0CEDAR/1772446500.000300", "channel": "C0CEDAR", "from": "U0MAYA", "to": [], "mine": false},
+            // The reply, read from the thread, names the ask as its thread.
+            "C0CEDAR/1772449200.000400": {"thread": ask, "channel": "C0CEDAR", "from": "U0MAYA", "to": [], "mine": false},
+        })
+    );
+    assert_eq!(page.next.position, "1772449200.000400");
+}
+
+#[test]
+fn a_later_slack_read_takes_new_replies_in_recent_threads_and_nothing_twice() {
+    let mut from = cursor();
+    from.position = "1772449200.000400".into();
+    let ask = json!({"type":"message","user":"U0SAM","ts":"1772445600.000100","text":"<@U0MAYA> could you review the first section of the river survey?","thread_ts":"1772445600.000100","reply_count":2,"latest_reply":"1772452800.000500"});
+    let quiet = json!({"type":"message","user":"U0MAYA","ts":"1772445000.000050","text":"Morning.","thread_ts":"1772445000.000050","reply_count":1,"latest_reply":"1772445300.000060"});
+    let tape = Recorded::from(&json!([
+        // Seven days back from the last read, for threads that may have new replies.
+        ["conversations.history?channel=C0CEDAR&limit=100&oldest=1771844400", {"ok":true,"messages":[ask, quiet],"response_metadata":{"next_cursor":""}}],
+        // Only the thread with a reply after the last read is read again, from there.
+        ["conversations.replies?channel=C0CEDAR&ts=1772445600.000100&limit=100&oldest=1772449200.000400", {"ok":true,"messages":[ask, {"type":"message","user":"U0MAYA","ts":"1772452800.000500","text":"Section two looks fine too.","thread_ts":"1772445600.000100"}],"response_metadata":{"next_cursor":""}}],
+    ]));
+    let page = read_all(slack("C0CEDAR"), &tape, &from);
+    assert!(tape.0.borrow().is_empty());
+    assert_eq!(
+        json!(said(&page.events)),
+        json!({"C0CEDAR/1772452800.000500": {"thread": "C0CEDAR/1772445600.000100", "channel": "C0CEDAR", "from": "U0MAYA", "to": [], "mine": false}})
+    );
+    assert_eq!(page.next.position, "1772452800.000500");
+}
+
+#[test]
+fn slack_direct_messages_are_one_conversation_to_the_other_person() {
+    let dm = json!({
+        "D0DAN/1772443800.000500": {"thread": "D0DAN", "channel": "D0DAN", "from": "U0DAN", "to": ["U0SAM"], "mine": false},
+        "D0DAN/1772444400.000600": {"thread": "D0DAN", "channel": "D0DAN", "from": "U0SAM", "to": ["U0DAN"], "mine": true},
+    });
+    // A connection scoped to your direct messages.
+    let tape = Recorded::of("slack-direct.json");
+    let page = read_all(slack("direct"), &tape, &cursor());
+    assert!(tape.0.borrow().is_empty());
+    assert_eq!(json!(said(&page.events)), dm);
+    assert_eq!(page.next.position, "1772444400.000600");
+
+    // One direct message as the channel: Slack says who the other person is.
+    let history = Recorded::of("slack-direct.json").0.borrow()[1].1.clone();
+    let tape = Recorded::from(&json!([
+        ["conversations.info?channel=D0DAN", {"ok":true,"channel":{"id":"D0DAN","is_im":true,"user":"U0DAN"}}],
+        ["conversations.history?channel=D0DAN&limit=100", history],
+    ]));
+    let page = read_all(slack("D0DAN"), &tape, &cursor());
+    assert!(tape.0.borrow().is_empty());
+    assert_eq!(json!(said(&page.events)), dm);
+}
+
+#[test]
+fn slack_mentions_read_each_mention_and_the_rest_of_its_thread() {
+    let parent = json!({"type":"message","user":"U0PRIYA","ts":"1772449500.000600","text":"Who can check the field site photos?","thread_ts":"1772449500.000600","reply_count":3});
+    let mention = json!({"type":"message","user":"U0DAN","ts":"1772449800.000700","text":"<@U0SAM> can you? <!here> anyone else?","thread_ts":"1772449500.000600"});
+    let answer = json!({"type":"message","user":"U0SAM","ts":"1772450400.000800","text":"Yes, by noon.","thread_ts":"1772449500.000600"});
+    let thanks = json!({"type":"message","user":"U0PRIYA","ts":"1772450700.000900","text":"Thanks <@U0SAM|sam> and <@U0DAN>.","thread_ts":"1772449500.000600"});
+    let tape = Recorded::from(&json!([
+        ["search.messages?query=%3C%40U0SAM%3E&sort=timestamp&sort_dir=desc&count=100&page=1", {"ok":true,"messages":{"matches":[
+            {"type":"message","user":"U0DAN","ts":"1772449800.000700","text":"<@U0SAM> can you? <!here> anyone else?","channel":{"id":"C0FIELD","is_channel":true}}
+        ],"paging":{"count":100,"total":1,"page":1,"pages":1}}}],
+        ["conversations.replies?channel=C0FIELD&ts=1772449800.000700&limit=100", {"ok":true,"messages":[parent, mention, answer, thanks],"response_metadata":{"next_cursor":""}}],
+    ]));
+    let page = read_all(slack("mentions"), &tape, &cursor());
+    assert!(tape.0.borrow().is_empty());
+    let thread = "C0FIELD/1772449500.000600";
+    assert_eq!(
+        json!(said(&page.events)),
+        json!({
+            // `@here` names nobody; the mention names you.
+            "C0FIELD/1772449800.000700": {"thread": thread, "channel": "C0FIELD", "from": "U0DAN", "to": ["U0SAM"], "mine": false},
+            "C0FIELD/1772450400.000800": {"thread": thread, "channel": "C0FIELD", "from": "U0SAM", "to": [], "mine": true},
+            "C0FIELD/1772450700.000900": {"thread": thread, "channel": "C0FIELD", "from": "U0PRIYA", "to": ["U0SAM", "U0DAN"], "mine": false},
+        }),
+        "the question before the mention is not read"
+    );
+    assert_eq!(page.next.position, "1772450700.000900");
 }

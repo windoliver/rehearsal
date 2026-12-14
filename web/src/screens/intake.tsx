@@ -55,7 +55,7 @@ export function useIntake() {
 }
 
 type Act = ReturnType<typeof useIntake>["act"];
-export type Start = { draft?: PendingDraft; name?: string; id?: string; mode?: InterviewMode };
+export type Start = { draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode };
 
 export function Interview({
   intake,
@@ -127,7 +127,7 @@ export function Interview({
           {(mode === "thing" || mode === "number") && (
             <label>
               What kind is it?
-              <input required name="kind" defaultValue={input?.kind} list="known-kinds" aria-describedby="kind-hint" />
+              <input required name="kind" defaultValue={input?.kind ?? start.kind} list="known-kinds" aria-describedby="kind-hint" />
               <datalist id="known-kinds">
                 {kinds.map((kind) => <option key={kind} value={kind} />)}
               </datalist>

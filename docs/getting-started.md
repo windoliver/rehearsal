@@ -4,16 +4,16 @@ Rehearsal helps you understand people, projects and other things you track, noti
 
 ## Quickstart
 
-Give this request to **Claude Code or Codex** in this repository.
+In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent starts with relevant details you’ve already shared in this chat. It previews them before saving. [Import a source and extend the map](import-and-extend.md) · [See the commands](../integrations/README.md#commands)
 
-> Set up Rehearsal for me. Open it in my browser and help me compare my first decision. Ask before importing anything.
+[![The first screen offers your agent chat, a file, a connected thread or a sample above a five-step example.](media/demos/first-decision.png)](media/demos/README.md)
 
 <details>
 <summary>What happens after I ask?</summary>
 
 The agent checks the [build tools](#build-tools), builds the app and opens your local folder in **Today**. Each launch from source runs npm ci, builds the web app and asks Cargo to rebuild the binary. Cargo reuses unchanged Rust dependencies. The tour skips these builds. On first launch, step through [How Rehearsal thinks](tour.html#thinking) to see an invented upload forecast change. After intake, [Today → For you](tour.html#review/9) shows [your activity and one suggested next step](model-coverage.md#your-own-activity). A new folder has built-in models for people, teams, meetings, projects, money and deliveries. It starts with no personal records.
 
-1. **Share one source.** Give the agent a transcript, note or export, or approve a single conversation through a connector it already has.
+1. **Choose one source.** Review relevant messages from this chat, select a saved session, share a file or approve one conversation through an existing connector.
 2. **Review in World.** Add or ignore suggested people. Select a person to see the exchange, shared records and dated excerpts. Check the suggested observation or edit it in place.
 3. **Compare choices.** Compare sending now, asking first and waiting. The first simulation uses [default reply and delay assumptions](../packs/people/behaviours/reply_assumed.yaml). You can inspect the runs even when the evidence is too thin to recommend a choice.
 

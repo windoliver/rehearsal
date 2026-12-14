@@ -148,9 +148,13 @@ function Proposals({ items, decide }: { items: Proposal[]; decide: (item: Propos
 
 export function World({ which }: { which: string }) {
   const live = isLive();
-  const guided = live && served("today") && new URLSearchParams(location.search).get("add") === "person";
+  const add = live && served("today") ? new URLSearchParams(location.search).get("add") : null;
+  const guided = add === "person";
   const { act, busy, notice } = useIntake();
-  const [entry, setStart] = useState<Start | undefined>(guided ? { mode: "person" } : undefined);
+  const [entry, setStart] = useState<Start | undefined>(() => {
+    if (add === "hypothesis") return { mode: "thing", kind: "hypothesis" };
+    if (add === "person" || add === "kind" || add === "thing" || add === "link") return { mode: add };
+  });
   const [settings, showSettings] = useState(false);
   function open(s?: Start) {
     setStart(s);

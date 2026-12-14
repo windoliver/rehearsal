@@ -26,3 +26,5 @@ spec = { path = "../../spec" }
 store = { path = "../store" }
 # The shipped forms, for the engine test of issue #49.
 forms = { path = "../forms" }
+# The Slack reader replays an invented thread into the reply observer (#130).
+sources = { path = "../sources" }

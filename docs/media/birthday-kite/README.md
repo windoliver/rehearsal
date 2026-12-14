@@ -1,6 +1,8 @@
 # The Birthday Kite
 
-[Watch the film · 42 seconds](film.mp4) · [Back to Rehearsal](../../../README.md)
+[Watch the delivery comparison in Rehearsal](../demos/order.md) · [Film with sound · 42 seconds](film.mp4?raw=1) · [Back to Rehearsal](../../../README.md)
+
+![A parent rewinds a late delivery and compares two order dates.](birthday-kite.webp)
 
 A parent promises a birthday kite. It arrives too late. Then the scene rewinds. That was a simulation, and there are still two weeks to decide.
 
@@ -19,7 +21,7 @@ The [invented order](evidence/quoted.csv) has a five-day quote. Rehearsal [assum
 
 This cut uses a saved PO-201 comparison from a development build. Its four choices included asking the supplier and holding the order. Neither places an order, so the film follows the other two. The app stopped at 120 primary runs per choice for this job. Counts can change on another run.
 
-The exact build commit was not recorded. The delivery walkthrough (`05-delivery.mp4`) is a separate run. Before publication, capture the four-choice walkthrough on the merged build and link its commit here.
+The exact build commit for the film was not recorded. The [four-choice walkthrough](../demos/order.md) shows a separate run in the app. The current comparison checks the two leading choices every 40 runs. See [how to read the results](../../model-coverage.md).
 
 [Film data](data.json) · [Simulation output](evidence/app-output.json) · [Decision](evidence/card.json) · [Compare screen](evidence/compare.json) · [Individual answers](evidence/base-answers.json)
 
@@ -35,7 +37,7 @@ npm test
 
 The verifier compares the film data with the saved job, the decision, the Compare screen and the individual primary runs. It checks the decoded results frame against a fresh render, then checks the duration and original audio. It needs no credentials or environment variables.
 
-Run `npm run render` to write `build/film.mp4` with the audio copied from the checked-in movie. Run `bash preview.sh` to recreate the README loop from `film.mp4`.
+Run `npm run render` to write `build/film.mp4` with the audio copied from the checked-in movie. Run `bash preview.sh` for the short preview GIF. The README plays the full 42 seconds as a silent animated WebP. The original MP4 includes sound.
 
 ## Sound credit
 

@@ -304,6 +304,7 @@ pub fn meeting(transcript: &Transcript, title: &str, start: Time, sha256: &str) 
                 body_text: turn.text.clone(),
                 is_from_self: false,
                 automated: None,
+                channel_id: None,
             }),
         });
     }

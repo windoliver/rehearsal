@@ -462,3 +462,99 @@ fn an_agent_can_discover_the_next_command_without_trial_writes() {
     assert!(text(&error).contains("simulate --job"), "{}", text(&error));
     assert!(!folder.0.exists());
 }
+
+#[test]
+fn session_preview_selects_user_text_and_requires_scoped_import() {
+    let folder = Folder(scratch("session"));
+    let root = &folder.0;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("selected conversation.jsonl");
+    fs::write(&log, r#"{"type":"session_meta","payload":{"id":"private-id","cwd":"private-folder"}}
+{"type":"response_item","payload":{"role":"user","content":[{"type":"input_text","text":"private-injected"}]}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"private-guess"}}
+{"type":"event_msg","timestamp":"2026-12-08T09:00:00.123Z","payload":{"type":"user_message","message":"I need feedback by Friday. password=private-value","images":["private-image"]}}"#).unwrap();
+    let page = ok(rehearsal(root, &["session", log.to_str().unwrap()], None));
+    assert!(
+        !root.exists(),
+        "A preview must not start a server or store records"
+    );
+    assert!(!page.contains("private-"));
+    let v: serde_json::Value = serde_json::from_str(&page).unwrap();
+    let source = v["source"].as_str().unwrap();
+    assert!(source.starts_with("session-"));
+    assert_eq!(v["records"].as_array().unwrap().len(), 1);
+    let note = &v["records"][0];
+    assert_eq!(note["type"], "document");
+    assert_eq!(note["source_ts"], "2026-12-08T09:00:00Z");
+    assert_eq!(
+        note["body_text"],
+        "I need feedback by Friday. password=[masked credential]"
+    );
+    assert!(note["title"].as_str().unwrap().contains("Codex"));
+    assert!(
+        !rehearsal(root, &["ingest", "--stdin"], Some(&page))
+            .status
+            .success()
+    );
+    ok(rehearsal(root, &["scope", "add", source], None));
+    ok(rehearsal(root, &["scope", "allow", source, "all"], None));
+    for expected in ["added", "unchanged"] {
+        let result = ok(rehearsal(root, &["ingest", "--stdin"], Some(&page)));
+        let receipt: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(receipt["stored"][0]["outcome"], expected);
+    }
+}
+
+#[test]
+fn session_preview_omits_tool_turns_and_rejects_ambiguous_input() {
+    let root = scratch("claude-session");
+    let preview = |s: &str| rehearsal(&root, &["session", "--stdin"], Some(s));
+    let sample = r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"private-meta"}}
+{"type":"user","isSidechain":true,"message":{"role":"user","content":"private-child"}}
+{"type":"assistant","message":{"role":"assistant","content":"private-assistant"}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"private-result"},{"type":"text","text":"private-reminder"}]}}
+{"type":"user","message":{"role":"user","content":"<system-reminder>private-context</system-reminder>"}}
+{"type":"user","timestamp":"2026-12-08T09:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Maya reviews the report."}]}}"#;
+    let page = ok(preview(sample));
+    assert!(!page.contains("private-"));
+    assert!(page.contains("Claude Code"));
+    assert!(page.contains("Maya reviews the report."));
+    let current = ok(preview(
+        r#"{"role":"user","text":"The survey closes Friday."}"#,
+    ));
+    assert!(current.contains("The survey closes Friday."));
+    assert!(current.contains("filing time"));
+    for invalid in [
+        r#"{"role":"assistant","text":"private-guess"}"#,
+        r#"{"type":"user","message":{"role":"user","content":"private"},"timestamp":"invalid"}"#,
+        &format!("{sample}\nprivate-broken"),
+        &format!("{sample}\n{{\"role\":\"user\",\"text\":\"private-mixed\"}}"),
+    ] {
+        let out = preview(invalid);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(!text(&out).contains("private"));
+    }
+    assert!(!root.exists());
+}
+
+#[test]
+fn session_preview_bounds_the_selection_and_never_repeats_a_statement() {
+    let root = scratch("recent-session");
+    let input = (0..14)
+        .chain([13])
+        .map(|index| {
+            serde_json::json!({"role":"user","text":format!("Update {index}")}).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let page = ok(rehearsal(&root, &["session", "--stdin"], Some(&input)));
+    let v: serde_json::Value = serde_json::from_str(&page).unwrap();
+    let rows = v["records"].as_array().unwrap();
+    assert_eq!(rows.len(), 12);
+    assert_eq!(rows[0]["body_text"], "Update 2");
+    assert_eq!(rows[11]["body_text"], "Update 13");
+    let big = serde_json::json!({"role":"user","text":"a".repeat(8193)}).to_string();
+    let out = rehearsal(&root, &["session", "--stdin"], Some(&big));
+    assert!(!out.status.success() && out.stdout.is_empty());
+}

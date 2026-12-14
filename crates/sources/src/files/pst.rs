@@ -200,6 +200,7 @@ impl Walk<'_> {
             body: Body::Message(Message {
                 thread_id,
                 is_from_self: from_me || is_me(self.cx.options, &sender),
+                channel_id: None,
                 sender_id: sender,
                 recipients,
                 subject: text(SUBJECT).map(|s| strip_subject_prefix(&s)),

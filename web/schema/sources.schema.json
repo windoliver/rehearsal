@@ -208,6 +208,10 @@
         "records": {
           "$ref": "#/definitions/Text"
         },
+        "recordsNote": {
+          "$ref": "#/definitions/Text",
+          "description": "How many records had a credential masked at ingest, never the credential."
+        },
         "lastSync": {
           "$ref": "#/definitions/Text"
         },

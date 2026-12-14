@@ -25,17 +25,19 @@ pub(crate) fn account(root: &Path, id: &SourceId) -> Result<Option<String>, Stri
 }
 
 pub fn arguments(read: &str) -> Result<Vec<String>, String> {
-    if !matches!(
-        read,
+    // A chat history tool comes with the same server's thread reader, so replies are
+    // read in their threads (#130). Both only read.
+    let read = match read {
         "mcp__gmail__get_message"
-            | "mcp__gmail__list_messages"
-            | "mcp__slack__slack_get_channel_history"
-            | "mcp__slack__conversations_history"
-            | "mcp__outlook__list_messages"
-            | "mcp__teams__list_chat_messages"
-    ) {
-        return Err("Select a supported read tool.".into());
-    }
+        | "mcp__gmail__list_messages"
+        | "mcp__outlook__list_messages"
+        | "mcp__teams__list_chat_messages" => read.to_owned(),
+        "mcp__slack__slack_get_channel_history" => {
+            format!("{read},mcp__slack__slack_get_thread_replies")
+        }
+        "mcp__slack__conversations_history" => format!("{read},mcp__slack__conversations_replies"),
+        _ => return Err("Select a supported read tool.".into()),
+    };
     Ok([
         "-p",
         "/rehearsal:sync",
