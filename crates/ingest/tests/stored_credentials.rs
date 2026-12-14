@@ -14,7 +14,7 @@ use ingest::credentials::{self, FIELD, mask_record};
 use ingest::{Ingest, NoHooks, Outcome, Raw};
 use kernel::nouns::{Event, EventId, SourceId, Time, Value};
 use sha2::{Digest, Sha256};
-use sources::files::envelope::{hex, id_of};
+use sources::files::envelope::{self, Body, CalendarEvent, Origin, Record, hex, id_of};
 use store::{Db, Masked};
 use support::*;
 
@@ -44,6 +44,41 @@ fn items() -> Vec<Event> {
             &format!("export DB_PASSWORD={SECRET} && make run"),
         ),
     ]
+}
+
+/// A meeting with the credential in its description. Its content key is only its organiser,
+/// start and title; whether it changed is told by its other fields.
+fn meeting() -> Event {
+    let record = Record {
+        source_ts: t("2026-12-08T09:00:00Z"),
+        account_id: "acct".into(),
+        native_id: "evt-1".into(),
+        edited_at: None,
+        body: Body::Event(CalendarEvent {
+            organiser: MAYA.into(),
+            start: t("2026-12-14T10:00:00Z"),
+            end: None,
+            all_day: false,
+            title: "Kite review".into(),
+            description: Some(format!("Room wifi password: {SECRET}")),
+            location: None,
+            attendees: vec![ME.into()],
+            responses: BTreeMap::new(),
+            recurrence: None,
+            status: None,
+        }),
+    };
+    let mut e = envelope::envelope(
+        record,
+        0,
+        &Origin {
+            source: "chat".into(),
+            fetched_at: t("2026-12-10T12:00:00Z"),
+            raw_ref: String::new(),
+        },
+    );
+    e.fields.remove("raw_ref");
+    e
 }
 
 /// Store `items` as ingest did before #129, through the commit of today: each staged
@@ -219,6 +254,31 @@ fn an_item_added_again_before_the_pass_keeps_one_identity_after_it() {
     let later = add_again(&db, &chat, items(), t("2026-12-12T12:00:00Z"));
     assert_eq!(later, vec![Outcome::Unchanged, Outcome::Unchanged]);
     assert_eq!(observed(&db).len(), stored);
+}
+
+#[test]
+fn a_masked_meeting_added_again_is_the_meeting_held() {
+    let now = t("2026-12-10T12:00:00Z");
+    let db = folder("stored-meeting");
+    let chat = open_source(&db, "chat");
+    store_unmasked(&db, &chat, vec![meeting()], now);
+    assert_eq!(credentials::mask_stored(&db).unwrap().records, 1);
+    let masked = observed(&db);
+    let again = add_again(&db, &chat, vec![meeting()], t("2026-12-11T12:00:00Z"));
+    assert_eq!(again, vec![Outcome::Unchanged]);
+    assert_eq!(observed(&db), masked);
+
+    // Added again before the pass, it is a version that says the same once masked.
+    let db = folder("stored-meeting-twin");
+    let chat = open_source(&db, "chat");
+    store_unmasked(&db, &chat, vec![meeting()], now);
+    let early = add_again(&db, &chat, vec![meeting()], t("2026-12-11T12:00:00Z"));
+    assert_eq!(early, vec![Outcome::Version]);
+    assert_eq!(credentials::mask_stored(&db).unwrap().records, 1);
+    assert!(observed(&db).iter().all(|e| !holds_secret(e)));
+    let later = add_again(&db, &chat, vec![meeting()], t("2026-12-12T12:00:00Z"));
+    assert_eq!(later, vec![Outcome::Unchanged]);
+    assert_eq!(observed(&db).len(), 2);
 }
 
 #[test]
