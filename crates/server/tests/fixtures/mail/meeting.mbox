@@ -1,0 +1,18 @@
+From maya@example.invalid Tue Mar 10 09:00:00 2026
+Message-ID: <plan.maya@example.invalid>
+Date: Tue, 10 Mar 2026 09:00:00 +0000
+From: Maya <maya@example.invalid>
+To: sam@example.com
+Subject: Rollout plan
+
+I'll review the rollout plan before we meet.
+
+From sam@example.com Wed Mar 11 10:00:00 2026
+Message-ID: <venue.sam@example.com>
+Date: Wed, 11 Mar 2026 10:00:00 +0000
+From: Sam <sam@example.com>
+To: maya@example.invalid
+Subject: Re: Rollout plan
+In-Reply-To: <plan.maya@example.invalid>
+
+I'll send you the venue list by Wednesday.
