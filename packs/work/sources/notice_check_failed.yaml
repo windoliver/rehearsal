@@ -1,0 +1,14 @@
+# A failed check: the host's notice that a pipeline failed on your change, such as
+# "Pipeline #811 failed on storage/atlas!42." Each pipeline is one event.
+source: work/notice_check_failed
+about: a code host's notice that a pipeline failed on a change
+event: work/check_failed
+mail:
+  From: '^notices@code\.example\.invalid$'
+  Body: '(?m)^Pipeline #(?P<pipeline>[0-9]+) failed on (?P<change>[a-z0-9_.-]+/[a-z0-9_.-]+![0-9]+)\.$'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+fields:
+  pipeline: {column: pipeline}
+key: [change, pipeline]

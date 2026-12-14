@@ -219,7 +219,8 @@ pub fn sync(
             }
         };
         match ingest.read(source, reader.as_ref(), now) {
-            Ok(part) => {
+            Ok(mut part) => {
+                ingest.derive(&mut part, hooks, now);
                 parts.push(part);
                 leases.push(lease);
             }
