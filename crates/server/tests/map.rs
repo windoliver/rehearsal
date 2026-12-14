@@ -872,7 +872,7 @@ fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
             "1 of 4. 21 records in 30 days.",
             "2 of 4. 1 record in 30 days.",
             "3 of 4. 1 record in 30 days.",
-            "4 of 4. Nothing open, no link points to it and no recent record.",
+            "4 of 4. No open items, counted links or recent records.",
         ]
     );
     w.running.stop();
@@ -981,6 +981,53 @@ fn a_reading_of_a_record_is_not_counted_as_another_record() {
     assert_eq!(
         sent["count"], 1,
         "the event its kind declares is still counted"
+    );
+    w.running.stop();
+}
+
+fn hypothesis_case() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../integrations/examples/hypothesis-world.json"
+    ))
+    .unwrap()
+}
+
+/// Issue 199: both sides of the case bear on the hypothesis, even though its
+/// arrows point out to the sources.
+#[test]
+fn a_hypothesis_ranks_above_its_supporting_and_challenging_sources() {
+    let w = World::new("map-evidence", &[], &[], &[]);
+    w.post(json!({"action":"import", "world":hypothesis_case(), "apply":true}));
+
+    let hypothesis = w.card("one-device");
+    assert_eq!(hypothesis["why"], "1 of 3. 2 links to evidence.");
+    // Medium support and strong challenge both add weight.
+    assert_eq!(hypothesis["node"]["score"], 5);
+    for id in ["design-talk", "pilot-report"] {
+        let source = w.card(id);
+        assert_eq!(source["node"]["totals"]["links"], 1);
+        assert_eq!(source["node"]["score"], 0);
+        assert!(!source["why"].as_str().unwrap().contains("points to it"));
+    }
+    w.running.stop();
+}
+
+#[test]
+fn a_dependency_and_a_link_to_evidence_count_at_opposite_ends() {
+    let w = World::new("map-mixed-links", &[], &[], &[]);
+    let mut case = hypothesis_case();
+    case["links"] = json!([
+        {"from":"one-device","to":"pilot-report","label":"Depends on",
+         "sentence":"The pilot tested the battery.","direction":"down","strength":"weak"},
+        {"from":"pilot-report","to":"design-talk","label":" supported by ",
+         "sentence":"The talk described the same design.","direction":"up","strength":"weak"}
+    ]);
+    w.post(json!({"action":"import", "world":case, "apply":true}));
+    let report = w.card("pilot-report");
+    assert_eq!(report["node"]["score"], 2);
+    assert_eq!(
+        report["why"],
+        "1 of 3. 1 link points to it. 1 link to evidence."
     );
     w.running.stop();
 }
