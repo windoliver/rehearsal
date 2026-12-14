@@ -312,10 +312,12 @@ test("World reviews recalled statements as drafts before use", async ({ page, ch
   await methods.getByRole("button", { name: "Accept", exact: true }).first().click();
   await expect(methods).toContainText("Assumed belief");
   await page.reload();
+  await link(page, "Methods").click();
+  await expect(methods).toBeVisible();
   await expect(methods).toContainText("Assumed belief");
   await expect(methods).toContainText("Methods only");
   await expect(methods).toContainText("Helped 0");
-  await capture(page, "world");
+  await capture(page, "claim-note");
   await methods.locator(".point-list").getByText("Offer two dates.").click();
   await methods.getByText("Edit mapping").click();
   await methods.getByLabel("Pack template").selectOption("people/person_send_now");

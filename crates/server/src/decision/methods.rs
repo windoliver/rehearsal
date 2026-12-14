@@ -1,16 +1,27 @@
 use super::*;
-use intake::methods::{Catalog, Compiled, Library, Source, State as Standing, Statement};
+use intake::methods::{Catalog, ClaimTie, Compiled, Library, Source, State as Standing, Statement};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
 fn catalog(s: &Shared) -> Result<Catalog> {
-    Ok(Catalog::from_packs(
-        &wire::packs(s.root()).map_err(|e| anyhow!(e))?,
-    ))
+    let mut cat = Catalog::from_packs(&wire::packs(s.root()).map_err(|e| anyhow!(e))?);
+    let w = world(s)?;
+    let names = reviewed_names(s.db())?;
+    for (id, entity) in &w.entities {
+        if is_person(&w, id) {
+            let name = names.get(id.as_str()).or_else(|| entity.keys.get("name"));
+            cat.people
+                .insert(id.clone(), name.cloned().unwrap_or_else(|| id.to_string()));
+        }
+    }
+    Ok(cat)
 }
 
 fn title(row: &Statement) -> String {
     match &row.compiled {
+        Some(Compiled::Claim(_)) if row.state == Standing::Note => {
+            "Assumed belief · Methods only".into()
+        }
         Some(Compiled::Claim(_)) => "Assumed belief".into(),
         Some(Compiled::Move(c)) => format!("Choice · {}", c.choice),
         Some(Compiled::Cue(c)) => format!("Trigger · {}", c.trigger),
@@ -30,7 +41,7 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
             .map(|r| {
                 json!({"id":r.id,"name":r.name,"text":r.text,"kind":r.kind,
                 "label":r.source_label(),"passage":r.passage,"state":r.state,"title":title(&r),
-                "helped":r.helped,"harmed":r.harmed})
+                "tie":r.tie,"legacy":r.legacy_claim(),"helped":r.helped,"harmed":r.harmed})
             })
             .collect::<Vec<_>>();
         let lessons = learn::Learn::open(s.db())?
@@ -42,7 +53,8 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
                 })
             })
             .collect::<Vec<_>>();
-        Ok(json!({"statements":statements,"lessons":lessons,"templates":{
+        Ok(json!({"statements":statements,"lessons":lessons,"people":cat.people,"templates":{
+            "kind":cat.kinds,
             "move":cat.moves.keys().collect::<Vec<_>>(),"cue":cat.cues.keys().collect::<Vec<_>>(),
             "measure":cat.measures.keys().collect::<Vec<_>>()}}))
     })
@@ -94,6 +106,7 @@ pub(super) struct Review {
     target: Option<String>,
     kind: Option<intake::methods::Kind>,
     text: Option<String>,
+    tie: Option<ClaimTie>,
 }
 pub(super) async fn review(
     State(s): State<Shared>,
@@ -111,6 +124,7 @@ pub(super) async fn review(
                 b.target.as_deref(),
                 b.kind,
                 b.text.as_deref(),
+                b.tie,
             )?;
         } else {
             lib.reject(&id)?;
@@ -120,26 +134,67 @@ pub(super) async fn review(
     .await
 }
 
-fn matches(row: &Statement, sit: &situations::Situation, c: &situations::Drafted) -> bool {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChangeTie {
+    // Require an explicit null to remove a tie.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    tie: Option<ClaimTie>,
+}
+
+pub(super) async fn tie(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+    Json(b): Json<ChangeTie>,
+) -> Response {
+    read(s, move |s| {
+        let lock = crate::situations::writing(s.root());
+        let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
+        Library::new(s.db(), s.now()).set_tie(&id, &catalog(s)?, b.tie)?;
+        Ok(updated(s))
+    })
+    .await
+}
+
+fn matches(
+    row: &Statement,
+    w: &World,
+    sit: &situations::Situation,
+    c: &situations::Drafted,
+) -> bool {
+    let subject = c.subject(&sit.subject);
     row.state == Standing::InUse
         && match &row.compiled {
-            Some(Compiled::Claim(_)) => true,
+            Some(Compiled::Claim(_)) => match &row.tie {
+                Some(ClaimTie::Kind(id)) => w.entities.get(subject).is_some_and(|e| e.kind == *id),
+                Some(ClaimTie::Trigger(id)) => sit.trigger == *id,
+                Some(ClaimTie::Person(id)) => subject == id && is_person(w, id),
+                Some(ClaimTie::Question(id)) => c.opens.iter().any(|q| q.template == *id),
+                None => row.legacy_claim(),
+            },
             Some(Compiled::Move(m)) => c.choice == m.choice,
             Some(Compiled::Cue(t)) => t.trigger == sit.trigger,
             Some(Compiled::Measure(q)) => c.forecast().any(|id| *id == q.question),
             None => false,
         }
 }
-pub(super) fn applicable(s: &Shared, sit: &situations::Situation) -> Result<Vec<Value>> {
-    let rows = Library::new(s.db(), s.now()).statements()?;
+pub(super) fn applicable(s: &Shared, w: &World, sit: &situations::Situation) -> Result<Vec<Value>> {
+    let mut rows = Library::new(s.db(), s.now()).statements()?;
+    // Stable ties keep library order. Each choice gets the same relative ranking.
+    rows.sort_by_key(|r| r.harmed as i64 - r.helped as i64);
     Ok(rows
         .iter()
-        .filter(|r| r.state == Standing::InUse)
-        .map(|r| {
-            json!({
-                "id":r.id,"name":r.name,"text":r.text,"title":title(r),
-                "choices":sit.choices.iter().filter(|c|matches(r,sit,c)).map(|c|&c.choice).collect::<Vec<_>>()
-            })
+        .filter_map(|r| {
+            let choices = sit
+                .choices
+                .iter()
+                .filter(|c| matches(r, w, sit, c))
+                .map(|c| &c.choice)
+                .collect::<Vec<_>>();
+            (!choices.is_empty()).then(|| json!({
+                "id":r.id,"name":r.name,"text":r.text,"title":title(r),"legacy":r.legacy_claim(),
+                "choices":choices
+            }))
         })
         .collect())
 }
@@ -150,7 +205,8 @@ pub(super) struct Take {
     methods: BTreeSet<String>,
 }
 /// Only count guidance the user actually applied, and only against the chosen
-/// forecasts. A measure cannot earn credit from a different question.
+/// forecasts. Neither a measure nor a claim tied to a question can earn
+/// credit from a different question.
 pub(super) async fn take(
     State(s): State<Shared>,
     Path(id): Path<String>,
@@ -165,13 +221,14 @@ pub(super) async fn take(
         let choice = sit.choices.iter().find(|c| c.choice.as_str() == b.choice).context("Unknown choice")?;
         let now = s.now();
         let lib = Library::new(s.db(), now);
-        let rows = lib.statements()?.into_iter().filter(|r| b.methods.contains(&r.id) && matches(r, &sit, choice)).collect::<Vec<_>>();
+        let rows = lib.statements()?.into_iter().filter(|r| b.methods.contains(&r.id) && matches(r, &w, &sit, choice)).collect::<Vec<_>>();
         ensure!(rows.len() == b.methods.len(), "This guidance no longer applies");
         let taken = a.take(&id, &b.choice, now)?;
         let ledger = Ledger::read(s.db(), now)?;
         for f in ledger.forecasts().iter().filter(|f| taken.committed.contains(&f.id)) {
             for r in &rows {
-                if matches!(&r.compiled,Some(Compiled::Measure(q)) if q.question!=f.question.template) {
+                if matches!(&r.compiled,Some(Compiled::Measure(q)) if q.question!=f.question.template)
+                    || matches!(&r.tie, Some(ClaimTie::Question(id)) if *id != f.question.template) {
                     continue;
                 }
                 lib.used(&r.id, &f.id)?;

@@ -4,6 +4,7 @@ import { AgentRequest } from "../../parts/AgentRequest";
 import { key, pretty, sentence, useRemote } from "./shared";
 
 type Counts = { text: string; helped: number; harmed: number };
+type ClaimTie = { type: "kind" | "trigger" | "person" | "question"; id: string };
 export type Library = {
   statements: (Counts & {
     id: string;
@@ -13,24 +14,73 @@ export type Library = {
     passage?: string;
     state: string;
     title: string;
+    tie: ClaimTie | null;
+    legacy: boolean;
   })[];
   templates: Record<string, string[]>;
+  people: Record<string, string>;
   lessons: (Counts & { origin: string; retired: boolean })[];
 };
 const mapping = {
-  claim: ["Assumption", "A belief to test. This does not describe any particular person."],
+  claim: ["Assumption", "Choose which decisions this claim applies to. You can change this later."],
   move: ["Possible choice", "Link to an existing choice or keep as a note."],
   cue: ["Trigger", "Link to an existing situation trigger or keep as a note."],
   measure: ["Outcome question", "Link to a question with a resolution rule or keep as a note."],
 };
+
+function tieValue(tie: ClaimTie) {
+  return tie.type + ":" + tie.id;
+}
+
+function selectedTie(value: string): ClaimTie | null {
+  const colon = value.indexOf(":");
+  if (colon < 0) return null;
+  return { type: value.slice(0, colon) as ClaimTie["type"], id: value.slice(colon + 1) };
+}
+
+function ClaimScope({ library, value, choose }: {
+  library: Library;
+  value: string;
+  choose: (value: string) => void;
+}) {
+  const { templates, people } = library;
+  const targets = {
+    kind: templates.kind,
+    trigger: templates.cue,
+    person: Object.keys(people),
+    question: templates.measure,
+  };
+  const tie = selectedTie(value);
+  return (
+    <label>
+      Applies to
+      <select value={value} onChange={(e) => choose(e.target.value)}>
+        {value === "legacy" && <option value="legacy" disabled>All decisions · choose a tie</option>}
+        {tie && !targets[tie.type].includes(tie.id) && <option value={value} disabled>Previous tie unavailable</option>}
+        <option value="">Methods only</option>
+        {Object.entries(targets).map(([type, ids]) => (
+          <optgroup key={type} label={sentence(type)}>
+            {ids.map((id) => (
+              <option key={id} value={type + ":" + id}>
+                {sentence(type)} · {type === "person" ? sentence(people[id]) : sentence(pretty(id))}
+                {type === "person" && people[id] === id ? "" : " · " + id}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function MethodPoint({
   s,
-  templates,
+  library,
   busy,
   post,
 }: {
   s: Library["statements"][number];
-  templates: Library["templates"];
+  library: Library;
   busy: boolean;
   post: (path: string, body: unknown) => Promise<unknown>;
 }) {
@@ -39,6 +89,10 @@ function MethodPoint({
   const draft = s.state === "draft";
   const path = "/methods/" + key(s.id);
   const current = draft ? kind : s.kind;
+  const saved = s.legacy ? "legacy" : s.tie ? tieValue(s.tie) : "";
+  const [selection, choose] = useState(saved);
+  const tie = selectedTie(selection);
+  const applies = current === "claim" && <ClaimScope library={library} value={selection} choose={choose} />;
   return (
     <div className="method">
       <div className="method-head">
@@ -69,11 +123,13 @@ function MethodPoint({
               accept: true,
               kind,
               text: text !== s.text ? text : undefined,
+              tie: kind === "claim" ? tie : undefined,
               target: new FormData(e.currentTarget).get("target") || undefined,
             });
           }}
         >
           <p className="src">{mapping[kind][1]}</p>
+          {applies}
           <details>
             <summary>Edit mapping</summary>
             <label>
@@ -95,7 +151,7 @@ function MethodPoint({
                 Pack template
                 <select key={kind} name="target">
                   <option value="">Keep as a note</option>
-                  {templates[kind]?.map((k) => (
+                  {library.templates[kind]?.map((k) => (
                     <option key={k} value={k}>
                       {pretty(k)} · {k}
                     </option>
@@ -114,9 +170,19 @@ function MethodPoint({
           </div>
         </form>
       ) : (
-        <p className="src">
-          Helped {s.helped} · harmed {s.harmed}
-        </p>
+        <>
+          <p className="src">Helped {s.helped} · harmed {s.harmed}</p>
+          {s.kind === "claim" && s.state !== "retired" && (
+            <form className="interview" onSubmit={(e) => {
+              e.preventDefault();
+              void post(path + "/tie", { tie });
+            }}>
+              {s.legacy && <p>This earlier claim still appears on all decisions. Choose a tie or keep it in Methods only.</p>}
+              {applies}
+              <button className="btn" disabled={busy || selection === saved}>Save tie</button>
+            </form>
+          )}
+        </>
       )}
     </div>
   );
@@ -124,7 +190,7 @@ function MethodPoint({
 
 export function Methods() {
   const { vs, post, busy, notice } = useRemote<Library>("/methods");
-  const [selected, select] = useState("");
+  const [selected, select] = useState(() => new URLSearchParams(location.search).get("claim") ?? "");
   const [given, fromText] = useState(true);
   const [adding, open] = useState(false);
   return (
@@ -147,8 +213,8 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Review up to seven points per source. Only a linked template can match a choice, trigger or question. Accepted guidance
-              never changes a person’s model.
+              Review up to seven points per source. Tie a claim to a kind, trigger, person or question to see it in Compare.
+              Accepted guidance never changes a person’s model.
             </p>
             {current && (
               <div className={v.statements.length > 1 ? "point-review" : undefined}>
@@ -158,13 +224,20 @@ export function Methods() {
                       <button type="button" key={s.id} aria-pressed={current.id === s.id} onClick={() => select(s.id)}>
                         <small>
                           {i + 1} · {s.name} · {s.state === "draft" ? sentence(s.kind) : s.title}
+                          {s.legacy && " · Choose a tie"}
                         </small>
                         <span>{s.text}</span>
                       </button>
                     ))}
                   </div>
                 )}
-                <MethodPoint key={current.id} s={current} templates={v.templates} busy={busy} post={post} />
+                <MethodPoint
+                  key={current.id + current.state + (current.tie ? tieValue(current.tie) : "")}
+                  s={current}
+                  library={v}
+                  busy={busy}
+                  post={post}
+                />
               </div>
             )}
             {adding ? (

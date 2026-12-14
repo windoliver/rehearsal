@@ -6,7 +6,10 @@ use anyhow::{Context, Result, ensure};
 pub use extract::Point;
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::digest;
-use kernel::nouns::{Belief, BeliefId, BeliefState, EntityId, Event, ForecastId, Time, Value};
+use kernel::nouns::{
+    Belief, BeliefId, BeliefState, EntityId, Event, ForecastId, KindId, QuestionTemplateId, Time,
+    Value,
+};
 use kernel::questions::QuestionTemplate;
 use kernel::schema::{ChoiceTemplate, Grounding, Pack};
 use scoring::ledger::{Ledger, PAST_FREQUENCY};
@@ -126,6 +129,16 @@ pub enum Compiled {
     Measure(QuestionTemplate),
 }
 
+/// A filter for showing an assumption, never evidence about the subject.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", content = "id", rename_all = "snake_case")]
+pub enum ClaimTie {
+    Kind(KindId),
+    Trigger(String),
+    Person(EntityId),
+    Question(QuestionTemplateId),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Statement {
     pub id: String,
@@ -136,6 +149,8 @@ pub struct Statement {
     pub text: String,
     pub state: State,
     pub compiled: Option<Compiled>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie: Option<ClaimTie>,
     #[serde(skip)]
     pub helped: usize,
     #[serde(skip)]
@@ -143,6 +158,12 @@ pub struct Statement {
 }
 
 impl Statement {
+    // Before ties existed every accepted claim was in use. New untied claims
+    // are notes, so replaying the old log needs no migration or guessed tie.
+    pub fn legacy_claim(&self) -> bool {
+        self.kind == Kind::Claim && self.state == State::InUse && self.tie.is_none()
+    }
+
     pub fn source_label(&self) -> &'static str {
         match (&self.passage, self.origin) {
             (Some(_), _) => "From the text",
@@ -156,6 +177,8 @@ impl Statement {
 
 #[derive(Default)]
 pub struct Catalog {
+    pub kinds: BTreeSet<KindId>,
+    pub people: BTreeMap<EntityId, String>,
     pub moves: BTreeMap<String, ChoiceTemplate>,
     pub cues: BTreeMap<String, Template>,
     pub measures: BTreeMap<String, QuestionTemplate>,
@@ -165,6 +188,7 @@ impl Catalog {
     pub fn from_packs(packs: &[Pack]) -> Self {
         let mut out = Self::default();
         for pack in packs {
+            out.kinds.extend(pack.schema.kinds.keys().cloned());
             for (k, v) in &pack.schema.choices {
                 out.moves.insert(k.to_string(), v.clone());
             }
@@ -176,6 +200,20 @@ impl Catalog {
             out.cues.insert(t.trigger.clone(), t);
         }
         out
+    }
+
+    fn check_tie(&self, tie: &ClaimTie) -> Result<()> {
+        let known = match tie {
+            ClaimTie::Kind(id) => self.kinds.contains(id),
+            ClaimTie::Person(id) => self.people.contains_key(id),
+            ClaimTie::Trigger(id) => self.cues.contains_key(id),
+            ClaimTie::Question(id) => self.measures.contains_key(id.as_str()),
+        };
+        ensure!(
+            known,
+            "Choose an available kind, trigger, person or question"
+        );
+        Ok(())
     }
 
     fn compile(&self, s: &Statement, target: Option<&str>, now: Time) -> Result<Option<Compiled>> {
@@ -335,6 +373,7 @@ impl<'a> Library<'a> {
                 text: text.into(),
                 state: State::Draft,
                 compiled: None,
+                tie: None,
                 helped: 0,
                 harmed: 0,
             });
@@ -454,7 +493,7 @@ impl<'a> Library<'a> {
             .context("This statement is no longer available for that action")
     }
     pub fn accept(&self, id: &str, catalog: &Catalog, target: Option<&str>) -> Result<Statement> {
-        self.accept_review(id, catalog, target, None, None)
+        self.accept_review(id, catalog, target, None, None, None)
     }
     pub fn accept_review(
         &self,
@@ -463,6 +502,7 @@ impl<'a> Library<'a> {
         target: Option<&str>,
         kind: Option<Kind>,
         text: Option<&str>,
+        tie: Option<ClaimTie>,
     ) -> Result<Statement> {
         let mut s = self.find(id, State::Draft)?;
         if let Some(kind) = kind {
@@ -481,7 +521,33 @@ impl<'a> Library<'a> {
             "Claims have no pack template"
         );
         s.compiled = catalog.compile(&s, target, self.now)?;
-        s.state = if s.compiled.is_some() {
+        self.save_review(s, catalog, tie)
+    }
+
+    /// Reuse the original assumption and statement ID, including its scored uses.
+    pub fn set_tie(&self, id: &str, catalog: &Catalog, tie: Option<ClaimTie>) -> Result<Statement> {
+        let s = self
+            .statements()?
+            .into_iter()
+            .find(|s| {
+                s.id == id && s.kind == Kind::Claim && matches!(s.state, State::Note | State::InUse)
+            })
+            .context("Only an accepted, active claim can be tied")?;
+        self.save_review(s, catalog, tie)
+    }
+
+    fn save_review(
+        &self,
+        mut s: Statement,
+        catalog: &Catalog,
+        tie: Option<ClaimTie>,
+    ) -> Result<Statement> {
+        if let Some(t) = &tie {
+            ensure!(s.kind == Kind::Claim, "Only claims can have a tie");
+            catalog.check_tie(t)?;
+        }
+        s.tie = tie;
+        s.state = if s.compiled.is_some() && (s.kind != Kind::Claim || s.tie.is_some()) {
             State::InUse
         } else {
             State::Note

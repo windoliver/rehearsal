@@ -47,6 +47,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::get("/methods", methods::list),
             Route::post("/methods", methods::draft::<D>),
             Route::post("/methods/{id}", methods::review),
+            Route::post("/methods/{id}/tie", methods::tie),
             Route::post("/decision/review/{id}", review),
             Route::post("/decision/priority", personal::priority),
             Route::post("/decision/seen", attention::mark),
@@ -258,7 +259,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             "canRehearse":is_person(&w,&sit.subject),
             "taken":sit.taken.as_ref().map(|t| json!({"choice":t.choice,"by":t.by})),
             "choices":sit.choices,"open":sit.state.pending() && now<=sit.deadline,
-            "record":card.record,"note":sit.note,"methods":methods::applicable(s,sit)?});
+            "record":card.record,"note":sit.note,"methods":methods::applicable(s,&w,sit)?});
         if let Some(job) = &sit.job {
             let runner = Runner::new(s.db(), &w)?;
             let plan = runner.plan(job)?;

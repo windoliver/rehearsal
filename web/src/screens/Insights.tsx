@@ -182,10 +182,14 @@ function Modeling({ v }: { v: Card }) {
   );
 }
 
-function ReviewGuidance() {
+function ReviewGuidance({ subject }: { subject: string }) {
   const { data, vs } = useRemote<Library>("/methods");
   const [id, select] = useState("");
-  const options = data?.statements.filter((s) => s.state === "in_use" || s.state === "note") ?? [];
+  const options = data?.statements.filter((s) =>
+    s.kind === "claim"
+      ? s.state === "in_use" && (s.tie?.type !== "person" || s.tie.id === subject)
+      : s.state === "in_use" || s.state === "note"
+  ) ?? [];
   const selected = options.find((s) => s.id === id);
   return (
     <div className="guidance">
@@ -344,7 +348,7 @@ export function Insights({ view, intake }: { view: EntityView; intake: ReturnTyp
       <details onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>How this is modeled</summary>
         <Modeling v={v} />
-        {open && served("today") && <ReviewGuidance />}
+        {open && served("today") && <ReviewGuidance subject={v.overview.node.id} />}
       </details>
     </section>
   );
