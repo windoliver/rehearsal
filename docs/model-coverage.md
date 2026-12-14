@@ -85,7 +85,7 @@ The [design](design.html) describes four classes in §02. The standard build reg
 
 ## Bring a method through an agent
 
-The [shared skill](../integrations/skills/rehearsal/SKILL.md) covers both agents. Ask it to extract up to seven ideas from an approved UTF-8 file. Each proposed point has a verbatim passage, a short interpretation and one of four mappings.
+The [shared skill](../integrations/skills/rehearsal/SKILL.md) covers both agents. Ask it to extract up to seven ideas per section and 200 per guide from an approved UTF-8 file. Each point has its chapter and section when present, an exact passage from the visible text, a short interpretation and one of four mappings. Import an edited guide under the same name to keep accepted points whose passages still match and review the changes.
 
 | Idea | Maps to | What acceptance does |
 |---|---|---|

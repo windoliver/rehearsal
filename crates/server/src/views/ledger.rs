@@ -198,6 +198,9 @@ pub fn baseline_named(name: &str) -> String {
     }
 }
 
+/// The nudge's own question. It is about your choice, so it names no subject.
+const NUDGE: &str = "Will you act on this suggestion by the deadline?";
+
 /// What the screen knows of the world: template texts and how subjects are named.
 struct Names<'w> {
     world: Option<&'w World>,
@@ -278,7 +281,16 @@ fn citation_times(
     }).map_err(|e| e.0)
 }
 
-fn said(d: &Distribution, answer: &AnswerShape) -> (Said, Option<f64>) {
+/// What a forecast asks, in words, without its subject.
+pub(crate) fn asked(world: &World, question: &Question) -> String {
+    if question.template.as_str() == advisor::situations::nudge::TEMPLATE {
+        return NUDGE.to_owned();
+    }
+    let names = Names { world: Some(world) };
+    names.question(&question.template)
+}
+
+pub(crate) fn said(d: &Distribution, answer: &AnswerShape) -> (Said, Option<f64>) {
     match (d, answer) {
         (Distribution::Outcomes(p), AnswerShape::Outcomes(names)) => {
             let first = names.first().and_then(|n| p.get(n)).copied().unwrap_or(0.0);
@@ -408,7 +420,7 @@ fn lines(
         let f = &ledger.forecasts()[index];
         let question = &f.question;
         let text = if question.template.as_str() == advisor::situations::nudge::TEMPLATE {
-            "Will you act on this suggestion by the deadline?".to_owned()
+            NUDGE.to_owned()
         } else {
             format!(
                 "{}: {}",

@@ -7,6 +7,10 @@
 //!   from your words if you give them, and shows every open situation: its choices, each
 //!   with why it is there and its share of runs, the pick only when it is earned, and the
 //!   line that says what would flip the lead.
+//! - `recommend "<your ask>" --candidate <entity> --candidate <entity> …`: whom to ask
+//!   (issue #134). The ask is put to two to four candidates, one choice each, compared
+//!   on whether each replies inside the window, from their own record. One with no record
+//!   is held back, with the reason.
 //! - `take <situation> <choice>`: you are taking this choice (`other` for something not
 //!   listed). Its forecasts are committed and the decision is recorded.
 //! - `dismiss <situation>`: close it without a choice.
@@ -29,7 +33,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "recommend",
-                about: "recommend [\"<your words>\"] [--about <entity>] [--json]: the situations that need a decision, and their choices",
+                about: "recommend [\"<your words>\"] [--about <entity> | --candidate <entity>...] [--json]: the situations that need a decision, and their choices",
                 hidden: false,
                 run: recommend,
             },
@@ -50,7 +54,7 @@ pub fn module() -> CommandModule {
 }
 
 const USAGE: &str =
-    "rehearsal recommend [\"<your words>\"] [--about <entity>] [--wait <seconds>] [--json]
+    "rehearsal recommend [\"<your words>\"] [--about <entity> | --candidate <entity>...] [--wait <seconds>] [--json]
        rehearsal take <situation> <choice>|other [--json]
        rehearsal dismiss <situation> [--json]";
 
@@ -153,6 +157,7 @@ fn usage() -> ExitCode {
 struct Asked {
     text: Option<String>,
     about: Option<String>,
+    candidates: Vec<String>,
     wait: u64,
     json: bool,
 }
@@ -174,6 +179,10 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             "--about" => {
                 asked.about = Some(it.next().ok_or("--about needs an entity")?.clone());
             }
+            "--candidate" => {
+                let who = it.next().ok_or("--candidate needs an entity")?;
+                asked.candidates.push(who.clone());
+            }
             "--wait" => {
                 asked.wait = it
                     .next()
@@ -187,6 +196,9 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     }
     if asked.about.is_some() && asked.text.is_none() {
         return Err("--about goes with the words that describe a situation".into());
+    }
+    if !asked.candidates.is_empty() && (asked.text.is_none() || asked.about.is_some()) {
+        return Err("--candidate goes with the words of the ask, in place of --about".into());
     }
     Ok(asked)
 }
@@ -205,6 +217,9 @@ fn recommend(ctx: &Context, args: &[String]) -> ExitCode {
     }
     if let Some(about) = &asked.about {
         body["about"] = json!(about);
+    }
+    if !asked.candidates.is_empty() {
+        body["candidates"] = json!(asked.candidates);
     }
     // The server waits for the runs, and a sync may come first.
     let wait = Duration::from_secs(asked.wait + 120);
@@ -321,6 +336,10 @@ fn print_card(card: &Value) {
         ),
         Some("no_pick") => println!("  No pick: {}", text(verdict, "why")),
         Some("held_back") => println!("  Held back: {}", text(verdict, "why")),
+        // Nothing is played, so nothing is ranked: the reason, until it is the verdict.
+        _ if s["job"].is_null() && s["note"].is_string() => {
+            println!("  No pick: {}", text(s, "note"))
+        }
         _ => println!("  Its choices are being played."),
     }
     if let Some(withheld) = card["withheld"].as_str() {
@@ -395,10 +414,30 @@ mod tests {
             Ok(Asked {
                 text: Some("Tomas wants the rota swapped".into()),
                 about: Some("tomas".into()),
+                candidates: Vec::new(),
                 wait: WAIT_SECS,
                 json: true,
             })
         );
+        assert_eq!(
+            parse(&args(&[
+                "Who reviews the budget?",
+                "--candidate",
+                "maya",
+                "--candidate",
+                "tomas"
+            ]))
+            .unwrap()
+            .candidates,
+            ["maya", "tomas"]
+        );
+        for bad in [
+            &["--candidate", "maya"][..],
+            &["Who?", "--about", "maya", "--candidate", "tomas"],
+            &["Who?", "--candidate"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
         assert_eq!(parse(&args(&[])).unwrap().text, None);
         assert!(
             parse(&args(&["--about", "tomas"])).is_err(),

@@ -636,3 +636,377 @@ fn slack_mentions_read_each_mention_and_the_rest_of_its_thread() {
     );
     assert_eq!(page.next.position, "1772450700.000900");
 }
+
+// ---------------------------------------------------------------------------
+// #136: the exceptions to a repeating event. Every id and title is invented.
+
+fn weekly() -> Json {
+    json!({"id":"weekly","summary":"Weekly planning","organizer":{"email":"ann"},
+        "start":{"dateTime":"2026-02-02T15:00:00Z","timeZone":"Europe/London"},
+        "recurrence":["EXDATE;TZID=Europe/London:20260323T150000","RRULE:FREQ=WEEKLY;BYDAY=MO"],
+        "updated":TS})
+}
+fn read(kind: Kind, from: &Cursor, tape: Vec<(&'static str, Json)>) -> kernel::api::Page {
+    let t = Tape(RefCell::new(tape));
+    let page = Reader::new(config(kind), &t, NOW).read(from).unwrap();
+    assert!(t.0.borrow().is_empty());
+    page
+}
+fn text<'e>(e: &'e kernel::nouns::Event, field: &str) -> Option<&'e str> {
+    e.fields.get(field).and_then(Value::as_text)
+}
+
+#[test]
+fn a_google_series_keeps_its_excluded_cancelled_and_moved_sittings() {
+    let page = read(
+        Kind::Calendar,
+        &cursor(),
+        vec![(
+            "/calendars/box/events?showDeleted=true",
+            json!({"items":[
+                // Google gives a cancelled sitting only these fields.
+                {"id":"weekly_20260330T140000Z","status":"cancelled","recurringEventId":"weekly",
+                 "originalStartTime":{"dateTime":"2026-03-30T15:00:00+01:00","timeZone":"Europe/London"}},
+                // The first sitting, changed in place: its organiser, start and title are
+                // the series' own.
+                {"id":"weekly_20260202T150000Z","summary":"Weekly planning","organizer":{"email":"ann"},
+                 "recurringEventId":"weekly","location":"Room 4","start":{"dateTime":"2026-02-02T15:00:00Z"},
+                 "originalStartTime":{"dateTime":"2026-02-02T15:00:00Z"},"updated":TS},
+                {"id":"weekly_20260406T140000Z","summary":"Weekly planning","organizer":{"email":"ann"},
+                 "recurringEventId":"weekly","start":{"dateTime":"2026-04-07T11:00:00+01:00"},
+                 "originalStartTime":{"dateTime":"2026-04-06T15:00:00+01:00"},"updated":TS},
+                {"id":"gone","status":"cancelled"},
+                weekly(),
+            ],"nextSyncToken":"one"}),
+        )],
+    );
+    let of = |native: &str| {
+        page.events
+            .iter()
+            .find(|e| {
+                let seen: Json = serde_json::from_str(text(e, "seen_via").unwrap()).unwrap();
+                seen[0]["native_id"] == native
+            })
+            .unwrap_or_else(|| panic!("{native}: {:#?}", page.events))
+    };
+    let series = of("weekly");
+    assert_eq!(text(series, "exdates"), Some(r#"["2026-03-23T15:00:00Z"]"#));
+    assert_eq!(text(series, "time_zone"), Some("Europe/London"));
+
+    let cancelled = of("weekly_20260330T140000Z");
+    assert!(cancelled.deleted);
+    assert_eq!(cancelled.kind.as_str(), "event");
+    assert_eq!(text(cancelled, "series_id"), Some("weekly"));
+    assert_eq!(
+        text(cancelled, "original_start"),
+        Some("2026-03-30T14:00:00Z")
+    );
+    let moved = of("weekly_20260406T140000Z");
+    assert!(!moved.deleted);
+    assert_eq!(text(moved, "start"), Some("2026-04-07T10:00:00Z"));
+    assert_eq!(text(moved, "series_id"), Some("weekly"));
+    assert_eq!(text(moved, "original_start"), Some("2026-04-06T14:00:00Z"));
+
+    let first = of("weekly_20260202T150000Z");
+    assert_ne!(
+        first.id, series.id,
+        "a sitting changed in place is not taken for its series"
+    );
+    assert_eq!(
+        series.content_key.as_deref(),
+        Some(r#"["event","ann","2026-02-02T15:00Z","weekly planning"]"#)
+    );
+    let gone = of("gone");
+    assert!(gone.deleted && text(gone, "series_id").is_none());
+}
+
+/// A calendar read before its exceptions were kept had its cancelled sittings dropped, and
+/// a sync from that token does not send them again: it is read whole, once.
+#[test]
+fn a_google_calendar_read_before_exceptions_were_kept_is_read_whole_once() {
+    struct Asked(RefCell<Vec<String>>);
+    impl Transport for Asked {
+        fn send(&self, r: Request) -> Result<Response, String> {
+            self.0.borrow_mut().push(r.url);
+            Ok(Response {
+                status: 200,
+                bytes: json!({"items":[],"nextSyncToken":"new"})
+                    .to_string()
+                    .into_bytes(),
+                ..Default::default()
+            })
+        }
+    }
+    let asked = Asked(RefCell::default());
+    let mut at = cursor();
+    at.position = "old".into();
+    for _ in 0..3 {
+        at = Reader::new(config(Kind::Calendar), &asked, NOW)
+            .read(&at)
+            .unwrap()
+            .next;
+    }
+    let tokens: Vec<bool> = asked
+        .0
+        .borrow()
+        .iter()
+        .map(|url| url.contains("syncToken="))
+        .collect();
+    assert_eq!(tokens, [false, true, true], "{asked:?}", asked = asked.0);
+    assert!(asked.0.borrow()[1].ends_with("syncToken=new"));
+}
+
+/// A weekly meeting as Microsoft lists it: a pattern, a Windows zone, no exceptions.
+fn microsoft_weekly() -> Json {
+    json!({"id":"w=","type":"seriesMaster","subject":"Weekly planning","isCancelled":false,
+        "organizer":{"emailAddress":{"address":"ann"}},"lastModifiedDateTime":TS,
+        "originalStartTimeZone":"GMT Standard Time",
+        "start":{"dateTime":"2026-02-02T15:00:00.0000000","timeZone":"UTC"},
+        "recurrence":{"pattern":{"type":"weekly","interval":1,"daysOfWeek":["monday"],"firstDayOfWeek":"sunday"},
+                      "range":{"type":"noEnd","startDate":"2026-02-02","endDate":"0001-01-01"}}})
+}
+fn with(mut item: Json, more: Json) -> Json {
+    for (name, value) in more.as_object().unwrap() {
+        item[name] = value.clone();
+    }
+    item
+}
+const LISTED: &str = "/calendars/box/events";
+/// The one request for a series: its id as a path, and what it adds to the list.
+const ASKED: &str = "/me/calendars/box/events/w%3D?$select=";
+
+/// Microsoft's list of a calendar leaves the exceptions out. One more request for a
+/// series gives the days of its cancelled sittings and each changed sitting.
+#[test]
+fn a_microsoft_series_keeps_its_cancelled_and_moved_sittings() {
+    let changed = |id: &str, original: &str, start: &str| {
+        json!({"id":id,"type":"exception","subject":"Weekly planning","isCancelled":false,
+            "organizer":{"emailAddress":{"address":"ann"}},"lastModifiedDateTime":TS,
+            "originalStart":original,"start":{"dateTime":start,"timeZone":"UTC"}})
+    };
+    let page = read(
+        Kind::GraphCalendar,
+        &cursor(),
+        vec![
+            (LISTED, json!({"value":[microsoft_weekly()]})),
+            (
+                ASKED,
+                json!({"id":"w=","cancelledOccurrences":["OID.w=.2026-03-30"],"exceptionOccurrences":[
+                    // The first sitting, changed in place.
+                    changed("first","2026-02-02T15:00:00Z","2026-02-02T15:00:00.0000000"),
+                    changed("moved","2026-04-06T14:00:00Z","2026-04-07T10:00:00.0000000"),
+                    with(changed("off","2026-04-13T14:00:00Z","2026-04-13T14:00:00.0000000"),
+                         json!({"isCancelled":true})),
+                ]}),
+            ),
+        ],
+    );
+    assert_eq!(page.events.len(), 4, "{:#?}", page.events);
+    let of = |native: &str| {
+        page.events
+            .iter()
+            .find(|e| {
+                let seen: Json = serde_json::from_str(text(e, "seen_via").unwrap()).unwrap();
+                seen[0]["native_id"] == native
+            })
+            .unwrap_or_else(|| panic!("{native}: {:#?}", page.events))
+    };
+    let series = of("w=");
+    assert_eq!(text(series, "exdates"), Some(r#"["2026-03-30"]"#));
+    assert_eq!(text(series, "time_zone"), Some("Europe/London"));
+    assert_eq!(text(series, "series_id"), None);
+    for (native, original) in [
+        ("first", "2026-02-02T15:00:00Z"),
+        ("moved", "2026-04-06T14:00:00Z"),
+        ("off", "2026-04-13T14:00:00Z"),
+    ] {
+        assert_eq!(text(of(native), "series_id"), Some("w="), "{native}");
+        assert_eq!(text(of(native), "original_start"), Some(original));
+    }
+    assert_eq!(text(of("moved"), "start"), Some("2026-04-07T10:00:00Z"));
+    assert_eq!(text(of("off"), "status"), Some("cancelled"));
+    assert_ne!(of("first").id, series.id);
+    assert_eq!(
+        series.content_key.as_deref(),
+        Some(r#"["event","ann","2026-02-02T15:00Z","weekly planning"]"#)
+    );
+}
+
+/// Microsoft names a cancelled sitting by a day and does not say in which zone. Monday at
+/// 09:00 in Auckland is Sunday in UTC: whichever it means, that sitting is off.
+#[test]
+fn a_microsoft_sitting_cancelled_by_its_day_is_off_by_its_own_day_and_the_utc_one() {
+    for (day, off) in [
+        ("2026-03-23", r#"["2026-03-23","2026-03-24"]"#),
+        ("2026-03-22", r#"["2026-03-22","2026-03-23"]"#),
+    ] {
+        let page = read(
+            Kind::GraphCalendar,
+            &cursor(),
+            vec![
+                (
+                    LISTED,
+                    json!({"value":[with(microsoft_weekly(), json!({
+                        "originalStartTimeZone":"New Zealand Standard Time",
+                        "start":{"dateTime":"2026-03-01T20:00:00.0000000","timeZone":"UTC"}}))]}),
+                ),
+                (
+                    ASKED,
+                    json!({"cancelledOccurrences":[format!("OID.w=.{day}")],"exceptionOccurrences":[]}),
+                ),
+            ],
+        );
+        assert_eq!(text(&page.events[0], "exdates"), Some(off), "{day}");
+        assert_eq!(text(&page.events[0], "time_zone"), Some("Pacific/Auckland"));
+    }
+}
+
+/// A series is asked for only if a later sitting can be read from it: not one that has
+/// ended, is cancelled, is all day, repeats by month, or is in a zone with no known name.
+/// Those do not say their exceptions are known. The tape holds no second reply, so a
+/// request fails the test.
+#[test]
+fn a_microsoft_series_with_no_later_sitting_to_read_is_not_asked_for() {
+    let range = |range: Json| {
+        let mut recurrence = microsoft_weekly()["recurrence"].clone();
+        recurrence["range"] = range;
+        json!({ "recurrence": recurrence })
+    };
+    for (why, more) in [
+        (
+            "ended",
+            range(json!({"type":"endDate","startDate":"2025-02-03","endDate":"2025-12-29"})),
+        ),
+        ("cancelled", json!({"isCancelled":true})),
+        ("all day", json!({"isAllDay":true})),
+        (
+            "monthly",
+            json!({"recurrence":{"pattern":{"type":"absoluteMonthly","interval":1,"dayOfMonth":2},
+                                 "range":{"type":"noEnd","startDate":"2026-02-02"}}}),
+        ),
+        (
+            "custom zone",
+            json!({"originalStartTimeZone":"tzone://Microsoft/Custom"}),
+        ),
+    ] {
+        let page = read(
+            Kind::GraphCalendar,
+            &cursor(),
+            vec![(LISTED, json!({"value":[with(microsoft_weekly(), more)]}))],
+        );
+        assert_eq!(page.events.len(), 1, "{why}");
+        assert!(text(&page.events[0], "recurrence").is_some(), "{why}");
+        assert_eq!(text(&page.events[0], "exdates"), None, "{why}");
+    }
+    // Its last day is still to come: it is asked for.
+    let ends = range(json!({"type":"endDate","startDate":"2025-02-03","endDate":"2026-01-05"}));
+    let page = read(
+        Kind::GraphCalendar,
+        &cursor(),
+        vec![
+            (LISTED, json!({"value":[with(microsoft_weekly(), ends)]})),
+            (
+                ASKED,
+                json!({"cancelledOccurrences":[],"exceptionOccurrences":[]}),
+            ),
+        ],
+    );
+    assert_eq!(text(&page.events[0], "exdates"), Some("[]"));
+}
+
+/// An answer that may leave a sitting out does not say the exceptions are known.
+#[test]
+fn a_microsoft_series_whose_exceptions_are_not_all_read_says_so() {
+    for (why, answer) in [
+        (
+            "no cancelled sittings given",
+            json!({"exceptionOccurrences":[]}),
+        ),
+        (
+            "no changed sittings given",
+            json!({"cancelledOccurrences":[]}),
+        ),
+        (
+            "more changed sittings to fetch",
+            json!({"cancelledOccurrences":[],"exceptionOccurrences":[],
+                   "exceptionOccurrences@odata.nextLink":"https://example.com/more"}),
+        ),
+        (
+            "a cancelled sitting with no day",
+            json!({"cancelledOccurrences":["OID.w="],"exceptionOccurrences":[]}),
+        ),
+        (
+            "a changed sitting with no place",
+            json!({"cancelledOccurrences":[],"exceptionOccurrences":[
+                {"id":"moved","subject":"Weekly planning","start":{"dateTime":"2026-04-07T10:00:00Z"}}]}),
+        ),
+    ] {
+        let page = read(
+            Kind::GraphCalendar,
+            &cursor(),
+            vec![
+                (LISTED, json!({"value":[microsoft_weekly()]})),
+                (ASKED, answer),
+            ],
+        );
+        assert!(text(&page.events[0], "recurrence").is_some(), "{why}");
+        assert_eq!(text(&page.events[0], "exdates"), None, "{why}");
+    }
+}
+
+/// Microsoft does not report a deleted event: its list leaves it out. A series that was
+/// there at the last read and is not now, in the list or when asked for, is deleted.
+#[test]
+fn a_microsoft_series_no_longer_listed_is_deleted() {
+    struct Calendar(RefCell<Vec<(u16, Json)>>);
+    impl Transport for Calendar {
+        fn send(&self, _: Request) -> Result<Response, String> {
+            let (status, body) = self.0.borrow_mut().remove(0);
+            Ok(Response {
+                status,
+                bytes: body.to_string().into_bytes(),
+                ..Default::default()
+            })
+        }
+    }
+    let known = json!({"cancelledOccurrences":[],"exceptionOccurrences":[]});
+    let listed = || (200, json!({"value":[microsoft_weekly()]}));
+    let read = |from: &Cursor, tape: Vec<(u16, Json)>| {
+        let t = Calendar(RefCell::new(tape));
+        let page = Reader::new(config(Kind::GraphCalendar), &t, NOW)
+            .read(from)
+            .unwrap();
+        assert!(t.0.borrow().is_empty());
+        page
+    };
+    let held = read(&cursor(), vec![listed(), (200, known.clone())]);
+    assert_eq!(held.events.len(), 1);
+    let again = read(&held.next, vec![listed(), (200, known)]);
+    assert!(again.events.iter().all(|e| !e.deleted));
+
+    // One that has ended is still listed, and only not asked for any more.
+    let mut ended = microsoft_weekly();
+    ended["recurrence"]["range"] =
+        json!({"type":"endDate","startDate":"2025-02-03","endDate":"2025-12-29"});
+    let page = read(&again.next, vec![(200, json!({"value":[ended]}))]);
+    assert_eq!(page.events.len(), 1);
+    assert!(!page.events[0].deleted, "it has ended, not gone");
+
+    for (how, tape) in [
+        ("not listed", vec![(200, json!({"value":[]}))]),
+        ("gone when asked for", vec![listed(), (404, json!({}))]),
+    ] {
+        let page = read(&again.next, tape);
+        let [gone] = page.events.as_slice() else {
+            panic!("{how}: {:#?}", page.events);
+        };
+        assert!(gone.deleted, "{how}");
+        assert!(text(gone, "seen_via").unwrap().contains(r#""w=""#), "{how}");
+        // It is said once.
+        assert!(
+            read(&page.next, vec![(200, json!({"value":[]}))])
+                .events
+                .is_empty()
+        );
+    }
+}

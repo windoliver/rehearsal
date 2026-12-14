@@ -219,6 +219,7 @@ async fn simulate<W: Wire + 'static>(State(shared): State<Shared>, request: Requ
             wider: b.wider,
             seed: b.seed,
             runs: b.runs.unwrap_or_default(),
+            candidates: Vec::new(),
         };
         let world = wire::world(shared.db()).map_err(internal)?;
         let id = new_id(shared.db(), now)?;

@@ -127,10 +127,9 @@ pub(super) fn linked(
     choice: &ChoiceTemplateId,
 ) -> Option<Timing> {
     const REPLY: &str = "people/replies_within-v1";
-    if &plan.ask.subject != person {
-        return None;
-    }
-    let index = plan.choices.iter().position(|c| &c.template == choice)?;
+    // The choice by its name in the run set, played for this person.
+    let index = (0..plan.choices.len())
+        .find(|&i| plan.name(i) == *choice && plan.choices[i].subject == *person)?;
     let question = plan
         .questions
         .get(index)?
@@ -207,7 +206,10 @@ pub fn message(
         c.for_kind == *kind && matches!(&c.change, Change::Inject(i) if !i.is_empty())
     };
     let given = choice
-        .and_then(|id| world.schema.choices.get(id))
+        .and_then(|id| {
+            let template = crate::runs::candidate_template(id).unwrap_or_else(|| id.clone());
+            world.schema.choices.get(&template)
+        })
         .filter(|c| sends(c));
     let template = given
         .or_else(|| {

@@ -569,3 +569,50 @@ test("chat shortcut opens private practice when the person has no pass", async (
   expect(terminal.status()).toBe(400);
   expect(await change("count")).toBe(0);
 });
+
+test("an accepted move becomes a choice only after installing the Methods draft", async ({ page }) => {
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-method-pack-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const move = "Ask the reviewer what is still unclear before you escalate";
+  try {
+    cli(["intake"], "Maya reviews the draft.\nperson\nMaya\nI asked for a review.\nWhen it was ready\nAsked a question\nmaya@example.org\nMail\nyes\n");
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/world?methods=1", page.url()).href);
+    await button(page, "Add a method").click();
+    await page.getByLabel("Method name").fill("Review guide");
+    await page.getByLabel("Text or recalled guidance").fill(move);
+    await button(page, "Draft statements").click();
+    await expect(button(page, "Accept")).toBeVisible();
+    await expect(button(page, "Draft pack")).toHaveCount(0);
+    await button(page, "Accept").click();
+    await expect(page.getByLabel("Kind for this pack")).toHaveValue("people/person");
+    await button(page, "Draft pack").click();
+    const methods = page.locator('[data-panel="world.methods"]');
+    await expect(methods).toContainText("pack add");
+    await expect(methods).toContainText("Note only");
+    await expect(methods).toContainText("Not forecast");
+    await capture(page, "method-pack");
+    const folder = await methods.getByLabel("Draft folder").inputValue();
+    cli(["pack", "add", folder]);
+    await expect(methods).toContainText("Choice · ");
+    await expect(methods).toContainText("Helped 0 · harmed 0");
+    cli(["recommend", "Should I check with Maya?", "--about", "maya", "--wait", "0"]);
+    await page.goto(new URL("/today", page.url()).href);
+    await page.getByRole("article").filter({ hasText: "Should I check with Maya?" }).getByRole("link", { name: "Compare choices" }).click();
+    const option = page.getByRole("radio", { name: new RegExp(move) });
+    await expect(option).toHaveAccessibleName(/Not forecast/);
+    await expect(page.locator(".choice-picker .sw")).toHaveCount(3);
+    await expect(button(page, "I’m taking this")).toBeEnabled({ timeout: 120_000 });
+    await expect(page.locator(".comparison-summary")).toContainText(/Recommendation held back|No recommendation/);
+    await option.check();
+    await page.getByText("Guidance used", { exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: /Review guide/ })).toBeVisible();
+    await expect(page.locator(".cmp .ivl")).toHaveCount(3);
+    await capture(page, "method-choice");
+  } finally {
+    await page.close();
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

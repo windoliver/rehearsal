@@ -201,6 +201,7 @@ export function App() {
   if (route.screen === "world") {
     params.delete("focus");
     params.delete("me");
+    params.delete("quiet");
   }
   return (
     <TipProvider>

@@ -14,6 +14,8 @@ export type Choice = {
   role: string;
   opens: { template: string; forecast: boolean; why_not?: string }[];
   not_forecast: string[];
+  /** The person this choice asks, when the choices ask different people. */
+  candidate?: { subject: string; asks: number; replied: number; held_back?: string };
 };
 export type Verdict = { shown: string; choice?: string; why: string };
 export const percent = (value: number) => Math.round(value * 1000) / 10;
@@ -22,6 +24,7 @@ export const pretty = (s: string) =>
   s
     .split("/")
     .pop()!
+    .replace(/@.*$/, "")
     .replace(/-v\d+$/, "")
     .replaceAll("_", " ");
 export const sentence = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
