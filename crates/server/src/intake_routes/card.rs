@@ -1,5 +1,6 @@
 //! One card for the page and terminal. Access is resolved from provenance
 //! before reading the text of any belief, episode or commitment.
+use super::attached::{self, Page};
 use super::kind_name;
 use crate::{
     Shared,
@@ -123,8 +124,9 @@ pub(super) fn context(s: &Shared, i: &Intake, query: &str, items: ContextItems) 
     let access = access(s, i, p)?;
     let text = items.context(s.db(), &p.entity.id, access, || {
         let records = i.records().map_err(|e| StoreError(e.to_string()))?;
-        let card =
-            base(s, i, p, ContextItems::Absent, &records).map_err(|e| StoreError(e.to_string()))?;
+        let ledger = Ledger::read(s.db(), s.now())?;
+        let card = base(s, i, p, ContextItems::Absent, &records, &ledger)
+            .map_err(|e| StoreError(e.to_string()))?;
         Ok(render(&card))
     })?;
     Ok(json!(text))
@@ -187,26 +189,53 @@ fn render(v: &Value) -> String {
 }
 
 pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> Result<Value> {
+    local(s, i, query, items, None)
+}
+
+/// One page of one type attached to the entity, read off the same local view.
+pub(super) fn page(
+    s: &Shared,
+    i: &Intake,
+    query: &str,
+    items: ContextItems,
+    page: Page,
+) -> Result<Value> {
+    let mut card = local(s, i, query, items, Some(page))?;
+    Ok(card["overview"]["attached"][0].take())
+}
+
+fn local(
+    s: &Shared,
+    i: &Intake,
+    query: &str,
+    items: ContextItems,
+    page: Option<Page>,
+) -> Result<Value> {
     let p = resolve(i, query)?;
     let records = i.records()?;
-    let mut card = base(s, i, p, items, &records)?;
+    let ledger = Ledger::read(s.db(), s.now())?;
+    let mut card = base(s, i, p, items, &records, &ledger)?;
     // Keep message excerpts local. The agent context path uses base() behind
     // its own access checks and does not include the local relationship view.
-    let mut overview = super::connections::overview(i, &records, Some(p.entity.id.as_str()));
+    let (mut overview, matched) =
+        super::connections::overview(i, &records, Some(p.entity.id.as_str()));
+    let world = i.world();
+    let mut questions = vec![];
     if advisor::situations::present(s.db())? {
-        let world = i.world();
         let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
         let situations = advisor.situations()?;
         let for_entity = || situations.iter().filter(|sit| sit.subject == p.entity.id);
-        if let Some(existing) = for_entity()
+        let mut open: Vec<_> = for_entity()
             .filter(|sit| {
                 sit.state.pending()
                     && sit.state != advisor::situations::State::Dismissed
                     && sit.deadline >= s.now()
             })
-            .max_by_key(|sit| sit.raised_at)
-        {
-            overview["decision"] = json!({"id":existing.id,"text":existing.text,"at":existing.raised_at.to_string(),"simulated":existing.job.is_some()});
+            .collect();
+        open.sort_by_key(|sit| sit.raised_at);
+        questions.extend(open.iter().rev().map(|sit| json!({"id":sit.id,"text":sit.text,"at":sit.raised_at.to_string(),"simulated":sit.job.is_some()})));
+        if let Some(newest) = questions.first() {
+            overview["decision"] = newest.clone();
         }
         if let Some(past) = for_entity()
             .filter(|sit| sit.taken.is_some())
@@ -267,6 +296,15 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
     {
         overview["update"] = json!(note);
     }
+    let source = attached::Source {
+        db: s.db(),
+        world: &world,
+        entity: &p.entity.id,
+        card: &card,
+        questions,
+        ledger: &ledger,
+    };
+    overview["attached"] = json!(attached::groups(source, matched, page)?);
     card["overview"] = overview;
     Ok(card)
 }
@@ -281,12 +319,18 @@ fn day(t: Time) -> String {
     t.to_string()[..10].into()
 }
 
+/// What the card says of an entity no part of which is modelled.
+pub(super) fn unmodelled() -> Value {
+    json!({"part":"Behaviour","grounding":"assumed"})
+}
+
 fn base(
     s: &Shared,
     i: &Intake,
     p: &Profile,
     items: ContextItems,
     records: &[kernel::nouns::Event],
+    ledger: &Ledger,
 ) -> Result<Value> {
     let db = s.db();
     let now = s.now();
@@ -389,7 +433,7 @@ fn base(
     }
     behaviours(s, i, p, &mut figures, &mut modelled)?;
     if modelled.is_empty() {
-        modelled.push(json!({"part":"Behaviour","grounding":"assumed"}));
+        modelled.push(unmodelled());
     }
     let mut between = vec![];
     if kind == "person" {
@@ -428,7 +472,7 @@ fn base(
             *h = *h * 100. / count as f64;
         }
     }
-    track(s, p, &mut figures)?;
+    track(s, p, ledger, &mut figures)?;
     between.extend(items.between(db, id)?);
     let (note, fidelity) = fidelity(s, p)?;
     let initials: String = p
@@ -454,7 +498,7 @@ fn base(
     )
 }
 
-fn track(s: &Shared, p: &Profile, figures: &mut Vec<Figure>) -> Result<()> {
+fn track(s: &Shared, p: &Profile, ledger: &Ledger, figures: &mut Vec<Figure>) -> Result<()> {
     let tags: BTreeSet<String> = s.db().read_sql(|c| {
         c.prepare("SELECT forecast FROM intake_tags")?
             .query_map([], |r| r.get(0))?
@@ -462,7 +506,7 @@ fn track(s: &Shared, p: &Profile, figures: &mut Vec<Figure>) -> Result<()> {
     })?;
     let mut losses: BTreeMap<_, Vec<Loss>> = BTreeMap::new();
     let (mut total, mut scored, mut merged) = (0, 0, 0);
-    for r in Ledger::read(s.db(), s.now())?.rows() {
+    for r in ledger.rows() {
         if !r.live || r.subject != p.entity.id {
             continue;
         }

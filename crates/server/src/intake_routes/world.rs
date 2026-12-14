@@ -167,7 +167,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     .join(" · ");
     Ok(
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
-            "graph":Panel::ready(json!({"nodes":nodes,"edges":edges,"activity":super::connections::overview(i,&i.records()?,None),"description":if description.is_empty(){"No entities".into()}else{description.join(". ")}})),
+            "graph":Panel::ready(json!({"nodes":nodes,"edges":edges,"activity":super::connections::overview(i,&i.records()?,None).0,"description":if description.is_empty(){"No entities".into()}else{description.join(". ")}})),
             "kinds":Panel::ready(json!({"items":kinds})),
             "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified})),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),

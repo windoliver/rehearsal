@@ -4,6 +4,7 @@ use super::kind_name;
 use intake::Intake;
 use kernel::nouns::{Event, Value as Field};
 use serde_json::{Value, json};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn text<'a>(e: &'a Event, field: &str) -> &'a str {
@@ -20,6 +21,81 @@ fn excerpt(raw: &str, n: usize) -> String {
         s.push('…');
     }
     s
+}
+
+/// One stored record of the focused entity, or one line of a transcript.
+#[derive(Clone)]
+pub(super) struct Seen<'a> {
+    event: &'a Event,
+    direction: String,
+    title: String,
+    line: &'a str,
+}
+
+impl<'a> Seen<'a> {
+    /// `turns` are the entity's lines in a transcript. `direct` is false for a message
+    /// the entity was only copied in on.
+    fn of(e: &'a Event, turns: Option<&[&'a str]>, direct: bool) -> Self {
+        let kind = e.kind.as_str();
+        let meeting = kind == "event";
+        let direction = if turns.is_some() {
+            "Transcript".into()
+        } else if meeting {
+            "Meeting".into()
+        } else if kind != "message" {
+            crate::views::format::capital(kind_name(kind))
+        } else if !direct {
+            "Group message".into()
+        } else if e.fields.get("is_from_self") == Some(&Field::Bool(true)) {
+            "Sent".into()
+        } else {
+            "Received".into()
+        };
+        let field = if meeting || turns.is_some() {
+            "title"
+        } else {
+            "subject"
+        };
+        let subject = text(e, field).trim();
+        let title = subject
+            .strip_prefix("Re: ")
+            .or_else(|| subject.strip_prefix("RE: "))
+            .unwrap_or(subject);
+        Self {
+            event: e,
+            direction,
+            title: excerpt(title, 100),
+            line: match turns {
+                Some(turns) => turns.last().copied().unwrap_or_default(),
+                None => text(e, "body_text"),
+            },
+        }
+    }
+
+    pub(super) fn show(&self) -> Value {
+        json!({"at":self.event.at.to_string(),"source":intake::sources(self.event).into_iter().next().unwrap_or_default(),
+            "direction":self.direction,"title":self.title,"body":excerpt(self.line,230)})
+    }
+}
+
+/// What the focused entity matched, whole and in order, before the card cuts its lists.
+#[derive(Default)]
+pub(super) struct Matched<'a> {
+    /// Newest first, one for each stored record.
+    pub(super) records: Vec<Seen<'a>>,
+    /// Most records first.
+    pub(super) topics: Vec<Value>,
+    /// Stated links by strength, then the observed ones by shared records.
+    pub(super) links: Vec<Value>,
+}
+
+/// A stated link keeps its strength as the last word of its relation type.
+fn strength(about: &str) -> usize {
+    match about.rsplit(' ').next() {
+        Some("strong") => 3,
+        Some("medium") => 2,
+        _ => 1,
+    }
 }
 
 #[derive(Default)]
@@ -75,7 +151,11 @@ fn response(sent: &Event, reply: &Event) -> Option<Value> {
 }
 
 /// Only match a unique observed identifier. Never use display names to join people.
-pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Value {
+pub(super) fn overview<'a>(
+    i: &Intake,
+    records: &'a [Event],
+    focus: Option<&str>,
+) -> (Value, Matched<'a>) {
     let mut owners = BTreeMap::new();
     for (id, p) in &i.profiles {
         if kind_name(p.entity.kind.as_str()) != "person" {
@@ -99,6 +179,7 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
     let lookup = |h: &str| owners.get(h).copied().flatten();
     let mut activity = BTreeMap::<&str, Activity>::new();
     let mut shared = BTreeMap::new();
+    let mut matched = Matched::default();
     for e in records {
         if e.deleted || e.erased {
             continue;
@@ -127,6 +208,19 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
             participants.extend(privacy::others(e).iter().filter_map(|h| lookup(h)));
         }
         if let Some(about) = focus {
+            // A record can also name the entity itself, as a mapped table row does.
+            // Events the app wrote name people too, and have no source line.
+            let named = e.fields.contains_key("seen_via")
+                && e.entities
+                    .iter()
+                    .map(|id| id.as_str())
+                    .any(|id| i.merged.get(id).map_or(id, String::as_str) == about);
+            if named || participants.contains(about) {
+                let turns = speakers.get(about).map(Vec::as_slice);
+                matched
+                    .records
+                    .push(Seen::of(e, turns, ids.contains(about)));
+            }
             if participants.contains(about) {
                 for other in participants.into_iter().filter(|id| *id != about) {
                     *shared.entry(other).or_insert(0usize) += 1;
@@ -171,34 +265,10 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
             if focus.is_none() {
                 continue;
             }
-            let subject = text(
-                e,
-                if meeting || turns.is_some() {
-                    "title"
-                } else {
-                    "subject"
-                },
-            )
-            .trim();
-            let title = excerpt(
-                subject
-                    .strip_prefix("Re: ")
-                    .or_else(|| subject.strip_prefix("RE: "))
-                    .unwrap_or(subject),
-                100,
-            );
-            if !title.is_empty() && title != "pasted text" {
-                *a.topics.entry(title.clone()).or_default() += 1;
+            let seen = Seen::of(e, turns.map(Vec::as_slice), true);
+            if !seen.title.is_empty() && seen.title != "pasted text" {
+                *a.topics.entry(seen.title.clone()).or_default() += 1;
             }
-            let direction = if turns.is_some() {
-                "Transcript"
-            } else if meeting {
-                "Meeting"
-            } else if sent {
-                "Sent"
-            } else {
-                "Received"
-            };
             let lines = turns
                 .map(Vec::as_slice)
                 .unwrap_or(&[text(e, "body_text")])
@@ -210,9 +280,11 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
             for line in lines {
                 let pos = a.events.partition_point(|(prior, _)| prior.at >= e.at);
                 if pos < 4 {
-                    let item = json!({"at":e.at.to_string(),"source":sources.iter().next().cloned().unwrap_or_default(),
-                        "direction":direction, "title":title,"body":excerpt(line,230)});
-                    a.events.insert(pos, (e, item));
+                    let item = Seen {
+                        line,
+                        ..seen.clone()
+                    };
+                    a.events.insert(pos, (e, item.show()));
                     a.events.truncate(4);
                 }
             }
@@ -220,19 +292,19 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
     }
     let summary = |id: &str, a: &Activity| json!({"id":id,"sent":a.sent,"received":a.received,"meetings":a.meetings,"turns":a.turns,"shared":a.shared,"sources":a.sources,"last":a.last});
     let Some(id) = focus else {
-        return Value::Array(activity.iter().map(|(id, a)| summary(id, a)).collect());
+        let all = activity.iter().map(|(id, a)| summary(id, a)).collect();
+        return (Value::Array(all), matched);
     };
+    matched.records.sort_by_key(|r| Reverse(r.event.at));
     let a = activity.remove(id).unwrap_or_default();
     let mut result = summary(id, &a);
     let mut topics: Vec<_> = a.topics.into_iter().collect();
-    topics.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-    result["topics"] = json!(
-        topics
-            .into_iter()
-            .take(4)
-            .map(|(name, count)| json!({"name":name,"count":count}))
-            .collect::<Vec<_>>()
-    );
+    topics.sort_by_key(|(_, n)| Reverse(*n));
+    matched.topics = topics
+        .into_iter()
+        .map(|(name, count)| json!({"name":name,"count":count}))
+        .collect();
+    result["topics"] = json!(matched.topics.iter().take(4).collect::<Vec<_>>());
     if let [latest, previous, ..] = &a.events[..]
         && let Some(draft) = response(previous.0, latest.0)
     {
@@ -240,9 +312,13 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
     }
     result["recent"] = Value::Array(a.events.into_iter().map(|(_, item)| item).collect());
     let mut links = vec![];
-    let mut add = |other: &str, label: &str, incoming: bool, since: Option<kernel::nouns::Time>| {
+    let mut add = |other: &str,
+                   label: &str,
+                   incoming: bool,
+                   since: Option<kernel::nouns::Time>,
+                   rank: (usize, usize)| {
         if let Some(p) = i.profiles.get(other) {
-            links.push(json!({"id":other,"name":p.name,"kind":kind_name(p.entity.kind.as_str()),"label":label,"incoming":incoming,"observed":since.is_none(),"since":since.map(|t|t.to_string())}));
+            links.push((rank, json!({"id":other,"name":p.name,"kind":kind_name(p.entity.kind.as_str()),"label":label,"incoming":incoming,"observed":since.is_none(),"since":since.map(|t|t.to_string())})));
         }
     };
     for (other, count) in shared {
@@ -251,6 +327,7 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
             &format!("{count} shared record{}", if count == 1 { "" } else { "s" }),
             false,
             None,
+            (0, count),
         );
     }
     let world = i.world();
@@ -258,14 +335,13 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
         let incoming = r.to.as_str() == id;
         if incoming || r.from.as_str() == id {
             let other = if incoming { &r.from } else { &r.to };
-            add(
-                other.as_str(),
-                &world.schema.relation_types[&r.kind].about,
-                incoming,
-                Some(r.since),
-            );
+            let about = &world.schema.relation_types[&r.kind].about;
+            let rank = (strength(about), 0);
+            add(other.as_str(), about, incoming, Some(r.since), rank);
         }
     }
-    result["links"] = json!(links);
-    result
+    result["links"] = links.iter().map(|(_, link)| link.clone()).collect();
+    links.sort_by_key(|(rank, _)| Reverse(*rank));
+    matched.links = links.into_iter().map(|(_, link)| link).collect();
+    (result, matched)
 }
