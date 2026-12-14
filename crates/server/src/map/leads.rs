@@ -66,7 +66,7 @@ pub(super) struct Found {
     pub local: bool,
 }
 
-fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
+pub(super) fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
     records.sort_by_key(|e| std::cmp::Reverse(e.at));
     let row = |e: &Event| Behind {
         id: e.id.to_string(),
@@ -91,15 +91,19 @@ fn names(e: &Event) -> BTreeSet<String> {
 }
 
 impl Model<'_> {
-    pub(super) fn leads(&self, s: &Shared, i: &Intake<'_>) -> Result<Vec<Found>> {
+    /// Only original records count. A machine's messages are no evidence of a tie.
+    pub(super) fn lead_records(&self, s: &Shared) -> Result<Vec<usize>> {
         let automated = commitments::records::automated(s.db())?;
-        // What a machine sent shows no tie between people, and no subject of yours.
-        let own: Vec<usize> = (0..self.records.len())
+        Ok((0..self.records.len())
             .filter(|n| {
                 let e = &self.records[*n];
                 self.source_of(e).is_none() && !automated.is(e)
             })
-            .collect();
+            .collect())
+    }
+
+    pub(super) fn leads(&self, s: &Shared, i: &Intake<'_>) -> Result<Vec<Found>> {
+        let own = self.lead_records(s)?;
         let mut out = self.missing_links(&own);
         out.extend(self.not_in_world(s, i, &own)?);
         out.extend(self.much_depends(s)?);

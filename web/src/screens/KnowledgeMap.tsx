@@ -36,7 +36,10 @@ function useAnswer(search: string) {
 }
 
 /** The entities an answer lists, in its order. */
-const listed = (a: MapAnswer): Named[] => [...a.entities, ...a.candidates, ...a.leads.flatMap((l) => l.entities)];
+const listed = (a: MapAnswer): Named[] => [
+  ...a.entities, ...a.candidates, ...a.leads.flatMap((l) => l.entities),
+  ...a.both_ways.map((r) => r.entity), ...a.passes_through.map((r) => r.via),
+];
 
 export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentType<{ g: Graph }> }) {
   const { search: address } = useLocation();
@@ -44,6 +47,8 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
   const mine = params.has("me");
   const requested = params.get("focus");
   const answer = useAnswer(address);
+  const question = params.get("ask")?.replaceAll("-", "_");
+  const asks = question === "both_ways" || question === "passes_through";
   const [query, search] = useState(params.get("words") ?? "");
   const [browsing, browse] = useState(false);
   const first = answer?.status === "ready" ? listed(answer.data)[0]?.id : undefined;
@@ -117,7 +122,13 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
         />
         {!Grid && (
           <>
-            <Link href={otherView}>{mine ? "Show entities" : "My connections"}</Link>
+            <div className="km-questions">
+              <Link href={otherView}>{mine ? "Show entities" : "My connections"}</Link>
+              {served("map") && <>
+                <Link href="/world?ask=both_ways" aria-current={question === "both_ways" ? "page" : undefined}>Both ways</Link>
+                <Link href="/world?ask=passes_through" aria-current={question === "passes_through" ? "page" : undefined}>Passes through</Link>
+              </>}
+            </div>
             <div className="km-legend">
               <span data-tone="fact">Observed</span>
               <span data-tone="model">Model</span>
@@ -150,11 +161,12 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
           <span>Quiet means no records in 60 days and nothing open.</span>
         </div>
       )}
+      {asks && answer?.status === "ready" && answer.data.ask === question && <Answer a={answer.data} byId={visible} />}
       {drawing}
       {answer && answer.status !== "ready" && (
         <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
       )}
-      {answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
+      {!asks && answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
       {!answer && !mine && !Grid && confirmed.length > 0 && (
         <div className="relation-list km-links">
           {confirmed.map((e, i) => {
@@ -201,13 +213,53 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
     ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {l.why}</>),
     ...a.candidates.map((n) => <>{named(n)} · {n.kind} · {n.id}</>),
   ];
-  const shown = a.entities.length + a.links.length + a.paths.length + a.leads.length;
+  const shown = a.entities.length + a.links.length + a.paths.length + a.leads.length + a.both_ways.length + a.passes_through.length;
   return (
     <div role="group" aria-label="Answer" className="relation-list km-links">
       <strong>{a.asked}</strong>
       <span>{a.matched} {a.about ? "links" : "matched"}{shown < a.matched && `, ${shown} shown`}</span>
       <Link href="/world?quiet=1">Show every link</Link>
       {a.note && <span>{a.note}</span>}
+      {(a.ask === "both_ways" || a.ask === "passes_through") && shown < a.matched && (
+        <Link href={`/world?ask=${a.ask}&limit=${a.matched}`}>Show all {a.matched}</Link>
+      )}
+      {a.both_ways.length > 0 && (
+        <table className="km-asks" aria-label="Open asks">
+          <thead><tr><th scope="col">Name</th><th scope="col">You owe</th><th scope="col">They owe</th><th scope="col">Last exchange</th></tr></thead>
+          <tbody>
+            {a.both_ways.map((r) => (
+              <tr key={r.entity.id}>
+                <th scope="row">{to(r.entity)}{r.one_way && <strong>One way</strong>}</th>
+                <td>{r.you_owe}</td><td>{r.owed_to_you}</td>
+                <td>{r.last_exchange || "None recorded"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {a.passes_through.map((r) => (
+        <div className="km-passage" key={r.via.id}>
+          <strong>{to(r.via)} · {r.count} {r.count === 1 ? "pair" : "pairs"}</strong>
+          {r.count > r.pairs.length && <> · {r.pairs.length} shown</>}
+          {r.pairs.map(([left, right]) => (
+            <div key={left.entity.id + "/" + right.entity.id}>
+              {to(left.entity)} and {to(right.entity)} share no record.
+              <details>
+                <summary>Show records</summary>
+                {[left, right].map((side) => (
+                  <div key={side.entity.id}>
+                    {r.via.name} with {side.entity.name} · {sharedRecords(side.count)}
+                    {side.count > side.records.length && <> · newest {side.records.length} shown</>}
+                    <ul>{side.records.map((e) => (
+                      <li key={e.id}>{e.at} · {e.kind} {e.source && `· ${e.source}`} · {e.id}</li>
+                    ))}</ul>
+                  </div>
+                ))}
+              </details>
+            </div>
+          ))}
+        </div>
+      ))}
       {rows.map((row, i) => <span key={i}>{row}</span>)}
     </div>
   );
