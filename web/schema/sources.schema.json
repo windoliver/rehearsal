@@ -19,6 +19,9 @@
         "sources": {
           "$ref": "#/definitions/Panel%3CSourceList%3E"
         },
+        "automated": {
+          "$ref": "#/definitions/Panel%3CAutomatedSenders%3E"
+        },
         "inbox": {
           "$ref": "#/definitions/Panel%3CInbox%3E"
         },
@@ -31,6 +34,7 @@
       },
       "required": [
         "sources",
+        "automated",
         "inbox",
         "home",
         "never"
@@ -252,6 +256,103 @@
         "crit"
       ],
       "description": "The tone of a state badge. The badge always carries its words as well."
+    },
+    "Panel<AutomatedSenders>": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Loading"
+        },
+        {
+          "$ref": "#/definitions/Failed"
+        },
+        {
+          "$ref": "#/definitions/Ready%3CAutomatedSenders%3E"
+        }
+      ],
+      "description": "Every panel is in one of four states: filled or empty (ready), loading, failed."
+    },
+    "Ready<AutomatedSenders>": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "ready"
+        },
+        "caveat": {
+          "$ref": "#/definitions/Caveat"
+        },
+        "data": {
+          "$ref": "#/definitions/AutomatedSenders"
+        }
+      },
+      "required": [
+        "status",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "A panel with its data. Empty data renders the panel's empty state."
+    },
+    "AutomatedSenders": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SenderRow"
+          }
+        },
+        "summary": {
+          "$ref": "#/definitions/Text",
+          "description": "\"631 records from 4 senders are read as automated\"."
+        },
+        "footnote": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "rows",
+        "summary",
+        "footnote"
+      ],
+      "additionalProperties": false,
+      "description": "Records a machine sent: kept and citable, skipped by promise finding, person suggestions and reply forecasts."
+    },
+    "SenderRow": {
+      "type": "object",
+      "properties": {
+        "sender": {
+          "$ref": "#/definitions/Text"
+        },
+        "records": {
+          "$ref": "#/definitions/Text",
+          "description": "The records from this sender."
+        },
+        "why": {
+          "$ref": "#/definitions/Text",
+          "description": "Why they are read as a machine's, or your word on the sender."
+        },
+        "readsAs": {
+          "type": "string",
+          "enum": [
+            "automated",
+            "person"
+          ],
+          "description": "How its records are read now."
+        },
+        "yours": {
+          "type": "boolean",
+          "description": "You overruled the marks; undoing it lets them stand."
+        }
+      },
+      "required": [
+        "sender",
+        "records",
+        "why",
+        "readsAs",
+        "yours"
+      ],
+      "additionalProperties": false,
+      "description": "A sender with records marked as a machine's, or one you overruled (issue #128)."
     },
     "Panel<Inbox>": {
       "anyOf": [

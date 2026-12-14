@@ -1,5 +1,5 @@
 use super::*;
-use crate::files::{decimal, envelope::Transaction};
+use crate::files::{automated, decimal, envelope::Transaction};
 impl Reader<'_> {
     pub(super) fn simplefin(&self, from: &Cursor) -> Result<Batch, String> {
         let url = format!("{}/accounts", self.config.address.trim_end_matches('/'));
@@ -96,11 +96,15 @@ impl Reader<'_> {
                     .as_str()
                     .or_else(|| item["bot_id"].as_str())
                     .unwrap_or("Slack");
-                let msg = self.message(
+                let mut msg = self.message(
                     &self.config.container,
                     sender,
                     item["text"].as_str().unwrap_or_default(),
                 );
+                // An app or integration posts with a bot id, with or without a user.
+                if item["bot_id"].is_string() {
+                    msg.automated = Some(automated::BOT_ID.into());
+                }
                 events.push(self.event(from, ts, at, None, Body::Message(msg)));
             }
             page = v["response_metadata"]["next_cursor"]

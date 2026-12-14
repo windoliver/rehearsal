@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import type { DataHome, InboxAnswers, InboxRoute, Panel as PanelState, SourcesView } from "../view";
+import type { AutomatedSenders, DataHome, InboxAnswers, InboxRoute, Panel as PanelState, SourcesView } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { Link } from "../app/Link";
@@ -265,6 +265,61 @@ function Answers({ id, name, a, busy, run }: { id: string; name: string; a: Inbo
   );
 }
 
+/** Your word on a sender (issue #128): a machine, a person, or as its records were marked. */
+async function readSenderAs(sender: string, as: "automated" | "person" | "detected"): Promise<string> {
+  const res = await fetch("/senders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sender, as }) });
+  return res.ok ? ((await res.json()) as { line: string }).line : `Not done: ${await refusal(res)}.`;
+}
+
+/** Records a machine sent, by sender and why. Live, each sender can be overruled either way. */
+function Automated({ d, live, busy, run }: { d: AutomatedSenders; live: boolean; busy: boolean; run: (w: () => Promise<string>) => void }) {
+  const [sender, setSender] = useState("");
+  return (
+    <>
+      {d.rows.length > 0 ? (
+        <div className="klist">
+          {d.rows.map((r) => (
+            <div key={r.sender}>
+              <b>
+                {r.sender} <span>{r.records} {r.records === "1" ? "record" : "records"}</span>
+              </b>
+              <small>{r.why}</small>
+              <StateBadge badge={{ text: r.readsAs === "person" ? "A person" : "Automated", tone: "neutral" }} />
+              {live && (
+                <div className="actions">
+                  <button className="btn btn-s" type="button" disabled={busy}
+                    onClick={() => run(() => readSenderAs(r.sender, r.yours ? "detected" : "person"))}>
+                    {r.yours ? "Undo" : "Treat as a person"}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="state-empty">No record is marked automated yet.</p>
+      )}
+      {live && (
+        <form className="inbox-import" onSubmit={(e) => {
+          e.preventDefault();
+          const who = sender.trim();
+          if (!who) return;
+          setSender("");
+          run(() => readSenderAs(who, "automated"));
+        }}>
+          <div className="actions">
+            <label htmlFor="automated-sender">Mark a sender as automated</label>
+            <input id="automated-sender" value={sender} disabled={busy} autoComplete="off"
+              placeholder="notices@example.org" onChange={(e) => setSender(e.target.value)} />
+            <button className="btn btn-s" type="submit" disabled={busy || !sender.trim()}>Mark</button>
+          </div>
+        </form>
+      )}
+      <p className="src">{d.footnote}</p>
+    </>
+  );
+}
+
 const watching = (v:{state:string})=>v.state!=="stopped";
 function WatchStatus() {
   const {data, post, busy, notice} = useRemote<{state:string; snapshots:number}>("/agent-watch",true,watching);
@@ -472,6 +527,12 @@ export function Sources({ which }: { which: string }) {
               </div>
             </>
           )}
+        </Panel>
+        <Panel id="sources.automated" title="Automated senders" panel={p((v) => v.panels.automated)}
+          heading={(d) => ({ note: d.rows.length > 0 ? d.summary : undefined })}
+          isEmpty={(d) => !live && d.rows.length === 0}
+          empty="No record is marked automated. Mail with an Auto-Submitted, List-Id or Precedence: bulk header, a no-reply or bot sender, or a bot's chat message is marked as it arrives.">
+          {(d) => <Automated d={d} live={live} busy={busy} run={run} />}
         </Panel>
         <div className={over ? "drop over" : "drop"} data-drop={live ? "" : undefined} {...drop}>
           <Panel

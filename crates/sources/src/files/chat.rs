@@ -163,6 +163,7 @@ pub(crate) fn whatsapp(bytes: &[u8], cx: &Context) -> Parse {
                 sender_id: sender,
                 subject: None,
                 body_text: body.trim_end().to_owned(),
+                automated: None,
             }),
         })
         .collect();
@@ -406,6 +407,7 @@ pub(crate) fn telegram(bytes: &[u8], cx: &Context) -> Parse {
                     sender_id: sender,
                     subject: None,
                     body_text: text,
+                    automated: None,
                 }),
             });
         }

@@ -206,6 +206,7 @@ impl Walk<'_> {
                 body_text: text(BODY)
                     .map(|b| b.replace("\r\n", "\n"))
                     .unwrap_or_default(),
+                automated: None,
             }),
         });
     }

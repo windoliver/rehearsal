@@ -8,6 +8,8 @@
 //!   (issue 63: a pack's dated events come in through its own layout).
 //! - `GET /scope`: who and what may be read, with cursors and watermarks.
 //! - `POST /scope`: one change to the allow-list, the block rules or a source's marks.
+//! - `POST /senders`: your word on a sender, a machine or a person, or taken back
+//!   (issue #128).
 //!
 //! Each publishes what it did on the event stream: counts and source names, never
 //! content. What a sync reads and its forecast hooks come from a [`Wire`].
@@ -21,7 +23,7 @@ use axum::response::{IntoResponse, Response};
 use ingest::files::{AddFile, add_file};
 use ingest::handoff::{Page, hand_in};
 use ingest::job::{self, Wire};
-use ingest::{Ingest, IngestError};
+use ingest::{Ingest, IngestError, Senders};
 use kernel::nouns::SourceId;
 use privacy::{Book, Change};
 use serde::Deserialize;
@@ -42,6 +44,7 @@ pub fn routes<W: Wire + 'static>() -> RouteModule {
             Route::post("/add", add::<W>),
             Route::get("/scope", show_scope),
             Route::post("/scope", change_scope),
+            Route::post("/senders", overrule_sender),
         ],
     }
 }
@@ -297,6 +300,49 @@ async fn change_scope(State(shared): State<Shared>, request: Request) -> Respons
             .events()
             .publish("scope", serde_json::json!({ "source": scope.source }));
         Ok(Json(shown(shared, scope)?).into_response())
+    })
+    .await
+}
+
+/// How you say a sender's records are read.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ReadAs {
+    /// A machine: every record from it is read as automated.
+    Automated,
+    /// A person: none is.
+    Person,
+    /// As ingest marked each record: your word taken back.
+    Detected,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Overrule {
+    sender: String,
+    #[serde(rename = "as")]
+    read_as: ReadAs,
+}
+
+/// `POST /senders`: `{"sender": "…", "as": "automated" | "person" | "detected"}`.
+async fn overrule_sender(State(shared): State<Shared>, request: Request) -> Response {
+    let o: Overrule = match body(request).await {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    blocking(shared, move |shared| {
+        let (word, line) = match o.read_as {
+            ReadAs::Automated => (Some(true), "is read as automated"),
+            ReadAs::Person => (Some(false), "is read as a person"),
+            ReadAs::Detected => (None, "is read as its records were marked"),
+        };
+        Senders::open(shared.db())
+            .and_then(|s| s.overrule(&o.sender, word, shared.now()))
+            .map_err(error)?;
+        // Which sender is not said: an event carries counts and names of sources only.
+        shared.events().publish("scope", serde_json::json!({}));
+        let sender = sources::files::envelope::handle(&o.sender);
+        Ok(Json(serde_json::json!({ "line": format!("{sender} {line}.") })).into_response())
     })
     .await
 }
