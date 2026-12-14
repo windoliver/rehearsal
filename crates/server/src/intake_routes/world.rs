@@ -75,13 +75,23 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         kinds.push(json!({"name":id,"count":count,"about":k.about,"attributes":attributes,"notes":notes,"modelled":modelled,"badge":{"text":state,"tone":if n>0||exact{"good"}else{"neutral"}}}));
     }
     let mut items = vec![];
+    let mut held = vec![];
     let mut unclassified = vec![];
     for d in proposals::<D>(s, i)? {
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
-        if d.unclassified {
+        if d.held_back {
+            item["detail"] = json!(format!("{} · {} messages", d.input.sentence, d.count));
+            item["actions"] = if d.unclassified {
+                json!(["Define a kind", "Ignore"])
+            } else {
+                json!(["Add as team", "Ignore"])
+            };
+            held.push(item);
+        } else if d.unclassified {
             item["actions"] = json!(["Define a kind", "Ignore"]);
             unclassified.push(item);
         } else {
+            item["review"] = json!(kernel::ledger::digest(&d));
             item["kind"] = json!(d.input.kind);
             item["actions"] = json!(["Add", "Ignore"]);
             items.push(item);
@@ -132,7 +142,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
-            "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified})),
+            "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified})),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),

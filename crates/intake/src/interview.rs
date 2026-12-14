@@ -126,13 +126,20 @@ impl Interview {
         }
     }
 
-    pub(crate) fn entity_id(&self) -> String {
+    pub(crate) fn entity_id(&self, i: &Intake) -> String {
         // Two transcripts can each have a speaker called Alex. Confirming
         // one label never attaches it to another Alex's records.
         if self.mode == Mode::Record && self.from.starts_with("transcript-") {
             slug(&self.from)
         } else {
-            slug(&self.name)
+            let id = slug(&self.name);
+            // Distinct addresses (or two model-supplied display names) can
+            // have the same slug. Never replace another correspondent's card.
+            if self.mode == Mode::Record && i.profiles.contains_key(&id) {
+                format!("item-{}", &kernel::ledger::digest(&self.from)[..16])
+            } else {
+                id
+            }
         }
     }
 
@@ -173,7 +180,7 @@ impl Interview {
             ensure!(!known, "That kind already exists");
         } else {
             ensure!(
-                !i.profiles.contains_key(&self.entity_id()),
+                !i.profiles.contains_key(&self.entity_id(i)),
                 "That name is already in use"
             );
         }
@@ -239,7 +246,7 @@ impl Intake<'_> {
                 relations: Default::default(),
             });
         let mut entity = Entity {
-            id: input.entity_id().as_str().into(),
+            id: input.entity_id(self).as_str().into(),
             kind: key.clone(),
             keys: Default::default(),
             stated: Default::default(),

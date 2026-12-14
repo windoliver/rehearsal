@@ -560,3 +560,104 @@ fn attention_reads_only_the_latest_512_record_candidates() {
     );
     running.stop();
 }
+
+#[test]
+fn bulk_review_requires_the_current_list_of_one_kind_before_writing_anything() {
+    use kernel::api::{LogId, Row, Store};
+    use kernel::nouns::Event;
+    let root = folder("intake-review");
+    fs::create_dir_all(root.join("kinds")).unwrap();
+    for kind in ["person", "vendor"] {
+        fs::write(root.join(format!("kinds/{kind}.yaml")),
+            format!("kind: yours/{kind}\nversion: 1\nabout: A contact, such as a reviewer\nkeys: [email, handle]\n")).unwrap();
+    }
+    let running = start_with(
+        &root,
+        vec![server::intake_routes::routes(ContextItems::Absent)],
+        vec![],
+    );
+    let shared = running.shared();
+    let now = shared.now();
+    let add = |id: &str, address: &str| {
+        let mut e = Event::draft(
+            "message",
+            now,
+            vec![],
+            [
+                (
+                    "sender_id".into(),
+                    kernel::nouns::Value::Text(address.into()),
+                ),
+                (
+                    "merchant".into(),
+                    kernel::nouns::Value::Text("Cloud Bakery".into()),
+                ),
+            ]
+            .into(),
+        );
+        e.id = id.into();
+        e.recorded_at = now;
+        e.content_key = Some(id.into());
+        shared
+            .db()
+            .append(LogId::Observed, now, &[Row::Event(e)], None)
+            .unwrap();
+    };
+    // These deliberately have the same slug. They must keep distinct records.
+    for n in 0..2 {
+        add(&format!("a{n}"), "anne.lee@example.org");
+        add(&format!("b{n}"), "anne-lee@example.org");
+    }
+    let world = || {
+        let (code, v) = send_json(running.info(), "GET", "/view/world", &Value::Null);
+        assert_eq!(code, 200, "{v}");
+        validate("world", &v);
+        v["panels"].clone()
+    };
+    let reviews = |w: &Value, kind: &str| {
+        w["found"]["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] == kind)
+            .map(|r| r["review"].clone())
+            .collect::<Vec<_>>()
+    };
+    let decide = |decision: &str, tokens: &[Value]| {
+        let body = json!({
+            "action":"review", "decision":decision, "kind":"yours/person", "reviews":tokens
+        });
+        send_json(running.info(), "POST", "/intake", &body).0
+    };
+    let w = world();
+    let people = reviews(&w, "yours/person");
+    let vendors = reviews(&w, "yours/vendor");
+    assert_eq!(people.len(), 2);
+    assert_eq!(vendors.len(), 1);
+    assert!(people.iter().all(Value::is_string));
+    assert_eq!(decide("add", &people[..1]), 400);
+    assert_eq!(
+        decide("ignore", &[people[0].clone(), vendors[0].clone()]),
+        400
+    );
+    add("new", "anne.lee@example.org");
+    assert_eq!(decide("add", &people), 400);
+    let current = world();
+    assert_eq!(current["graph"]["data"]["nodes"], json!([]));
+    // A refresh in another tab must not let an old decision through.
+    assert_eq!(decide("ignore", &people), 400);
+    let people = reviews(&current, "yours/person");
+    assert_eq!(decide("add", &people), 200);
+    assert_eq!(decide("add", &people), 400);
+    let after = world();
+    let mut records: Vec<_> = after["graph"]["data"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["totals"]["records"].as_u64().unwrap())
+        .collect();
+    records.sort();
+    assert_eq!(records, [2, 3]);
+    assert_eq!(reviews(&after, "yours/vendor").len(), 1);
+    running.stop();
+}

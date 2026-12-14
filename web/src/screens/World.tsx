@@ -1,7 +1,7 @@
 import { KnowledgeMap } from "./KnowledgeMap";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
-import type { Graph, Panel as PanelState, Proposal, WorldView } from "../view";
+import type { Found, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
 import { Interview, useIntake, type Start } from "./intake";
@@ -130,7 +130,9 @@ function WorldGraph({ g }: { g: Graph }) {
   );
 }
 
-function Proposals({ items, decide }: { items: Proposal[]; decide: (item: Proposal, label: string) => void }) {
+type Decide = (item: Proposal, label: string) => void;
+
+function Proposals({ items, decide }: { items: Proposal[]; decide?: Decide }) {
   return (
     <div className="prop">
       {items.map((it) => (
@@ -141,7 +143,7 @@ function Proposals({ items, decide }: { items: Proposal[]; decide: (item: Propos
             {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
             <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
           </span>
-          {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
+          {!decide ? null : it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
             <span className="actions">{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
           ) : it.actions ? <Buttons labels={it.actions} /> : null}
         </div>
@@ -149,6 +151,51 @@ function Proposals({ items, decide }: { items: Proposal[]; decide: (item: Propos
     </div>
   );
 }
+
+function ProposalGroup({ kind, items, decide, act, busy }: {
+  kind: string;
+  items: Proposal[];
+  decide: Decide;
+} & Pick<ReturnType<typeof useIntake>, "act" | "busy">) {
+  const [decision, review] = useState<"add" | "ignore" | null>(null);
+  if (items.length < 2 || !items.every((item) => item.review)) return <Proposals items={items} decide={decide} />;
+  const label = items.length + (kind === "people/person" ? " people" : " proposals · " + kind);
+  if (decision) return (
+    <section className="proposal-group proposal-review" aria-label={"Review " + label}>
+      <h3 className="ai-h">{decision === "add" ? "Add " : "Ignore "}{label}?</h3>
+      <Proposals items={items} />
+      <div className="actions">
+        <button type="button" className="btn btn-p" disabled={busy}
+          onClick={() => void act("review", { decision, kind, reviews: items.map((item) => item.review) })}>
+          {decision === "add" ? "Confirm add" : "Confirm ignore"}
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={() => review(null)}>Cancel</button>
+      </div>
+    </section>
+  );
+  return (
+    <section className="proposal-group" aria-label={label}>
+      <div className="actions">
+        <h3 className="ai-h">{label}</h3>
+        <button type="button" className="btn btn-s" disabled={busy} onClick={() => review("add")}>Add all</button>
+        <button type="button" className="btn btn-s" disabled={busy} onClick={() => review("ignore")}>Ignore all</button>
+      </div>
+      <Proposals items={items} decide={decide} />
+    </section>
+  );
+}
+
+function byKind(items: Proposal[]) {
+  const groups = new Map<string, Proposal[]>();
+  for (const item of items) {
+    const kind = item.kind ?? "";
+    if (!groups.has(kind)) groups.set(kind, []);
+    groups.get(kind)!.push(item);
+  }
+  return [...groups];
+}
+
+const nothingFound = (d: Found) => !d.items.length && !d.held?.length && !d.merges.length && !d.unclassified.length;
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -166,7 +213,7 @@ export function World({ which }: { which: string }) {
   }
   function decide(item: Proposal, label: string) {
     if (label === "Define a kind") return open({ id: item.id, name: item.name });
-    const action = label === "Add" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
+    const action = label === "Add" || label === "Add as team" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
     void act(action, { id: item.id });
   }
   const vs = useView<WorldView>("world", undefined, which);
@@ -205,12 +252,21 @@ export function World({ which }: { which: string }) {
     </Panel>
   );
   const found = p((v) => v.panels.found);
-  const hasProposals = found.status !== "ready" || found.data.items.length + found.data.merges.length + found.data.unclassified.length > 0;
+  const hasProposals = found.status !== "ready" || !nothingFound(found.data);
   const proposals = (
-    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => d.items.length + d.merges.length + d.unclassified.length === 0} empty="Nothing new found in your records.">
+    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={nothingFound} empty="Nothing new found in your records.">
       {(d) => (
         <>
-          {d.items.length > 0 && <Proposals decide={decide} items={d.items} />}
+          {live ? byKind(d.items).map(([kind, items]) => (
+            // An incoming record that changes the list closes the old review.
+            <ProposalGroup key={kind + items.map((item) => item.review).join()} kind={kind} items={items}
+              decide={decide} act={act} busy={busy} />
+          )) : d.items.length > 0 && <Proposals decide={decide} items={d.items} />}
+          {!!d.held?.length && <>
+            {d.items.length > 0 && <div className="hr" />}
+            <h3 className="ai-h">Held back</h3>
+            <Proposals decide={decide} items={d.held} />
+          </>}
           {d.merges.length > 0 && (
             <>
               <div className="hr" />

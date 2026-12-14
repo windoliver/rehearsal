@@ -117,6 +117,11 @@ enum Action {
     Ignore {
         id: String,
     },
+    Review {
+        kind: String,
+        reviews: Vec<String>,
+        decision: intake::Decision,
+    },
     Merge {
         id: String,
     },
@@ -182,6 +187,18 @@ fn change<D: crate::remember::Door>(
             }
         }
         Action::Ignore { id } => i.ignore(&id)?,
+        Action::Review {
+            kind,
+            reviews,
+            decision,
+        } => {
+            i.review(&kind, &reviews, decision)?;
+            let verb = match decision {
+                intake::Decision::Add => "Added",
+                intake::Decision::Ignore => "Ignored",
+            };
+            out["message"] = json!(format!("{verb} {} proposals.", reviews.len()));
+        }
         Action::Merge { id } => {
             i.merge(&id)?;
         }

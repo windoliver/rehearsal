@@ -28,6 +28,8 @@ export interface Kinds {
 
 export interface Proposal {
   id?: Text;
+  /** Identifies the version shown in a review of one kind. */
+  review?: string;
   identifier?: string;
   sources?: string[];
   name: Text;
@@ -39,6 +41,8 @@ export interface Proposal {
 
 export interface Found {
   items: Proposal[];
+  /** One-way addresses are decided on individually. */
+  held?: Proposal[];
   /** Merge proposals: the same thing twice. */
   merges: Proposal[];
   /** Things that fit no kind. */
