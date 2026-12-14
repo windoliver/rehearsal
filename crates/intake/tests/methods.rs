@@ -211,3 +211,243 @@ fn a_long_guide_yields_a_short_review_with_whole_exercises_and_verbatim_sources(
     assert!(points.iter().any(|r| r.kind == Kind::Cue));
     assert!(points.iter().any(|r| r.kind == Kind::Measure));
 }
+
+fn guide(text: &str) -> Source {
+    Source {
+        name: "Shift handbook".into(),
+        origin: Origin::Given,
+        text: text.into(),
+    }
+}
+
+#[test]
+fn html_guide_keeps_the_nine_sections_of_each_chapter_and_only_visible_text() {
+    let db = folder("chapters");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let html = include_str!("fixtures/shift-guide.html");
+    let rows = lib.draft(guide(html)).unwrap();
+    assert_eq!(rows.len(), 27);
+    for (group, title) in rows
+        .chunks(9)
+        .zip(["Intake & triage", "Handoff", "Closeout"])
+    {
+        for (row, section) in group.iter().zip([
+            "The idea",
+            "How to do it",
+            "Typical situations",
+            "Worked example",
+            "Evidence",
+            "Limits",
+            "Mistakes",
+            "Practice",
+            "Sources",
+        ]) {
+            assert_eq!(row.chapter.as_deref(), Some(title));
+            assert_eq!(row.section.as_deref(), Some(section));
+            for text in [&row.text, row.passage.as_ref().unwrap()] {
+                assert!(
+                    !text.contains('<') && !text.contains("&gt;") && !text.contains("&amp;"),
+                    "{text}"
+                );
+                assert!(
+                    !text.contains("would you") && !text.contains("answer"),
+                    "{text}"
+                );
+            }
+        }
+        assert_eq!(group[4].kind, intake::methods::Kind::Measure);
+    }
+    assert_eq!(
+        rows[0].passage.as_deref(),
+        Some("Claim: A clear owner saves time.")
+    );
+    assert_eq!(rows[3].text, "New -> assigned.");
+    assert_eq!(rows[8].text, "See the queue log.");
+}
+
+#[test]
+fn section_limits_leave_room_for_late_chapters_and_keep_document_order() {
+    let db = folder("limits");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let chapter = |i| {
+        format!(
+            "# Round {i}\n## Plan\n{}",
+            (1..=10)
+                .map(|j| format!("- **Ask** for [update](link) `{i}-{j}`.\n"))
+                .collect::<String>()
+        )
+    };
+    let small = (1..=3).map(chapter).collect::<String>();
+    let rows = lib.draft(guide(&small)).unwrap();
+    assert_eq!(rows.len(), 21);
+    assert_eq!(rows[7].text, "Ask for update 2-1.");
+    let big = (1..=40).map(chapter).collect::<String>();
+    let rows = lib.draft(guide(&big)).unwrap();
+    assert_eq!(rows.len(), 200);
+    assert_eq!(rows[199].text, "Ask for update 40-5.");
+}
+
+#[test]
+fn questions_need_a_count_or_a_resolution_rule_even_with_a_measure_label() {
+    use intake::methods::Kind;
+    let db = folder("questions");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let rows = lib
+        .draft(guide(
+            "How do you answer?\nMeasure: What feels right?\nWhat do you mean by trust?\n\
+             Do you remember the first day?\nWhat was the reply rate?\n\
+             How many tickets closed?\nDid the call end by noon?\nCount replies.\n\
+             Was it delivered? Resolve yes if the receipt is signed.\nRecord your thoughts.",
+        ))
+        .unwrap();
+    let measures = rows
+        .iter()
+        .filter(|r| r.kind == Kind::Measure)
+        .map(|r| r.text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        measures,
+        [
+            "What was the reply rate?",
+            "How many tickets closed?",
+            "Did the call end by noon?",
+            "Count replies.",
+            "Was it delivered? Resolve yes if the receipt is signed."
+        ]
+    );
+}
+
+#[test]
+fn agent_excerpts_must_match_the_named_section_and_limits_before_any_write() {
+    use serde_json::{from_value, json};
+    let db = folder("section-handoff");
+    let now = t("2026-12-02T08:00:00Z");
+    let lib = Library::new(&db, now);
+    let source = || {
+        guide(
+            "# First\n## Practice\nAsk **once**. Offer a date. Check the log. Call back.\n\
+         Pick a day. Confirm it. Record it. Keep a copy. How do you answer?\n\
+         ## Evidence\nCheck the receipt.\n# Last\n## Practice\nAsk twice.",
+        )
+    };
+    let point = |chapter: &str, section: &str, passage: &str| json!({"chapter":chapter, "section":section, "passage":passage, "text":passage, "kind":"move"});
+    let practice = |passage: &str| point("First", "Practice", passage);
+    let mut valid = [
+        "Ask once.",
+        "Offer a date.",
+        "Check the log.",
+        "Call back.",
+        "Pick a day.",
+        "Confirm it.",
+        "Record it.",
+    ]
+    .map(practice)
+    .to_vec();
+    let draft = |batch| lib.draft_points(source(), Some(from_value(batch).unwrap()));
+    let mut too_many = valid.clone();
+    too_many.push(practice("Keep a copy."));
+    for bad in [
+        json!([valid[0], practice("Ask twice.")]),
+        json!([practice("Check the receipt.")]),
+        json!([practice("**once**")]),
+        json!([{"passage":"Ask once.","kind":"move","text":"Check."}]),
+        json!([{"chapter":"First","section":"Practice","passage":"How do you answer?","kind":"measure","text":"How do you answer?"}]),
+        json!(too_many),
+    ] {
+        assert!(draft(bad).is_err());
+    }
+    assert!(
+        draft(json!(vec![valid[0].clone(); 201]))
+            .unwrap_err()
+            .to_string()
+            .contains("200")
+    );
+    assert!(lib.statements().unwrap().is_empty());
+    assert!(
+        db.read(LogId::Observed, &Cut { recorded_at: now })
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    valid.push(point("First", "Evidence", "Check the receipt."));
+    valid.push(point("Last", "Practice", "Ask twice."));
+    let rows = draft(json!(valid)).unwrap();
+    assert_eq!(rows.len(), 9);
+    assert_eq!(rows[7].section.as_deref(), Some("Evidence"));
+    assert_eq!(rows[8].chapter.as_deref(), Some("Last"));
+}
+
+#[test]
+fn revised_guides_keep_reviewed_wording_and_notes_but_replace_obsolete_guidance() {
+    let db = folder("revision");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let old = lib
+        .draft(guide(
+            "# Calls\n## First\nClaim: Names help.\nAsk once.\nClaim: Wait a week.\nOld draft.",
+        ))
+        .unwrap();
+    let cat = Default::default();
+    lib.accept_review(&old[0].id, &cat, None, None, Some("Use a name."))
+        .unwrap();
+    lib.accept(&old[1].id, &cat, None).unwrap();
+    lib.accept(&old[2].id, &cat, None).unwrap();
+    let changed = "# Calls\n## Next\nClaim: Wait two days.\nAsk once.\nClaim: **Names** help.";
+    lib.draft(guide(changed)).unwrap();
+    let rows = lib.statements().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].state, State::Draft);
+    assert_eq!(rows[0].text, "Wait two days.");
+    assert_eq!(rows[1].id, old[1].id);
+    assert_eq!(rows[1].state, State::Note);
+    assert_eq!(rows[2].id, old[0].id);
+    assert_eq!(rows[2].text, "Use a name.");
+    assert_eq!(rows[2].state, State::InUse);
+    assert!(matches!(rows[2].compiled, Some(Compiled::Claim(_))));
+    assert_eq!(rows[2].section.as_deref(), Some("Next"));
+    assert!(lib.accept(&old[3].id, &cat, None).is_err());
+}
+
+#[test]
+fn a_quiz_cannot_turn_a_prompt_about_time_or_counts_into_an_outcome() {
+    let db = folder("quiz");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let rows = lib.draft(guide("# Calls\n## Quiz\nHow many steps did you remember?\n## Self-check\nWhat would you do before noon?\n## Measures\nCount calls.")).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].text, "Count calls.");
+}
+
+#[test]
+fn revised_agent_guide_keeps_a_citation_outside_the_new_selection_and_its_ledger_record() {
+    use serde_json::json;
+    let db = folder("retained");
+    let now = t("2026-12-02T08:00:00Z");
+    let lib = Library::new(&db, now);
+    let submit = |lib: &Library, file, passage| {
+        let point = json!({"chapter":"Calls", "section":"Notes", "passage":passage, "kind":"claim", "text":"A quick reply helps."});
+        lib.draft_points(
+            guide(file),
+            Some(serde_json::from_value(json!([point])).unwrap()),
+        )
+        .unwrap()
+    };
+    let old = submit(&lib, "# Calls\n## Notes\nA reply can help.", "A reply");
+    lib.accept(&old[0].id, &Default::default(), None).unwrap();
+    let at = now.plus(days(1));
+    let f = forecast(REPLY, MAYA, now, at, yes_no(0.5), vec![]);
+    lib.used(&old[0].id, &f.id).unwrap();
+    append(
+        &db,
+        at,
+        scored(&f, yes(), at, 0.1, &[(PAST_FREQUENCY, 0.4)]),
+    );
+    let lib = Library::new(&db, at);
+    submit(
+        &lib,
+        "# Calls\n## Notes\nA reply can help. Speed matters.",
+        "Speed matters.",
+    );
+    let rows = lib.statements().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].state, rows[0].helped), (State::InUse, 1));
+    assert_eq!(rows[1].state, State::Draft);
+}
