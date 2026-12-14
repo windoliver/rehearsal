@@ -150,7 +150,12 @@ pub fn draft(
             templates.push(c);
         }
     }
-    let nothing = templates.iter().position(|c| c.change == Change::Nothing);
+    // An unfinished move also has no change. Prefer the actual baseline,
+    // even if a pack's name puts its unfinished move first.
+    let nothing = templates
+        .iter()
+        .position(|c| c.change == Change::Nothing && !c.opens.is_empty())
+        .or_else(|| templates.iter().position(|c| c.change == Change::Nothing));
     let ask = templates.iter().position(|c| asks_first(c));
     let (Some(nothing), Some(ask)) = (nothing, ask) else {
         return Err(format!(

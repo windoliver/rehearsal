@@ -16,6 +16,7 @@ export type Library = {
     state: string;
     title: string;
   })[];
+  kinds: string[];
   templates: Record<string, string[]>;
   lessons: (Counts & { origin: string; retired: boolean })[];
 };
@@ -65,17 +66,19 @@ const mapping = {
 };
 function MethodPoint({
   s,
-  templates,
+  library,
   busy,
   post,
 }: {
   s: Library["statements"][number];
-  templates: Library["templates"];
+  library: Library;
   busy: boolean;
-  post: (path: string, body: unknown) => Promise<unknown>;
+  post: <R = object>(path: string, body: unknown, reload?: boolean) => Promise<R | undefined>;
 }) {
   const [kind, change] = useState(s.kind);
   const [text, write] = useState(s.text);
+  const [pack, saved] = useState<{ folder: string; data: string }>();
+  const others = library.statements.filter((p) => p.state === "note" && p.id !== s.id);
   const draft = s.state === "draft";
   const path = "/methods/" + key(s.id);
   const current = draft ? kind : s.kind;
@@ -136,7 +139,7 @@ function MethodPoint({
                 Pack template
                 <select key={kind} name="target">
                   <option value="">Keep as a note</option>
-                  {templates[kind]?.map((k) => (
+                  {library.templates[kind]?.map((k) => (
                     <option key={k} value={k}>
                       {pretty(k)} · {k}
                     </option>
@@ -159,9 +162,58 @@ function MethodPoint({
           Helped {s.helped} · harmed {s.harmed}
         </p>
       )}
+      {s.state === "note" && library.kinds.length > 0 && (
+        <form
+          className="interview"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const fields = new FormData(e.currentTarget);
+            const ids = [s.id, ...fields.getAll("include")];
+            const result = await post<{ folder: string; data: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
+            if (result) saved(result);
+          }}
+        >
+          <p>Draft YAML for this note. Review the files before installing the pack.</p>
+          <label>
+            Kind for this pack
+            <select name="kind" defaultValue={library.kinds.includes("people/person") ? "people/person" : library.kinds[0]}>
+              {library.kinds.map((kind) => <option key={kind}>{kind}</option>)}
+            </select>
+          </label>
+          {others.length > 0 && (
+            <details>
+              <summary>Include other notes</summary>
+              {others.map((p) => (
+                <label key={p.id} className="pack-note">
+                  <input type="checkbox" name="include" value={p.id} />
+                  {p.name} · {mapping[p.kind][0]} · {p.text}
+                </label>
+              ))}
+            </details>
+          )}
+          <button className="btn btn-s" disabled={busy}>Draft pack</button>
+        </form>
+      )}
+      {pack && (
+        <div className="guidance interview" role="status">
+          <label>
+            Draft folder
+            <input readOnly value={pack.folder} onFocus={(e) => e.currentTarget.select()} />
+          </label>
+          <p>
+            Review the passages in <code>points.yaml</code>. Follow <code>README.md</code> to fill in effects and questions.
+            Choices stay <b>Not forecast</b> until then. Triggers and questions in <code>drafts/</code> stay inactive.
+          </p>
+          <p>After review, run this command to install or update the pack.</p>
+          <code>rehearsal --data {quote(pack.data)} pack add {quote(pack.folder)}</code>
+        </div>
+      )}
     </div>
   );
 }
+
+// Only server-provided paths enter this shell command.
+const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
 
 export function Methods() {
   const { vs, post, busy, notice } = useRemote<Library>("/methods");
@@ -188,15 +240,16 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Review up to seven points per section, with up to 200 new drafts per guide. Only a linked template can match a choice, trigger or question. Accepted guidance
-              never changes a person’s model.
+              Review up to seven points per section, with up to 200 new drafts per guide.
+              Link a point to an installed template or accept it as a note to draft a pack.
+              Claims remain assumptions until scored.
             </p>
             {current && (
               <div className={v.statements.length > 1 || current.chapter ? "point-review" : undefined}>
                 {(v.statements.length > 1 || current.chapter) && (
                   <PointList statements={v.statements} selected={current.id} select={select} />
                 )}
-                <MethodPoint key={current.id} s={current} templates={v.templates} busy={busy} post={post} />
+                <MethodPoint key={current.id} s={current} library={v} busy={busy} post={post} />
               </div>
             )}
             {adding ? (

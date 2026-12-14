@@ -389,3 +389,160 @@ fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
         "its choices played and shown in the same pass"
     );
 }
+
+// #192. Drafting is local, installing is explicit, and a choice with no
+// effect must not take the place of "do nothing" or suppress the other runs.
+#[test]
+fn a_reviewed_move_needs_an_installed_pack_and_an_effect_to_earn_credit() {
+    #[path = "../../learn/tests/support/mod.rs"]
+    mod history;
+    use scoring::ledger::PAST_FREQUENCY;
+
+    let clock = clock();
+    let root = people_folder("method-choice", clock.now());
+    synced_at(&root, clock.now());
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::pack_routes::routes(),
+        server::situations::routes::<ingest::Unwired>(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
+    let file = running.info();
+    let ok = |path: &str, body: Value| {
+        let (status, reply) = post(file, path, &body);
+        assert_eq!(status, 200, "{path}: {reply}");
+        reply
+    };
+    let text = "Ask the reviewer what is still unclear before you escalate";
+    let id = ok(
+        "/methods",
+        json!({"name":"Review guide","origin":"given","text":text}),
+    )["first"]
+        .clone();
+    let request = json!({"ids":[id],"kind":"people/person"});
+    assert_eq!(post(file, "/methods/pack", &request).0, 400);
+    ok(
+        &format!("/methods/{}", id.as_str().unwrap()),
+        json!({"accept":true}),
+    );
+    let draft = ok("/methods/pack", request.clone());
+    let dir = Path::new(draft["folder"].as_str().unwrap());
+    assert!(!dir.starts_with(root.join("packs")));
+    let people = load_pack(&pack(), &[]).unwrap();
+    let pack = load_pack(dir, &[&people]).unwrap();
+    assert_eq!(pack.manifest.uses, ["people"]);
+    assert_eq!(pack.manifest.code.as_deref(), Some("none"));
+    assert_eq!(pack.schema.choices.len(), 1);
+    let choice = pack.schema.choices.values().next().unwrap();
+    assert_eq!(choice.about, text);
+    assert_eq!(choice.for_kind.as_str(), "people/person");
+    assert_eq!(choice.change, kernel::nouns::Change::Nothing);
+    assert!(choice.opens.is_empty());
+    let key = choice.choice.as_str();
+    let point = || read(file, "/methods").1["statements"][0].clone();
+    assert_eq!(point()["state"], "note");
+    assert_eq!(wire::packs(&root).unwrap().len(), 1);
+
+    let install = || ok("/pack/add", json!({"folder":dir}));
+    install();
+    assert_eq!(point()["state"], "in_use");
+    assert_eq!(post(file, "/methods/pack", &request).0, 400);
+    let describe = |words: &str| {
+        let reply = ok(
+            "/recommend",
+            json!({"text":words, "about":"maya", "wait_ms":0}),
+        );
+        let sid = reply["described"].as_str().unwrap();
+        let card = shown(file, sid);
+        assert_eq!(card["situation"]["state"], "shown");
+        let (status, view) = read(file, &format!("/view/compare/{sid}"));
+        assert_eq!(status, 200, "{view}");
+        view
+    };
+    let first = describe("Is the review clear?");
+    let choices = first["choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 4);
+    assert!(
+        choices
+            .iter()
+            .any(|c| c["choice"] == key && c["role"] == "move" && c["opens"] == json!([]))
+    );
+    assert!(
+        choices
+            .iter()
+            .any(|c| c["choice"] == "people/person_do_nothing" && c["role"] == "do_nothing")
+    );
+    assert_eq!(first["methods"][0]["choices"], json!([key]));
+    let runs = first["shown"]["choices"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert!(runs.iter().all(|c| c["choice"] != key));
+    let take = |view: &Value| {
+        ok(
+            &format!("/decision/{}/take", view["id"].as_str().unwrap()),
+            json!({"choice":key,"methods":[id]}),
+        );
+        read(
+            file,
+            &format!("/situations/{}", view["id"].as_str().unwrap()),
+        )
+        .1["situation"]["committed"]
+            .clone()
+    };
+    assert_eq!(take(&first), json!([]));
+
+    // The author supplies a real event and a shared question, then upgrades
+    // the same pack. Only a checked use on a scored forecast counts.
+    let path = fs::read_dir(dir.join("choices"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut edited: Value = serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    edited["opens"] = json!(["people/replies_within-v1"]);
+    edited["change"] = json!({"inject":[{"event":"people/question"}]});
+    fs::write(&path, serde_saphyr::to_string(&edited).unwrap()).unwrap();
+    install();
+    let second = describe("What should we clarify?");
+    assert_eq!(second["shown"]["choices"].as_array().unwrap().len(), 4);
+    let committed = take(&second);
+    assert_eq!(committed.as_array().unwrap().len(), 1);
+    assert_eq!(point()["helped"], 0);
+    let db = Db::open(&root).unwrap();
+    let ledger = history::ledger(&db, clock.now());
+    let f = ledger
+        .forecasts()
+        .iter()
+        .find(|f| f.id.as_str() == committed[0])
+        .unwrap();
+    clock.advance(Span(1));
+    let r = history::resolution(f, history::yes(), clock.now());
+    let score = history::score(f, &r, 0.1, &[(PAST_FREQUENCY, 0.4)]);
+    history::append(
+        &db,
+        clock.now(),
+        vec![Row::Resolution(r), Row::Score(score)],
+    );
+    assert_eq!(point()["helped"], 1);
+    assert_eq!(point()["harmed"], 0);
+    // A second point manually linked to this choice holds a snapshot. It
+    // must not be able to put an archived template back in the advisor.
+    let other = ok(
+        "/methods",
+        json!({"name":"Other guide","origin":"given","text":"Move: Ask before escalating."}),
+    );
+    ok(
+        &format!("/methods/{}", other["first"].as_str().unwrap()),
+        json!({"accept":true,"target":key}),
+    );
+    ok("/pack/remove", json!({"pack":pack.manifest.pack}));
+    assert_eq!(point()["state"], "note");
+    let after = describe("Review it again?");
+    assert!(
+        !after["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["choice"] == key)
+    );
+}
