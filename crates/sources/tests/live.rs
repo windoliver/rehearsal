@@ -296,6 +296,41 @@ fn history_and_delta_tokens_are_bounded_to_the_reader() {
     );
 }
 
+/// #136, sentence 3. Graph has no `status` on an event: it marks a cancelled meeting with
+/// `isCancelled`, and keeps its time and its people.
+#[test]
+fn a_meeting_graph_marks_cancelled_is_read_with_the_status_cancelled() {
+    let item = |cancelled: bool| {
+        json!({"id":"e","subject":"Planning","isCancelled":cancelled,"lastModifiedDateTime":TS,
+            "organizer":{"emailAddress":{"address":"ann"}},
+            "attendees":[{"emailAddress":{"address":"me@example.test"},"status":{"response":"accepted"}}],
+            "start":{"dateTime":"2026-01-02T09:00:00.0000000","timeZone":"UTC"}})
+    };
+    for (cancelled, status) in [(false, None), (true, Some("cancelled"))] {
+        let tape = Tape(RefCell::new(vec![(
+            "/calendars/box/events",
+            json!({"value":[item(cancelled)]}),
+        )]));
+        let read = Reader::new(config(Kind::GraphCalendar), &tape, NOW)
+            .read(&cursor())
+            .unwrap();
+        let [e] = read.events.as_slice() else {
+            panic!("one event: {read:?}");
+        };
+        assert!(
+            !e.deleted,
+            "a cancelled meeting keeps its time and its people"
+        );
+        assert_eq!(e.kind.as_str(), "event");
+        assert_eq!(e.fields.get("status").and_then(Value::as_text), status);
+        assert_eq!(e.fields["title"].as_text(), Some("Planning"));
+        assert_eq!(
+            e.fields["attendees"].as_text(),
+            Some(r#"["me@example.test"]"#)
+        );
+    }
+}
+
 #[test]
 fn a_revoked_token_cannot_advance_the_cursor_or_echo_provider_text() {
     struct Denied;
