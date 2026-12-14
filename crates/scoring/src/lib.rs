@@ -31,6 +31,7 @@ pub mod calibrate;
 pub mod ledger;
 mod logs;
 pub mod observe;
+pub mod own;
 pub mod select;
 mod settle;
 mod shadow;

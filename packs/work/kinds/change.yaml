@@ -1,0 +1,33 @@
+# A change: a piece of code put up for review on a code host, such as a merge request.
+# Its events are read from the host's notices in your mail and from a hand-off (#131): a
+# review asked of you, your change waiting on a named reviewer, a check failing on it,
+# and what closes each. Whether it is reviewed in time is fitted on the reviews in your
+# own records, and a run about a change waiting on someone plays that person's own
+# record of reviews.
+kind: work/change
+version: 1
+about: a change put up for review on a code host, such as an invented merge request to the storage service
+keys: [change_id]
+events:
+  work/review_asked:
+    version: 1
+    about: a review of it was asked of you, such as a code host's notice that its author asked you to review it; it names the change and you
+  work/review_waiting:
+    version: 1
+    about: it waits on a named reviewer, such as a code host's notice that you asked someone to review your change; it names the change and the reviewer
+  work/reviewed:
+    version: 1
+    about: it was reviewed, such as a reviewer approving it or asking for changes; it names the change
+  work/merged:
+    version: 1
+    about: it was merged
+  work/check_failed:
+    version: 1
+    about: a check failed on it, such as the code host's pipeline failing
+    fields:
+      pipeline: {type: text}
+  work/check_passed:
+    version: 1
+    about: a check passed on it, such as the code host's pipeline passing after a failure
+    fields:
+      pipeline: {type: text}

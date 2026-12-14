@@ -96,6 +96,43 @@ impl Handles {
     }
 }
 
+/// Which records a machine sent (issue #128): the mark ingest put on a record
+/// (`automated: true`), with your overrules per sender laid over it. A sender you say is a
+/// machine has every record read as automated; one you say is a person has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Automated {
+    by_sender: BTreeMap<String, bool>,
+}
+
+impl Automated {
+    /// The marks with these overrules: a sender's handle, and whether it is a machine.
+    pub fn new(overrules: impl IntoIterator<Item = (String, bool)>) -> Automated {
+        Automated {
+            by_sender: overrules
+                .into_iter()
+                .map(|(sender, machine)| (handle(&sender), machine))
+                .collect(),
+        }
+    }
+
+    /// The record is read as a machine's.
+    pub fn is(&self, e: &Event) -> bool {
+        let sender = e.fields.get("sender_id").and_then(Value::as_text);
+        match sender.and_then(|s| self.by_sender.get(&handle(s))) {
+            Some(machine) => *machine,
+            None => e.fields.get("automated") == Some(&Value::Bool(true)),
+        }
+    }
+
+    /// The senders you say are people.
+    pub fn people(&self) -> impl Iterator<Item = &str> {
+        self.by_sender
+            .iter()
+            .filter(|(_, machine)| !**machine)
+            .map(|(s, _)| s.as_str())
+    }
+}
+
 /// The record says you wrote it.
 pub fn is_from_self(e: &Event) -> bool {
     e.fields.get("is_from_self") == Some(&Value::Bool(true))

@@ -15,13 +15,16 @@
 //!   until the record is); then the forecasts it opens ([`Hooks::open`]); then the record,
 //!   its cursor and its watermark in one transaction; then its raw file or attachment
 //!   kept in `blobs/`; then what it answers is settled ([`Hooks::settle`]). Package 2.2
-//!   fills the two hooks and 2.4 wires them in.
+//!   fills the two hooks and 2.4 wires them in. Before any of that, the rows a pack's
+//!   mail layouts read out of a message ([`Hooks::derive`]) are staged beside it.
 //! - [`identity`]: handles linked to entities beside the records, versioned and undoable.
 //! - [`episodes`]: records threaded into episodes, and the gaps scope leaves in them.
 //! - [`job`]: each source syncs as a job on the server's job table, one per source at a
 //!   time, and the sync job is registered on the scheduler.
 //! - [`files`] and [`handoff`]: `rehearsal add <file>` and `rehearsal ingest --stdin`.
 //! - [`inbox`]: one inbox for anything you give it (package 6.2).
+//! - [`senders`]: records marked automated, by sender, and your overrule of a sender
+//!   either way (issue #128).
 //!
 //! The library keeps its own tables beside the store's (`ingest_*`), reached through
 //! [`store::Db::read_sql`] and [`store::Db::write_sql`]. The app only reads from the
@@ -33,6 +36,7 @@ use std::fmt;
 
 use kernel::api::{Cursor, Row, StoreError};
 use kernel::nouns::{Event, EventId, SourceId, Time};
+use sources::files::envelope::Mapped;
 use store::Db;
 use store::rusqlite::{OptionalExtension, params};
 
@@ -46,6 +50,7 @@ pub mod identity;
 pub mod inbox;
 pub mod job;
 pub mod retention;
+pub mod senders;
 mod stage;
 mod tables;
 
@@ -55,6 +60,7 @@ pub use files::{AddFile, Added, add_file};
 pub use handoff::{HandedIn, StoredId, hand_in};
 pub use identity::{Identities, IdentityVersion, MergeId};
 pub use job::{Report, SourceReport, Unwired, Wire, sync};
+pub use senders::{Sender, Senders};
 pub use stage::{Part, Raw, Staged};
 
 /// One route by which a record arrived: the envelope's `seen_via` line.
@@ -83,6 +89,15 @@ pub trait Hooks {
         _coming: Option<Time>,
     ) -> Result<(), String> {
         self.settle(db, now)
+    }
+
+    /// The rows a pack's layouts read out of a record as it is staged, each with the
+    /// name of the layout that read it: a code host's notice read into a work event by
+    /// a mail layout, say (#131). Each becomes a record that follows this one's scope and
+    /// episode, as the records read from an attachment do. None unless a wiring reads
+    /// some.
+    fn derive(&self, _record: &Event) -> Vec<(String, Mapped)> {
+        Vec::new()
     }
 }
 

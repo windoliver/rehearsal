@@ -6,6 +6,10 @@
 //! the event's `fields` under its envelope name. A field that holds a list or a map
 //! (`seen_via`, `recipients`, `attendees`, `responses`) is stored as JSON text, so the
 //! kernel's three value types carry it without loss.
+//!
+//! A message a machine sent carries `automated: true` and `automated_by`, the reason in
+//! words ([`automated`](super::automated), issue #128). The mark is not part of the content
+//! key: the same message is one record whichever route it came by.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +17,7 @@ use kernel::nouns::{EntityId, Event, EventId, EventType, Time, Value};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::automated;
 use super::decimal;
 use super::time;
 
@@ -64,6 +69,9 @@ pub struct Message {
     pub subject: Option<String>,
     pub body_text: String,
     pub is_from_self: bool,
+    /// Why the reader takes it for a machine's: a header, a bot id, the agent's mark. The
+    /// envelope also marks a no-reply or bot sender address by itself.
+    pub automated: Option<String>,
     /// The chat channel a message's thread is in, when a source says (#130).
     pub channel_id: Option<String>,
 }
@@ -312,6 +320,14 @@ pub fn envelope(record: Record, occurrence: usize, origin: &Origin) -> Event {
             fields.insert("is_from_self".into(), Value::Bool(m.is_from_self));
             if let Some(s) = &m.subject {
                 fields.insert("subject".into(), text(s));
+            }
+            let why = m
+                .automated
+                .clone()
+                .or_else(|| automated::by_address(&m.sender_id).map(str::to_owned));
+            if let Some(why) = why {
+                fields.insert("automated".into(), Value::Bool(true));
+                fields.insert("automated_by".into(), text(&why));
             }
             if let Some(c) = &m.channel_id {
                 fields.insert("channel_id".into(), text(c));

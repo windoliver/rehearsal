@@ -296,6 +296,41 @@ fn history_and_delta_tokens_are_bounded_to_the_reader() {
     );
 }
 
+/// #136, sentence 3. Graph has no `status` on an event: it marks a cancelled meeting with
+/// `isCancelled`, and keeps its time and its people.
+#[test]
+fn a_meeting_graph_marks_cancelled_is_read_with_the_status_cancelled() {
+    let item = |cancelled: bool| {
+        json!({"id":"e","subject":"Planning","isCancelled":cancelled,"lastModifiedDateTime":TS,
+            "organizer":{"emailAddress":{"address":"ann"}},
+            "attendees":[{"emailAddress":{"address":"me@example.test"},"status":{"response":"accepted"}}],
+            "start":{"dateTime":"2026-01-02T09:00:00.0000000","timeZone":"UTC"}})
+    };
+    for (cancelled, status) in [(false, None), (true, Some("cancelled"))] {
+        let tape = Tape(RefCell::new(vec![(
+            "/calendars/box/events",
+            json!({"value":[item(cancelled)]}),
+        )]));
+        let read = Reader::new(config(Kind::GraphCalendar), &tape, NOW)
+            .read(&cursor())
+            .unwrap();
+        let [e] = read.events.as_slice() else {
+            panic!("one event: {read:?}");
+        };
+        assert!(
+            !e.deleted,
+            "a cancelled meeting keeps its time and its people"
+        );
+        assert_eq!(e.kind.as_str(), "event");
+        assert_eq!(e.fields.get("status").and_then(Value::as_text), status);
+        assert_eq!(e.fields["title"].as_text(), Some("Planning"));
+        assert_eq!(
+            e.fields["attendees"].as_text(),
+            Some(r#"["me@example.test"]"#)
+        );
+    }
+}
+
 #[test]
 fn a_revoked_token_cannot_advance_the_cursor_or_echo_provider_text() {
     struct Denied;
@@ -351,6 +386,83 @@ fn gmail_checks_new_mail_between_bounded_pages_of_history() {
         (first, second)
     };
     assert_eq!(run(), run());
+}
+/// Issue #128, sentence 1: a chat message with a bot id, and mail whose headers say a
+/// machine sent it, are marked automated; a person's message is not.
+#[test]
+fn bot_ids_and_machine_headers_mark_a_record_automated() {
+    use base64::Engine;
+    let read = |c: Config, tape: Vec<(&'static str, Json)>| {
+        let t = Tape(RefCell::new(tape));
+        let p = Reader::new(c, &t, NOW).read(&cursor()).unwrap();
+        p.events
+            .iter()
+            .map(|e| {
+                (
+                    e.fields["sender_id"].as_text().unwrap().to_owned(),
+                    e.fields
+                        .get("automated_by")
+                        .and_then(Value::as_text)
+                        .map(str::to_owned),
+                    e.fields.get("automated").cloned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let bot = Some("bot id".to_owned());
+    let yes = Some(Value::Bool(true));
+    assert_eq!(
+        read(
+            config(Kind::Slack),
+            vec![(
+                "conversations.history?",
+                json!({"ok":true,"messages":[
+                    {"user":"U1","ts":"1767225600.000005","text":"Ship it?"},
+                    {"bot_id":"B9","ts":"1767225601.000005","text":"Build 41 passed"},
+                    {"user":"U7","bot_id":"B8","ts":"1767225602.000005","text":"Deploy done"}
+                ],"response_metadata":{"next_cursor":""}}),
+            )],
+        ),
+        [
+            ("U1".to_owned(), None, None),
+            ("B9".to_owned(), bot.clone(), yes.clone()),
+            ("U7".to_owned(), bot.clone(), yes.clone()),
+        ]
+    );
+    assert_eq!(
+        read(
+            config(Kind::Teams),
+            vec![(
+                "/chats/box/messages",
+                json!({"value":[
+                    {"id":"m1","from":{"user":{"id":"a"}},"createdDateTime":TS,"body":{"content":"Chat"}},
+                    {"id":"m2","from":{"user":null,"application":{"id":"app-7"}},"createdDateTime":TS,"body":{"content":"Alert"}}
+                ]}),
+            )],
+        ),
+        [
+            ("a".to_owned(), None, None),
+            ("app-7".to_owned(), bot, yes.clone()),
+        ]
+    );
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+        "From: builds@code.test\r\nTo: me@example.test\r\nList-Id: <builds.code.test>\r\nDate: Thu, 1 Jan 2026 00:00:00 +0000\r\n\r\nPipeline passed",
+    );
+    assert_eq!(
+        read(
+            config(Kind::Gmail),
+            vec![
+                ("/profile", json!({"historyId":"42"})),
+                ("/messages?", json!({"messages":[{"id":"a"}]})),
+                ("/messages/a?format=raw", json!({"threadId":"t","raw":raw})),
+            ],
+        ),
+        [(
+            "builds@code.test".to_owned(),
+            Some("List-Id".to_owned()),
+            yes
+        )]
+    );
 }
 
 // ---------------------------------------------------------------------------

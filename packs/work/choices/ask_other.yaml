@@ -1,0 +1,5 @@
+choice: work/ask_other
+for: work/change
+about: ask someone else to review it, as a fresh request
+change: {inject: [{event: work/review_waiting}]}
+opens: [work/reviewed_within-v1]

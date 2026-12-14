@@ -34,7 +34,7 @@ The design is `docs/design.html`. Section numbers in issues refer to it. Your is
 - Use real components and the smallest test that sees the behaviour: end-to-end for what a user sees, fast tests for logic.
 - A name in brackets in an issue, such as `[Sync]`, is a specification in `spec/tla/`. Carry each of its properties as a property test that fails with the first-wording switch on and passes with it off.
 - No paid model call and no live connector in any test. Model calls replay stored responses.
-- No check runs on push or on a pull request, and there are no workflow files. Everything runs once, locally, through the preflight that package 0.3 adds.
+- No check runs on push or on a pull request. The only workflow file is `release.yml`, which a version tag starts to build and publish the binaries. Every check runs once, locally, through the preflight that package 0.3 adds.
 
 ## Data and safety
 

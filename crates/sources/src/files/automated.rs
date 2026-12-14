@@ -1,0 +1,135 @@
+//! Machine senders (issue #128, sentence 1): a message is marked automated when its mail
+//! headers say a machine sent it (`Auto-Submitted`, `List-Id`, `Precedence: bulk`), when
+//! its sender is a no-reply or bot address, or when a chat message carries a bot id.
+//!
+//! The mark is the reason in a few words. The envelope keeps it on the record as
+//! `automated: true` and `automated_by: <reason>`. A marked record is stored and can be
+//! cited like any other; what reads records as a person's message skips it.
+
+/// The reason a chat message is marked: it carries a bot id.
+pub const BOT_ID: &str = "bot id";
+
+/// The reason a handed-in record is marked: the agent that read it said so.
+pub const AGENT: &str = "marked by the agent";
+
+/// Why mail headers say a machine sent the message, if they do. `header` gives a
+/// header's raw value by name.
+///
+/// - `Auto-Submitted` with any value but `no` (RFC 3834).
+/// - `List-Id`: sent through a mailing list (RFC 2919).
+/// - `Precedence: bulk`, `list` or `junk`.
+pub fn by_headers(header: impl Fn(&'static str) -> Option<String>) -> Option<String> {
+    let value = |name: &'static str| {
+        header(name)
+            .map(|v| {
+                v.split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase()
+            })
+            .filter(|v| !v.is_empty())
+    };
+    if let Some(v) = value("Auto-Submitted")
+        && v != "no"
+    {
+        return Some(format!("Auto-Submitted: {v}"));
+    }
+    if value("List-Id").is_some() {
+        return Some("List-Id".into());
+    }
+    match value("Precedence").as_deref() {
+        Some(v @ ("bulk" | "list" | "junk")) => Some(format!("Precedence: {v}")),
+        _ => None,
+    }
+}
+
+/// Why a sender's address is a machine's, if it is: a no-reply address
+/// (`noreply@`, `no-reply@`, `do_not_reply@`, `alerts-noreply@`), or a bot's (`bot@`,
+/// `ci-bot@`, `bot.alerts@`, `name[bot]@`, `mailer-daemon@`). Only the part before `@`
+/// is read, so a person's address at a no-reply domain is not marked.
+pub fn by_address(sender: &str) -> Option<&'static str> {
+    let handle = sender.trim().to_lowercase();
+    let local = handle.rsplit_once('@').map_or(handle.as_str(), |(l, _)| l);
+    let compact: String = local.chars().filter(|c| c.is_alphanumeric()).collect();
+    if compact.contains("noreply") || compact.contains("donotreply") {
+        return Some("no-reply address");
+    }
+    let bot = local.contains("[bot]")
+        || compact == "mailerdaemon"
+        || local
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "bot");
+    bot.then_some("bot address")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&'static str) -> Option<String> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| (*v).to_owned())
+        }
+    }
+
+    #[test]
+    fn headers_that_say_a_machine_sent_it() {
+        let says = |pairs: &[(&str, &str)]| by_headers(headers(pairs));
+        assert_eq!(
+            says(&[("Auto-Submitted", " Auto-Generated ")]).as_deref(),
+            Some("Auto-Submitted: auto-generated")
+        );
+        assert_eq!(
+            says(&[("Auto-Submitted", "auto-replied; owner=maya")]).as_deref(),
+            Some("Auto-Submitted: auto-replied")
+        );
+        assert_eq!(says(&[("Auto-Submitted", "no")]), None);
+        assert_eq!(
+            says(&[("List-Id", "<builds.code.test>")]).as_deref(),
+            Some("List-Id")
+        );
+        assert_eq!(
+            says(&[("Precedence", "Bulk")]).as_deref(),
+            Some("Precedence: bulk")
+        );
+        assert_eq!(says(&[("Precedence", "first-class")]), None);
+        assert_eq!(says(&[("Subject", "Bulk order")]), None);
+        assert_eq!(says(&[]), None);
+    }
+
+    #[test]
+    fn no_reply_and_bot_addresses_but_not_people() {
+        for a in [
+            "noreply@code.test",
+            "No-Reply@it.example.org",
+            "do_not_reply@example.org",
+            "alerts-noreply@example.org",
+        ] {
+            assert_eq!(by_address(a), Some("no-reply address"), "{a}");
+        }
+        for a in [
+            "bot@example.org",
+            "ci-bot@code.test",
+            "bot.alerts@example.org",
+            "builder[bot]@code.test",
+            "MAILER-DAEMON@example.org",
+            "deploy-bot",
+        ] {
+            assert_eq!(by_address(a), Some("bot address"), "{a}");
+        }
+        for a in [
+            "maya@example.org",
+            "talbot@example.org",
+            "abbott@example.org",
+            "maya@noreply.example.org",
+            "U12345",
+            "",
+        ] {
+            assert_eq!(by_address(a), None, "{a}");
+        }
+    }
+}

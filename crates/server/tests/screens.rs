@@ -963,6 +963,132 @@ fn sources_show_state_scope_records_and_a_stale_mark() {
     assert!(caveat["text"].as_str().unwrap().contains("mail"));
 }
 
+/// Issue #128, sentence 3: Sources counts the records marked automated by sender, says
+/// why, and takes your word on a sender either way.
+#[test]
+fn sources_count_automated_senders_and_take_your_word_on_one_either_way() {
+    let root = world_folder("screens-automated");
+    let clock = clock();
+    clock.set(t("2026-12-09T10:30:00Z"));
+    let running = screens_server(&root, &clock);
+    let file = running.info().clone();
+
+    let mail = |n: usize, from: &str, header: &str, body: &str| {
+        format!(
+            "From {from} Tue Dec  8 10:{n:02}:00 2026\nFrom: {from}\nTo: sam@example.com\n\
+             Date: Tue, 08 Dec 2026 10:{n:02}:00 +0000\nMessage-ID: <a{n}@example.org>\n\
+             Subject: Note {n}\n{header}\n{body}\n\n"
+        )
+    };
+    let mbox = root.join("notices.mbox");
+    fs::write(
+        &mbox,
+        [
+            mail(
+                1,
+                "builds@code.test",
+                "List-Id: <builds.code.test>\n",
+                "Build 1 passed.",
+            ),
+            mail(
+                2,
+                "builds@code.test",
+                "List-Id: <builds.code.test>\n",
+                "Build 2 passed.",
+            ),
+            mail(3, "noreply@example.org", "", "Your password expires."),
+            mail(4, "maya@example.org", "", "Lunch on Friday?"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let (code, body) = send_json(
+        &file,
+        "POST",
+        "/add",
+        &serde_json::json!({"path": mbox, "format": "mbox", "source": "mail", "me": ["sam@example.com"]}),
+    );
+    assert_eq!(code, 200, "{body}");
+
+    let panel = |file: &ServerFile| view(file, "sources")["panels"]["automated"]["data"].clone();
+    let row = |panel: &serde_json::Value, who: &str| {
+        panel["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["sender"] == who)
+            .cloned()
+    };
+    let p = panel(&file);
+    assert_eq!(
+        p["summary"],
+        "3 records from 2 senders are read as automated"
+    );
+    assert_eq!(
+        row(&p, "builds@code.test").unwrap(),
+        serde_json::json!({"sender": "builds@code.test", "records": "2", "why": "List-Id",
+                           "readsAs": "automated", "yours": false})
+    );
+    assert_eq!(
+        row(&p, "noreply@example.org").unwrap()["why"],
+        "no-reply address"
+    );
+    assert_eq!(row(&p, "maya@example.org"), None, "a person is not listed");
+
+    let say = |sender: &str, read_as: &str| {
+        send_json(
+            &file,
+            "POST",
+            "/senders",
+            &serde_json::json!({"sender": sender, "as": read_as}),
+        )
+    };
+    let (code, body) = say("builds@code.test", "person");
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["line"], "builds@code.test is read as a person.");
+    let (code, body) = say("Maya@Example.org", "automated");
+    assert_eq!(code, 200, "{body}");
+    let p = panel(&file);
+    assert_eq!(
+        p["summary"],
+        "2 records from 2 senders are read as automated"
+    );
+    let builds = row(&p, "builds@code.test").unwrap();
+    assert_eq!(
+        (&builds["readsAs"], &builds["yours"], &builds["why"]),
+        (
+            &serde_json::json!("person"),
+            &serde_json::json!(true),
+            &serde_json::json!("you said it is a person · marked for List-Id")
+        )
+    );
+    let maya = row(&p, "maya@example.org").unwrap();
+    assert_eq!(
+        (&maya["readsAs"], &maya["why"], &maya["records"]),
+        (
+            &serde_json::json!("automated"),
+            &serde_json::json!("you said it is a machine"),
+            &serde_json::json!("1")
+        )
+    );
+
+    let (code, _) = say("builds@code.test", "detected");
+    assert_eq!(code, 200);
+    assert_eq!(
+        row(&panel(&file), "builds@code.test").unwrap()["yours"],
+        false,
+        "taking your word back lets the marks stand"
+    );
+    for bad in [
+        serde_json::json!({"sender": "builds@code.test", "as": "maybe"}),
+        serde_json::json!({"sender": "  ", "as": "person"}),
+        serde_json::json!({"sender": "builds@code.test"}),
+    ] {
+        let (code, body) = send_json(&file, "POST", "/senders", &bad);
+        assert_eq!(code, 400, "{bad}: {body}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Sentence 4: a file dropped on Sources.
 

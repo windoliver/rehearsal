@@ -24,6 +24,7 @@ use memory::Memory;
 use memory::persona::Situation;
 use schedule::{JobTable, Lease, SeedState};
 use scoring::ledger::{Ledger, is_live};
+use scoring::own::Own;
 use store::Db;
 
 use super::plan::{Plan, Variant};
@@ -74,6 +75,9 @@ struct Prepared {
     plan: Plan,
     history: Vec<Event>,
     worlds: BTreeMap<Variant, World>,
+    /// For a choice whose runs play a party's own record (#131): the world it plays, by
+    /// variant and choice.
+    owned: BTreeMap<(Variant, usize), World>,
     forms: Forms,
     channel: Option<Arc<Channel>>,
 }
@@ -236,11 +240,19 @@ impl<'a> Runner<'a> {
             })
             .collect();
         let history = engine::history(&observed, frame.as_of, frame.recorded_at);
-        let worlds = plan
-            .variants()
-            .into_iter()
-            .map(|v| (v, plan.world(self.world, v)))
-            .collect();
+        // A change waiting on a reviewer plays that reviewer's own record (#131).
+        let own = Own::fit(self.world, &plan.ask.subject, &history, None, frame.as_of);
+        let mut worlds = BTreeMap::new();
+        let mut owned = BTreeMap::new();
+        for v in plan.variants() {
+            let world = plan.world(self.world, v);
+            for (i, choice) in plan.choices.iter().enumerate() {
+                if let Some(w) = own.world_for(&world, &choice.change) {
+                    owned.insert((v, i), w);
+                }
+            }
+            worlds.insert(v, world);
+        }
         let channel = match &self.gateway {
             Some(g) => Some(Arc::new(self.channel(g.clone(), &plan, &history)?)),
             None => None,
@@ -249,6 +261,7 @@ impl<'a> Runner<'a> {
             plan,
             history,
             worlds,
+            owned,
             forms: voice::forms(),
             channel,
         })
@@ -368,7 +381,10 @@ impl<'a> Runner<'a> {
 
     /// Play one run: its log, and what its voices said.
     fn run_one(&self, p: &Prepared, of: SeedOf) -> (Result<Run, String>, Spoken) {
-        let world = &p.worlds[&of.variant];
+        let world = p
+            .owned
+            .get(&(of.variant, of.choice))
+            .unwrap_or(&p.worlds[&of.variant]);
         let choice = &p.plan.choices[of.choice];
         let play = || {
             engine::simulate_run(world, &p.forms, &p.history, &p.plan.frame, choice, of.run)
