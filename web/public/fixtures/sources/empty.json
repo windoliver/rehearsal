@@ -25,6 +25,14 @@
         "footnote": "While a source is stale or signed out, a silence it could have carried is not settled."
       }
     },
+    "automated": {
+      "status": "ready",
+      "data": {
+        "rows": [],
+        "summary": "0 records from 0 senders are read as automated",
+        "footnote": "Marked records are kept and can be cited. Promise finding, person suggestions and reply forecasts skip them."
+      }
+    },
     "inbox": {
       "status": "ready",
       "data": {

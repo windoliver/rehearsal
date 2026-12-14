@@ -1,5 +1,5 @@
 use super::*;
-use crate::files::{decimal, envelope::Transaction};
+use crate::files::{automated, decimal, envelope::Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A Slack connection to your direct messages instead of one channel.
@@ -376,6 +376,10 @@ impl Reader<'_> {
         let text = item["text"].as_str().unwrap_or_default();
         let mut msg = self.message(&thread, sender, text);
         msg.channel_id = Some(channel.into());
+        // An app or integration posts with a bot id, with or without a user.
+        if item["bot_id"].is_string() {
+            msg.automated = Some(automated::BOT_ID.into());
+        }
         msg.recipients.to = match person {
             Some(p) if msg.is_from_self => vec![p.into()],
             Some(_) => vec![self.config.account.clone()],

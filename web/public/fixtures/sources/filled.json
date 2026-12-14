@@ -103,6 +103,50 @@
         "footnote": "While a source is stale or signed out, a silence it could have carried is not settled."
       }
     },
+    "automated": {
+      "status": "ready",
+      "data": {
+        "rows": [
+          {
+            "sender": "notifications@code.example",
+            "records": "412",
+            "why": "List-Id",
+            "readsAs": "automated",
+            "yours": false
+          },
+          {
+            "sender": "pipelines@code.example",
+            "records": "187",
+            "why": "Auto-Submitted: auto-generated",
+            "readsAs": "automated",
+            "yours": false
+          },
+          {
+            "sender": "noreply@it.example.org",
+            "records": "23",
+            "why": "no-reply address",
+            "readsAs": "automated",
+            "yours": false
+          },
+          {
+            "sender": "facilities@example.org",
+            "records": "9",
+            "why": "you said it is a machine",
+            "readsAs": "automated",
+            "yours": true
+          },
+          {
+            "sender": "maya@example.org",
+            "records": "3",
+            "why": "you said it is a person · marked for List-Id",
+            "readsAs": "person",
+            "yours": true
+          }
+        ],
+        "summary": "631 records from 4 senders are read as automated",
+        "footnote": "Marked records are kept and can be cited. Promise finding, person suggestions and reply forecasts skip them."
+      }
+    },
     "inbox": {
       "status": "ready",
       "data": {

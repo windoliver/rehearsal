@@ -4,7 +4,7 @@
 //! turn is read like any message, and a speaker named only "speaker 3" is unnamed.
 
 use kernel::nouns::{Event, EventId, EventType, SourceId, Time, Value};
-use scoring::observe::{handle, is_from_self, recipients, sources_of, thread_of};
+use scoring::observe::{Automated, handle, is_from_self, recipients, sources_of, thread_of};
 use store::Db;
 use store::rusqlite::{self, Connection, OptionalExtension, params};
 
@@ -130,6 +130,45 @@ fn records(
 /// Messages stored after `seq`, in the order they were stored, at most `limit`.
 pub(crate) fn after(db: &Db, seq: i64, limit: i64) -> Result<Vec<Record>> {
     Ok(db.read_sql(|c| records(c, "o.seq > ?1 ORDER BY o.seq LIMIT ?2", &[&seq, &limit]))?)
+}
+
+/// The messages extraction passed over with `outcome` that `senders` sent, in the order
+/// they were stored.
+pub(crate) fn passed_over(db: &Db, senders: &[&str], outcome: &str) -> Result<Vec<Record>> {
+    let senders = serde_json::to_string(senders).expect("handles are JSON");
+    Ok(db.read_sql(|c| {
+        records(
+            c,
+            "EXISTS (SELECT 1 FROM commitments_records r WHERE r.record = o.id AND r.outcome = ?1)
+             AND lower(trim(json_extract(o.fields, '$.sender_id')))
+                 IN (SELECT value FROM json_each(?2))
+             ORDER BY o.seq",
+            &[&outcome, &senders],
+        )
+    })?)
+}
+
+/// Which records a machine sent: the mark ingest put on each, with the overrules per
+/// sender that ingest keeps (`ingest_senders`, issue #128), read as intake reads its
+/// merges. None while the data folder has no such table.
+pub fn automated(db: &Db) -> Result<Automated> {
+    Ok(db.read_sql(|c| {
+        let made: bool = c.query_row(
+            "SELECT count(*) > 0 FROM sqlite_schema WHERE name = 'ingest_senders'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !made {
+            return Ok(Automated::default());
+        }
+        let mut q = c.prepare(
+            "SELECT s.sender, s.automated FROM ingest_senders s
+             WHERE s.automated IS NOT NULL
+               AND s.version = (SELECT max(version) FROM ingest_senders WHERE sender = s.sender)",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
+        Ok(Automated::new(rows.collect::<rusqlite::Result<Vec<_>>>()?))
+    })?)
 }
 
 /// The messages of a thread made after `from` and by `to`, earliest first.

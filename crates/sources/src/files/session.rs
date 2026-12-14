@@ -181,6 +181,7 @@ impl Session {
                     edited_at: None,
                     body: Body::Message(Message {
                         thread_id: thread.clone(),
+                        automated: None,
                         channel_id: None,
                         sender_id: from.into(),
                         recipients: Recipients {

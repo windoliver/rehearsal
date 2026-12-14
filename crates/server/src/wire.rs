@@ -22,6 +22,8 @@
 //!   settles and replays (issue 63).
 //! - Who a handle is: the world's keys, with the identity links of package 2.1 laid
 //!   over them, so a confirmed merge or its undoing moves a handle at the next read.
+//! - A record a machine sent opens nothing (issue #128): the mark ingest put on it, with
+//!   your word on its sender laid over it, read at each sync.
 //! - A [`Model`] makes the forecast. The app's is [`Played`]: the kernel's engine plays
 //!   the packs' behaviours forward with the shipped forms.
 //! - [`jobs`]: the scheduled job `settle`, every 30 minutes, in the settle stage. A sync
@@ -49,7 +51,7 @@ use kernel::schema::records::is_record_type;
 use kernel::schema::{Manifest, Pack, Schema, load_pack};
 use schedule::{JobContext, JobModule, JobSpec, Stage, cadence};
 use scoring::calendar::{Calendars, Window, WorkingHours};
-use scoring::observe::{Handles, MESSAGE, REPLY};
+use scoring::observe::{Automated, Handles, MESSAGE, REPLY};
 use scoring::{OpenRule, Scoring};
 use store::Db;
 
@@ -124,13 +126,14 @@ pub fn hooks<M: Model>(db: &Db) -> Box<dyn Hooks + '_> {
     }
 }
 
-/// The world, the rules that open questions in it, your working hours, and who each
-/// handle is.
+/// The world, the rules that open questions in it, your working hours, who each handle
+/// is, and which records a machine sent.
 pub struct Loop {
     pub world: World,
     pub rules: Vec<OpenRule>,
     pub calendars: Calendars,
     pub handles: Handles,
+    pub automated: Automated,
 }
 
 impl Loop {
@@ -145,17 +148,23 @@ impl Loop {
         rules.extend(dated_rules(&opening));
         let calendars = Calendars::only(yours(&read_settings(db.root())));
         let handles = handles(db, &world)?;
+        let automated = ingest::Senders::open(db)
+            .and_then(|s| s.overrules())
+            .map(Automated::new)
+            .map_err(|e| e.to_string())?;
         Ok(Loop {
             world,
             rules,
             calendars,
             handles,
+            automated,
         })
     }
 
     pub fn scoring(&self) -> Scoring<'_> {
         Scoring::new(&self.world, self.rules.clone(), self.calendars.clone())
             .with_handles(self.handles.clone())
+            .with_automated(self.automated.clone())
     }
 
     /// Whether `record` could open a question: a rule names its type and fields.

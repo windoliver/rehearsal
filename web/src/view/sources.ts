@@ -21,6 +21,27 @@ export interface SourceList {
   footnote: Text;
 }
 
+/** A sender with records marked as a machine's, or one you overruled (issue #128). */
+export interface SenderRow {
+  sender: Text;
+  /** The records from this sender. */
+  records: Text;
+  /** Why they are read as a machine's, or your word on the sender. */
+  why: Text;
+  /** How its records are read now. */
+  readsAs: "automated" | "person";
+  /** You overruled the marks; undoing it lets them stand. */
+  yours: boolean;
+}
+
+/** Records a machine sent: kept and citable, skipped by promise finding, person suggestions and reply forecasts. */
+export interface AutomatedSenders {
+  rows: SenderRow[];
+  /** "631 records from 4 senders are read as automated". */
+  summary: Text;
+  footnote: Text;
+}
+
 export interface InboxItem {
   name: Text;
   type: Text;
@@ -81,6 +102,7 @@ export interface SourcesView extends ScreenBase {
   screen: "sources";
   panels: {
     sources: Panel<SourceList>;
+    automated: Panel<AutomatedSenders>;
     inbox: Panel<Inbox>;
     home: Panel<DataHome>;
     never: Panel<NeverRead>;

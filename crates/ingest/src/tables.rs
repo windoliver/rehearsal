@@ -1,6 +1,7 @@
 //! The library's own tables, beside the store's. None holds a record's content: lines
 //! name the route, episodes and gaps hold ids and times, identity links hold handles.
 //! `ingest_keeps` holds a raw item only between its record being planned and kept.
+//! `ingest_senders` holds your overrules of a sender's automated mark, by handle.
 
 use store::Db;
 
@@ -64,14 +65,23 @@ CREATE TABLE IF NOT EXISTS ingest_merges (
     merged_at INTEGER NOT NULL,
     unmerged_at INTEGER
 ) STRICT;
+
+-- Issue #128: your word on a sender, a machine (1) or a person (0); NULL takes it back.
+CREATE TABLE IF NOT EXISTS ingest_senders (
+    sender TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    automated INTEGER CHECK (automated IN (0, 1)),
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (sender, version)
+) STRICT;
 ";
 
 /// Make the tables if this data folder lacks them.
 pub(crate) fn make(db: &Db) -> Result<()> {
     let have: bool = db.read_sql(|c| {
         c.query_row(
-            "SELECT count(*) = 2 FROM sqlite_schema
-             WHERE name IN ('ingest_merges', 'ingest_cursors_recorded')",
+            "SELECT count(*) = 3 FROM sqlite_schema
+             WHERE name IN ('ingest_merges', 'ingest_cursors_recorded', 'ingest_senders')",
             [],
             |r| r.get(0),
         )
