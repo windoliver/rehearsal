@@ -17,6 +17,7 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 | No action, `setup` or `start` | Your own local folder and a guided first decision |
 | `session` or `session chat.jsonl` | Preview relevant user messages here or in one selected local session |
 | `chat Maya` | Open private message or email practice for Maya |
+| `story` | [Watch a saved comparison or export an outcome](#watch-and-export-a-story) |
 | `demo` or `map` | A first decision or the evidence behind it |
 | `case` | A hypothesis with conflicting sources |
 | `field` | A custom world and a comparison of four actions |
@@ -28,7 +29,7 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 
 **In the app**, press `/` outside a text field or tap the slash beside Rehearsal. Type a command and press Enter, or choose it from the menu. Escape closes the menu.
 
-- Use `/theme` to switch between Crystal night and daylight. The browser remembers your choice on this origin.
+- Use `/theme` to switch between Ark night and daylight. The browser remembers your choice on this origin.
 - Navigate with `/today`, `/world`, `/context maya`, `/methods` and `/ledger`. Use the exact entity ID after `/context`.
 - [Practise a private conversation](#practise-a-conversation) with `/chat maya`. Replace `maya` with the person’s ID.
 - Start a review with `/sources`, `/kind`, `/entity`, `/person`, `/link` or `/hypothesis`. A link needs two confirmed entities.
@@ -96,6 +97,24 @@ The agent can prepare a [world file](examples/fieldsite-world.json) from the app
 In the demo, ask **“Compare sending Maya the request now with asking her first. Show me the reply window and uncertainty. Leave the decision open.”** The agent can run the [CLI commands](../docs/tour.html#commands) directly. Rehearsal runs the simulations locally.
 
 An existing MCP client can instead start `rehearsal --data "$folder" mcp` over standard input and output. Use `simulate` to start a comparison, `job_status` to check completion and `get_run` to read the result. A session restricted to source handoff exposes only `get_scope` and `ingest_records`. The standalone plugin and the signed release are described [below](#the-plugin-and-the-codex-skills).
+
+## Watch and export a story
+
+In **Compare choices**, select a People option, then **Watch comparison**. Click any scene to pause there. The green frame marks a simulation. In **Ledger**, click the play icon beside a current score to compare the forecast with the recorded outcome. Use **Save GIF** to keep a silent copy locally. The file contains the names and results visible in the story.
+
+Try `/rehearsal story` in Claude Code or `$rehearsal story` in Codex. Ask for the latest approved comparison, a specific scored outcome, or a local export. The agent can use the following commands from a built checkout with Playwright Chromium installed. Use the folder and situation ID from the selected session.
+
+```sh
+node web/scripts/story.mjs --data "$folder" --compare "$id" --choice 2 --out plan.json
+node web/scripts/story.mjs --data "$folder" --compare "$id" --choice 2 --plan plan.json --out comparison.mp4
+node web/scripts/story.mjs --data "$folder" --ledger 1 --skin office --out outcome.gif
+```
+
+`--choice 2` previews the second option in **Explore a choice**. It records no decision. Use the same option when replaying a plan. Omit the flag for the default selection. `--ledger 1` means the first playable score on the first page.
+
+The command leaves the local server running. Choose a new filename for each export. Install Chromium with `cd web && npx playwright install chromium` after installing the web dependencies. MP4 also needs FFmpeg.
+
+**Storyboard** exposes a plan that you can inspect or paste back. Use a plan from the same saved result, with `kingdom` or `office` as the skin. A comparison can omit its opening record. If the estimate, choice, or observation changes, export a fresh plan. See [how the stage works](../web/design-system.md#happen-twice).
 
 ## Practise a conversation
 

@@ -15,7 +15,7 @@ const commands = [
   ["chat", "Practise privately with a person · /chat maya", "/world"],
   ["compare", "Describe a decision", "/today?describe"],
   ["methods", "Review a guide or rule", "/world?methods=1"],
-  ["theme", "Switch between Crystal night and daylight", ""],
+  ["theme", "Switch between Ark night and daylight", ""],
   ["ledger", "Check past outcomes", "/ledger"],
   ["kind", "Define a type", "/world?add=kind"],
   ["entity", "Describe an entity", "/world?add=thing"],

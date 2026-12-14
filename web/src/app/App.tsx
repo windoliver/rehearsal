@@ -199,7 +199,7 @@ export function App() {
   }
   return (
     <TipProvider>
-      <div className="app">
+      <div className="app" data-screen={route.screen}>
         <Side shell={shell} current={route.screen} />
         <Screen key={loc.pathname+"?"+params.toString()} route={route} which={which} />
       </div>

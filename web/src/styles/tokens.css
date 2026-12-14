@@ -1,4 +1,4 @@
-/* Crystal's night and daylight palettes share token names. The ink tokens
+/* The Last Ark’s night and daylight palettes share token names. The ink tokens
    must retain 4.5:1 contrast on every surface in both modes. */
 
 :root {
@@ -26,6 +26,10 @@
   --axis: #c4bdc8;
   --gold: #885212;
   --mint: #12644d;
+  --observed: #245887;
+  --assumption: #883361;
+  --frame: #ae864c;
+  --frame-muted: #dac8ba;
 
   --f-display: "Archivo Variable", "Helvetica Neue", Arial, system-ui, sans-serif;
   --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -35,10 +39,10 @@
   --t-xs: 11px;
   --t-s: 11.5px;
   --t-sm: 12.5px;
-  --t-md: 13.5px;
+  --t-md: 14px;
   --t-lg: 15px;
-  --t-xl: 26px;
-  --t-2xl: 26px;
+  --t-xl: 28px;
+  --t-2xl: 28px;
 
   --sp-1: 2px;
   --sp-2: 4px;
@@ -50,56 +54,70 @@
   --sp-8: 18px;
   --sp-9: 22px;
 
-  --r: 8px;
-  --r-panel: 12px;
+  --r: 6px;
+  --r-panel: 10px;
+  --cut: 9px;
+  --frame-shape: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut),
+    100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%,
+    0 calc(100% - var(--cut)), 0 var(--cut));
+  --label-font: 500 var(--t-s)/1.4 var(--f-mono);
+  --heading-font: 720 var(--t-2xl)/1.12 var(--f-display);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --paper: #110d1b;
-    --surface: #211929;
-    --surface-2: #30243a;
+    --paper: #140e1e;
+    --surface: #21162c;
+    --surface-2: #30213d;
     --ink: #faf5f8;
     --ink-2: #d6c9de;
     --ink-3: #bdaec9;
-    --rule: #49394f;
+    --rule: #4e3853;
     --rule-2: #77617f;
     --accent: #f4a4cf;
     --accent-ink: #1b1620;
     --accent-wash: #44273e;
     --mark: #5c4b10;
     --s1: #75b7ef;
-    --s2: #f19bc8;
-    --s3: #5bdfb1;
+    --s2: #ff9eba;
+    --s3: #77ebbe;
     --grid: #473650;
     --axis: #77617f;
     --gold: #ffcf83;
-    --mint: #72e4bc;
+    --mint: #91f6cb;
+    --observed: #99d8ff;
+    --assumption: #ffabd0;
+    --frame: #ce965d;
+    --frame-muted: #60404d;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #110d1b;
-  --surface: #211929;
-  --surface-2: #30243a;
+  --paper: #140e1e;
+  --surface: #21162c;
+  --surface-2: #30213d;
   --ink: #faf5f8;
   --ink-2: #d6c9de;
   --ink-3: #bdaec9;
-  --rule: #49394f;
+  --rule: #4e3853;
   --rule-2: #77617f;
   --accent: #f4a4cf;
   --accent-ink: #1b1620;
   --accent-wash: #44273e;
   --mark: #5c4b10;
   --s1: #75b7ef;
-  --s2: #f19bc8;
-  --s3: #5bdfb1;
+  --s2: #ff9eba;
+  --s3: #77ebbe;
   --grid: #473650;
   --axis: #77617f;
   --gold: #ffcf83;
-  --mint: #72e4bc;
+  --mint: #91f6cb;
+  --observed: #99d8ff;
+  --assumption: #ffabd0;
+  --frame: #ce965d;
+  --frame-muted: #60404d;
 }
 
 /* The pixel scenes keep the same sky and signal colours in both themes. */
@@ -125,14 +143,15 @@
 [data-sample="4"], .reply-spread .share:nth-child(5) { --signal: #68ebc6; --c: #15997c; }
 
 /* The illustrated rail stays dark in daylight. */
+.story-dialog,
 .app {
-  --midnight: #141021;
+  --midnight: #110c1c;
   --rail-ink: #faf5f8;
   --rail-type: #d7c8df;
-  --rail-hover: #342540;
+  --rail-hover: #35203a;
   --rail-rim: #564367;
   --starlight: #ffcf83;
-  --rose: #f19bc8;
-  --emerald: #72e4bc;
-  --nebula: #743783;
+  --rose: #ff9eba;
+  --emerald: #91f6cb;
+  --nebula: #943763;
 }

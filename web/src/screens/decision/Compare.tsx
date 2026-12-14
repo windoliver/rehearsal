@@ -1,3 +1,5 @@
+import { StoryButton } from "../../stage/Stage";
+import { comparisonStory } from "../../stage/story";
 import { useState } from "react";
 import { Link } from "../../app/Link";
 import { navigate } from "../../app/router";
@@ -336,6 +338,7 @@ export function LiveCompare({ id }: { id: string }) {
   const money = useRemote<Money>("/view/compare/" + key(id) + "/money");
   const paths = money.data?.decision === "paths" ? money.data : undefined;
   const outcomes = !paths && money.vs.status !== "loading";
+  const story = v && outcomes ? comparisonStory(v,selected) : null;
   return (
     <Screen
       title="Compare choices"
@@ -344,6 +347,7 @@ export function LiveCompare({ id }: { id: string }) {
       notice={notice}
       actions={
         <>
+          {story && <StoryButton story={story} />}
           {v && <Link href={"/world?focus=" + key(v.subject)}>Open map</Link>}
           <Link href="/today" className="btn">
             Today

@@ -1,6 +1,6 @@
 # What did Maya actually ask for?
 
-[All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 42s](map.mp4?raw=1)
+[All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 46s](map.mp4?raw=1)
 
 Trace a survey request through the original messages, a project relationship and the decision it informs.
 
@@ -14,12 +14,13 @@ Trace a survey request through the original messages, a project relationship and
 - `0:06` **Source** · Read the reply. Maya wants the survey one section at a time.
 - `0:10` **Statement** · “Replied that afternoon” is an interpretation you can correct.
 - `0:14` **Relationship** · Maya reviews Cedar. The strength of that effect is an assumption.
-- `0:18` **Decision** · Follow the link to the open question about section two.
-- `0:21` **Results** · Both ways of asking get a reply in 42.5% of runs. Check the ranges.
-- `0:25` **Comparison** · The two choices tie. How much does the model actually know?
-- `0:29` **Walkthrough** · Retrace the original request for a review of section one.
-- `0:33` **Reply** · Maya’s wording tells you how to frame the next request.
-- `0:37` **One section at a time.** · Record — Maya’s message · Request — One section · Assumption — How she’ll respond. Her message supports a shorter request. It cannot tell you whether she’ll agree.
+- `0:18` **Check the link** · Hide model links. The original message stays on the map.
+- `0:22` **Decision** · Follow the link to the open question about section two.
+- `0:25` **Results** · Both ways of asking get a reply in 52.5% of runs. Check the intervals.
+- `0:29` **Comparison** · The two choices tie. How much does the model actually know?
+- `0:33` **Walkthrough** · Retrace the original request for a review of section one.
+- `0:37` **Reply** · Maya’s wording tells you how to frame the next request.
+- `0:41` **One section at a time.** · Record — Maya’s message · Request — One section · Assumption — How she’ll respond. Her message supports a shorter request. It cannot tell you whether she’ll agree.
 
 </details>
 

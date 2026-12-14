@@ -1,4 +1,4 @@
-/* Twelve drawings of the Timekeeper. Pause and reduced motion leave a complete frame. */
+/* Twelve frames of the Timekeeper’s dial. Pause and reduced motion leave a complete frame. */
 .side .pixel-window {
   position: relative;
   flex: none;
@@ -14,7 +14,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: url("/pixel/timekeeper.png") 0 0 / 1200% 100% no-repeat;
+  background: url("/pixel/ark-timekeeper.png") 0 0 / 1200% 100% no-repeat;
   image-rendering: pixelated;
 }
 @keyframes timekeeper { to { background-position-x: 100%; } }

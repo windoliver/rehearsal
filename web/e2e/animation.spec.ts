@@ -41,3 +41,18 @@ test("a recorded run plays, pauses, and steps without losing its timeline", asyn
   await expect(steps.nth(1)).toHaveAttribute("aria-current", "step");
   await expect(steps).toHaveCount(count);
 });
+
+test("the Ark scenery frames the existing title without covering phone controls", async ({ page }) => {
+  await open(page, "/today");
+  await expect(page.locator(".app")).toHaveAttribute("data-screen","today",{timeout:1800});
+  const scene = page.locator(".side .pixel-window");
+  expect(await scene.evaluate(el => getComputedStyle(el, "::before").backgroundImage)).toContain("ark-timekeeper");
+  const view = page.locator(".screen");
+  await expect(view).toHaveCSS("background-image", /harbor/);
+  for (const width of [320, 375, 740, 1280]) {
+    await page.setViewportSize({width,height:780});
+    const tab = page.locator(".side nav a").first();
+    expect(await tab.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});

@@ -34,3 +34,19 @@ test("the offline demo player follows all 16 transcripts and keeps captions outs
   }
   expect(errors).toEqual([]);
 });
+
+test("the Last Ark exercise distinguishes a unique plan, mixed records and a later departure", async ({page}) => {
+  const file = pathToFileURL(join(import.meta.dirname, "../../docs/media/last-ark/play.html"));
+  await page.setViewportSize({width:375,height:800});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto(file.href);
+  await expect(page.locator("#board button")).toHaveCount(30);
+  await expect(page.locator("#board .safe")).toHaveCount(1);
+  await page.locator("#board .safe").click();
+  await expect(page.locator("#outcome")).toContainText("5:59");
+  await page.locator("#ready").selectOption("57");
+  await expect(page.locator("#board .safe")).toHaveCount(0);
+  await page.locator("#evidence").selectOption("conflict");
+  await expect(page.locator("#outcome")).toContainText("No crossing");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});

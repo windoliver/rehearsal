@@ -226,19 +226,23 @@ export function simulationNote(why: string) {
     : why;
 }
 
+export function verdictReason(why: string) {
+  const reason =
+    why === "no scored record under this set-up yet"
+      ? "There are no past results to check this forecast against yet. You can still compare the options."
+      : why === "the choices' 80% intervals overlap"
+        ? "The results are too close to call. The estimated ranges overlap."
+        : why;
+  return simulationNote(reason);
+}
+
 export function Pick({ verdict, choices, complete }: { verdict?: Verdict; choices: Choice[]; complete?: boolean }) {
   if (!verdict) return <span>{complete ? "No recommendation. Review the outcomes for each choice." : "Waiting for simulation results."}</span>;
   const picked = choices.find((c) => c.choice === verdict.choice);
-  const reason =
-    verdict.why === "no scored record under this set-up yet"
-      ? "There are no past results to check this forecast against yet. You can still compare the options."
-      : verdict.why === "the choices' 80% intervals overlap"
-        ? "The results are too close to call. The estimated ranges overlap."
-        : verdict.why;
   return (
     <>
       <b>{picked ? "Pick · " + sentence(picked.about) : verdict.shown === "held_back" ? "Recommendation held back" : "No recommendation"}</b> ·{" "}
-      {simulationNote(reason)}
+      {verdictReason(verdict.why)}
     </>
   );
 }

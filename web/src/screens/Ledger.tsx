@@ -1,7 +1,9 @@
+import { StoryButton } from "../stage/Stage";
+import { formatSaid, ledgerStory } from "../stage/story";
 import { Calibration } from "./Calibration";
 import { SpotCheck } from "./decision/Library";
 import { Component, useCallback, useState, type ReactNode } from "react";
-import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said } from "../view";
+import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { Btn, Buttons, Head } from "../app/common";
@@ -9,11 +11,6 @@ import { Card, Panel } from "../parts/Panel";
 import { StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
-
-/** What a forecast said, in its answer shape: a probability, or a range. */
-function said(s: Said) {
-  return s.shape === "outcomes" ? `${s.p}%` : `${s.lo} to ${s.hi} ${s.unit}`;
-}
 
 function emptyForecasts(guide?: ForecastGuidance): string {
   if (guide?.state === "historical") {
@@ -141,6 +138,7 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
       {pages && <Paging page={pages} go={go} />}
       <Table className={pages ? "led paged" : "led"} label="Forecasts" head={["Forecast", { label: "Said", className: "num" }, "Due", "Result", { label: "Score", className: "num" }, "What changed"]}>
         {rows.map((r, i) => {
+          const story = ledgerStory(r);
           const scored = r.result !== "open" && r.result !== "void";
           return (
             <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}>
@@ -154,13 +152,13 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
                   </>
                 )}
               </td>
-              <td className="p">{said(r.said)}</td>
+              <td className="p">{formatSaid(r.said)}</td>
               <td>{r.due}</td>
               <td>
                 <Result r={r} />
               </td>
               <td className="p" data-score="">
-                {scored ? r.superseded ? <s>{r.score}</s> : r.score : ""}
+                {scored ? r.superseded ? <s>{r.score}</s> : story ? <StoryButton story={story}>{r.score}</StoryButton> : r.score : ""}
                 {scored && r.baseline && <small>{r.baseline}</small>}
               </td>
               <td>{scored ? r.changed : ""}</td>

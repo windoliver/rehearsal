@@ -1,6 +1,6 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { served, useView } from "../data/source";
@@ -19,6 +19,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
   const params = new URLSearchParams(useLocation().search);
   const mine = params.has("me");
   const requested = params.get("focus");
+  const [models, showModels] = useState(true);
   const [query, search] = useState("");
   const [browsing, browse] = useState(false);
   const newest = [...(graph.activity ?? [])].sort((a, b) => b.last.localeCompare(a.last))[0];
@@ -63,7 +64,12 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         <Link href={mine ? focusUrl(focus.id) : "/world?me"}>{mine ? "Show entities" : "My connections"}</Link>
         <div className="km-legend">
           <span data-tone="fact">Observed</span>
-          <span data-tone="model">Model</span>
+          {!mine && graph.edges.length > 0 && (
+            <button type="button" className="km-filter" data-tone="model" aria-pressed={models}
+              onClick={() => showModels(!models)} title="Show or hide assumed relationships">
+              Model links
+            </button>
+          )}
           <span data-tone="run">Decision</span>
         </div>
         {browsing && (
@@ -80,9 +86,9 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         )}
       </div>
       {mine ? <MyConnections graph={graph} /> : (
-        <Neighbourhood key={focus.id} focus={focus} visit={visit} focusPin={requested !== null && !browsing} />
+        <Neighbourhood models={models} key={focus.id} focus={focus} visit={visit} focusPin={requested !== null && !browsing} />
       )}
-      {!mine && graph.edges.length > 0 && (
+      {!mine && models && graph.edges.length > 0 && (
         <div className="relation-list km-links">
           {graph.edges.map((e, i) => {
             const a = graph.nodes.find((n) => n.id === e.from),
@@ -116,6 +122,7 @@ type Pin = {
   symbol: string;
   caption?: string;
   compact?: string;
+  provenance?: string;
 };
 
 // "You" is a view of your exchanges, never a synthetic contact or a
@@ -208,7 +215,13 @@ function MyConnections({ graph }: { graph: Graph }) {
   );
 }
 
-function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (id: string) => void; focusPin: boolean }) {
+type Connection = Overview["links"][number];
+const linkKey = (link: Connection) => JSON.stringify([link.id, link.label, link.incoming, link.observed]);
+
+function Neighbourhood({ focus, visit, focusPin, models }: {
+  focus: GraphNode; visit: (id: string) => void; focusPin: boolean; models: boolean;
+}) {
+  const board = useRef<HTMLDivElement>(null);
   const state = useView<EntityView>("entity", focus.id);
   const [selection, select] = useState("focus");
   const [walking, walk] = useState(false);
@@ -218,6 +231,30 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
     o = v.overview;
   if (!o) return <Link href={cardUrl(focus)}>Open {focus.label}</Link>;
   const person = shortLabel(focus.label);
+  const links = o.links.filter(l => models || l.observed);
+  // Keep the first landmark fixed. A selection outside the two slots takes the second one.
+  const visibleLinks = links.slice(0, 2);
+  const picked = links.find(l => linkKey(l) === selection);
+  if (picked && !visibleLinks.includes(picked)) visibleLinks[1] = picked;
+  const modelPart = (m: EntityView["modelled"][number], i: number) => (
+    <div className="km-meta" key={i}>
+      {m.part === "people/replied" ? "Reply model" : m.part} · {m.grounding}
+    </div>
+  );
+  const connections = links.length > 2 && (
+    <details className="km-index">
+      <summary>All {links.length} connections</summary>
+      {links.map(l => (
+        <button type="button" key={linkKey(l)} onClick={() => {
+          walk(false);
+          select(linkKey(l));
+          requestAnimationFrame(() => board.current?.querySelector<HTMLButtonElement>('.km-pin[aria-pressed=true]')?.focus());
+        }}>
+          <b>{l.name}</b> · {l.observed ? "Shared evidence" : "Model assumption"} · {l.label}
+        </button>
+      ))}
+    </details>
+  );
   const beliefs = v.panels.beliefs.status === "ready" ? v.panels.beliefs.data.rows : [];
   const records = [...o.recent].reverse();
   const pins: Pin[] = [];
@@ -300,6 +337,10 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
       <>
         <h3>{person}</h3>
         {person !== focus.label && <small>{focus.label}</small>}
+        <div className="km-meta">
+          {o.last ? "Last record · " + o.last : "No dated activity in this overview"}
+        </div>
+        {connections}
         {o.topics.map((t) => (
           <p key={t.name}>
             <b>{t.name}</b> · {t.count}
@@ -321,11 +362,13 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
           </blockquote>
         )}
         {!o.recent.length && <p>{v.summary}</p>}
-        {v.modelled.slice(0, 2).map((m, i) => (
-          <div className="km-meta" key={i}>
-            {m.part === "people/replied" ? "Reply model" : m.part} · {m.grounding}
-          </div>
-        ))}
+        {v.modelled.slice(0, 2).map(modelPart)}
+        {v.modelled.length > 2 && (
+          <details>
+            <summary>{v.modelled.length - 2} more model {v.modelled.length === 3 ? "part" : "parts"}</summary>
+            {v.modelled.slice(2).map(modelPart)}
+          </details>
+        )}
       </>
     ),
   });
@@ -393,9 +436,12 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
   );
   // Keep a stable overview even when many people attend one meeting. Every
   // neighbour remains reachable from the selected link's list.
-  o.links.slice(0, 2).forEach((l, i) => {
+  visibleLinks.forEach((l, i) => {
     pins.push({
-      id: "link" + i,
+      id: linkKey(l),
+      provenance: l.observed
+        ? "Observed together · " + l.label + ". No influence is implied."
+        : "Model assumption · " + l.label + (l.since ? " · since " + stamp(l.since) : ""),
       tone: l.observed ? "fact" : "model",
       title: l.label.split(" · ")[0],
       label: shortLabel(l.name),
@@ -406,21 +452,12 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
       body: (
         <>
           {linkBody(l)}
-          {o.links.length > 1 && (
-            <details>
-              <summary>Other connections ({o.links.length - 1})</summary>
-              {o.links
-                .filter((link) => link !== l)
-                .map((link, j) => (
-                  <div key={j}>{linkBody(link)}</div>
-                ))}
-            </details>
-          )}
+          {connections}
         </>
       ),
     });
   });
-  if (o.links.length < 2 && o.topics.length)
+  if (links.length < 2 && o.topics.length)
     pins.push({
       id: "topic",
       tone: "fact",
@@ -497,11 +534,11 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
   }
   const selected = pins.find((p) => p.id === selection) ?? pins.find((p) => p.id === "focus")!;
   const index = pins.indexOf(selected);
-  const shared = o.links.filter((l) => l.observed);
+  const shared = links.filter((l) => l.observed);
   return (
     <>
       <div className="km-workspace">
-        <div className="km-board">
+        <div className="km-board" ref={board}>
           <MapDiagram
             pins={pins}
             active={selected}
@@ -540,6 +577,8 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
               <>
                 <span>
                   {pins.length} nodes · {person}
+                  {links.length > 2 && " · " + visibleLinks.length + " of " + links.length + " connections"}
+                  {!models && o.links.length > links.length && " · " + (o.links.length - links.length) + " hidden"}
                 </span>
                 {pins.length > 1 && (
                   <button
@@ -556,7 +595,7 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
             )}
           </div>
         </div>
-        <section className="km-detail" aria-label="Selected context" aria-live="polite" data-tone={selected.tone}>
+        <section key={selected.id} className="km-detail" aria-label="Selected context" aria-live="polite" data-tone={selected.tone}>
           <small className="km-kicker">{selected.title}</small>
           {selected.body}
           <Link className="km-open" data-scored={String(focus.scored)} href={cardUrl(focus)}>
@@ -568,9 +607,10 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
         <div role="group" aria-label="Shared evidence" className="km-links">
           {shared.slice(0, 6).map((l) => (
             <span key={l.id}>
-              {person} ↔ <Link href={"/world/" + l.kind + "/" + l.id}>{shortLabel(l.name)}</Link> · {l.label}
+              {person} ↔ <Link href={"/world/" + l.kind + "/" + encodeURIComponent(l.id)}>{shortLabel(l.name)}</Link> · {l.label}
             </span>
           ))}
+          {shared.length > 6 && <small>6 of {shared.length} shared links · Select {person} for all connections.</small>}
         </div>
       )}
     </>
@@ -666,6 +706,8 @@ function MapDiagram({ pins, active, choose, focusPin = false }: {
             type="button"
             key={"edge" + p.id}
             className="km-edge"
+            title={p.provenance}
+            aria-description={p.provenance}
             aria-label={"Show " + p.relation + " · " + p.label}
             onClick={() => choose(p.id)}
             style={{ left: (48 + p.x) / 2 + "%", top: (48 + p.y) / 2 + "%" }}
@@ -678,6 +720,8 @@ function MapDiagram({ pins, active, choose, focusPin = false }: {
           type="button"
           key={p.id}
           className="km-pin"
+          title={p.provenance}
+          aria-description={p.provenance}
           autoFocus={p.id === "focus" && focusPin}
           style={{ left: p.x + "%", top: p.y + "%" }}
           data-tone={p.tone}

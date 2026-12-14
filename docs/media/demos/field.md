@@ -17,8 +17,8 @@ The crew must send a survey before the relay sleeps. Follow a suspected delay, l
 - `0:19` **Four choices** · The results are too close to call after 200 paired runs.
 - `0:23` **Timing rule** · A check takes one hour. The model assumes no improvement in signal.
 - `0:27` **Guidance** · Only the signal-check choice offers this passage.
-- `0:31` **One run** · In this run the upload starts, but there’s no receipt before closing.
-- `0:35` **The check costs an hour.** · Start now — 67% on time · Check first — 62% on time · Wait 3 h — 31% on time. This model has no evidence of a speed boost. The two leading plans are too close to call.
+- `0:31` **One run** · After an hour for the check, this upload arrives before closing.
+- `0:35` **The check costs an hour.** · Start now — 64.5% on time · Check first — 62.5% on time · Wait 3 h — 27.5% on time. This model has no evidence of a speed boost. The two leading plans are too close to call.
 
 </details>
 

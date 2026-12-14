@@ -1,5 +1,7 @@
 # Rehearsal screens
 
+Start UI changes with the [Last Ark design system](design-system.md). It includes the component preview, the meaning of the frames, and the checks for new stories.
+
 [Run the demo](../README.md#quickstart) to use the real app with invented data. [Open the seven stories](../docs/tour.html) from the checkout to explore screenshots and commands without installing anything.
 
 | Mode | What you see |
@@ -13,7 +15,7 @@ On a new folder, **Today → Add a person** opens a person interview in **World*
 
 ### Pixel characters
 
-The live app opens in Crystal night. Use `/theme` for daylight. The sidebar uses twelve poses of [Nyra from *Twice*](../docs/media/twice/README.md#character-craft). She holds a still pose when reduced motion is enabled. The train and clock share the film’s scenery.
+The live app opens in Ark night. Use `/theme` for daylight. The harbor and the Timekeeper come from [The Last Ark](../docs/media/last-ark/README.md). A twelve-frame dial surrounds the portrait. Reduced motion holds a still frame.
 
 The [chat](../docs/media/demos/chat.md) and [field](../docs/media/demos/relay.md) scenes use three fictional characters. The artwork stays in [public/pixel](public/pixel/). Changing a model or importing a person's records never generates a portrait.
 

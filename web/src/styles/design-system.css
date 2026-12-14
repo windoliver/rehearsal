@@ -1,0 +1,25 @@
+.app.catalogue {
+  display: block;
+  max-width: 1240px;
+  margin: auto;
+}
+.catalogue .swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: var(--sp-7);
+}
+.swatches > div {
+  padding: var(--sp-6);
+  border-left: 4px solid;
+}
+.swatches p {
+  margin: var(--sp-3) 0 0;
+  color: var(--ink-2);
+}
+.catalogue .panel-b > h2 {
+  font: var(--heading-font);
+  margin-bottom: var(--sp-7);
+}
+.catalogue .cols {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+}

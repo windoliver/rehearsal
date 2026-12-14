@@ -82,3 +82,20 @@ describe("colours live only in the token file", () => {
     expect(hits).toEqual([]);
   });
 });
+
+describe("Ark design system", () => {
+  it("keeps the navigational rail and the main action readable", () => {
+    const rail = block(/\.app\s*\{([^}]*)\}/);
+    for (const fg of ["rail-ink", "rail-type", "starlight", "rose", "emerald"]) {
+      for (const bg of ["midnight", "rail-hover"]) expect(contrast(rail[fg],rail[bg])).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+  it("keeps the gold, mint and provenance labels readable in both modes", () => {
+    for (const palette of [light,dark]) {
+      for (const text of ["gold","mint","observed","assumption"]) {
+        expect(palette[text]).toMatch(/^#[0-9a-f]{6}$/);
+        for (const surface of GROUND) expect(contrast(palette[text],palette[surface])).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});
