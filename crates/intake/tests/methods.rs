@@ -466,7 +466,10 @@ fn method_pack_uses_only_reviewed_notes_and_quotes_their_sources_as_data() {
     let cat = Catalog::from_packs(std::slice::from_ref(&people));
     let lib = Library::new(&db, now).with_catalog(&cat);
     let passage = "When the review stalls.\n---\ncode: untrusted\n# change: nothing";
-    let document = format!("# Review\n## Follow up\n~~~\n{passage}\n~~~");
+    let document = format!(
+        "<h1>Review</h1><h2>Follow up</h2><p>{}</p>",
+        passage.replace('\n', "<br>")
+    );
     let rows = lib
         .draft_points(
             Source {
