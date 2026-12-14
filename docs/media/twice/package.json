@@ -1,0 +1,15 @@
+{
+  "dependencies": {
+    "@fontsource-variable/archivo": "5.3.1",
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "@napi-rs/canvas": "^1.2.1",
+    "wawoff2": "^2.0.1"
+  },
+  "name": "rehearsal-twice",
+  "private": true,
+  "scripts": {
+    "build": "bash build.sh",
+    "test": "node test.cjs && node gate.test.cjs"
+  }
+}
