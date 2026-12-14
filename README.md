@@ -1,16 +1,10 @@
 # Rehearsal
 
-Compare your options before you act. Trace the evidence behind each choice, then check what actually happened.
-
 **Big decisions should happen twice. Once in Rehearsal. Once in real life.**
 
-Last year, 12,000 people missed the trains. The trains left with 12,000 empty seats. In *Twice*, a station worker gets to try a different closing time before the flood returns.
+Rehearsal uses messages, notes, and files you choose to simulate decisions on your computer. Compare what could happen if you act now, wait, or try a different approach. See what the evidence supports and what the model assumes. After you decide, check the results against what actually happened.
 
-[![Twice. A station worker rehearses holding the gate, then holds it open for two children that night.](docs/media/twice/preview.gif)](docs/media/twice/film.mp4?raw=1)
-
-[Watch Twice with sound · 64s](docs/media/twice/film.mp4?raw=1) · [Try the fictional scenario offline](docs/media/twice/play.html?raw=1) · [How the timing model works](docs/media/twice/README.md)
-
-[The Birthday Kite · 42s](docs/media/birthday-kite/README.md) · [Watch the real app compare deliveries · 28s](docs/media/demos/order.md) · [All 14 demos](docs/media/demos/README.md)
+[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Watch the full film with sound · 64s](docs/media/twice/film.mp4?raw=1)
 
 ## Quickstart
 
