@@ -22,6 +22,10 @@
       "status": "failed",
       "error": "Source state could not be read: the server did not answer on 127.0.0.1."
     },
+    "automated": {
+      "status": "failed",
+      "error": "The server did not answer for this panel. It will be read again at the next sync."
+    },
     "inbox": {
       "status": "failed",
       "error": "The server did not answer for this panel. It will be read again at the next sync."

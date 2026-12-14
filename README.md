@@ -1,20 +1,30 @@
 # Rehearsal
 
-Compare your options before you act. Trace the evidence behind each choice, then check what actually happened.
-
 **Big decisions should happen twice. Once in Rehearsal. Once in real life.**
 
-Last year, 12,000 people missed the trains. The trains left with 12,000 empty seats. In *Twice*, a station worker gets to try a different closing time before the flood returns.
+Rehearsal runs on your computer. Use your own messages, notes, and files to simulate what might happen if you act now, wait, or try another approach. See the evidence and assumptions behind each option, then check the results against what actually happened.
 
-[![Twice. A station worker rehearses holding the gate, then holds it open for two children that night.](docs/media/twice/preview.gif)](docs/media/twice/film.mp4?raw=1)
+https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
 
-[Watch Twice with sound · 64s](docs/media/twice/film.mp4?raw=1) · [Try the fictional scenario offline](docs/media/twice/play.html?raw=1) · [How the timing model works](docs/media/twice/README.md)
+[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
 
-[The Birthday Kite · 42s](docs/media/birthday-kite/README.md) · [Watch the real app compare deliveries · 28s](docs/media/demos/order.md) · [All 14 demos](docs/media/demos/README.md)
+## Install
+
+Paste this into Claude Code or Codex. It needs no build tools and no copy of this repository.
+
+```text
+Install Rehearsal for me and open it. Follow "For agents" in https://github.com/windoliver/rehearsal/blob/main/docs/install.md
+```
+
+**No agent?** Run this on macOS or Linux, then `rehearsal up`. [Install guide](docs/install.md)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.sh | sh
+```
 
 ## Quickstart
 
-Open this repository and enter **one command in your agent chat**.
+To build from source and let your agent guide you, open this repository and enter **one command in your agent chat**.
 
 | Claude Code | Codex |
 |---|---|

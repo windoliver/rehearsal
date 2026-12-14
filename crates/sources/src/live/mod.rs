@@ -228,6 +228,7 @@ impl<'a> Reader<'a> {
                 to: if sent { vec![] } else { vec![me.clone()] },
                 cc: vec![],
             },
+            automated: None,
         }
     }
     fn deleted(&self, from: &Cursor, id: &str) -> Event {

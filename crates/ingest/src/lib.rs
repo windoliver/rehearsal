@@ -22,6 +22,8 @@
 //!   time, and the sync job is registered on the scheduler.
 //! - [`files`] and [`handoff`]: `rehearsal add <file>` and `rehearsal ingest --stdin`.
 //! - [`inbox`]: one inbox for anything you give it (package 6.2).
+//! - [`senders`]: records marked automated, by sender, and your overrule of a sender
+//!   either way (issue #128).
 //!
 //! The library keeps its own tables beside the store's (`ingest_*`), reached through
 //! [`store::Db::read_sql`] and [`store::Db::write_sql`]. The app only reads from the
@@ -46,6 +48,7 @@ pub mod identity;
 pub mod inbox;
 pub mod job;
 pub mod retention;
+pub mod senders;
 mod stage;
 mod tables;
 
@@ -55,6 +58,7 @@ pub use files::{AddFile, Added, add_file};
 pub use handoff::{HandedIn, StoredId, hand_in};
 pub use identity::{Identities, IdentityVersion, MergeId};
 pub use job::{Report, SourceReport, Unwired, Wire, sync};
+pub use senders::{Sender, Senders};
 pub use stage::{Part, Raw, Staged};
 
 /// One route by which a record arrived: the envelope's `seen_via` line.
