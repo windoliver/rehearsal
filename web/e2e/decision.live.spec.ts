@@ -229,7 +229,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "today");
   await link(page, "Compare choices").first().click();
   await expect(page.locator("main")).toContainText("80% interval", { timeout: 180000 });
-  await expect(page.locator("main")).toContainText("untested", { timeout: 180000 });
+  await expect(page.locator(".comparison-gap").first()).toContainText("Still need outcomes for one or both choices", { timeout: 180000 });
   await expect(
     page
       .locator(".cmp tr")
@@ -296,7 +296,8 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "ledger");
   await expect(judge.getByRole("button", { name: /^5.*agrees/ })).toBeVisible();
   await judge.getByRole("button", { name: /^5/ }).click();
-  await expect(judge).toContainText("No judged result");
+  await expect(judge).toContainText("No replies need a review");
+  await expect(judge).toContainText("Review a reply");
   // Ann still passes, but a second speaker in the job does not.
   expect(await change("second speaker")).toBe(0);
   for (const url of [run.href, fork]) {

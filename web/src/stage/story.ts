@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import type { Comparison } from "../screens/decision/Compare";
 import type { LedgerRow, Said } from "../view";
-import { percent, pretty, sentence, verdictReason } from "../screens/decision/shared";
+import { missingVerdict, percent, pretty, sentence, verdictReason } from "../screens/decision/shared";
 
 export const names = {
   record: "Record",
@@ -102,8 +102,7 @@ export function comparisonStory(v: Comparison, explore?: string): Story | null {
     ? "The two leading choices scored the same in all " + s.order.pairs + " paired runs."
     : "";
   const reason =
-    [tie, v.verdict ? verdictReason(v.verdict.why) : ""].filter(Boolean).join(" ") ||
-    "Review the outcomes for each choice.";
+    [tie, v.verdict ? verdictReason(v.verdict.why) : missingVerdict(v.record?.scored)].filter(Boolean).join(" ");
   const scenes: Scene[] = [
     { kind: "record", title: v.text, caption: "Decision · " + question, simulated: false },
     {

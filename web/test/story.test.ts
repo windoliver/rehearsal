@@ -121,3 +121,22 @@ it("a tied result explains the tie even if the recorded verdict has not arrived"
   expect(story.scenes.at(-1)?.caption).toContain("40 paired runs");
   expect(story.scenes.at(-1)?.caption).not.toContain("tie for first"); // A tie is not a pick.
 });
+
+it("a clear simulated lead with no verdict or track record explains why it cannot recommend", () => {
+  const order = {
+    leader: choices[0].choice,
+    runner_up: choices[1].choice,
+    pairs: 40,
+    estimate: 0.16,
+    low: 0.04,
+    high: 0.27,
+    identical: false,
+  };
+  const story = comparisonStory({
+    ...example,
+    verdict: undefined,
+    record: { scored: 0, compared: 0, beats_baselines: false },
+    shown: { ...example.shown!, order },
+  })!;
+  expect(story.scenes.at(-1)?.caption).toMatch(/no past results|no scored history/i);
+});

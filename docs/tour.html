@@ -322,7 +322,7 @@ function cashReplay(node){
   const rows=[
     ["Spend $250 less each month", "$7,041", 55.2],
     ["Ask first", "$4,014", 88.6],
-    ["Do nothing", "$4,204", 90]
+    ["Do nothing", "$4,014", 88.6]
   ];
   node.innerHTML=`<label>Compare a sample choice
       <select>${rows.map(([name])=>`<option>${name}</option>`).join('')}</select>
@@ -333,6 +333,7 @@ function cashReplay(node){
   function update(){
     const [,median,risk]=rows[choice.selectedIndex];
     node.querySelector('[role=status]').textContent=`Median after 12 months · ${median}. In ${risk}% of the 500 paths, the balance dips below $6,000 at least once.`;
+    if (choice.selectedIndex === 1) node.querySelector('[role=status]').textContent += " Asking has no modeled effect on cash flow. Both choices use the same monthly draws.";
     node.querySelector('.crossings span').style.width=risk+'%';
   }
   choice.onchange=update;

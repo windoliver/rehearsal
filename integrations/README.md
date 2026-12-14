@@ -17,6 +17,7 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 | No action, `setup` or `start` | Your own local folder and a guided first decision |
 | `session` or `session chat.jsonl` | Preview relevant user messages here or in one selected local session |
 | `chat Maya` | Open private message or email practice for Maya |
+| `replay personal` | [Walk through seven sent messages](../docs/getting-started.md#replay-a-recording-in-the-app) in an isolated browser |
 | `story` | [Watch a saved comparison or export an outcome](#watch-and-export-a-story) |
 | `demo` or `map` | A first decision or the evidence behind it |
 | `case` | A hypothesis with conflicting sources |

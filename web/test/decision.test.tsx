@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Pick, date, fidelityReason } from "../src/screens/decision/shared";
+import { Pick, date, fidelityReason, rationale } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -29,4 +29,18 @@ test("a date in another year says its year, and one in this year does not", () =
   next.setFullYear(now.getFullYear() + 1);
   expect(date(next.toISOString())).toContain(String(next.getFullYear()));
   expect(date(now.toISOString())).not.toContain(String(now.getFullYear()));
+});
+
+test("a listed move is an option, not an endorsement", () => {
+  for (const trigger of ["advisor/described", "delivery/late"]) {
+    const move = {
+      choice: "wait",
+      about: "Wait three hours",
+      why: "a move the pack lists for " + trigger,
+      role: "move",
+      opens: [],
+      not_forecast: [],
+    };
+    expect(rationale(move)).not.toMatch(/suggested|recommended/i);
+  }
 });

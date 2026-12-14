@@ -24,6 +24,10 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     viewport: { width: 1280, height: 900 },
     trace: "off",
+    ...(process.env.REHEARSAL_GUIDED_REPLAY === "1" ? {
+      headless: process.env.CI === "true",
+      launchOptions: { slowMo: 450 },
+    } : {}),
     ...(process.env.REHEARSAL_RECORD_DEMOS === "1" ? {
       video: { mode: "on" as const, size: { width: 1280, height: 900 } },
       launchOptions: { slowMo: 260 },

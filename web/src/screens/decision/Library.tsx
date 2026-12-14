@@ -254,17 +254,17 @@ export function SpotCheck() {
   return (
     <Panel
       id="ledger.judge"
-      title="Check the judge"
-      note="1 judged result in 20"
+      title="Review a reply"
+      note="Check 1 in 20 automatically interpreted replies"
       panel={vs.status === "ready" ? { status: "ready", data: vs.view } : vs}
       isEmpty={(d) => !d.checks.length}
-      empty="No judged result is waiting for a check."
+      empty="No replies need a review."
     >
       {({ checks: [c] }) => (
         <div className="ask">
           {notice}
           <p>
-            <b>{c.about}</b> · Judge read {c.outcome}
+            <b>{c.about}</b> · Interpreted as {c.outcome}
           </p>
           <p>{c.reply ? <q className="ev">{c.reply}</q> : "Original reply unavailable"}</p>
           <p>How would you rate this reply?</p>

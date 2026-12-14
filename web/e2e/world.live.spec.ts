@@ -10,7 +10,9 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
   const data = mkdtempSync(join(tmpdir(), "rehearsal-quote-"));
   const binary = join(import.meta.dirname, "../../target/debug/rehearsal");
   const cli = (args: string[], input?: string) =>
-    execFileSync(binary, ["--data", data, ...args], { encoding: "utf8", input });
+    execFileSync(binary, ["--data", data, ...args], {
+      encoding: "utf8", input, env: { ...process.env, REHEARSAL_EXAMPLE_ROOT: data, REHEARSAL_EXAMPLE_SEED: "42" },
+    });
   try {
     for (const [name, kind] of [["Kestrel", "supplier"], ["PO-201", "order"]]) {
       cli(["intake"], [name + " for the box shipment.", "thing", name, "delivery/" + kind,

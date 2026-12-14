@@ -406,8 +406,11 @@ fn lines(
                 names.question(&question.template)
             )
         };
-        let context = (!history.shown[index])
-            .then(|| "Saved but too uncertain to show at the time".to_owned());
+        // This is the forecast's calibration threshold, not a log of what
+        // Compare displayed or whether the advisor recommended an action.
+        let context = (!history.shown[index]
+            && matches!(f.distribution, Distribution::Outcomes(_)))
+        .then(|| "No single outcome cleared the confidence threshold when saved".to_owned());
         let (said_view, p) = said(&f.distribution, &question.answer);
         let due = format::moment(question.due, now);
         let base = |result: &'static str, version: usize| LedgerRow {
@@ -541,7 +544,12 @@ fn tiles(history: &History, now: Time) -> Tiles {
             Tile {
                 label: format!("Scored, last {PERIOD_DAYS} days"),
                 value: format::count(s.scored),
-                note: format!("{} shadow, {} other", s.shadow, s.other),
+                note: match (s.shadow, s.other) {
+                    (0, 0) => "No results scored yet".into(),
+                    (0, _) => "From decisions and other forecasts".into(),
+                    (n, 0) => format!("{n} automatic"),
+                    (n, m) => format!("{n} automatic · {m} other"),
+                },
             },
             Tile {
                 label: "Brier score".into(),

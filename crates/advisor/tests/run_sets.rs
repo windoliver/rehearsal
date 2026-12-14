@@ -1050,3 +1050,27 @@ fn paired_delivery_compares_the_best_two_even_when_asked_last() {
     assert!(shown.runs.stopped_early);
     assert!(shown.words.iter().any(|line| line.contains("99%")));
 }
+
+#[test]
+fn a_worker_with_a_stale_world_leaves_a_new_subjects_runs_available() {
+    let (world, _) = people();
+    let db = folder("stale-world");
+    let mut request = ask(&["person_send_now"]);
+    request.runs = runs(4, 4);
+    let mut earlier = world.clone();
+    earlier.entities.remove(&request.subject).unwrap();
+    let stale = Runner::new(&db, &earlier).unwrap();
+    let current = Runner::new(&db, &world).unwrap();
+    current.create("fresh", &request, now()).unwrap();
+    // A new comparison may be enqueued while the scheduler is loading packs.
+    assert!(stale.work("fresh", now).is_err());
+    let seeds = JobTable::new(&db).seeds("fresh").unwrap();
+    assert!(
+        seeds
+            .iter()
+            .all(|s| s.state == SeedState::Queued && s.tries == 0)
+    );
+    let result = finish(&current, "fresh");
+    assert_eq!(result.choices[0].done, 4);
+    assert_eq!(result.runs.failed, 0);
+}

@@ -111,7 +111,12 @@ export function Frame({ vs, title, settings, children }: { vs: ViewState<unknown
   return (
     <main className="screen" data-ready={vs.status !== "loading"}>
       {children}
-      <SettingsLinks settings={settings} />
+      {!!settings?.length && (
+        <details className="note">
+          <summary>Settings for {title}</summary>
+          <SettingsLinks settings={settings} />
+        </details>
+      )}
     </main>
   );
 }

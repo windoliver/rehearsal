@@ -55,6 +55,16 @@ The demo uses a separate temporary folder and two invented messages. You can ask
 
 **Just looking?** Ask “Open the Rehearsal tour” or open [docs/tour.html](tour.html) from the checkout. The seven stories, [interactive map](tour.html#loop) and command guide work offline, with no build.
 
+### Replay a recording in the app
+
+Ask your agent **“Run the guided personal example from the demo gallery.”** The [gallery](media/demos/README.md) lists the command for each story.
+
+- **Explore freely** with `./start demo`. It opens Maya’s two-message example. Change a choice or inspect the map at your own pace. The folder stays open.
+- **Watch a guided replay** with `./start replay personal`. A script opens Chromium and walks through all four invented conversations, seven sent messages and one choice. It closes the temporary example when finished. The [build tools](#build-tools) are required. The launcher installs Playwright Chromium if needed.
+- **Compare the runs** with the [recordings](media/demos/README.md). In this checkout, the isolated Maya example repeats the same 45% tie. The field example repeats 57 on-time uploads in 80 runs when starting now. Personal decisions draw a new sample. The 80% interval describes uncertainty in one estimate. It does not promise where a second estimate will land. A clear simulated lead can still lack the scored history required for a recommendation.
+
+The guided chat uses stored sample replies. Your own folder needs a connected model and a successful reliability check to simulate personal replies. Without those, you can still draft and inspect evidence.
+
 ### Maya’s decision
 
 1. In **Today**, find Maya’s review request and choose **Compare choices**. A new folder has no track record, so the app can hold back a recommendation. You can still compare.
@@ -64,7 +74,7 @@ The demo uses a separate temporary folder and two invented messages. You can ask
 
 [![One captured simulation. Both message options tie at 45% of runs with a reply. The recommendation is held back.](../web/shots/live/tour-compare-light.png)](tour.html#review/2)
 
-This is one run of the demo. The percentages are shares of simulated outcomes. They can change when you run it again.
+Both messages got a reply in 18 of 40 simulated runs. The demo repeats those draws so you can check the recording. Your own comparisons use fresh draws.
 
 ### Try another story
 

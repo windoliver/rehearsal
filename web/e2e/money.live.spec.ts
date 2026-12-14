@@ -42,17 +42,31 @@ const test = base.extend<{ served: { situation: string; step: (line: string) => 
 test.describe.configure({ timeout: 480_000 });
 
 async function capture(page: Page, name: string) {
+  if (process.env.REHEARSAL_GUIDED_REPLAY || process.env.REHEARSAL_RECORD_DEMOS) return;
   const desktop = page.viewportSize()!;
+  async function theme(value: "light" | "dark") {
+    if (await page.locator("html").getAttribute("data-theme") === value) return;
+    // This fixture serves only part of the app, without the command palette.
+    // Reload through the same saved preference as the /theme command.
+    await page.evaluate(t => localStorage.setItem("rehearsal.theme", t), value);
+    await page.reload();
+    if (name === "compare") {
+      await expect(page.locator('[data-panel="compare.paths"] svg.viz')).toHaveCount(3);
+    } else {
+      await expect(page.locator("main")).toContainText("6535.15");
+    }
+  }
   async function shot(label: string) {
+    await expect(page.locator("html")).toHaveAttribute("data-theme", label === "dark" ? "dark" : "light", { timeout: 1500 });
     if (!process.env.MONEY_SHOTS) return;
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: join(import.meta.dirname, "../shots/live/money-" + name + "-" + label + ".png"), fullPage: true, animations: "disabled" });
   }
-  await page.emulateMedia({ colorScheme: "light" });
+  await theme("light");
   await shot("light");
-  await page.emulateMedia({ colorScheme: "dark" });
+  await theme("dark");
   await shot("dark");
-  await page.emulateMedia({ colorScheme: "light" });
+  await theme("light");
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth), name + " at " + width).toBeLessThanOrEqual(width);
@@ -80,7 +94,10 @@ test("a money situation opens Compare in the money view, and its balance questio
   const inputs = page.locator('[data-panel="compare.inputs"]');
   await expect(inputs).toContainText(new RegExp("\\$6,845 on " + jan31));
   await expect(inputs).toContainText("$250 a month");
-  await expect(page.locator('[data-panel="compare.moves"]')).toContainText("than doing nothing");
+  const moves = page.locator('[data-panel="compare.moves"]');
+  await expect(moves).toContainText("than doing nothing");
+  await expect.soft(moves).not.toContainText("lower by $190");
+  await expect(moves).toContainText(/no modeled effect/i);
   await expect(page.locator('[data-panel="compare.about"]')).toContainText("No language model produces these numbers");
   // The money view stands in for the outcomes; the choices are still there to take.
   await expect(page.locator('[data-panel="compare.outcomes"]')).toHaveCount(0);
@@ -92,7 +109,7 @@ test("a money situation opens Compare in the money view, and its balance questio
   // Keep the choice selector in the offline cash story tied to this same seeded replay.
   expect(view.choices.map((c: { median: string[]; under_floor: number }) =>
     [Math.round(Number(c.median[12])), Math.round(c.under_floor * 1000) / 10],
-  )).toEqual([[7041, 55.2], [4014, 88.6], [4204, 90]]);
+  )).toEqual([[7041, 55.2], [4014, 88.6], [4014, 88.6]]);
   const explanation = page.getByRole("region",{name:"Behind this comparison"});
   await expect(explanation).toContainText("500");
   await expect(explanation).toContainText("sample data");
@@ -102,7 +119,7 @@ test("a money situation opens Compare in the money view, and its balance questio
   await served.step("statement");
   await page.goto(new URL("/ledger", page.url()).href);
   await expect(main).toContainText("6535.15");
-  await expect(page.locator('[data-panel="ledger.judge"]')).toContainText("No judged result is waiting for a check.");
+  await expect(page.locator('[data-panel="ledger.judge"]')).toContainText("No replies need a review.");
   await capture(page, "ledger");
 });
 

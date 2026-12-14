@@ -45,7 +45,7 @@ export function rationale(c: Choice) {
   if (c.role === "ask_first") return "Check your assumptions before you decide.";
   if (c.why.startsWith("a move the pack lists for ")) {
     const trigger = c.why.slice("a move the pack lists for ".length);
-    return trigger === "advisor/described" ? "Suggested for the situation you described." : "Suggested by " + pretty(trigger) + ".";
+    return trigger === "advisor/described" ? "One option to compare." : "Available for " + pretty(trigger) + ".";
   }
   return sentence(c.why);
 }
@@ -236,8 +236,17 @@ export function verdictReason(why: string) {
   return simulationNote(reason);
 }
 
-export function Pick({ verdict, choices, complete }: { verdict?: Verdict; choices: Choice[]; complete?: boolean }) {
-  if (!verdict) return <span>{complete ? "No recommendation. Review the outcomes for each choice." : "Waiting for simulation results."}</span>;
+// A completed job can be read before the advisor publishes its verdict.
+// Explain known limits without choosing a winner or running a second gate.
+export function missingVerdict(scored?: number) {
+  if (scored === 0) return verdictReason("no scored record under this set-up yet");
+  return "The recommendation check has no saved result yet. A simulated lead alone is insufficient.";
+}
+
+export function Pick({ verdict, choices, complete, scored }: {
+  verdict?: Verdict; choices: Choice[]; complete?: boolean; scored?: number;
+}) {
+  if (!verdict) return <span>{complete ? "No recommendation. " + missingVerdict(scored) : "Waiting for simulation results."}</span>;
   const picked = choices.find((c) => c.choice === verdict.choice);
   return (
     <>

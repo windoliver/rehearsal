@@ -85,7 +85,7 @@ function contextSummary(v: Card, goal: Focus) {
     source: record
       ? [record.reason, record.source, record.at.slice(0, 10)].filter(Boolean).join(" · ")
       : recent
-        ? recent.source + " · " + recent.at.slice(0, 10)
+        ? [recent.direction === "Measurement" && "Recorded measurement", recent.source, recent.at.slice(0, 10)].filter(Boolean).join(" · ")
         : "Add a dated observation to check the model.",
     quoted: !!(record?.detail || recent?.body),
     suggestion,
@@ -103,7 +103,9 @@ function basis(v: Card) {
       assumption: estimate.param + " · " + estimate.low + " to " + estimate.high + ", best " + estimate.best,
       why: model?.method?.reads.includes("estimate")
         ? "This model starts from your estimate and allows for variation."
-        : "This is a range you supplied. A new measurement needs your review.",
+        : v.overview.update?.sample != null
+          ? "Review the new measurement before changing this estimate."
+          : "You set this estimate. A measurement is one reading and may differ from your best estimate.",
     };
   const m = model?.method;
   if (model?.grounding === "assumed" && m) {

@@ -9,6 +9,7 @@ import { percent, sentence, series } from "./shared";
 type Path = {
   choice: string;
   about: string;
+  question_only?: boolean;
   role: "move" | "ask_first" | "do_nothing";
   low: string[];
   median: string[];
@@ -56,11 +57,17 @@ export function toPaths(m: Money): ComparePathsView {
     ? m.choices
         .filter((c) => c !== nothing)
         .map((c) => {
+          if (c.question_only) {
+            return {
+              title: sentence(c.about),
+              detail: ["Asking has no modeled effect on cash flow. It uses the same monthly draws as doing nothing."],
+            };
+          }
           const gap = end(c) - end(nothing);
           const floorText =
             floor === undefined
               ? "."
-              : `; under your floor in ${percent(c.under_floor)}% of paths against ${percent(nothing.under_floor)}%.`;
+              : `. Under your floor in ${percent(c.under_floor)}% of paths against ${percent(nothing.under_floor)}%.`;
           return {
             title: sentence(c.about),
             detail: [
@@ -132,7 +139,7 @@ export function toPaths(m: Money): ComparePathsView {
         text:
           m.choices.length === 0
             ? m.why
-            : "Arithmetic and random draws, written in code. No language model produces these numbers. Each month's net flow is drawn from a fitted spread and added to the balance to the cent. Asking first is played like doing nothing: nothing here models what an answer would change. It is a planning aid, not advice.",
+            : "Arithmetic and random draws, written in code. No language model produces these numbers. Each month's net flow is drawn from a fitted spread and added to the balance to the cent.",
       }),
     },
   };

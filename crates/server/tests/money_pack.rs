@@ -1115,12 +1115,7 @@ fn a_money_situation_opens_compare_in_the_money_view_and_its_number_question_set
             twelve.abs() < units("600.00", 4),
             "{band} at month 12: {twelve}"
         );
-        assert!(
-            (a[12] - w[12]).abs() < units("600.00", 4),
-            "{band}: {} against {}",
-            a[12],
-            w[12]
-        );
+        assert_eq!(a, w, "a question alone cannot change the {band} cash path");
     }
     let share = |c: &serde_json::Value| c["under_floor"].as_f64().unwrap();
     assert!(share(wait) > 0.05 && share(wait) < 0.95, "{}", share(wait));
@@ -1130,7 +1125,7 @@ fn a_money_situation_opens_compare_in_the_money_view_and_its_number_question_set
         share(cut),
         share(ask)
     );
-    assert!((share(ask) - share(wait)).abs() < 0.1);
+    assert_eq!(share(ask), share(wait));
     let (_, again) = read(&file, &format!("/view/compare/{}/money", situation.id));
     assert_eq!(again, view, "seeded: the same situation reads the same");
     let (code, missing) = read(&file, "/view/compare/sit-none/money");

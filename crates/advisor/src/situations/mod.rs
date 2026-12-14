@@ -341,6 +341,7 @@ pub struct Advisor<'a> {
     templates: Vec<Template>,
     classifier: Box<dyn Classify + 'a>,
     runs: Runs,
+    example_seed: Option<u64>,
     nothing_at_deadline: bool,
     scored_on_every_close: bool,
 }
@@ -356,6 +357,7 @@ impl<'a> Advisor<'a> {
             templates,
             classifier: Box::new(NoModel),
             runs: Runs::default(),
+            example_seed: None,
             nothing_at_deadline: false,
             scored_on_every_close: false,
         })
@@ -363,6 +365,13 @@ impl<'a> Advisor<'a> {
 
     pub fn with_classifier(mut self, c: impl Classify + 'a) -> Advisor<'a> {
         self.classifier = Box::new(c);
+        self
+    }
+
+    /// Reproduce the random draws of an isolated example. Ordinary decisions
+    /// derive their seeds independently from the situation identifier.
+    pub fn with_example_seed(mut self, seed: u64) -> Self {
+        self.example_seed = Some(seed);
         self
     }
 
@@ -704,7 +713,9 @@ impl<'a> Advisor<'a> {
             as_of: now,
             horizon: None,
             wider: false,
-            seed: u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0),
+            seed: self
+                .example_seed
+                .unwrap_or_else(|| u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0)),
             runs: self.runs,
         };
         let made = Runner::new(self.db, self.world).and_then(|r| r.create(&job, &ask, now));

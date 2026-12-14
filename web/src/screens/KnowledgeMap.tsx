@@ -377,7 +377,7 @@ function Neighbourhood({ focus, visit, focusPin, models }: {
     pins.push({
       id: "belief",
       title: "Statement",
-      caption: "Observation",
+      caption: b.evidence === "Your statement" ? "Your statement" : "Model claim",
       tone: "model",
       label: b.then,
       x: 48,
@@ -386,7 +386,7 @@ function Neighbourhood({ focus, visit, focusPin, models }: {
       symbol: "?",
       body: (
         <>
-          <h3>What the model believes</h3>
+          <h3>{beliefs.every(row => row.evidence === "Your statement") ? "What you told Rehearsal" : "Claims and evidence"}</h3>
           {beliefs.map((row, i) => (
             <div className="km-claim" key={row.id ?? i}>
               <small>
