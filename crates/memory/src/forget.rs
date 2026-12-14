@@ -3,7 +3,8 @@
 //! The store erases its own rows first (the belief log keeps content-free markers); then
 //! the library's tables lose every row about the person: the episodes about them or
 //! holding their words, their claims and the steps, links and reasons beside them, their
-//! cards, goals, proposals and flags, and their text in the search index and vectors.
+//! cards, goals, proposals and flags, your edits of your own card's lines about them,
+//! and their text in the search index and vectors.
 //! Deleted content is overwritten (`secure_delete`) and the index is merged afterwards.
 //!
 //! The command that asks for this is package 6.3's.
@@ -13,7 +14,7 @@ use store::Target;
 use store::rusqlite::{Connection, Transaction};
 
 use crate::episode::item;
-use crate::tables::LAST;
+use crate::tables::{LAST, VOICE_EDITS};
 use crate::text::list;
 use crate::{Memory, MemoryError, Result};
 
@@ -88,6 +89,16 @@ fn erase_rows(tx: &Transaction, who: &str) -> store::rusqlite::Result<Erased> {
     let goals = tx.execute("DELETE FROM memory_goals WHERE entity = ?1", [who])?;
     tx.execute("DELETE FROM memory_proposals WHERE entity = ?1", [who])?;
     tx.execute("DELETE FROM memory_flags WHERE entity = ?1", [who])?;
+    // Your edits of your card's lines about them. A snapshot from before the table has
+    // none.
+    let voice: bool = tx.query_row(
+        "SELECT count(*) = 1 FROM sqlite_schema WHERE name = ?1",
+        [VOICE_EDITS],
+        |r| r.get(0),
+    )?;
+    if voice {
+        tx.execute("DELETE FROM memory_voice_edits WHERE reader = ?1", [who])?;
+    }
     // Merge the index, so no old segment keeps the text.
     tx.execute(
         "INSERT INTO memory_search (memory_search) VALUES ('optimize')",

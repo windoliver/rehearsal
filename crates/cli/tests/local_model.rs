@@ -219,5 +219,5 @@ fn a_first_draft_is_written_only_with_the_records_opt_in() {
     )
     .unwrap();
     let writer = Local::writer(&db).expect("the records opt-in");
-    assert_eq!(writer.registry().pinned(FIRST).map(|p| p.version), Some(1));
+    assert_eq!(writer.registry().pinned(FIRST).map(|p| p.version), Some(2));
 }

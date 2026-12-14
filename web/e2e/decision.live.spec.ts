@@ -385,6 +385,8 @@ test("a send-now choice fills the draft box with a first draft to copy", async (
   const notes = page.locator('[data-panel="rehearse.notes"]');
   await expect(notes).toContainText("The suggested draft assumes:");
   await expect(notes).toContainText("The launch dates are settled on your side.");
+  // #133: the folder holds one message you sent, too few for your voice, and the draft says so.
+  await expect(notes).toContainText("Not written in your voice: only 1 of your sent messages is stored, and 5 are needed.");
   await expect(page.locator("main")).not.toContainText(forbidden);
   await capture(page, "first-draft");
   await button(page, "Copy my draft").click();

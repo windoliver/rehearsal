@@ -56,6 +56,8 @@ pub fn routes() -> Vec<RouteModule> {
         // 6.3 · privacy: forget, purge, export, snapshot and wipe, each erasure asked
         // twice, from the CLI and from Sources · Where data lives.
         server::privacy_routes::routes(),
+        // #133 · your own card: /voice, and edit or remove a line.
+        server::voice_routes::routes(),
     ]
 }
 
@@ -92,6 +94,8 @@ pub fn commands() -> Vec<CommandModule> {
         // install.
         crate::privacy::module(),
         crate::service::module(),
+        // #133 · your own card: voice, voice edit, voice remove.
+        crate::voice::module(),
     ]
 }
 
