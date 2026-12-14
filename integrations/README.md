@@ -159,6 +159,7 @@ A version tag releases. [`release.yml`](../.github/workflows/release.yml) builds
 2. Tag that commit. A tag that differs from the version in `Cargo.toml` stops the release before it builds.
 
    ```sh
+   git fetch origin main
    git tag v0.1.0 origin/main
    git push origin v0.1.0
    ```
