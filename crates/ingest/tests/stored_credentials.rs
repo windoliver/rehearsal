@@ -181,11 +181,20 @@ fn masking_an_old_folder_twice_changes_nothing() {
 
     // The server runs the pass once per folder, and never again.
     let now = t("2026-12-11T12:00:00Z");
-    assert_eq!(
-        credentials::mask_stored_once(&db, now).unwrap(),
-        Some(Masked::default())
-    );
-    assert_eq!(credentials::mask_stored_once(&db, now).unwrap(), None);
+    // One whose copies could not be masked has not run.
+    let failed = credentials::mask_stored_once(&db, now, |_| Err("no room".into()));
+    assert!(failed.is_err(), "{failed:?}");
+    let mut copies = Vec::new();
+    let mut once = || {
+        credentials::mask_stored_once(&db, now, |mask| {
+            copies.push(mask(&format!("password: {SECRET}")));
+            Ok(())
+        })
+        .unwrap()
+    };
+    assert_eq!(once(), Some(Masked::default()));
+    assert_eq!(once(), None);
+    assert_eq!(copies, [format!("password: {}", credentials::MARKER)]);
 }
 
 #[test]

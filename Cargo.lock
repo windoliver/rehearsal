@@ -2301,7 +2301,6 @@ dependencies = [
  "gateway",
  "ingest",
  "kernel",
- "memory",
  "privacy",
  "proptest",
  "regex",

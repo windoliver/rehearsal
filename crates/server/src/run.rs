@@ -178,9 +178,14 @@ pub fn bind(options: Options) -> Result<Bind, StartError> {
     if lock.is_some() {
         crate::screens::upload::recover(&db)?;
         // Records stored before ingest masked credentials (#129) are masked once, in
-        // place, with memory's copy of their text, before anything reads them (#147).
-        ingest::credentials::mask_stored_once(&db, options.clock.now())
-            .map_err(|e| StartError::Store(e.to_string()))?;
+        // place, with the copies of their text memory and promises keep, before anything
+        // reads them (#147).
+        ingest::credentials::mask_stored_once(&db, options.clock.now(), |mask| {
+            memory::mask_lines(&db, mask).map_err(|e| e.to_string())?;
+            commitments::mask_sentences(&db, mask).map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .map_err(|e| StartError::Store(e.to_string()))?;
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;

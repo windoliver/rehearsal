@@ -1,7 +1,7 @@
 //! #147: a server started on a data folder stored before ingest masked credentials (#129)
-//! masks its records once, before it serves, with memory's own copy of their text: Sources
-//! counts them, memory holds them masked, and outside the raw items in `blobs/` no file of
-//! the folder keeps the credential.
+//! masks its records once, before it serves, with the copies of their text memory and
+//! promises keep: Sources counts them, memory and the items hold them masked, and outside
+//! the raw items in `blobs/` no file of the folder keeps the credential.
 //!
 //! The credential and every name here are invented.
 
@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use commitments::records::Record as Read;
+use commitments::{Commitments, NoPeople};
 use ingest::{Ingest, NoHooks};
 use kernel::api::{Cursor, Page, Source, SourceError};
 use kernel::nouns::{Entity, EntityId, Event, EventId, KindId, SourceId};
@@ -23,6 +25,8 @@ use store::Db;
 use support::{folder, get, start_with, t};
 
 const SECRET: &str = "spool-of-string-fake";
+/// Its words, as the key a promise is matched by keeps them.
+const WORDS: &str = "spool of string fake";
 
 /// One page of fixed events.
 struct Fixed(SourceId, Vec<Event>);
@@ -91,8 +95,8 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// A data folder as a build before #129 left it: the chat line stored with its text and
-/// content key as they came, handed to memory as an episode about Maya, and copied in a
-/// snapshot.
+/// content key as they came, handed to memory as an episode about Maya, kept as an ask
+/// Maya made of you, and copied in a snapshot.
 fn old_folder() -> PathBuf {
     let root = folder("stored-credentials");
     let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/packs/fx");
@@ -123,13 +127,26 @@ fn old_folder() -> PathBuf {
         .unwrap();
     let mut old = item;
     old.id = EventId::new(id_of(old.content_key.as_deref().unwrap()));
-    part.staged[0].record = old;
+    part.staged[0].record = old.clone();
     let batch = ingest.batch(vec![part]).unwrap();
     ingest
         .commit(&batch, &NoHooks, t("2026-11-29T12:00:00Z"))
         .unwrap();
     let done = remember::remember(&db, None, t("2026-11-29T13:00:00Z")).unwrap();
     assert_eq!((done.stored, done.waiting), (1, 1), "{done:?}");
+    let said = old.fields["body_text"].as_text().unwrap().to_owned();
+    Commitments::open(&db)
+        .unwrap()
+        .asked(
+            &Read::of(1, old),
+            &said,
+            &said,
+            0.9,
+            "asked you",
+            &NoPeople,
+            t("2026-11-29T13:00:00Z"),
+        )
+        .unwrap();
     db.snapshot(t("2026-11-29T14:00:00Z")).unwrap();
     root
 }
@@ -165,6 +182,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// What the items list shows of each promise: what it is, and the sentence it came from.
+fn promised(root: &Path) -> Vec<(String, String)> {
+    let db = Db::open(root).unwrap();
+    let items = Commitments::open(&db).unwrap().all().unwrap();
+    items.into_iter().map(|i| (i.what, i.sentence)).collect()
+}
+
 #[test]
 fn a_server_started_on_an_old_folder_masks_its_records_before_it_serves() {
     let root = old_folder();
@@ -197,18 +221,19 @@ fn a_server_started_on_an_old_folder_masks_its_records_before_it_serves() {
     assert_eq!(row["recordsNote"], "1 with a credential masked", "{row}");
     running.stop();
 
-    assert_eq!(
-        remembered(&root),
-        vec!["Kite login password: [masked credential] (change it after Saturday)"]
-    );
+    let masked = "Kite login password: [masked credential] (change it after Saturday)";
+    assert_eq!(remembered(&root), vec![masked]);
+    assert_eq!(promised(&root), vec![(masked.into(), masked.into())]);
     let mut files = Vec::new();
     walk(&root, &mut files);
     for path in files {
         let bytes = fs::read(&path).unwrap();
-        assert!(
-            !contains(&bytes, SECRET.as_bytes()),
-            "{} keeps the credential",
-            path.display()
-        );
+        for needle in [SECRET, WORDS] {
+            assert!(
+                !contains(&bytes, needle.as_bytes()),
+                "{} keeps the credential",
+                path.display()
+            );
+        }
     }
 }

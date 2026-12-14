@@ -23,8 +23,8 @@
 //! Records stored before ingest masked are masked once, in place (#147), by [`mask_stored`]: the
 //! server runs it at start ([`mask_stored_once`]). Each keeps its id, so whatever cites it
 //! still finds it, and takes the text and content key ingest gives the same item today,
-//! so adding the item again finds it. Memory's own copy of its text is masked with it
-//! ([`memory::mask_lines`]). Its raw item stays in `blobs/`.
+//! so adding the item again finds it. The copies other packages keep of its text are
+//! masked in the same pass, by each package. Its raw item stays in `blobs/`.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -230,12 +230,17 @@ pub fn mask_stored(db: &Db) -> Result<Masked> {
 
 /// The name [`mask_stored`] is kept under once it has run on a folder. A change to what
 /// is taken for a credential takes a new name, so folders are masked again with it.
-const PASS: &str = "credentials masked in stored records and memory (#147)";
+const PASS: &str = "credentials masked in stored records and their copies (#147)";
 
-/// [`mask_stored`], and the same for the text memory copied from records, once per data
-/// folder: the server runs it at start, before it serves. What it did to the records, or
-/// `None` when it had run already. One that stops part way runs again from the start.
-pub fn mask_stored_once(db: &Db, now: Time) -> Result<Option<Masked>> {
+/// [`mask_stored`], then `copies`, once per data folder: the server runs it at start,
+/// before it serves. `copies` masks the text other packages copied from records, with the
+/// masker it is given. What was done to the records, or `None` when it had run already.
+/// One that stops part way runs again from the start.
+pub fn mask_stored_once(
+    db: &Db,
+    now: Time,
+    copies: impl FnOnce(&dyn Fn(&str) -> String) -> std::result::Result<(), String>,
+) -> Result<Option<Masked>> {
     db.write_sql(|tx| {
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS ingest_passes (
@@ -256,7 +261,7 @@ pub fn mask_stored_once(db: &Db, now: Time) -> Result<Option<Masked>> {
         return Ok(None);
     }
     let masked = mask_stored(db)?;
-    memory::mask_lines(db, |text| mask(text).0).map_err(|e| IngestError::Store(e.to_string()))?;
+    copies(&|text| mask(text).0).map_err(IngestError::Store)?;
     db.write_sql(|tx| {
         tx.execute(
             "INSERT INTO ingest_passes (name, done_at) VALUES (?1, ?2)",
