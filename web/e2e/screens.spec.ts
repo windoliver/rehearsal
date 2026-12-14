@@ -94,6 +94,7 @@ test.describe("every row of “Where each feature lives” has its panel", () =>
     ["The judge's spot checks", "/ledger", "ledger", "judge", [/Check the judge/, /Agree/, /Can't tell/]],
     ["Scope, stale sources and sign-in errors", "/sources", "sources", "sources", [/4 DMs, #atlas/, /Stale/, /Needs sign-in/]],
     ["The never-read list", "/sources", "sources", "never", [/#hr-private/]],
+    ["Automated senders, why, and your word on one", "/sources", "sources", "automated", [/631 records from 4 senders/, /notifications@code\.example/, /List-Id/, /you said it is a person/]],
     ["Inbox receipts", "/sources", "sources", "inbox", [/notes-misc\.txt/, /Fits no route/]],
     ["Erase, export, snapshot", "/sources", "sources", "home", [/Export everything/, /Delete everything/, /Snapshots/]],
   ];

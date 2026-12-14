@@ -2,7 +2,8 @@
 //! server shell's commands ([`shell`]: `up`, `down`, `status`, `set`), and the commands
 //! of records in ([`records`]: `sync`, `add`, `ingest --stdin`, `scope`), and the
 //! Ledger in the terminal ([`ledger`]), choices played forward ([`simulate`]), action
-//! items in the terminal ([`items`]), and the check-in questions ([`answer`]).
+//! items in the terminal ([`items`]), the check-in questions ([`answer`]), and a draft
+//! status note of the week for someone else ([`note`]).
 
 #![forbid(unsafe_code)]
 
@@ -12,9 +13,11 @@ pub mod inbox;
 pub mod intake;
 pub mod items;
 pub mod ledger;
+mod map;
 pub mod mcp;
 mod methods;
 pub mod modules;
+pub mod note;
 pub mod packs;
 pub mod privacy;
 pub mod recommend;
@@ -22,6 +25,8 @@ pub mod records;
 pub mod rehearse;
 pub mod retention;
 pub mod service;
+mod session;
 pub mod shell;
 pub mod simulate;
+mod voice;
 mod watch;

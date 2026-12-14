@@ -21,6 +21,9 @@
     "sources": {
       "status": "loading"
     },
+    "automated": {
+      "status": "loading"
+    },
     "inbox": {
       "status": "loading"
     },

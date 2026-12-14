@@ -40,6 +40,47 @@ const VAGUE: &[&str] = &[
     "eventually",
 ];
 
+/// Words that name a day.
+const DAYS: &[&str] = &[
+    "today",
+    "tonight",
+    "tomorrow",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "january",
+    "february",
+    "march",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+/// Words a time follows: `by 5pm`, `before 3 March`.
+const BY: &[&str] = &["by", "before", "on", "at", "until"];
+
+/// Whether the draft already names a time: a day or a month, or a figure after `by`,
+/// `before`, `on`, `at` or `until`.
+fn names_a_time(draft: &str) -> bool {
+    let words = tokens(draft);
+    words.iter().enumerate().any(|(i, w)| {
+        DAYS.contains(&w.2.as_str())
+            || (BY.contains(&w.2.as_str())
+                && words
+                    .get(i + 1)
+                    .is_some_and(|next| next.2.starts_with(|c: char| c.is_ascii_digit())))
+    })
+}
+
 /// Words that make a figure a guess.
 const ABOUT: &[&str] = &["about", "around", "roughly", "approximately", "maybe"];
 
@@ -322,7 +363,13 @@ pub fn vary(
     let (text, channel, note) = match variation {
         Variation::DateRange => {
             let found = vague_times(draft);
-            if found.is_empty() {
+            if found.is_empty() && names_a_time(draft) {
+                (
+                    draft.to_owned(),
+                    channel,
+                    "It already gives a time, so no range was added.".to_owned(),
+                )
+            } else if found.is_empty() {
                 (
                     format!("{draft} I expect it between {DATE} and {DATE}."),
                     channel,
@@ -483,6 +530,28 @@ mod tests {
         );
         assert!(
             v.draft.ends_with("ben has seen this already."),
+            "{}",
+            v.draft
+        );
+        // #121. A draft that already names its time is left as it is.
+        for dated in [
+            "Could you review section two by Friday?",
+            "Can we meet tomorrow?",
+            "Please send it before 3 March.",
+        ] {
+            let v = vary(dated, Variation::DateRange, "ann", Channel::Message, None);
+            assert_eq!(v.draft, dated, "{}", v.note);
+            assert!(v.note.contains("already"), "{}", v.note);
+        }
+        let v = vary(
+            "Could you review section two?",
+            Variation::DateRange,
+            "ann",
+            Channel::Message,
+            None,
+        );
+        assert!(
+            v.draft.ends_with("between [date] and [date]."),
             "{}",
             v.draft
         );

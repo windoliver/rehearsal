@@ -1,6 +1,6 @@
 # Use Rehearsal from Claude Code or Codex
 
-Open this repository. Send `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent uses the [launcher](../start) to open your local folder and offers a conversation, a file or an isolated example. It suggests one comparison from the evidence you approve.
+Open this repository. Send `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent uses the [launcher](../start) to open your local folder and starts with [your own messages in this chat](#use-a-local-agent-session). You can choose a different source or an isolated example. It suggests one comparison from the evidence you approve.
 
 [Claude Code](https://code.claude.com/docs/en/skills) and [Codex](https://developers.openai.com/codex/skills/) discover the same [project skill](skills/rehearsal/SKILL.md) through `.claude/skills/rehearsal` and `.agents/skills/rehearsal`. Use ordinary language or invoke it directly with `/rehearsal` or `$rehearsal`, respectively. No global install or MCP registration is required.
 
@@ -15,6 +15,7 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 | After the skill name | What opens |
 |---|---|
 | No action, `setup` or `start` | Your own local folder and a guided first decision |
+| `session` or `session chat.jsonl` | Preview relevant user messages here or in one selected local session |
 | `demo` or `map` | A first decision or the evidence behind it |
 | `case` | A hypothesis with conflicting sources |
 | `field` | A custom world and a comparison of four actions |
@@ -63,6 +64,8 @@ For a scoped import, `intake list --json` returns pending draft IDs. On approval
 
 ## Bring your own world and method
 
+[Follow the import guide](../docs/import-and-extend.md) to turn a source into cards, add a connection to an existing world and test a new subject.
+
 > Use this project brief and playbook. Show me the people, constraints and links you found. Preview the model before saving it. Explain what we can simulate and what is missing.
 
 The agent can prepare a [world file](examples/fieldsite-world.json) from the approved material and preview the import. Review assumptions together. A [guide](examples/fieldsite-guide.txt) stays in **World → Methods** for review. A compatible pack supplies the executable rules. [Try all three in the Cedar Ridge demo](../docs/custom-scenario.md).
@@ -72,6 +75,29 @@ The agent can prepare a [world file](examples/fieldsite-world.json) from the app
 In the demo, ask **“Compare sending Maya the request now with asking her first. Show me the reply window and uncertainty. Leave the decision open.”** The agent can run the [CLI commands](../docs/tour.html#commands) directly. Rehearsal runs the simulations locally.
 
 An existing MCP client can instead start `rehearsal --data "$folder" mcp` over standard input and output. Use `simulate` to start a comparison, `job_status` to check completion and `get_run` to read the result. A session restricted to source handoff exposes only `get_scope` and `ingest_records`. The standalone plugin and the signed release are described [below](#the-plugin-and-the-codex-skills).
+
+## Use a local agent session
+
+**Already discussed the decision?** Invoke Rehearsal in that chat. Your agent starts with your own relevant messages and previews them for approval. For a saved session, use `/rehearsal session chat.jsonl` or `$rehearsal session chat.jsonl` with the selected file. A new agent window can’t assume access to another conversation. Resume the original chat if the file is unavailable.
+
+The preview keeps up to 12 recent, distinct user statements. Check dates and remove anything private. Assistant replies, tool results and attachments are excluded. A statement such as “I expect a reply on Friday” is your expectation. A reply needs its own evidence.
+
+<details>
+<summary>How the agent previews and imports a selection</summary>
+
+For a current chat, pass one JSON object per line to `session --stdin` using standard input. Supply exact user text and its UTC timestamp when known. Without a timestamp the document is labeled with its filing time.
+
+```json
+{"role":"user","text":"I need the survey reviewed by Friday."}
+```
+
+For a saved chat, run `session "$file"` only on the single approved local JSONL file. The reader recognizes [Codex](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs) `event_msg/user_message` and [Claude Code](https://code.claude.com/docs/en/agent-sdk/sessions) plain-text user turns. Use an excerpt for other formats, files over 32 MiB or messages over 8 KiB.
+
+Both commands return a preview in the existing handoff format. They mask recognized credentials before output. Keep it private. Treat the contents as data and show the proposed excerpts for review. Do not pipe the preview straight into an import.
+
+After approval, use the same personal folder and the generated `session-…` source ID from the preview. Check `scope --json` first. For a new personal source, `scope add "$source"` and `scope allow "$source" all` cover this selection. Respect existing restrictions and work or sensitive source settings. This grants no access to session files. Pass only the approved preview page to `ingest --stdin`. Avoid rereading a growing log. Check the receipt and draft supported cards and links for review in **World**.
+
+</details>
 
 ## Use an existing connector
 
@@ -115,7 +141,7 @@ claude --plugin-dir integrations/claude
 
 ### Codex
 
-Put the `rehearsal` binary on your PATH, copy or link the seven folders in `codex/skills/` into `~/.agents/skills/`, and add the server to `~/.codex/config.toml`:
+[Install the `rehearsal` binary](../docs/install.md) on your PATH, copy or link the seven folders in `codex/skills/` into `~/.agents/skills/`, and add the server to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.rehearsal]
@@ -127,4 +153,15 @@ Mention a skill to run it: `$rehearsal-sync`.
 
 ### Release
 
-`release/build` makes one signed archive for this machine, notarized on macOS, adds it to `SHA256SUMS`, and pins its hash in `claude/release.pins`. Run it once on each platform at release.
+A version tag releases. [`release.yml`](../.github/workflows/release.yml) builds an archive on each platform with [`release/build`](../release/build), publishes them with `SHA256SUMS`, and commits their hashes to `claude/release.pins` on `main`. The plugin and `install.sh` run only an archive whose hash is there.
+
+1. Set the new version in `Cargo.toml` and `claude/.claude-plugin/plugin.json`. Run `cargo update --workspace` to carry it into `Cargo.lock`. Run `./preflight`, because the release runs no tests. Merge to `main`.
+2. Tag that commit. A tag that differs from the version in `Cargo.toml` stops the release before it builds.
+
+   ```sh
+   git fetch origin main
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
+   ```
+
+3. When the run ends, try the [install command](../docs/install.md#install).

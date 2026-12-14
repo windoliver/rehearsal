@@ -52,10 +52,15 @@ export function rationale(c: Choice) {
   }
   return sentence(c.why);
 }
-export const date = (s: string) => new Date(s).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** A date and time. The year is said only when it is not this year. */
+export const date = (s: string) => {
+  const d = new Date(s);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleString(undefined, { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
 export const key = encodeURIComponent;
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+export async function request<T>(path: string, init: RequestInit): Promise<T> {
   const r = await fetch(path, { ...init, cache: "no-store", headers: { accept: "application/json", "Content-Type": "application/json" } });
   if (!r.ok) {
     const why = await r.json().catch(() => null);

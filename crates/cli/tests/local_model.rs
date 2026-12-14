@@ -199,3 +199,25 @@ fn only_matched_direct_exchanges_enter_the_fidelity_gate_and_only_after_opt_in()
     );
     assert_eq!(gate.reads().unwrap().len(), 1);
 }
+
+// Issue #132: a first draft reads a record, so the app's wiring writes one only with the
+// records opt-in, and its gateway has the first-draft prompt pinned.
+#[test]
+fn a_first_draft_is_written_only_with_the_records_opt_in() {
+    use advisor::rehearse::{FIRST, Wire};
+    use server::local_model::Local;
+    let d = Demo(tempfile::tempdir().unwrap());
+    let root = d.0.path().join("data");
+    let db = store::Db::create(&root).unwrap();
+    assert!(Local::writer(&db).is_none(), "no local model");
+    let config = root.join("local-model.json");
+    fs::write(&config, json!({"model":"replay-only","port":1}).to_string()).unwrap();
+    assert!(Local::writer(&db).is_none(), "a model for titles only");
+    fs::write(
+        &config,
+        json!({"model":"replay-only","port":1,"allow_records":true}).to_string(),
+    )
+    .unwrap();
+    let writer = Local::writer(&db).expect("the records opt-in");
+    assert_eq!(writer.registry().pinned(FIRST).map(|p| p.version), Some(2));
+}

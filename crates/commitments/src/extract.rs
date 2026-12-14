@@ -2,6 +2,9 @@
 //! transcript turn and lists the promises in it, in both directions. One item per
 //! promise: a restatement adds a mention to the item it restates, and a restatement with
 //! a newly agreed date moves it.
+//!
+//! A message a machine sent is not read (issue #128): it costs no model call and is kept
+//! as `automated`. Once you say its sender is a person, the next pass reads it.
 
 use gateway::{Content, Gateway, Kind, Outcome, Prompt, Refusal, Request, Tier};
 use kernel::ledger::digest;
@@ -17,6 +20,9 @@ use crate::{Commitments, REVIEW_AFTER, Result, SURE, UNSURE, kept, sources};
 
 /// The extraction prompt's name in the gateway's registry.
 pub const EXTRACT: &str = "commitments.extract";
+
+/// How a message a machine sent is kept among the records extraction has passed.
+pub const AUTOMATED: &str = "automated";
 
 const INSTRUCTIONS: &str = "You read one message, or one turn of a meeting transcript, and \
 list the promises in it: things a person said they would do. List a promise only when it is \
@@ -196,6 +202,8 @@ pub struct Extracted {
     pub items: usize,
     pub mentions: usize,
     pub moved: usize,
+    /// Messages a machine sent, passed over without a model call.
+    pub automated: usize,
     /// The budget ran out: the rest waits for the next pass.
     pub stopped: bool,
 }
@@ -251,19 +259,24 @@ pub fn parse_due(text: &str) -> Option<Time> {
 /// What makes two statements one promise when the model does not say: owner, to whom,
 /// thread and what, in plain lower-case words.
 fn match_key(owner: &Party, to: &Party, thread: Option<&str>, what: &str) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        owner.key(),
+        to.key(),
+        thread.unwrap_or(""),
+        words(what)
+    )
+}
+
+/// A "what" in plain lower-case words, the last part of its match key.
+pub(crate) fn words(what: &str) -> String {
     let words: Vec<String> = what
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_owned)
         .collect();
-    format!(
-        "{}|{}|{}|{}",
-        owner.key(),
-        to.key(),
-        thread.unwrap_or(""),
-        words.join(" ")
-    )
+    words.join(" ")
 }
 
 /// The live items of a thread, as the model is shown them.
@@ -297,6 +310,7 @@ impl Commitments<'_> {
         now: Time,
     ) -> Result<Extracted> {
         let mut done = Extracted::default();
+        let automated = crate::records::automated(self.db)?;
         loop {
             let from: i64 = self.db.read_sql(|c| {
                 c.query_row(
@@ -307,28 +321,23 @@ impl Commitments<'_> {
             })?;
             let batch = crate::records::after(self.db, from, 100)?;
             if batch.is_empty() {
-                return Ok(done);
+                break;
             }
             for record in batch {
-                let listed = self.db.read_sql(|c| listed(c, record.thread.as_deref()))?;
-                let outcome = match extractor.extract(&record, &listed) {
-                    Err(Failed::Stop(_)) => {
-                        done.stopped = true;
-                        return Ok(done);
-                    }
-                    Err(Failed::Skip(why)) => {
-                        done.failed += 1;
-                        format!("failed: {why}")
-                    }
-                    Ok(extraction) => {
-                        let applied = self.apply(&record, &extraction, people, now)?;
-                        done.items += applied.items.len();
-                        done.mentions += applied.mentions;
-                        done.moved += applied.moved;
-                        "read".to_owned()
+                // A coding-agent session is a work stream, not messages between people:
+                // it is not read for promises (issue 135).
+                let outcome = if crate::records::is_session(&record) {
+                    done.records += 1;
+                    "skipped: a coding-agent session".to_owned()
+                } else if automated.is(&record.event) {
+                    done.automated += 1;
+                    AUTOMATED.to_owned()
+                } else {
+                    match self.read_one(&record, extractor, people, now, &mut done)? {
+                        Some(outcome) => outcome,
+                        None => return Ok(done),
                     }
                 };
-                done.records += 1;
                 self.db.write_sql(|tx| {
                     tx.execute(
                         "INSERT OR IGNORE INTO commitments_records (record, seq, outcome, read_at)
@@ -338,6 +347,58 @@ impl Commitments<'_> {
                 })?;
             }
         }
+        // Messages passed over as a machine's whose sender you now say is a person.
+        let people_now: Vec<&str> = automated.people().collect();
+        if people_now.is_empty() {
+            return Ok(done);
+        }
+        for record in crate::records::passed_over(self.db, &people_now, AUTOMATED)? {
+            if automated.is(&record.event) {
+                continue;
+            }
+            let Some(outcome) = self.read_one(&record, extractor, people, now, &mut done)? else {
+                return Ok(done);
+            };
+            self.db.write_sql(|tx| {
+                tx.execute(
+                    "UPDATE commitments_records SET outcome = ?2, read_at = ?3 WHERE record = ?1",
+                    params![record.id().as_str(), outcome, now.0],
+                )
+            })?;
+        }
+        Ok(done)
+    }
+
+    /// Read one record's promises with `extractor` and keep them. `None` when the budget
+    /// is spent: the record waits for the next pass.
+    fn read_one(
+        &self,
+        record: &Record,
+        extractor: &dyn Extractor,
+        people: &dyn People,
+        now: Time,
+        done: &mut Extracted,
+    ) -> Result<Option<String>> {
+        let listed = self.db.read_sql(|c| listed(c, record.thread.as_deref()))?;
+        let outcome = match extractor.extract(record, &listed) {
+            Err(Failed::Stop(_)) => {
+                done.stopped = true;
+                return Ok(None);
+            }
+            Err(Failed::Skip(why)) => {
+                done.failed += 1;
+                format!("failed: {why}")
+            }
+            Ok(extraction) => {
+                let applied = self.apply(record, &extraction, people, now)?;
+                done.items += applied.items.len();
+                done.mentions += applied.mentions;
+                done.moved += applied.moved;
+                "read".to_owned()
+            }
+        };
+        done.records += 1;
+        Ok(Some(outcome))
     }
 
     /// Keep what one record was found to state: a new item, a mention of an item it
@@ -392,13 +453,89 @@ impl Commitments<'_> {
                         continue;
                     }
                 }
-                let id = create(tx, record, extraction, f, n, &owner, &to, due, &key, now)?;
+                let id = create(
+                    tx,
+                    record,
+                    extraction,
+                    f,
+                    n,
+                    (&owner, &to),
+                    due,
+                    &key,
+                    Gate::Source,
+                    now,
+                )?;
                 mention(tx, &id, record, f, due)?;
                 applied.items.push(id);
             }
             Ok(applied)
         })?)
     }
+
+    /// Keep an ask made of you (issue #127): one item you owe the record's author, with
+    /// no date, closed by your reply in its thread. Your answer to an ask is not a
+    /// promise kept or broken, so it carries no kept-by-date forecast and never counts in
+    /// a kept rate. It is measured by the trigger it starts, through your dismissals, not
+    /// by the source: it shows as open at 0.8 or more, else in "maybe". The item's id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn asked(
+        &self,
+        record: &Record,
+        sentence: &str,
+        what: &str,
+        confidence: f64,
+        label: &str,
+        people: &dyn People,
+        now: Time,
+    ) -> Result<String> {
+        let f = Found {
+            sentence: sentence.to_owned(),
+            what: what.to_owned(),
+            owner: "recipient".into(),
+            to: "author".into(),
+            due: None,
+            kind: FoundKind::Reply,
+            confidence,
+            same_as: None,
+        };
+        let extraction = Extraction {
+            found: Vec::new(),
+            label: label.to_owned(),
+        };
+        let owner = party(&f.owner, record, people);
+        let to = party(&f.to, record, people);
+        let key = match_key(&owner, &to, record.thread.as_deref(), &f.what);
+        Ok(self.db.write_sql(|tx| {
+            if let Some(id) = restated(tx, &f, &key, record, None)? {
+                mention(tx, &id, record, &f, None)?;
+                return Ok(id);
+            }
+            let id = create(
+                tx,
+                record,
+                &extraction,
+                &f,
+                0,
+                (&owner, &to),
+                None,
+                &key,
+                Gate::Ask,
+                now,
+            )?;
+            mention(tx, &id, record, &f, None)?;
+            Ok(id)
+        })?)
+    }
+}
+
+/// What decides whether a new item shows as open, beside its confidence and a named
+/// speaker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    /// A promise extraction found: its source's measured record too.
+    Source,
+    /// An ask made of you: the trigger it starts keeps its record.
+    Ask,
 }
 
 /// The item a finding restates: the one the model names, if it was listed for this
@@ -497,10 +634,10 @@ fn create(
     extraction: &Extraction,
     f: &Found,
     n: usize,
-    owner: &Party,
-    to: &Party,
+    (owner, to): (&Party, &Party),
     due: Option<Time>,
     key: &str,
+    gate: Gate,
     now: Time,
 ) -> rusqlite::Result<String> {
     let id = format!("ai-{}", &digest(&(record.id().as_str(), n, key))[..12]);
@@ -511,7 +648,11 @@ fn create(
     )?;
     let unnamed = matches!(record.author, Author::Unnamed(_)) || owner.is_unnamed();
     let sure = f.confidence >= SURE;
-    let open = !unnamed && sure && sources::shows_open(tx, &record.source)?;
+    let measured = match gate {
+        Gate::Source => sources::shows_open(tx, &record.source)?,
+        Gate::Ask => true,
+    };
+    let open = !unnamed && sure && measured;
     let state = if open { State::Open } else { State::Maybe };
     let p_kept = match (open, due) {
         (true, Some(_)) => Some(kept::probability(tx, &owner.key(), now)?),

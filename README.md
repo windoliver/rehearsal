@@ -1,28 +1,44 @@
 # Rehearsal
 
-Compare your options before you act. Trace the evidence behind each choice, then check what actually happened.
+**Big decisions should happen twice. Once in Rehearsal. Once in real life.**
 
-**The Birthday Kite** · A birthday is two weeks away. Order the kite today or wait a week?
+Rehearsal runs on your computer. Use your own messages, notes, and files to simulate what might happen if you act now, wait, or try another approach. See the evidence and assumptions behind each option, then check the results against what actually happened.
 
-[![The Birthday Kite. Rewind a late delivery and compare two order dates across 120 simulated deliveries each.](docs/media/birthday-kite/birthday-kite.webp)](docs/media/birthday-kite/film.mp4?raw=1)
+https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
 
-[Film with sound · 42s](docs/media/birthday-kite/film.mp4?raw=1) · [Watch the real app compare deliveries · 28s](docs/media/demos/order.md) · [All 14 demos](docs/media/demos/README.md)
+[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
+
+## Install
+
+Paste this into Claude Code or Codex. It needs no build tools and no copy of this repository.
+
+```text
+Install Rehearsal for me and open it. Follow "For agents" in https://github.com/windoliver/rehearsal/blob/main/docs/install.md
+```
+
+**No agent?** Run this on macOS or Linux, then `rehearsal up`. [Install guide](docs/install.md)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.sh | sh
+```
 
 ## Quickstart
 
-Open this repository and enter **one command in your agent chat**.
+To build from source and let your agent guide you, open this repository and enter **one command in your agent chat**.
 
 | Claude Code | Codex |
 |---|---|
 | `/rehearsal` | `$rehearsal` |
 
-Your agent opens the app and asks where to start. Choose one Gmail, Outlook or Slack thread, share a file, or **try a sample**. You approve what gets imported.
+Your agent opens the app and starts with [your words in this chat](docs/import-and-extend.md#start-with-one-source). You can also choose a saved agent chat, a Gmail, Outlook or Slack thread, a file, or **a sample**. You approve what gets imported.
 
-The agent suggests one decision based on what it finds. [Trace the evidence](docs/media/demos/map.md), [compare choices](docs/media/demos/review.md) and [check the result](docs/media/demos/calibration.md). If another source could change the answer, the agent explains why and lets you skip it.
+Review the people, projects and links your agent drafts in **World**. [Open a card on the map](docs/media/demos/map.md) to see evidence, assumptions and what’s missing. Your agent suggests one [comparison](docs/media/demos/review.md) and explains when another source could help. Later, [check the result](docs/media/demos/calibration.md).
 
 ## Extend your world
 
-Use the same chat. Replace the example names and files with yours.
+**[Import and extend a world step by step](docs/import-and-extend.md)** · [Try it with sample data](docs/import-and-extend.md#add-a-second-station)
+
+Use the same chat. The agent can turn your notes into a world file and preview it for you.
 
 | Goal | Claude Code | Codex |
 |---|---|---|

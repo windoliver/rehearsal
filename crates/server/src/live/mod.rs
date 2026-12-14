@@ -249,7 +249,12 @@ fn configure(s: &Shared, q: Connect) -> Result<Value, String> {
     let work = q.work
         || matches!(
             c.kind,
-            Kind::Slack | Kind::GraphMail | Kind::GraphCalendar | Kind::Teams | Kind::Handoff
+            Kind::Slack
+                | Kind::GraphMail
+                | Kind::GraphCalendar
+                | Kind::Teams
+                | Kind::Handoff
+                | Kind::AgentSessions
         );
     let settings = settings::read(s.root())?;
     if !matches!(q.endpoint.as_str(), "local" | "work" | "default")
@@ -286,6 +291,10 @@ fn configure(s: &Shared, q: Connect) -> Result<Value, String> {
                 .join("Library/Messages/chat.db")
                 .to_string_lossy()
                 .into_owned();
+        }
+        // The agents write their logs under your home folder.
+        Kind::AgentSessions if c.address.trim().is_empty() => {
+            c.address = std::env::var("HOME").map_err(|_| "No home folder.")?;
         }
         Kind::Slack if c.token.is_empty() => return Err("Sign in with a Slack user token.".into()),
         kind if kind.oauth() => {

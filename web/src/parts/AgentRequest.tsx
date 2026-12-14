@@ -13,11 +13,11 @@ const requests = {
   method:
     "Help me review a guide in Rehearsal. Check my goal and the file I approve. Extract up to seven useful ideas with exact supporting passages. Map them to assumptions, possible choices, triggers or measurable outcomes. Show what is missing and leave the proposals for me to review. Never infer personal traits from a guide.",
   intake:
-    "Help me compare my first decision in Rehearsal. Ask before importing anything. Offer one Gmail, Outlook or Slack thread, a file, or the invented demo. Check existing connections and ask before reading. Suggest one comparison grounded in the evidence. Ask for another source only if it could change the answer. Show me the assumptions and compare choices after I confirm.",
+    "Help me compare my first decision in Rehearsal. Ask before importing anything. Start with this chat if it contains relevant user messages. Preview just my words. Ask before reading any saved session or connected thread. Otherwise offer one Gmail, Outlook or Slack thread, a file or a sample. Show the proposed map, assumptions and one comparison. Ask for another source only if it could change the answer. Run after I confirm.",
   monitor:
     "Keep one conversation current in Rehearsal. Show me the account, approved scope, export location, refresh schedule and stop date. Wait for my approval before reading or scheduling anything. Use the checkout’s connector-watch guide and a private local snapshot. Check scope on every refresh, report important changes and stop if access changes. Never send a message.",
   import:
-    "Help me import a conversation into Rehearsal. Use my selected file or existing mail or Slack connector. Show me the folder and scope before reading. Limit connected messages to one conversation from the last 7 days. Draft people, projects and links with evidence in World. Ask only about gaps.",
+    "Help me import a conversation into Rehearsal. Offer this chat first, then a selected local session, file or existing connector. Preview only my own words from an agent chat. Ask before reading a saved session or connector and before importing. Limit connected messages to one conversation from the last 7 days. Draft people, projects and links with evidence in World.",
 };
 
 export function AgentRequest({ task, provider }: { task: keyof typeof requests; provider?: "Gmail" | "Slack" | "Outlook" }) {

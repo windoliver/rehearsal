@@ -9,7 +9,12 @@
 //! - the weekly review, at the time set: what was forecast, what happened, what changes,
 //!   with the week's one proposal (package 3.2), which you approve or decline;
 //! - a plan record (package 4.2): at its cue, its question; at its expiry, it lapses;
-//! - a pack's trigger that raises a check-in, one open check-in per trigger and subject.
+//! - a pack's trigger that raises a check-in, one open check-in per trigger and subject;
+//! - before a meeting on your calendar, in the batch before it starts: what is open with
+//!   each person in it ([`super::meetings`], #136).
+//! - a coding-agent session whose last turn asks you to decide or approve, and has waited
+//!   past [`SESSION_WAITS`] (issue 135): one check-in per question, which quotes it and
+//!   names the session. You answer in the session; that closes it.
 //!
 //! When no record can show a result, a check-in asks one question with fixed answers.
 //! Your answer is stored as an observed event from "you, in the app"; an answer about a
@@ -25,7 +30,8 @@ use kernel::questions::{AnswerShape, Distribution, Reading, VoidReason};
 use scoring::ledger::{Ledger, is_live, void_named};
 use serde::{Deserialize, Serialize};
 
-use super::{Delivery, UNANSWERED_AFTER, clock, tables};
+use super::meetings::{self, Meeting};
+use super::{Delivery, SESSION_WAITS, UNANSWERED_AFTER, clock, tables};
 use crate::situations::{APP_SOURCE, Advisor, Error, Result};
 use crate::triggers::{self, Fired, Raises, Template};
 
@@ -47,6 +53,9 @@ pub enum CheckInKind {
     Review,
     Plan,
     Trigger,
+    BeforeMeeting,
+    /// A coding-agent session waiting on you.
+    Session,
 }
 
 impl CheckInKind {
@@ -57,6 +66,8 @@ impl CheckInKind {
             CheckInKind::Review => "review",
             CheckInKind::Plan => "plan",
             CheckInKind::Trigger => "trigger",
+            CheckInKind::BeforeMeeting => "before_meeting",
+            CheckInKind::Session => "session",
         }
     }
 }
@@ -199,6 +210,9 @@ pub struct CheckIn {
     pub question: Option<Asked>,
     pub review: Option<Review>,
     pub choices: Vec<ChoiceLine>,
+    /// Before a meeting: the meeting, and what is open with each person in it.
+    #[serde(default)]
+    pub meeting: Option<Meeting>,
     pub answer: Option<String>,
     pub answered_at: Option<Time>,
     pub answer_event: Option<EventId>,
@@ -208,7 +222,7 @@ pub struct CheckIn {
 }
 
 impl CheckIn {
-    fn new(
+    pub(super) fn new(
         key: String,
         kind: CheckInKind,
         text: String,
@@ -234,6 +248,7 @@ impl CheckIn {
             question: None,
             review: None,
             choices: Vec::new(),
+            meeting: None,
             answer: None,
             answered_at: None,
             answer_event: None,
@@ -293,11 +308,13 @@ impl Delivery<'_> {
         self.before_date(advisor, now, moved)?;
         self.plans(advisor, now, moved)?;
         self.review(&ledger, now, moved)?;
+        self.before_meeting(advisor, &events, now, moved)?;
         self.trigger_check_ins(templates, &events, read_to, now, moved)?;
+        self.waiting_sessions(&events, now, moved)?;
         self.close_check_ins(advisor, templates, &ledger, &events, read_to, now, moved)
     }
 
-    fn fire(&self, c: CheckIn, moved: &mut Moved) -> Result<()> {
+    pub(super) fn fire(&self, c: CheckIn, moved: &mut Moved) -> Result<()> {
         tables::save_checkin(self.db(), &c)?;
         moved.fired.push(c.id);
         Ok(())
@@ -621,6 +638,31 @@ impl Delivery<'_> {
         Ok(())
     }
 
+    /// A coding-agent session waiting on you: its latest record is the agent's closing
+    /// message, the importer found a question in it (`asks`), and nothing has come in the
+    /// session for [`SESSION_WAITS`]. One check-in per question.
+    fn waiting_sessions(&self, events: &[Event], now: Time, moved: &mut Moved) -> Result<()> {
+        for e in sessions(events).into_values() {
+            let Some(question) = text(e, "asks") else {
+                continue;
+            };
+            if from_self(e) || now < e.at.plus(SESSION_WAITS) {
+                continue;
+            }
+            let key = format!("session:{}", e.id);
+            if tables::has_key(self.db(), &key)? {
+                continue;
+            }
+            let said = format!("{} is waiting for you: “{question}”", session_name(e));
+            let due = now.plus(UNANSWERED_AFTER);
+            let mut c = CheckIn::new(key, CheckInKind::Session, said, now, due, now);
+            c.raised_by = Some(e.id.clone());
+            c.raised_by_at = Some(e.at);
+            self.fire(c, moved)?;
+        }
+        Ok(())
+    }
+
     /// A firing already has its check-in: one was raised from the same record; one for
     /// the same trigger and subject is still open; or one was raised from a later
     /// record. As first worded, only the same record counted.
@@ -641,7 +683,7 @@ impl Delivery<'_> {
 
     /// Close what is done: a forecast a record settled, a question 3 days unanswered (its
     /// forecast void, "unanswered"), a plan at its expiry, a loop that closed by itself,
-    /// a check-in whose date came.
+    /// a meeting cancelled or moved, a check-in whose date came.
     #[allow(clippy::too_many_arguments)]
     fn close_check_ins(
         &self,
@@ -691,6 +733,23 @@ impl Delivery<'_> {
                     }
                     moved.closed.push(c.id.clone());
                 }
+                CheckInKind::Session => {
+                    let latest = c.raised_by.as_ref().and_then(|asked| {
+                        let thread = events
+                            .iter()
+                            .find(|e| &e.id == asked)
+                            .and_then(|e| text(e, "thread_id"))?;
+                        sessions(events).remove(thread).map(|e| e.id.clone())
+                    });
+                    if latest.as_ref() != c.raised_by.as_ref() {
+                        c.close(CheckInState::Closed, "closed by itself", now);
+                    } else if now >= c.due {
+                        c.close(CheckInState::Closed, "its date came", now);
+                    } else {
+                        continue;
+                    }
+                    moved.closed.push(c.id.clone());
+                }
                 CheckInKind::BeforeDate => {
                     let open = c
                         .situation
@@ -707,6 +766,22 @@ impl Delivery<'_> {
                             "its date came"
                         } else {
                             "the situation ended"
+                        },
+                        now,
+                    );
+                    moved.closed.push(c.id.clone());
+                }
+                CheckInKind::BeforeMeeting => {
+                    let on = meetings::still_on(&c, events);
+                    if on && now < c.due {
+                        continue;
+                    }
+                    c.close(
+                        CheckInState::Closed,
+                        if on {
+                            "its meeting began"
+                        } else {
+                            "the meeting was cancelled or moved"
                         },
                         now,
                     );
@@ -899,6 +974,62 @@ impl Delivery<'_> {
         self.db().append(LogId::Ledger, now, &rows, None)?;
         Ok(())
     }
+}
+
+// ---------------------------------------------------------------------------
+// Coding-agent sessions. Their records come from the session importer of `sources`,
+// which marks each with the `agent` it was with and, on a closing message that asks you
+// to decide or approve, the question in `asks`.
+
+fn text<'e>(e: &'e Event, name: &str) -> Option<&'e str> {
+    e.fields
+        .get(name)
+        .and_then(Value::as_text)
+        .filter(|t| !t.is_empty())
+}
+
+fn from_self(e: &Event) -> bool {
+    e.fields.get("is_from_self") == Some(&Value::Bool(true))
+}
+
+/// The latest current record of each coding-agent session, by its thread.
+fn sessions(events: &[Event]) -> BTreeMap<&str, &Event> {
+    let mut latest: BTreeMap<&str, &Event> = BTreeMap::new();
+    for e in events {
+        if e.deleted || e.kind.as_str() != "message" || text(e, "agent").is_none() {
+            continue;
+        }
+        let Some(thread) = text(e, "thread_id") else {
+            continue;
+        };
+        if latest.get(thread).is_none_or(|l| l.at <= e.at) {
+            latest.insert(thread, e);
+        }
+    }
+    latest
+}
+
+/// A session by its agent, its title or the start of its id, and its project folder:
+/// "Claude Code session “Kite launch page” in kite".
+fn session_name(e: &Event) -> String {
+    let agent = match text(e, "agent") {
+        Some("claude-code") => "Claude Code",
+        Some("codex") => "Codex",
+        Some(other) => other,
+        None => "Agent",
+    };
+    let named = match text(e, "subject") {
+        Some(title) => format!("“{title}”"),
+        None => text(e, "thread_id")
+            .and_then(|t| t.split(':').nth(1))
+            .map(|id| id.chars().take(8).collect())
+            .unwrap_or_default(),
+    };
+    let project = text(e, "project")
+        .and_then(|p| p.trim_end_matches('/').rsplit('/').next())
+        .map(|p| format!(" in {p}"))
+        .unwrap_or_default();
+    format!("{agent} session {named}{project}")
 }
 
 /// What a forecast said, in a few words: each outcome's share.

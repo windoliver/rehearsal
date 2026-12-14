@@ -4,16 +4,16 @@ Rehearsal helps you understand people, projects and other things you track, noti
 
 ## Quickstart
 
-In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. Choose one conversation, a file, or a sample. Your agent proposes a first comparison and asks before importing anything. [See the commands](../integrations/README.md#commands).
+In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent starts with relevant details you’ve already shared in this chat. It previews them before saving. [Import a source and extend the map](import-and-extend.md) · [See the commands](../integrations/README.md#commands)
 
-[![The first screen offers Gmail, Outlook, Slack, a file or a sample above a five-step example.](media/demos/first-decision.png)](media/demos/README.md)
+[![The first screen offers your agent chat, a file, a connected thread or a sample above a five-step example.](media/demos/first-decision.png)](media/demos/README.md)
 
 <details>
 <summary>What happens after I ask?</summary>
 
 The agent checks the [build tools](#build-tools), builds the app and opens your local folder in **Today**. Each launch from source runs npm ci, builds the web app and asks Cargo to rebuild the binary. Cargo reuses unchanged Rust dependencies. The tour skips these builds. On first launch, step through [How Rehearsal thinks](tour.html#thinking) to see an invented upload forecast change. After intake, [Today → For you](tour.html#review/9) shows [your activity and one suggested next step](model-coverage.md#your-own-activity). A new folder has built-in models for people, teams, meetings, projects, money and deliveries. It starts with no personal records.
 
-1. **Share one source.** Give the agent a transcript, note or export, or approve a single conversation through a connector it already has.
+1. **Choose one source.** Review relevant messages from this chat, select a saved session, share a file or approve one conversation through an existing connector.
 2. **Review in World.** Add or ignore suggested people. Select a person to see the exchange, shared records and dated excerpts. Check the suggested observation or edit it in place.
 3. **Compare choices.** Compare sending now, asking first and waiting. The first simulation uses [default reply and delay assumptions](../packs/people/behaviours/reply_assumed.yaml). You can inspect the runs even when the evidence is too thin to recommend a choice.
 
@@ -158,7 +158,7 @@ Use the same environment variable for later launches, recovery and agent session
 
 ## Build tools
 
-For a source build on macOS or Linux, use Bash, Rust with Cargo (workspace minimum 1.89), a C/C++ toolchain and linker, and Node.js with npm (20.19+ on Node 20 or 22.12+). The launcher installs locked project dependencies and builds the screens before Cargo embeds them. The tour only needs a browser and the checkout.
+To skip the build, [install the released binary](install.md). For a source build on macOS or Linux, use Bash, Rust with Cargo (workspace minimum 1.89), a C/C++ toolchain and linker, and Node.js with npm (20.19+ on Node 20 or 22.12+). The launcher installs locked project dependencies and builds the screens before Cargo embeds them. The tour only needs a browser and the checkout.
 
 <details>
 <summary>Manual build, private sign-in and troubleshooting</summary>
@@ -187,7 +187,7 @@ If the screens are missing or old, stop that folder’s server, build the web fi
 <details>
 <summary>More about the screens</summary>
 
-Choose **Describe a situation** on **Today** and select a person, project or account to see editable examples. In **Compare**, open **How to read these numbers** for help with the chart. In **Rehearse**, use **Ask about** to check past messages. Choose **Back to draft** to keep the evidence in view while editing.
+On **Today**, write what happened in your own words under **What happened today?** and choose **Sort it**. Review the people, projects, links and decisions it found before anything is saved. Once somebody is in **World**, **Describe a situation** opens the same box. Select a person, project or account there to see editable examples. In **Compare**, open **How to read these numbers** for help with the chart. In **Rehearse**, use **Ask about** to check past messages. Choose **Back to draft** to keep the evidence in view while editing.
 
 [Explore all eight screens](../web/README.md#fixture-preview) · [See light and dark themes](../web/README.md#screenshots) · [Read the design](design.html)
 

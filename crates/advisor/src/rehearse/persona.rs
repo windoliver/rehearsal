@@ -44,12 +44,14 @@ pub fn prompt() -> Prompt {
     }
 }
 
-/// Register the prompt and pin it.
+/// Register rehearsal's prompts and pin them: the persona reply and the first draft.
 pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
-    let p = prompt();
-    let (name, version) = (p.name.clone(), p.version);
-    registry.add(p)?;
-    registry.pin(&name, version)
+    for p in [prompt(), super::first::prompt()] {
+        let (name, version) = (p.name.clone(), p.version);
+        registry.add(p)?;
+        registry.pin(&name, version)?;
+    }
+    Ok(())
 }
 
 /// What a persona reply must be.
@@ -111,6 +113,12 @@ pub trait Voice {
 pub trait Wire {
     /// The voice, or `None` while nothing is wired.
     fn voice(db: &Db) -> Option<Box<dyn Voice + '_>>;
+    /// The gateway a first draft is written through: one allowed to read your records,
+    /// with the rehearsal prompts [registered](register). `None` while none is set up:
+    /// then no first draft is written.
+    fn writer(_db: &Db) -> Option<Gateway> {
+        None
+    }
 }
 
 /// No set-up, no model: every rehearsal is practice.

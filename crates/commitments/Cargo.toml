@@ -35,4 +35,6 @@ serde-saphyr = "3.0.0"
 commitments = { path = ".", features = ["first-wording"] }
 spec = { path = "../../spec" }
 proptest = "1.12.0"
+# A decision in a coding-agent session is read through the real importer (issue 135).
+sources = { path = "../sources" }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }

@@ -144,7 +144,7 @@ test("How Rehearsal thinks replays an estimate correction without writing to the
 test("the link up prints opens Today on an empty folder, with its first action, and survives a reload", async ({ page, up, seen }) => {
   await enter(page, up);
   await firstScreen(page);
-  await expect(page.getByRole("button", { name: "Add situation" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm and save" })).toHaveCount(0);
   expect(views(seen)).toEqual(["/view/today"]);
   expect(seen.failed, "requests the server refused").toEqual([]);
 
@@ -177,10 +177,12 @@ test("add a person by keyboard, review the draft and describe the first decision
   await expect(confirm).toBeInViewport();
   await expect(panel(page, "world", "graph")).not.toContainText("Maya");
   await confirm.press("Enter");
-  await expect(page.getByLabel("Situation in your words")).toBeFocused();
+  await expect(page.getByLabel(/in your words/)).toBeFocused();
   await expect(page.getByLabel("About whom")).toHaveValue("maya");
-  await page.getByLabel("Situation in your words").fill("Should I ask for a review today?");
-  await page.getByRole("button", { name: "Add situation" }).press("Enter");
+  await page.getByLabel(/in your words/).fill("Should I ask for a review today?");
+  await page.getByRole("button", { name: "Sort it" }).press("Enter");
+  await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Maya");
+  await page.getByRole("button", { name: "Confirm and save" }).press("Enter");
   await expect(page.getByRole("article").getByRole("link", { name: "Compare choices" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("link", { name: "Add a person" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -231,6 +233,7 @@ test("the agent opens a personal folder without importing examples and leaves a 
     await firstScreen(page);
     await page.getByText("Start intake with an agent", { exact: true }).click({ timeout: 2500 });
     await checkAgentLinks(page, /first decision.*Ask before importing/);
+    await expect(page.getByLabel("Copy this request to your agent")).toHaveValue(/this chat.*user messages.*preview/i);
     await page.getByRole("link", { name: "Sources", exact: true }).click();
     await sourcesScreen(page);
     const home = panel(page,"sources","home");
@@ -353,6 +356,9 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     const personal = page.getByRole("region",{name:"For you"});
     await expect(personal).toContainText("1 choice");
     await expect(personal).toContainText("1 move");
+    // Maya's request is an open item you owe, so it comes before your latest choice.
+    await expect(personal).toContainText(/still meet this commitment\.\s*Please send the river survey/);
+    await personal.getByLabel("My priority").selectOption("review");
     await expect(personal).toContainText("You chose");
     await capture("tour-personal", ".personal");
     await expect(personal).toContainText(/send them the message now/i);
@@ -529,6 +535,44 @@ test("the export chooser explains sender recognition and routes other files to t
   await expect(inbox).toContainText("Filed");
   expect(seen.asked.filter((path) => path === "/drop")).toHaveLength(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+// Issue #128: notices are marked automated as they arrive, counted by sender, and you
+// can overrule a sender either way. The mailbox is invented.
+test("notices are counted by sender and a sender can be overruled either way", async ({ page, up }) => {
+  await enter(page, up);
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
+  const mail = (n: number, from: string, header: string, body: string) =>
+    `From ${from} Tue Dec  8 10:0${n}:00 2026\nFrom: ${from}\nTo: sam@example.com\n` +
+    `Date: Tue, 08 Dec 2026 10:0${n}:00 +0000\nMessage-ID: <e${n}@example.org>\nSubject: Note ${n}\n${header}\n${body}\n\n`;
+  const mbox = [
+    mail(1, "builds@code.test", "List-Id: <builds.code.test>\n", "Build 1 passed."),
+    mail(2, "builds@code.test", "List-Id: <builds.code.test>\n", "Build 2 passed."),
+    mail(3, "maya@example.org", "", "Lunch on Friday?"),
+  ].join("");
+  await page.getByLabel("Your email addresses").fill("sam@example.com");
+  await page.getByLabel("An export file to add").setInputFiles({ name: "notices.mbox", mimeType: "application/mbox", buffer: Buffer.from(mbox) });
+  await expect(page.locator("[data-note]")).toContainText("3 new records");
+  const automated = panel(page, "sources", "automated");
+  await expect(automated).toContainText("2 records from 1 sender are read as automated");
+  const builds = automated.locator(".klist > div").filter({ hasText: "builds@code.test" });
+  await expect(builds).toContainText("List-Id");
+  await expect(automated).not.toContainText("maya@example.org");
+
+  await builds.getByRole("button", { name: "Treat as a person" }).click();
+  await expect(page.locator("[data-note]")).toContainText("builds@code.test is read as a person.");
+  await expect(builds).toContainText("A person");
+  await expect(builds.getByRole("button", { name: "Undo" })).toBeVisible();
+
+  await automated.getByLabel("Mark a sender as automated").fill("maya@example.org");
+  await automated.getByRole("button", { name: "Mark", exact: true }).click();
+  const maya = automated.locator(".klist > div").filter({ hasText: "maya@example.org" });
+  await expect(maya).toContainText("you said it is a machine");
+  await expect(automated).toContainText("1 record from 1 sender is read as automated");
+
+  await builds.getByRole("button", { name: "Undo" }).click();
+  await expect(builds.getByRole("button", { name: "Treat as a person" })).toBeVisible();
+  await expect(automated).toContainText("3 records from 2 senders are read as automated");
 });
 
 // Startup jobs can finish after the screen becomes idle. Exercise that
@@ -997,7 +1041,9 @@ test("recorded choice stays marked when the user explores other rows",async({pag
     await expect(choices.nth(1)).toHaveAccessibleName(/Your choice/i);
     await expect(page.locator(".choice-picker").getByText("Your choice",{exact:true})).toBeVisible();
     await nav(page).filter({hasText:"Today"}).click();
-    await expect(page.getByRole("region",{name:"For you"}).getByText(/ask them what they think/i).first()).toBeVisible();
+    const personal=page.getByRole("region",{name:"For you"});
+    await personal.getByLabel("My priority").selectOption("review");
+    await expect(personal.getByText(/ask them what they think/i).first()).toBeVisible();
   });
 });
 
@@ -1244,7 +1290,7 @@ test("slash commands navigate locally and never intercept a draft or run a shell
     await command("/map");
     await expect(page.getByRole("searchbox")).toBeVisible();
     await command("/simulate");
-    await expect(page.getByLabel("Situation in your words")).toBeVisible();
+    await expect(page.getByLabel(/in your words/)).toBeVisible();
     await page.getByRole("button",{name:"Commands",exact:true}).click();
     await input.fill("/agent");
     await input.press("Enter");
@@ -1259,6 +1305,7 @@ test("one start offers a scoped conversation or sample without reading a connect
   await enter(page,up);
   const writes:string[]=[];
   page.on("request",req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname);});
+  await expect(page.locator(".first-steps li").first()).toContainText(/this chat.*Gmail/i);
   for (const [label,kind] of [["Gmail","gmail"],["Slack","slack"],["Outlook","graph_mail"]]) {
     await page.getByRole("link",{name:label,exact:true}).click({timeout:3000});
     await expect(page.getByLabel("Source type")).toHaveValue(kind);
@@ -1289,5 +1336,34 @@ test("a first imported station suggests a real comparison without an automatic r
     await expect(page.locator(".cmp")).toContainText(/relay window/i,{timeout:120000});
     await expect(page.getByRole("radio")).toHaveCount(4);
     expect(runs).toEqual(["POST"]);
+  });
+});
+
+test("a reviewed chat excerpt suggests an estimate correction on the existing card", async ({ page }) => {
+  await withLauncher(page, "personal", async folder => {
+    const cli = (args: string[], input?: string) =>
+      execFileSync(BINARY, ["--data", folder, ...args], { cwd: ROOT, encoding: "utf8", input });
+    cli(["pack", "add", "integrations/examples/fieldsite"]);
+    cli(["intake", "import", "integrations/examples/fieldsite-world.json", "--apply", "--json"]);
+    const excerpt = [
+      { role: "assistant", text: "Cedar Ridge: 9 hours per upload" },
+      { role: "user", text: "Cedar Ridge: 7 hours per upload" },
+    ].map(row => JSON.stringify(row)).join("\n");
+    const preview = cli(["session", "--stdin"], excerpt);
+    const { source, records } = JSON.parse(preview);
+    expect(records.map((r: { body_text: string }) => r.body_text)).toEqual(["Cedar Ridge: 7 hours per upload"]);
+    await page.reload();
+    await expect(page.getByRole("region", { name: "What changed" })).toHaveCount(0);
+
+    // Stand in for approval of the exact preview, with no connector or agent process.
+    cli(["scope", "add", source]);
+    cli(["scope", "allow", source, "all"]);
+    expect(JSON.parse(cli(["ingest", "--stdin"], preview)).stored[0].outcome).toBe("added");
+    await page.reload();
+    await page.getByRole("region", { name: "What changed" }).getByRole("link", { name: "Cedar Ridge" }).click();
+    const card = page.getByRole("region", { name: "At a glance" });
+    await expect(card).toContainText("best 4");
+    await card.getByText("Review estimate", { exact: true }).click();
+    await expect(card.getByLabel("Best estimate")).toHaveValue("7");
   });
 });

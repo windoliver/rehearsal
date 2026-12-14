@@ -4,11 +4,13 @@ export const connectors = {
   file: "Export file", handoff: "Hand-off", gmail: "Gmail", calendar: "Google Calendar",
   imessage: "iMessage", simplefin: "SimpleFIN", slack: "Slack", graph_mail: "Outlook",
   graph_calendar: "Microsoft Calendar", teams: "Teams", mcp: "MCP", whatsapp: "WhatsApp bridge",
+  agent_sessions: "Coding-agent sessions",
 };
 
 const containers: Record<string, [string, string]> = {
   calendar: ["Calendar ID", "primary"], slack: ["Channel ID, direct or mentions", ""], graph_mail: ["Folder ID", "inbox"],
   graph_calendar: ["Calendar ID", ""], teams: ["Chat ID", ""], whatsapp: ["Chat ID", ""],
+  agent_sessions: ["Project folder", ""],
 };
 const handoffTools = {
   mcp__gmail__get_message: "Gmail · read a message",
@@ -22,7 +24,7 @@ const handoffTools = {
 export function LiveSource({ kind, close }: { kind: keyof typeof connectors; close: (note?: string) => void }) {
   const graph = ["graph_mail", "graph_calendar", "teams"].includes(kind);
   const google = ["gmail", "calendar"].includes(kind);
-  const corporate = graph || kind === "handoff" || kind === "slack";
+  const corporate = graph || kind === "handoff" || kind === "slack" || kind === "agent_sessions";
   const [work, mark] = useState(corporate);
   const [on, allow] = useState("all");
   const [error, report] = useState("");
@@ -93,13 +95,14 @@ export function LiveSource({ kind, close }: { kind: keyof typeof connectors; clo
       </div>
       {kind === "handoff" && <span className="src">This form sets up Sync now through Claude Code. It needs the Rehearsal sync plugin and a signed-in connector. It uses your plan at most once per source every 30 minutes. For a one-time import with Claude Code or Codex, use the instructions above.</span>}
       {kind === "imessage" && <span className="src">Allow Full Disk Access on this Mac to read the local Messages database.</span>}
+      {kind === "agent_sessions" && <span className="src">Enter the full path of one project folder. Rehearsal reads the Claude Code and Codex logs for it: what you typed and each turn’s closing message. Tool calls and their output are never read.</span>}
       {kind === "slack" && <span className="src">Use your workspace’s internal app with read scopes only: channels, groups, im and mpim history, im:read and search:read. Enter one channel ID, direct for your direct messages, or mentions for messages that mention you.</span>}
       {kind === "whatsapp" && <label className="check"><input type="checkbox" name="opt_in" required />I understand an unofficial bridge violates WhatsApp’s terms and may get my account banned.</label>}
       <div className="interview-fields">
         <label>Read access<select name="on" value={on} onChange={(e) => allow(e.target.value)}>
           <option value="all">Entire source</option>
-          {kind !== "simplefin" && kind !== "mcp" && <option value="person">One person</option>}
-          {!["calendar", "graph_calendar", "mcp"].includes(kind) && <option value="channel">{kind === "simplefin" ? "One account" : "One channel or thread"}</option>}
+          {!["simplefin", "mcp", "agent_sessions"].includes(kind) && <option value="person">One person</option>}
+          {!["calendar", "graph_calendar", "mcp", "agent_sessions"].includes(kind) && <option value="channel">{kind === "simplefin" ? "One account" : "One channel or thread"}</option>}
         </select></label>
         {on !== "all" && <label>{on === "person" ? "Allowed person" : "Allowed channel or account ID"}<input name="value" required /></label>}
         <label>Model endpoint<select name="endpoint" key={String(work)}>

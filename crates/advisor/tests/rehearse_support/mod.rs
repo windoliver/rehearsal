@@ -305,6 +305,71 @@ pub fn leaks(payload: &str) -> Vec<&'static str> {
     found
 }
 
+// ---------------------------------------------------------------------------
+// Stored first drafts (issue #132)
+
+/// The draft stored for a "send them the message now" choice.
+pub const SEND_DRAFT: &str =
+    "Here are the launch dates you asked for: [dates]. I will confirm them in writing by [day].";
+/// The draft stored for an "ask them what they think" choice.
+pub const ASK_DRAFT: &str =
+    "Before I set the launch dates, which week suits you better: [week one] or [week two]?";
+/// What each stored draft assumed.
+pub const ASSUMED: [&str; 2] = [
+    "The launch dates are settled on your side.",
+    "A short message is enough here.",
+];
+
+/// The model port for first drafts: answers the first-draft prompt with the draft stored
+/// for the choice its prompt names, and keeps every prompt it saw. Any other prompt
+/// fails, as a replay miss does.
+pub struct Drafts(pub Arc<Mutex<Vec<String>>>);
+
+impl ModelPort for Drafts {
+    fn call(&self, call: &Call) -> Result<Reply, ModelError> {
+        let draft = if call.prompt.contains("send them the message now") {
+            SEND_DRAFT
+        } else if call.prompt.contains("ask them what they think") {
+            ASK_DRAFT
+        } else {
+            return Err(ModelError("no stored draft for this prompt".into()));
+        };
+        self.0.lock().unwrap().push(call.prompt.clone());
+        Ok(Reply {
+            text: serde_json::json!({"draft": draft, "assumed": ASSUMED}).to_string(),
+            finish_reason: "end_turn".into(),
+        })
+    }
+}
+
+/// The gateway first drafts are written through in these tests: over the folder's own
+/// database, so its cache and call log stay with the folder as the app's do, with the
+/// rehearsal prompts pinned and the stored drafts as its one endpoint, under the fidelity
+/// fixture's settings: its source `mail` is personal, any other is work, and the endpoint
+/// is not approved for work data.
+pub fn writer(db: &Db, seen: &Arc<Mutex<Vec<String>>>) -> Gateway {
+    let mut registry = Registry::default();
+    rehearse::register(&mut registry).unwrap();
+    let endpoints: BTreeMap<String, Arc<dyn Endpoint>> = [(
+        "main".to_owned(),
+        Arc::new(Port(Drafts(seen.clone()))) as Arc<dyn Endpoint>,
+    )]
+    .into();
+    let db = Arc::new(Db::open(db.root()).expect("the data folder opens"));
+    Gateway::with_endpoints(db, fid::settings(), registry, endpoints).expect("the gateway opens")
+}
+
+/// First-draft calls in a folder's gateway log, by outcome: `stored` reached the model,
+/// `hit` was read from the cache.
+pub fn first_draft_log(db: &Db, outcome: &str) -> usize {
+    writer(db, &Arc::default())
+        .log()
+        .unwrap()
+        .iter()
+        .filter(|row| row.prompt.starts_with(rehearse::FIRST) && row.outcome == outcome)
+        .count()
+}
+
 /// Counts by key, for a quick look at a spread.
 pub fn counts(spread: &serde_json::Value) -> HashMap<u64, u64> {
     spread

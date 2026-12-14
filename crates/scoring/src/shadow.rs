@@ -1,6 +1,6 @@
 //! The shadow forecaster (§07 "Shadow forecasts", §08 "Forecast"): a forecast opens on
 //! a message you send to a modelled entity, or on a dated event a pack declares. Never
-//! on the reply.
+//! on the reply, and never on a record a machine sent (issue #128).
 //!
 //! [`Scoring::open`] is the first of the two hooks of a sync (package 2.1, "per record:
 //! commit the forecasts it opens, make it visible, settle what it answers"): it runs
@@ -33,9 +33,10 @@ use crate::calendar::{Calendars, Window};
 use crate::calibrate;
 use crate::ledger::Ledger;
 use crate::observe::{
-    Handles, Lines, MESSAGE, carriers, conversation, is_about, is_from, recipients, reply_key,
-    sent_by, sources_of, thread_of,
+    Automated, Handles, Lines, MESSAGE, carriers, conversation, is_about, is_from, recipients,
+    reply_key, sent_by, sources_of, thread_of,
 };
+use crate::own::Own;
 use crate::wording::Wording;
 
 /// Which records open a question, and the window it is given.
@@ -76,7 +77,8 @@ pub trait Predictor {
 /// from the frame with the stimulus put on the clock, and the question asked of each
 /// run. Everything a run plays follows from the stimulus, so a message it plays that
 /// names no thread is put in the stimulus's, and the reply observer reads a run by the
-/// same rule as the observed log.
+/// same rule as the observed log. A stimulus that names a party besides the subject, such
+/// as the reviewer a change waits on, plays that party's own record ([`crate::own`]).
 pub struct Engine<'a, 'o> {
     pub world: &'a World,
     pub forms: &'a Forms,
@@ -101,8 +103,18 @@ impl Predictor for Engine<'_, '_> {
                 fields: seen.stimulus.fields.clone(),
             }]),
         };
-        let mut runs = engine::run_set(
+        // A request that names someone besides the subject plays that party's own
+        // record (#131).
+        let own = Own::fit(
             self.world,
+            &question.subject,
+            seen.history,
+            Some(seen.stimulus),
+            frame.as_of,
+        )
+        .world(self.world);
+        let mut runs = engine::run_set(
+            own.as_ref().unwrap_or(self.world),
             self.forms,
             seen.history,
             frame,
@@ -165,6 +177,8 @@ pub struct Scoring<'w> {
     /// declared here is not forecast, since its key could not follow what the observer
     /// reads.
     pub observer_keys: Vec<ObserverKey>,
+    /// Which records a machine sent: they open nothing.
+    pub(crate) automated: Automated,
     pub(crate) wording: Wording,
 }
 
@@ -179,6 +193,7 @@ impl<'w> Scoring<'w> {
             model: None,
             prompts: None,
             observer_keys: vec![reply_key()],
+            automated: Automated::default(),
             wording: Wording::default(),
         }
     }
@@ -195,6 +210,12 @@ impl<'w> Scoring<'w> {
     /// the keys with the identity links laid over them.
     pub fn with_handles(mut self, handles: Handles) -> Scoring<'w> {
         self.handles = handles;
+        self
+    }
+
+    /// Read which records a machine sent with your overrules per sender (issue #128).
+    pub fn with_automated(mut self, automated: Automated) -> Scoring<'w> {
+        self.automated = automated;
         self
     }
 
@@ -348,7 +369,7 @@ impl<'w> Scoring<'w> {
     }
 
     /// The questions `record` opens: each rule it matches, for each entity it is sent to
-    /// or names, other than you and whoever sent it.
+    /// or names, other than you and whoever sent it. A record a machine sent opens none.
     fn stimuli<'r>(
         &'r self,
         record: &Event,
@@ -356,6 +377,9 @@ impl<'w> Scoring<'w> {
         ledger: &Ledger,
     ) -> Vec<(&'r OpenRule, EntityId, Event)> {
         let mut out = Vec::new();
+        if self.automated.is(record) {
+            return out;
+        }
         if self.wording.open_on_reply {
             // As first worded: a reply opens the forecast for the message it answers.
             for rule in &self.rules {

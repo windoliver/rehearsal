@@ -1,0 +1,25 @@
+{
+  "entities": [
+    {
+      "mode": "number",
+      "kind": "fieldsite/station",
+      "name": "Harbor Point",
+      "sentence": "Harbor Point has six hours to upload its coastal survey through North Relay.",
+      "measure": "Hours per upload",
+      "low": 2.5,
+      "best": 5,
+      "high": 7.5,
+      "confidence": 80
+    }
+  ],
+  "links": [
+    {
+      "from": "north-relay",
+      "to": "harbor-point",
+      "label": "Adds delay",
+      "sentence": "Sharing North Relay may increase the time Harbor Point needs to upload.",
+      "direction": "up",
+      "strength": "medium"
+    }
+  ]
+}

@@ -29,6 +29,9 @@ pub fn routes() -> Vec<RouteModule> {
         server::judge_routes::routes(),
         // 3.4 · World, Entity card and the shared context reply.
         server::intake_routes::routes_with::<server::local_model::Records>(CONTEXT_ITEMS),
+        // #173 · questions of the map: /map/{question} for the CLI and the agent tools,
+        // /view/map for the screen.
+        server::map_routes::routes(),
         server::pack_routes::routes(),
         // 3.5 · fidelity gate: /fidelity, /fidelity/{person}.
         server::fidelity_routes::routes::<server::local_model::Local>(),
@@ -45,6 +48,8 @@ pub fn routes() -> Vec<RouteModule> {
         server::rehearse::routes::<server::live::Live, server::local_model::Local>(),
         // 4.6 · check-ins and delivery: /delivery, /checkins, answer a check-in.
         server::delivery::routes(),
+        // #137 · status note: /status-note, a draft of the week for someone else.
+        server::status_note::routes(),
         // 4.5 · decision screens and the method library.
         server::decision::routes_with::<server::local_model::Local, server::local_model::Local>(),
         // 5.2 · money pack: the money view on Compare, /view/compare/{situation}/money.
@@ -56,6 +61,8 @@ pub fn routes() -> Vec<RouteModule> {
         // 6.3 · privacy: forget, purge, export, snapshot and wipe, each erasure asked
         // twice, from the CLI and from Sources · Where data lives.
         server::privacy_routes::routes(),
+        // #133 · your own card: /voice, and edit or remove a line.
+        server::voice_routes::routes(),
     ]
 }
 
@@ -67,12 +74,15 @@ pub fn commands() -> Vec<CommandModule> {
         crate::mcp::module(),
         // 2.1 · records in: sync, add, ingest --stdin, scope.
         crate::records::module(),
+        crate::session::module(),
         crate::watch::module(),
         crate::retention::module(),
         // 2.4 · screens: ledger.
         crate::ledger::module(),
         // 3.4 · intake and context.
         crate::intake::module(),
+        // #173 · questions of the map: map.
+        crate::map::module(),
         crate::methods::module(),
         crate::packs::module(),
         // 4.1 · game master: simulate.
@@ -85,12 +95,16 @@ pub fn commands() -> Vec<CommandModule> {
         crate::rehearse::module(),
         // 4.6 · check-ins and delivery: answer.
         crate::answer::module(),
+        // #137 · status note: note.
+        crate::note::module(),
         // 6.2 · the inbox: audio install. `add` takes links and text through the inbox.
         crate::inbox::module(),
         // 6.3 · privacy and packaging: forget, purge, export, snapshot, wipe; service
         // install.
         crate::privacy::module(),
         crate::service::module(),
+        // #133 · your own card: voice, voice edit, voice remove.
+        crate::voice::module(),
     ]
 }
 
@@ -102,6 +116,9 @@ pub fn jobs() -> Vec<JobModule> {
         // 2.1 · records in: sync every 30 minutes. 2.4 wires in scoring.
         ingest::job::module::<server::live::Live>(),
         server::live::handoff::jobs(),
+        // #127 · asks: a model reads for an ask the messages the rule found none in, when
+        // local-model.json allows records; before the pass, which writes the people events.
+        server::asks::jobs::<server::local_model::Records>(),
         // 4.2 · situations: the triggers run right after every sync, before settle.
         server::situations::jobs(),
         // 2.4 · scoring: settle every 30 minutes.

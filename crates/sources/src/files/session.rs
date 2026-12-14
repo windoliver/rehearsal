@@ -1,0 +1,563 @@
+//! Coding-agent session logs (issue 135): the JSON Lines transcripts that Claude Code
+//! (`~/.claude/projects/<folder>/<session>.jsonl`) and Codex
+//! (`~/.codex/sessions/YYYY/MM/DD/rollout-….jsonl`) write as you work.
+//!
+//! Two things are kept from a transcript: what you typed, and each turn's closing
+//! message, the agent's last text before it handed the turn back to you. Tool calls and
+//! their output, the agent's reasoning and its messages along the way, subagents, and
+//! the notices, reminders and commands the agent's program adds are not imported. Ingest
+//! masks credentials in the text kept, as in every record's (#129).
+//!
+//! Each is a `message` in the thread `<agent>:<session id>`, from you to the agent or
+//! from the agent to you, with the session's title as its subject when the log has one.
+//! Its account is the session's project folder. [`annotate`] adds what the rest of the
+//! app reads a session by:
+//!
+//! - `agent`: `claude-code` or `codex`; `project`: the project folder;
+//! - `asks`: on a closing message that asks you to decide or approve, the question;
+//! - `decision`: `true` on what you typed next, your answer to it.
+//!
+//! A turn the agent is still working on has no closing message yet. A closing message
+//! keeps one native id per turn, so when a turn goes on its new last text is the next
+//! version of it, not a second message. A last line still being written is left for the
+//! next read; any other line that is not JSON stops the file.
+//!
+//! Nothing here follows what a transcript says: its text is data.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use kernel::nouns::{Event, Time, Value};
+use regex::Regex;
+use serde_json::Value as Json;
+
+use super::envelope::{Body, Message, Recipients, Record};
+use super::{Context, Parse, Parsed, Problem};
+
+/// The agent a Claude Code session is with, as a handle.
+pub const CLAUDE_CODE: &str = "claude-code";
+/// The agent a Codex session is with, as a handle.
+pub const CODEX: &str = "codex";
+
+/// How a record arrived when the sessions source read it from its folder.
+pub const METHOD: &str = "session_log";
+
+/// The longest question a closing message is quoted by.
+const QUOTE: usize = 280;
+
+/// Read one transcript.
+pub(crate) fn parse(bytes: &[u8], cx: &Context<'_>) -> Parse {
+    let (lines, skipped) = lines(bytes)?;
+    let codex = lines.iter().find_map(|(_, j)| agent_of(j)).ok_or_else(|| {
+        vec![Problem::new(
+            "the whole file",
+            "it is not a Claude Code or Codex session log",
+        )]
+    })? == CODEX;
+    let you = cx
+        .options
+        .me
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "you".into());
+    let session = if codex {
+        codex_session(&lines)
+    } else {
+        claude_session(&lines)
+    }?;
+    Ok(Parsed {
+        records: session.records(&you),
+        skipped,
+    })
+}
+
+/// A transcript's lines by line number, and the problems with the ones left out.
+type Lines = (Vec<(usize, Json)>, Vec<Problem>);
+
+/// The lines of a transcript, parsed, by line number. A last line with no line break
+/// after it that does not parse is still being written: it is left out, and said so.
+fn lines(bytes: &[u8]) -> Result<Lines, Vec<Problem>> {
+    let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let (head, tail) = bytes.split_at(whole);
+    let head = std::str::from_utf8(head).map_err(|e| {
+        vec![Problem::new(
+            "the whole file",
+            format!("it is not UTF-8: {e}"),
+        )]
+    })?;
+    let mut out = Vec::new();
+    let mut bad = Vec::new();
+    let mut n = 0;
+    for line in head.lines() {
+        n += 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Json>(line) {
+            Ok(j) => out.push((n, j)),
+            Err(e) => bad.push(Problem::new(
+                format!("line {n}"),
+                format!("it is not JSON: {e}"),
+            )),
+        }
+    }
+    if !bad.is_empty() {
+        return Err(bad);
+    }
+    let mut skipped = Vec::new();
+    if !tail.iter().all(u8::is_ascii_whitespace) {
+        n += 1;
+        match std::str::from_utf8(tail)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Json>(t).ok())
+        {
+            Some(j) => out.push((n, j)),
+            None => skipped.push(Problem::new(
+                format!("line {n}"),
+                "still being written; it is read next time",
+            )),
+        }
+    }
+    Ok((out, skipped))
+}
+
+/// Which agent wrote a line, if it says.
+fn agent_of(j: &Json) -> Option<&'static str> {
+    let kind = j["type"].as_str()?;
+    if j["payload"].is_object()
+        && matches!(
+            kind,
+            "session_meta" | "response_item" | "event_msg" | "turn_context"
+        )
+    {
+        return Some(CODEX);
+    }
+    (j["sessionId"].is_string() && matches!(kind, "user" | "assistant")).then_some(CLAUDE_CODE)
+}
+
+fn time(j: &Json) -> Option<Time> {
+    j.as_str()?
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(|t| Time(t.as_second()))
+}
+
+/// One turn: what you typed to start it, and the agent's last text in it.
+#[derive(Default)]
+struct Turn {
+    /// Native id, time and text.
+    prompt: Option<(String, Time, String)>,
+    /// Native id, time and text.
+    closing: Option<(String, Time, String)>,
+    /// The agent called a tool after its last text: it is still working, unless you
+    /// typed again.
+    working: bool,
+}
+
+struct Session {
+    agent: &'static str,
+    id: String,
+    project: String,
+    title: Option<String>,
+    turns: Vec<Turn>,
+}
+
+impl Session {
+    fn records(self, you: &str) -> Vec<Record> {
+        let thread = format!("{}:{}", self.agent, self.id);
+        let last = self.turns.len().saturating_sub(1);
+        let mut out = Vec::new();
+        for (n, turn) in self.turns.into_iter().enumerate() {
+            let mut said = |native: String, at: Time, text: String, from_you: bool| {
+                let (from, to) = if from_you {
+                    (you, self.agent)
+                } else {
+                    (self.agent, you)
+                };
+                out.push(Record {
+                    source_ts: at,
+                    account_id: self.project.clone(),
+                    native_id: native,
+                    edited_at: None,
+                    body: Body::Message(Message {
+                        thread_id: thread.clone(),
+                        automated: None,
+                        channel_id: None,
+                        sender_id: from.into(),
+                        recipients: Recipients {
+                            to: vec![to.into()],
+                            cc: Vec::new(),
+                        },
+                        subject: self.title.clone(),
+                        body_text: text,
+                        is_from_self: from_you,
+                    }),
+                });
+            };
+            if let Some((native, at, text)) = turn.prompt {
+                said(native, at, text, true);
+            }
+            if let Some((native, at, text)) = turn.closing
+                && (n < last || !turn.working)
+            {
+                said(native, at, text, false);
+            }
+        }
+        out
+    }
+}
+
+fn missing(what: &str) -> Vec<Problem> {
+    vec![Problem::new(
+        "the whole file",
+        format!("it names no {what}"),
+    )]
+}
+
+// ---------------------------------------------------------------------------
+// Claude Code
+
+/// Text your agent's program puts in a turn of yours: never what you typed.
+const ADDED: [&str; 6] = [
+    "<command-name>",
+    "<command-message>",
+    "<command-args>",
+    "<local-command-",
+    "<task-notification>",
+    "[Request interrupted",
+];
+
+static REMINDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").expect("a valid pattern")
+});
+
+fn claude_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
+    let mut id = None;
+    let mut project = None;
+    let mut title = None;
+    let mut summary = None;
+    let mut turns: Vec<Turn> = Vec::new();
+    for (n, j) in lines {
+        let kind = j["type"].as_str().unwrap_or_default();
+        match kind {
+            "custom-title" => title = j["customTitle"].as_str().map(str::to_owned),
+            "summary" if summary.is_none() => summary = j["summary"].as_str().map(str::to_owned),
+            "user" | "assistant" => {}
+            _ => continue,
+        }
+        if !matches!(kind, "user" | "assistant")
+            || j["isSidechain"] == true
+            || j["isMeta"] == true
+            || j["isCompactSummary"] == true
+            || j["isApiErrorMessage"] == true
+        {
+            continue;
+        }
+        if id.is_none() {
+            id = j["sessionId"].as_str().map(str::to_owned);
+        }
+        if project.is_none() {
+            project = j["cwd"].as_str().map(str::to_owned);
+        }
+        let content = &j["message"]["content"];
+        let blocks: Vec<&Json> = match content {
+            Json::Array(blocks) => blocks.iter().collect(),
+            _ => Vec::new(),
+        };
+        let at = time(&j["timestamp"]);
+        if kind == "user" {
+            // A tool's result is a user line with no text of yours: it is left out. A
+            // message from another session or the app carries an origin that is not you.
+            if j.get("origin").is_some_and(|o| o["kind"] != "human") {
+                continue;
+            }
+            let typed = match content {
+                Json::String(s) => s.clone(),
+                _ => blocks
+                    .iter()
+                    .filter(|b| b["type"] == "text")
+                    .filter_map(|b| b["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            };
+            let typed = REMINDER.replace_all(&typed, "");
+            let typed = typed.trim();
+            if typed.is_empty() || ADDED.iter().any(|a| typed.starts_with(a)) {
+                continue;
+            }
+            let Some(at) = at else { continue };
+            let native = j["uuid"]
+                .as_str()
+                .map_or_else(|| format!("line {n}"), str::to_owned);
+            turns.push(Turn {
+                prompt: Some((native, at, typed.to_owned())),
+                ..Turn::default()
+            });
+            continue;
+        }
+        if turns.is_empty() {
+            turns.push(Turn::default());
+        }
+        let turn = turns.last_mut().expect("a turn");
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("text") => {
+                    let text = block["text"].as_str().unwrap_or_default().trim();
+                    if let (false, Some(at)) = (text.is_empty(), at) {
+                        let native = match &turn.prompt {
+                            Some((prompt, ..)) => format!("closing {prompt}"),
+                            None => "closing start".into(),
+                        };
+                        turn.closing = Some((native, at, text.to_owned()));
+                        turn.working = false;
+                    }
+                }
+                Some("tool_use") => turn.working = true,
+                _ => {}
+            }
+        }
+    }
+    Ok(Session {
+        agent: CLAUDE_CODE,
+        id: id.ok_or_else(|| missing("session id"))?,
+        project: project.unwrap_or_default(),
+        title: title.or(summary).map(|t| t.trim().to_owned()),
+        turns,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Codex
+
+fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
+    // Newer logs record what you typed as a completed `UserMessage` item; older ones as
+    // a `user_message` event. A log with the first reads only those.
+    let items = lines.iter().any(|(_, j)| {
+        j["type"] == "event_msg"
+            && j["payload"]["type"] == "item_completed"
+            && j["payload"]["item"]["type"] == "UserMessage"
+    });
+    let mut id = None;
+    let mut project = None;
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut by_id: HashMap<String, usize> = HashMap::new();
+    let mut current: Option<usize> = None;
+    let mut turn_of =
+        |turns: &mut Vec<Turn>, turn_id: Option<&str>, current: &mut Option<usize>| {
+            let n = match turn_id {
+                Some(t) => *by_id.entry(t.to_owned()).or_insert_with(|| {
+                    turns.push(Turn::default());
+                    turns.len() - 1
+                }),
+                None => current.unwrap_or_else(|| {
+                    turns.push(Turn::default());
+                    turns.len() - 1
+                }),
+            };
+            *current = Some(n);
+            n
+        };
+    for (n, j) in lines {
+        let p = &j["payload"];
+        match j["type"].as_str() {
+            Some("session_meta") => {
+                id = id.or_else(|| {
+                    p["id"]
+                        .as_str()
+                        .or(p["session_id"].as_str())
+                        .map(str::to_owned)
+                });
+                project = project.or_else(|| p["cwd"].as_str().map(str::to_owned));
+                continue;
+            }
+            Some("event_msg") => {}
+            _ => continue,
+        }
+        let at = time(&j["timestamp"]);
+        let turn_id = p["turn_id"].as_str();
+        match p["type"].as_str() {
+            Some("task_started") => {
+                turn_of(&mut turns, turn_id, &mut current);
+            }
+            Some("item_completed") if items && p["item"]["type"] == "UserMessage" => {
+                let typed = p["item"]["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| c["type"] == "text")
+                    .filter_map(|c| c["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let native = p["item"]["id"]
+                    .as_str()
+                    .map_or_else(|| format!("line {n}"), str::to_owned);
+                if let (false, Some(at)) = (typed.trim().is_empty(), at) {
+                    let t = turn_of(&mut turns, turn_id, &mut current);
+                    turns[t].prompt = Some((native, at, typed.trim().to_owned()));
+                }
+            }
+            Some("user_message") if !items => {
+                let typed = p["message"].as_str().unwrap_or_default().trim();
+                if let (false, Some(at)) = (typed.is_empty(), at) {
+                    let t = turn_of(&mut turns, turn_id, &mut current);
+                    turns[t].prompt = Some((format!("line {n}"), at, typed.to_owned()));
+                }
+            }
+            Some("task_complete") => {
+                let closing = p["last_agent_message"].as_str().unwrap_or_default().trim();
+                let t = turn_of(&mut turns, turn_id, &mut current);
+                if let (false, Some(at)) = (closing.is_empty(), at) {
+                    let native = match turn_id {
+                        Some(turn) => format!("closing {turn}"),
+                        None => format!("closing line {n}"),
+                    };
+                    turns[t].closing = Some((native, at, closing.to_owned()));
+                }
+                current = None;
+            }
+            _ => {}
+        }
+    }
+    Ok(Session {
+        agent: CODEX,
+        id: id.ok_or_else(|| missing("session id"))?,
+        project: project.unwrap_or_default(),
+        title: None,
+        turns,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// What the rest of the app reads a session by
+
+/// Add `agent`, `project`, `asks` and `decision` to a transcript's records, in the order
+/// they were read from it.
+pub fn annotate(events: &mut [Event]) {
+    let mut asked: HashMap<String, bool> = HashMap::new();
+    for e in events.iter_mut() {
+        let text = |name: &str| {
+            e.fields
+                .get(name)
+                .and_then(Value::as_text)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let thread = text("thread_id");
+        let body = text("body_text");
+        let project = project_of(e);
+        let agent = thread.split(':').next().unwrap_or_default().to_owned();
+        e.fields.insert("agent".into(), Value::Text(agent));
+        if !project.is_empty() {
+            e.fields.insert("project".into(), Value::Text(project));
+        }
+        let waiting = asked.entry(thread).or_default();
+        if e.fields.get("is_from_self") == Some(&Value::Bool(true)) {
+            if *waiting {
+                e.fields.insert("decision".into(), Value::Bool(true));
+            }
+            *waiting = false;
+        } else {
+            let question = asks(&body);
+            *waiting = question.is_some();
+            if let Some(q) = question {
+                e.fields.insert("asks".into(), Value::Text(q));
+            }
+        }
+    }
+}
+
+/// The record's account, which for a session is its project folder.
+fn project_of(e: &Event) -> String {
+    let lines = e
+        .fields
+        .get("seen_via")
+        .and_then(Value::as_text)
+        .and_then(|t| serde_json::from_str::<Json>(t).ok());
+    lines
+        .as_ref()
+        .and_then(|l| l[0]["account_id"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+static APPROVAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:approve|your approval|go-ahead|go ahead|please confirm|confirm (?:that|whether|if)|your (?:call|decision)|waiting (?:for|on) you)\b",
+    )
+    .expect("a valid pattern")
+});
+
+static LIST_MARK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:[-*•>]|\d+[.)])\s+").expect("a valid pattern"));
+
+/// The question a closing message ends on, if it asks you to decide or approve: of its
+/// last three sentences outside code, the last that is a question, or else one that asks
+/// for your approval.
+pub fn asks(text: &str) -> Option<String> {
+    let mut sentences: Vec<String> = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let line = LIST_MARK.replace(line, "");
+        let mut from = 0;
+        let chars: Vec<(usize, char)> = line.char_indices().collect();
+        for (i, (at, c)) in chars.iter().enumerate() {
+            let ends = matches!(c, '.' | '!' | '?')
+                && chars
+                    .get(i + 1)
+                    .is_none_or(|(_, next)| next.is_whitespace());
+            if ends {
+                let end = at + c.len_utf8();
+                sentences.push(line[from..end].to_owned());
+                from = end;
+            }
+        }
+        sentences.push(line[from..].to_owned());
+    }
+    let last: Vec<String> = sentences
+        .iter()
+        .map(|s| {
+            s.trim()
+                .trim_matches(|c: char| matches!(c, '*' | '_' | '`'))
+                .trim()
+                .to_owned()
+        })
+        .filter(|s| !s.is_empty())
+        .rev()
+        .take(3)
+        .collect();
+    let chosen = last
+        .iter()
+        .find(|s| s.ends_with('?'))
+        .or_else(|| last.iter().find(|s| APPROVAL.is_match(s)))?;
+    Some(chosen.chars().take(QUOTE).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks;
+
+    #[test]
+    fn a_closing_message_asks_when_it_ends_on_a_question_or_an_approval() {
+        assert_eq!(
+            asks("Done.\n\n**Want me to commit this?**").as_deref(),
+            Some("Want me to commit this?")
+        );
+        assert_eq!(
+            asks("The plan is ready. Once you approve it, I'll start.").as_deref(),
+            Some("Once you approve it, I'll start.")
+        );
+        assert_eq!(asks("The review was approved and merged."), None);
+        assert_eq!(
+            asks("Is it fast? Yes. It runs in a second. Tests pass. Done."),
+            None
+        );
+        assert_eq!(asks("```\nwhy?\n```\nAll tests pass."), None);
+    }
+}

@@ -1,0 +1,21 @@
+const fs=require('fs'),assert=require('node:assert/strict')
+const {gateBeat,fit,scenes,labels}=new Function(['rules.js','art.js','rig.js','magic.js','gate.js','film.js'].map(x=>fs.readFileSync(x,'utf8')).join('\n')+'\nreturn {gateBeat,fit,scenes,labels}')()
+const duration=i=>scenes[i+1]-scenes[i]
+assert.ok(duration(11)>=8)
+assert.ok(duration(12)>=2.5)
+assert.ok(duration(13)>=3)
+assert.equal(scenes.at(-1),64)
+assert.equal(labels[0],'SIMULATION')
+assert.equal(labels[1],'TONIGHT')
+assert.equal(gateBeat(.1).minute,fit.close-1)
+assert.equal(gateBeat(.8).minute,fit.close)
+const clear=gateBeat(.94)
+assert.equal(clear.minute,48)
+assert.ok(clear.gate>gateBeat(.2).gate+47)
+for(let j=0;j<=100;j++){
+ const beat=gateBeat(j/100)
+ if(j>=27)assert.ok(beat.holding)
+ if(j>=71)assert.equal(beat.minute,fit.close)
+ assert.ok(beat.gate>beat.childX)
+}
+console.log('PASS · Both gate scenes share their action. A hand holds the gate through 5:48. 64 seconds.')

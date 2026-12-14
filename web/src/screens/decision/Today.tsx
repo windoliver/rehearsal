@@ -1,5 +1,7 @@
 import { ForYou, type Personal } from "./ForYou";
+import { StatusNote } from "./StatusNote";
 import { Thinking } from "./Thinking";
+import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
 import { useRef, useState } from "react";
@@ -166,64 +168,6 @@ function Review({ review: r }: { review: NonNullable<Check["review"]> }) {
   );
 }
 
-function SituationFields({ people, starters }: Pick<TodayData, "people" | "starters">) {
-  const [about, select] = useState(people.length === 1 ? people[0] : "");
-  const [text, edit] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
-  const subject = starters.subjects[about];
-  const examples = subject ? starters.examples[subject.kind] : [];
-  return (
-    <>
-      <label>
-        About whom or what?
-        <select name="about" value={about} onChange={(e) => select(e.target.value)}>
-          <option value="">Find a name in my description</option>
-          {people.map((id) => {
-            const { name, kind } = starters.subjects[id];
-            return <option key={id} value={id}>{name || sentence(id)} · {pretty(kind)}</option>;
-          })}
-        </select>
-      </label>
-      <label>
-        Situation in your words
-        <textarea
-          ref={field}
-          name="text"
-          required
-          rows={2}
-          autoFocus
-          placeholder="What are you trying to decide?"
-          value={text}
-          onChange={(e) => edit(e.target.value)}
-        />
-      </label>
-      {!text.trim() && examples.length > 0 && (
-        <div>
-          <h3 className="ai-h">Or start with an example</h3>
-          <div className="chips">
-            {examples.map((move) => {
-              const question = "Should I " + move.replace(/[.?!]+$/, "") + "?";
-              return (
-                <button
-                  type="button"
-                  key={move}
-                  className="chip"
-                  onClick={() => {
-                    edit(question);
-                    field.current?.focus();
-                  }}
-                >
-                  {question}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
 type Update = {token:string;entity:string;kind:string;name:string;reason:string;detail:string;at:string};
 function Changes({updates,busy,mark}:{updates:Update[];busy:boolean;mark:(ids:string[])=>void}) {
   const [all,showAll] = useState(false);
@@ -243,9 +187,9 @@ function Changes({updates,busy,mark}:{updates:Update[];busy:boolean;mark:(ids:st
 }
 
 export function LiveToday() {
-  const { vs, data: v, busy, post, notice } = useRemote<TodayData>("/view/today");
+  const { vs, data: v, busy, post, notice, refresh } = useRemote<TodayData>("/view/today");
   const [describe, open] = useState(() => new URLSearchParams(location.search).has("describe"));
-  const [newId, added] = useState("");
+  const [box, setBox] = useState(emptyBox);
   const [sample, trySample] = useState(false);
   const handoff = useRef<HTMLDetailsElement>(null);
   const board = v?.board;
@@ -257,6 +201,15 @@ export function LiveToday() {
   const missed = board?.missed ?? [];
   const held = v?.cards.filter((c) => c.verdict?.shown === "held_back") ?? [];
   const cards = v?.cards.filter((c) => !held.includes(c) && ![...later, ...missed, ...grouped].some((n) => n.of === c.id)) ?? [];
+  const capture = v && {
+    box,
+    set: setBox,
+    known: v.people.map((id) => ({ id, name: v.starters.subjects[id].name || sentence(id), kind: v.starters.subjects[id].kind })),
+    examples: v.starters.examples,
+    // The first person saved ends the first run. The box stays open with the rest.
+    onSave: () => open(true),
+    onSaved: () => refresh(),
+  };
   // An empty weekly review can already exist on first launch. Never cover a
   // decision, commitment or check-in that needs an answer.
   if (
@@ -267,15 +220,16 @@ export function LiveToday() {
     return (
       <Frame vs={vs} title="Today">
         <Head title="Today" summary="Compare your options and practise a message before you decide." />
+        <Capture {...capture!} primary={!v.hasRecords} />
         <Section id="today.situations" title="Your first decision" note="You choose what to share">
           <ol className="first-steps">
-            <li><Pixel icon="mail" /><b>Bring one conversation</b>Choose one thread in <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link> or <Link href="/sources?connect=slack">Slack</Link>, or share a file.</li>
+            <li><Pixel icon="mail" /><b>Bring one conversation</b>Tell your agent “use this chat”, share a file or pick a thread in <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link> or <Link href="/sources?connect=slack">Slack</Link>.</li>
             <li><Pixel icon="map" /><b>Review the people</b>Confirm who is involved and what they asked for.</li>
             <li><Pixel icon="compare" /><b>Compare choices</b>See a suggested decision and try two ways to handle it. Nothing is sent.</li>
           </ol>
           <div className="actions">
             {v.hasRecords ? <Link className="btn btn-p" href="/world">Review in World</Link> :
-              <Link className="btn btn-p" href="/sources">Add a source</Link>}
+              <Link className="btn" href="/sources">Add a source</Link>}
             {!v.hasRecords && <button className="btn" type="button" onClick={() => {
               trySample(true);
               if (handoff.current) handoff.current.open = true;
@@ -285,7 +239,7 @@ export function LiveToday() {
           </div>
           <details className="agent-import" ref={handoff} onToggle={e=>{if(!e.currentTarget.open) trySample(false);}}>
             <summary>{sample ? "Try the demo with an agent" : "Start intake with an agent"}</summary>
-            <p>{sample ? "Try Maya’s review request in a separate folder. Your own data stays untouched." : "Your agent can use an existing connector or file. It asks before reading or saving."}</p>
+            <p>{sample ? "Try Maya’s review request in a separate folder. Your own data stays untouched." : "To use an existing conversation, paste this request in that chat. Your agent previews your words before saving."}</p>
             <AgentRequest task={sample ? "demo" : "intake"} />
           </details>
         </Section>
@@ -395,53 +349,22 @@ export function LiveToday() {
         )
       }
     >
+      {capture && describe && (
+        <Capture
+          {...capture}
+          primary
+          focus
+          onClose={() => {
+            open(false);
+            setBox(emptyBox);
+          }}
+        />
+      )}
       {v && board && (
         <div className="cols">
           <div className="stack">
             <ForYou v={v} visible={[...cards, ...held]} busy={busy} save={goal=>void post("/decision/priority",goal)} />
             {!!v.updates?.length && <Changes updates={v.updates} busy={busy} mark={ids=>void post("/decision/seen",ids)} />}
-            {describe &&
-              (v.people.length === 0 ? (
-                <div className="interview">
-                  <p>First, add the person this situation is about. Then come back here to describe it.</p>
-                  <div className="actions">
-                    <Link className="btn btn-p" href="/world?add=person">
-                      Add someone in World
-                    </Link>
-                    <button className="btn" onClick={() => open(false)}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <form
-                  className="interview"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const fields = new FormData(e.currentTarget);
-                    const r = await post<{ described: string }>("/recommend", {
-                      wait_ms: 0,
-                      text: fields.get("text"),
-                      about: fields.get("about") || undefined,
-                    });
-                    if (r) {
-                      added(r.described);
-                      open(false);
-                    }
-                  }}
-                >
-                  <SituationFields people={v.people} starters={v.starters} />
-                  <div className="actions">
-                    <button disabled={busy} className="btn btn-p" data-simulating={busy}>
-                      {busy ? "Simulating…" : "Add situation"}
-                    </button>
-                    <button className="btn" type="button" onClick={() => open(false)}>
-                      Cancel
-                    </button>
-                    <span>Compare the available choices. Nothing is sent.</span>
-                  </div>
-                </form>
-              ))}
             {(cards.length > 0 || (!held.length && !describe)) && (
               <Section id="today.situations" title="Situations" bare empty={!cards.length && !suggest ? "No situation needs a decision today." : undefined}>
                 {subject && starter && suggest && <NextDecision id={subject} name={starter.name ?? sentence(subject)}
@@ -466,7 +389,7 @@ export function LiveToday() {
                 name="Held back"
                 count={held.length}
                 note="Kept for up to 14 days"
-                open={held.some((s) => s.id === newId) || (!cards.length && held.length === 1)}
+                open={held.some((s) => box.done.some((d) => d.href === "/s/" + key(s.id))) || (!cards.length && held.length === 1)}
               >
                 {held.map(card)}
               </CountedList>
@@ -555,6 +478,7 @@ export function LiveToday() {
               ))}
               <p className="src">{board.review_at ? "Weekly review · " + date(board.review_at) : "No weekly review scheduled."}</p>
             </Section>
+            <StatusNote />
             <Section id="today.health" title="Model health" note="30 days">
               <Figures
                 figures={[

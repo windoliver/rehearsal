@@ -1,4 +1,5 @@
 use super::*;
+use crate::map::ask::SHAPES;
 use base64::Engine;
 
 pub(super) fn list(restricted: bool) -> Vec<Value> {
@@ -11,6 +12,14 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "choices" | "candidates" => json!({"type":"array","items":{"type":"string"}}),
                 "cursor" | "runs" | "weights" => json!({"type":"object"}),
                 "turn" | "seed" | "from" => json!({"type":"integer","minimum":0}),
+                "days" | "limit" => json!({"type":"integer","minimum":1}),
+                "state" => json!({"type":"string","enum":["active","quiet"]}),
+                "known" => json!({"type":"string","enum":["confirmed","observed"]}),
+                "strength" => json!({"type":"string","enum":["weak","medium","strong"]}),
+                "direction" => json!({"type":"string","enum":["in","out","up","down"]}),
+                "lead" => {
+                    json!({"type":"string","enum":["missing_link","not_in_world","much_depends"]})
+                }
                 _ => json!({"type":"string"}),
             }
         }
@@ -69,6 +78,12 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
             &[],
         );
         tool(
+            "first_draft",
+            "Write a first draft for a situation's send-now or ask-them choice, with what it assumed. A suggestion: it commits nothing and is never sent.",
+            &["situation", "choice", "channel"],
+            &["situation", "choice"],
+        );
+        tool(
             "list_situations",
             "List waiting situations and picks, or frame a situation in words: about one entity, or one ask put to two to four candidates.",
             &["text", "about", "candidates"],
@@ -123,6 +138,10 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
             &[],
         );
         tool("list_drafts", "Read drafts awaiting review.", &[], &[]);
+        for q in &SHAPES {
+            let fields = [q.needs, q.takes].concat();
+            tool(&format!("map_{}", q.name), q.about, &fields, q.needs);
+        }
     }
     tools
 }
@@ -221,6 +240,10 @@ impl Door {
                     post("/rehearse", &a)
                 }
             }
+            "first_draft" => {
+                a["door"] = json!("terminal");
+                post("/rehearse/draft", &a)
+            }
             "simulate" => {
                 a["wait_ms"] = json!(0);
                 let v = post("/simulate", &a)?;
@@ -276,7 +299,10 @@ impl Door {
             }
             "score_summary" => Ok(get("/view/ledger")?["panels"]["tiles"]["data"].clone()),
             "list_drafts" => post("/intake", &json!({"action":"list"})),
-            _ => Err("Unknown tool.".into()),
+            _ => match name.strip_prefix("map_") {
+                Some(question) => post(&format!("/map/{question}"), &a),
+                None => Err("Unknown tool.".into()),
+            },
         }
     }
 }

@@ -248,6 +248,32 @@ fn ended(s: &SeedNow) -> bool {
     matches!(s.state, SeedState::Done | SeedState::Failed)
 }
 
+/// Whole percentages of `parts` of `total`, rounded together: they sum to the rounded
+/// percentage of their sum, so two halves of a point are not both rounded up. The
+/// spare points go to the largest remainders, the earlier part first.
+fn whole_percents(parts: &[u32], total: u32) -> Vec<u32> {
+    let total = u64::from(total.max(1));
+    let mut out: Vec<u32> = Vec::with_capacity(parts.len());
+    let mut rest: Vec<(u64, usize)> = Vec::with_capacity(parts.len());
+    for (i, p) in parts.iter().enumerate() {
+        let scaled = 100 * u64::from(*p);
+        out.push((scaled / total) as u32);
+        rest.push((scaled % total, i));
+    }
+    let sum: u64 = parts.iter().map(|p| u64::from(*p)).sum();
+    let whole = ((200 * sum + total) / (2 * total)) as u32;
+    let mut spare = whole.saturating_sub(out.iter().sum());
+    rest.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, i) in rest {
+        if spare == 0 {
+            break;
+        }
+        out[i] += 1;
+        spare -= 1;
+    }
+    out
+}
+
 fn pct(x: f64) -> String {
     format!("{:.0}%", 100.0 * x)
 }
@@ -544,9 +570,11 @@ fn paths(input: &Inputs, tally: &Tally) -> Paths {
         }
         let mut at: Vec<(String, u32)> = at.into_iter().collect();
         at.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let counts: Vec<u32> = at.iter().map(|(_, runs)| *runs).collect();
         let parts: Vec<String> = at
             .iter()
-            .map(|(step, runs)| format!("{step} in {} of runs", pct(*runs as f64 / n)))
+            .zip(whole_percents(&counts, tally.n().max(1) as u32))
+            .map(|((step, _), share)| format!("{step} in {share}% of runs"))
             .collect();
         format!("Runs split at step {}: {}.", k + 1, parts.join("; "))
     });
@@ -952,5 +980,17 @@ mod tests {
         input.seeds[0].state = SeedState::Done;
         input.seeds[0].kept = Some(&missing);
         assert!(paired_order(&input).is_none());
+    }
+
+    /// #120. 109 and 91 of 200 read "55%" and "46%".
+    #[test]
+    fn the_parts_of_a_split_sum_to_one_hundred() {
+        assert_eq!(whole_percents(&[109, 91], 200), [55, 45]);
+        assert_eq!(whole_percents(&[1, 1, 1], 3), [34, 33, 33]);
+        assert_eq!(whole_percents(&[200], 200), [100]);
+        assert_eq!(whole_percents(&[3, 1], 4), [75, 25]);
+        // Runs that failed are in the total and in no part: the parts keep their shares.
+        assert_eq!(whole_percents(&[109, 81], 200), [55, 40]);
+        assert_eq!(whole_percents(&[], 0), Vec::<u32>::new());
     }
 }

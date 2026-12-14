@@ -948,3 +948,39 @@ fn stock_and_flow_within_a_window_leaves_out_a_later_crossing() {
         "with no window, the crossing at 5/3 of a month"
     );
 }
+
+/// #119. A range that reaches below zero used to stamp those replies at the trigger's
+/// own instant, where a question opened by the same choice does not read them.
+#[test]
+fn a_stated_delay_is_never_at_the_triggers_instant() {
+    let mut case = cases().remove(6);
+    case.def.params.insert("delay".into(), n(1.0));
+    case.def.params.insert("unit".into(), s("hours"));
+    case.def.assumed = Some(AssumedRange {
+        param: "delay".into(),
+        low: 0.25,
+        best: 1.0,
+        high: 24.0,
+        sure: 0.8,
+    });
+    let b = build(&case.def).unwrap();
+    let waits: Vec<i64> = (0..4_000)
+        .filter_map(|seed| {
+            react(b.as_ref(), &case, seed)
+                .first()
+                .map(|e| e.at.since(t(AT)).0)
+        })
+        .collect();
+    let acted = waits.len() as f64 / 4_000.0;
+    assert!(
+        (acted - 0.9).abs() < 0.02,
+        "it still happens at its chance: {acted}"
+    );
+    let at_once = waits.iter().filter(|w| **w <= 0).count();
+    assert_eq!(
+        at_once,
+        0,
+        "{at_once} of {} at the trigger's instant",
+        waits.len()
+    );
+}

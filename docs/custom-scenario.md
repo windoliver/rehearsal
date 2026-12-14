@@ -20,6 +20,8 @@ Give Claude Code or Codex this request in the repository.
 
 ## Bring your own context
 
+[Add a second station to the same relay](import-and-extend.md#add-a-second-station) or start with your own material.
+
 > Use this project brief and playbook. Show me the people, constraints and links you found. Preview the model before saving it. Explain what we can simulate and what is missing.
 
 Give the agent only the approved files or [connector scope](../integrations/README.md#use-an-existing-connector). It can prepare the JSON for you. A record is evidence. A world file proposes cards and connections. A guide proposes assumptions, moves, cues or questions. A pack supplies the rules a simulation can run.

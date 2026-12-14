@@ -18,12 +18,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use advisor::runs::{self, Lead, Plan, Runs};
 use advisor::situations::choices::{self, Role};
 use advisor::triggers;
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::engine::{log_bytes, run_set};
 use kernel::ledger::{Forecast, Resolved};
-use kernel::nouns::{Change, Entity, EntityId, Event, KindId, Time, Value};
+use kernel::nouns::{Change, Entity, EntityId, Event, KindId, QuestionTemplateId, Time, Value};
 use kernel::questions::{AnswerShape, Distribution};
 use kernel::schema::checks::{PointCheck, Tier, check_pack};
 use kernel::schema::fixtures::{Fixtures, load_fixtures};
@@ -303,14 +304,15 @@ fn the_work_pack_reaches_tier_2_on_its_own_fixtures() {
     assert_eq!(report.tier, Tier::Runs);
 }
 
-/// The pack adds one kind, the project. Its team and its review meeting are the people
-/// pack's kinds, reached through relations, not redefined here.
+/// The pack adds two kinds: the project, and the change put up for review (#131). Its
+/// team, its review meeting and a change's reviewer are the people pack's kinds, reached
+/// through relations or named by events, not redefined here.
 #[test]
 fn a_project_is_its_own_kind_and_team_and_meeting_come_from_the_people_pack() {
     let pack = work();
     assert_eq!(pack.manifest.uses, vec!["people".to_owned()]);
     let kinds: Vec<&str> = pack.schema.kinds.keys().map(|k| k.as_str()).collect();
-    assert_eq!(kinds, vec!["work/project"]);
+    assert_eq!(kinds, vec!["work/change", "work/project"]);
     let reaches: BTreeSet<&str> = pack
         .schema
         .relation_types
@@ -445,6 +447,88 @@ fn slip_is_fitted_on_the_finished_projects_in_its_fixtures() {
     assert_eq!(slip.params, forms::fitted::timing_params(&fit, "days"));
 }
 
+/// When the review fixtures are read: the end of the record the review timing is fitted
+/// on, where a request still waiting is censored.
+const REVIEWS_READ_TO: &str = "2026-03-30T09:00:00Z";
+
+const HOUR: f64 = 3_600.0;
+
+/// The review timing is the timing fit on every review request in the fixtures, asked of
+/// you or waiting on a reviewer (#131): the hours from each to its change's first review
+/// after it, censored where the change was merged first or where the fixtures end, over
+/// the two-day window of "is it reviewed within two days?".
+#[test]
+fn reviews_are_fitted_on_the_review_requests_in_its_fixtures() {
+    let pack = work();
+    let fixtures = load_fixtures(&pack).unwrap();
+    let end = t(REVIEWS_READ_TO);
+    let changes: BTreeSet<&EntityId> = fixtures
+        .world
+        .entities
+        .values()
+        .filter(|e| e.kind.as_str() == "work/change")
+        .map(|e| &e.id)
+        .collect();
+    let first_after = |kind: &str, change: &EntityId, after: Time| {
+        fixtures
+            .events
+            .iter()
+            .filter(|e| e.kind.as_str() == kind && e.touches(change) && e.at > after)
+            .map(|e| e.at)
+            .min()
+    };
+    let mut waits = Vec::new();
+    for r in fixtures
+        .events
+        .iter()
+        .filter(|e| matches!(e.kind.as_str(), "work/review_asked" | "work/review_waiting"))
+    {
+        let change = r
+            .entities
+            .iter()
+            .find(|id| changes.contains(id))
+            .expect("a request names its change");
+        let reviewed = first_after("work/reviewed", change, r.at);
+        let merged = first_after("work/merged", change, r.at);
+        let hours = |at: Time| at.since(r.at).0 as f64 / HOUR;
+        waits.push(match (reviewed, merged) {
+            (Some(a), m) if m.is_none_or(|m| a <= m) => Wait {
+                duration: hours(a),
+                observed: true,
+            },
+            (_, Some(m)) => Wait {
+                duration: hours(m),
+                observed: false,
+            },
+            _ => Wait {
+                duration: hours(end),
+                observed: false,
+            },
+        });
+    }
+    assert_eq!(waits.len(), 18, "{waits:?}");
+
+    let reviews = behaviour(&pack, "work/reviews-v1");
+    assert_eq!(
+        (
+            reviews.form.as_str(),
+            reviews.grounding,
+            reviews.active,
+            reviews.resumes
+        ),
+        ("timing", Grounding::Fitted, true, true)
+    );
+    let window = pack
+        .schema
+        .questions
+        .iter()
+        .find(|(q, _)| q.as_str() == "work/reviewed_within-v1")
+        .map(|(_, q)| q.horizon.0 as f64 / HOUR)
+        .expect("the reviewed-within question");
+    let fit = Timing::fit(&waits, window).unwrap();
+    assert_eq!(reviews.params, forms::fitted::timing_params(&fit, "hours"));
+}
+
 // ---------------------------------------------------------------------------
 // Build 3: the date at risk.
 
@@ -479,6 +563,86 @@ fn the_date_at_risk_fires_for_a_project_whose_date_moved_and_drafts_a_situation(
     let roles: Vec<Role> = drafted.iter().map(|d| d.role).collect();
     assert!(roles.contains(&Role::DoNothing), "{roles:?}");
     assert!(roles.contains(&Role::AskFirst), "{roles:?}");
+}
+
+/// Over the fixtures' log as of Friday 27 March at noon (#131): a review asked of you
+/// that is not done within a day raises the overdue trigger, and a change of yours that
+/// has had no review within two days raises the stalled one. Tomas's changes stall and
+/// Dan's never do. Each drafts a situation with "do nothing" and "ask first" among its
+/// choices, and every choice opens "is it reviewed within two days?", the one outcome a
+/// run set ranks them on (#118).
+#[test]
+fn a_review_not_done_in_its_window_raises_a_situation_with_one_shared_outcome() {
+    let pack = work();
+    let fixtures = load_fixtures(&pack).unwrap();
+    let (found, problems) = triggers::load(std::slice::from_ref(&pack));
+    assert_eq!(problems, Vec::<String>::new());
+    let now = t("2026-03-27T12:00:00Z");
+    for (name, subjects, offered) in [
+        (
+            "work/review_overdue-v1",
+            vec!["fjord-22", "fjord-23"],
+            vec![
+                "work/review_now",
+                "work/say_when",
+                "work/hand_on",
+                "work/leave_review",
+            ],
+        ),
+        (
+            "work/review_stalled-v1",
+            vec!["atlas-40", "atlas-43", "atlas-44", "atlas-42"],
+            vec!["work/nudge", "work/ask_other", "work/leave_review"],
+        ),
+    ] {
+        let trigger = found
+            .iter()
+            .find(|t| t.trigger == name)
+            .unwrap_or_else(|| panic!("a trigger {name}"));
+        let fired = triggers::fire(trigger, &fixtures.world, &fixtures.events, now, now);
+        let fired_for: Vec<&str> = fired.iter().map(|f| f.subject.as_str()).collect();
+        assert_eq!(fired_for, subjects, "{name}");
+
+        let last = fired.last().unwrap();
+        let drafted = choices::draft(
+            &fixtures.world,
+            &trigger.trigger,
+            &trigger.opens.choices,
+            &last.subject,
+            &trigger.weights,
+            last.at,
+            &[],
+        )
+        .expect("its choices draft");
+        let roles: Vec<Role> = drafted.iter().map(|d| d.role).collect();
+        assert!(roles.contains(&Role::DoNothing), "{name}: {roles:?}");
+        assert!(roles.contains(&Role::AskFirst), "{name}: {roles:?}");
+        let ids: Vec<&str> = trigger.opens.choices.iter().map(|c| c.as_str()).collect();
+        assert_eq!(ids, offered, "{name}");
+
+        let ask = runs::Ask {
+            subject: last.subject.clone(),
+            choices: trigger.opens.choices.clone(),
+            situation: trigger.text.clone(),
+            lead: None,
+            weights: trigger.weights.clone(),
+            as_of: last.at,
+            horizon: None,
+            wider: false,
+            seed: 7,
+            runs: Runs::default(),
+            candidates: Vec::new(),
+        };
+        let plan = Plan::new(&fixtures.world, &ask, None, now).expect("its choices plan");
+        assert_eq!(
+            plan.lead,
+            Lead {
+                question: QuestionTemplateId::new("work/reviewed_within-v1"),
+                outcome: "yes".into(),
+            },
+            "{name}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

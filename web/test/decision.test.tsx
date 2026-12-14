@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Pick, fidelityReason, pretty } from "../src/screens/decision/shared";
+import { Pick, date, fidelityReason, pretty } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -19,4 +19,13 @@ test("a missing track record and a close result give different explanations", ()
 test("a choice that asks one candidate reads as its choice, without the person's id", () => {
   expect(pretty("people/person_ask_them@tomas")).toBe("person ask them");
   expect(pretty("people/person_ask_them")).toBe("person ask them");
+});
+
+// #116. "Decide by Dec 13, 2:27 PM" was a deadline a year away.
+test("a date in another year says its year, and one in this year does not", () => {
+  const now = new Date();
+  const next = new Date(now);
+  next.setFullYear(now.getFullYear() + 1);
+  expect(date(next.toISOString())).toContain(String(next.getFullYear()));
+  expect(date(now.toISOString())).not.toContain(String(now.getFullYear()));
 });
