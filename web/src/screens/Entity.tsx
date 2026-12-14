@@ -18,7 +18,8 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
   const live = isLive();
   const intake = useIntake();
   const { act, busy, notice } = intake;
-  const [editing, edit] = useState<string>();
+  // A saved edit keeps its form until the card shows it, so the old words never come back.
+  const [editing, edit] = useState<{ id: string; saved?: { when: string; then: string } }>();
   const vs = useView<EntityView>("entity", live ? entity : undefined, which);
   const p = <T,>(f: (v: EntityView) => PanelState<T>) => pick(vs, f);
   const v = vs.status === "ready" ? vs.view : null;
@@ -71,17 +72,18 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
             <>
               <Table className={live ? "beliefs live-beliefs" : "beliefs"} label="Beliefs" head={["When", live ? "Then" : "Then she", "Confidence", "Evidence", "Last seen", "State", ...(live ? ["Actions"] : [])]}>
                 {d.rows.map((b) => (
-                  b.id && b.id === editing ?
+                  b.id && b.id === editing?.id && !(editing.saved?.when === b.when && editing.saved.then === b.then) ?
                   <tr key={b.id}><td colSpan={7}>
                     <form className="interview" onSubmit={async (e) => {
                       e.preventDefault();
                       const data = new FormData(e.currentTarget);
-                      if (await act("edit", { id: b.id, entity, when: data.get("when"), then: data.get("then") })) edit(undefined);
+                      const said = { when: String(data.get("when")), then: String(data.get("then")) };
+                      if (await act("edit", { id: b.id, entity, ...said })) edit((now) => now && now.id === b.id ? { ...now, saved: said } : now);
                     }}>
                       <label>When<input name="when" required autoFocus defaultValue={b.when} /></label>
                       <label>Then<input name="then" required defaultValue={b.then} /></label>
                       <div className="actions">
-                        <button className="btn btn-p" type="submit" disabled={busy}>Save</button>
+                        <button className="btn btn-p" type="submit" disabled={busy || !!editing.saved}>Save</button>
                         <button className="btn" type="button" onClick={() => edit(undefined)}>Cancel</button>
                       </div>
                     </form>
@@ -101,7 +103,7 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
                       <StateBadge badge={b.state} />
                     </td>
                     {b.id && <td><div className="actions">
-                      <button type="button" className="btn btn-s" disabled={busy} onClick={() => edit(b.id)}>Edit</button>
+                      <button type="button" className="btn btn-s" disabled={busy} onClick={() => edit({ id: b.id! })}>Edit</button>
                       <button type="button" className="btn btn-s" disabled={busy} onClick={() => act("delete", { entity, id: b.id })}>Delete</button>
                     </div></td>}
                   </tr>

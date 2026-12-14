@@ -1148,6 +1148,43 @@ test("a decision I requested stays actionable when delivery groups it for today"
   });
 });
 
+test("a saved belief keeps its form until the card shows the new words", async ({ page }) => {
+  await withLauncher(page, "demo", async () => {
+    await page.goto(new URL("/world/person/maya", page.url()).href);
+    const beliefs = panel(page, "entity", "beliefs");
+    const then = beliefs.getByLabel("Then", { exact: true });
+    const save = beliefs.getByRole("button", { name: "Save", exact: true });
+    const old = beliefs.getByRole("cell", { name: "Replied that afternoon", exact: true });
+    await expect(old).toBeVisible();
+    // Hold back every later read of the card, as a busy machine does.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/view/entity/maya", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await beliefs.getByRole("button", { name: "Edit", exact: true }).click();
+    await then.fill("Asked for one section at a time");
+    const reread = page.waitForRequest("**/view/entity/maya");
+    await save.click();
+    await expect(page.getByText("Statement saved.")).toBeVisible();
+    await reread;
+    // Whatever the page does with the reply is drawn by the second frame.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await old.count()).toBe(0);
+    await expect(then).toHaveValue("Asked for one section at a time");
+    await expect(save).toBeDisabled();
+    release();
+    await expect(beliefs.getByRole("cell", { name: "Asked for one section at a time", exact: true })).toBeVisible();
+    await expect(then).toHaveCount(0);
+    // Saving the same words changes no row, so there is no new row to wait for.
+    await beliefs.getByRole("button", { name: "Edit", exact: true }).click();
+    await save.click();
+    await expect(then).toHaveCount(0);
+    await expect(beliefs.getByRole("cell", { name: "Asked for one section at a time", exact: true })).toBeVisible();
+  });
+});
+
 test("a late card response cannot steal focus while searching the map", async ({page}) => {
   await withLauncher(page,"map",async()=>{
     // Let the launch navigation finish before holding back the next card.
