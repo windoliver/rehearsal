@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 35s](hypothesis.mp4?raw=1)
 
+**Try it** · `./start case`
+
 A founder demonstrates a prototype. A pilot report raises a battery problem. Trace both links and ask for evidence that could change the conclusion.
 
 [![Weigh two conflicting sources. A silent recording with captions. The transcript follows.](hypothesis.webp)](hypothesis.mp4?raw=1)

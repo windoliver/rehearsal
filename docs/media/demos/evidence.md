@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 37s](evidence.mp4?raw=1)
 
+**Try it** · `./start replay evidence` · Guided replay with invented data.
+
 A second archive changes the recorded response time. Check how the correction affects an earlier forecast.
 
 [![Check a corrected reply time against a forecast. A silent recording with captions. The transcript follows.](evidence.webp)](evidence.mp4?raw=1)

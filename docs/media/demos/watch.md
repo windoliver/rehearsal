@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 36s](watch.mp4?raw=1)
 
+**Try it** · `./start replay watch` · Guided replay with invented data. The replay polls an invented local file. It never connects to your account.
+
 Two local snapshots stand in for an agent’s connector. The team moves fieldwork and asks for just the map.
 
 [![See a changed deadline arrive in Today. A silent recording with captions. The transcript follows.](watch.webp)](watch.mp4?raw=1)

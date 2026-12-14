@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 30s](money.mp4?raw=1)
 
+**Try it** · `./start replay money` · Guided replay with invented data. Asking first does not change modeled income or spending. Both unchanged budgets use identical draws. Each has a $4,014 median at month 12, and 88.6% of paths cross below the floor.
+
 Replay 500 paths per choice for an invented account. Compare spending less, asking first and waiting, then inspect a later statement.
 
 [![Compare choices for a cash buffer. A silent recording with captions. The transcript follows.](money.webp)](money.mp4?raw=1)
@@ -13,9 +15,9 @@ Replay 500 paths per choice for an invented account. Compare spending less, aski
 - `0:03` **Threshold** · Start at $6,845. How often does the balance dip below $6,000?
 - `0:07` **Paths** · Each band shows the middle 80% of 500 paths over twelve months.
 - `0:12` **Risk** · With $250 less spending each month, 55.2% of paths dip below $6,000.
-- `0:17` **Method** · Check what varies in the simulation and which costs stay fixed.
+- `0:17` **Method** · Ask first and wait use the same cash flows. Both end at a $4,014 median.
 - `0:21` **Statement** · A later statement settles one question. Others remain open.
-- `0:25` **An ending balance can hide a dip.** · Spend less — 55.2% dip below · Ask first — 88.6% dip below · No change — 90% dip below. The model checks every month. A higher median at year-end can still hide earlier shortfalls.
+- `0:25` **An ending balance can hide a dip.** · Spend less — 55.2% dip below · Ask first — 88.6% dip below · No change — 88.6% dip below. Asking alone changes no cash flows. The model checks for a dip every month.
 
 </details>
 

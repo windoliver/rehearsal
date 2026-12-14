@@ -6,7 +6,7 @@ Rehearsal helps you understand people, projects and other things you track, noti
 
 In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent starts with relevant details you’ve already shared in this chat. It previews them before saving. [Import a source and extend the map](import-and-extend.md) · [See the commands](../integrations/README.md#commands)
 
-[![The first screen offers your agent chat, a file, a connected thread or a sample above a five-step example.](media/demos/first-decision.png)](media/demos/README.md)
+[![Today lets you describe a decision, bring in a conversation or try a sample.](media/demos/first-decision.png)](media/demos/README.md)
 
 <details>
 <summary>What happens after I ask?</summary>

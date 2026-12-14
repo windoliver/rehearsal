@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 46s](map.mp4?raw=1)
 
+**Try it** · `./start map` · The map and [the comparison](review.md) show the same saved run. The launcher repeats these draws in a fresh example folder.
+
 Trace a survey request through the original messages, a project relationship and the decision it informs.
 
 [![Trace Maya’s request back to the message. A silent recording with captions. The transcript follows.](map.webp)](map.mp4?raw=1)
@@ -16,7 +18,7 @@ Trace a survey request through the original messages, a project relationship and
 - `0:14` **Relationship** · Maya reviews Cedar. The strength of that effect is an assumption.
 - `0:18` **Check the link** · Hide model links. The original message stays on the map.
 - `0:22` **Decision** · Follow the link to the open question about section two.
-- `0:25` **Results** · Both ways of asking get a reply in 52.5% of runs. Check the intervals.
+- `0:25` **Results** · Both messages use the same reply model. Each gets 45% in this comparison.
 - `0:29` **Comparison** · The two choices tie. How much does the model actually know?
 - `0:33` **Walkthrough** · Retrace the original request for a review of section one.
 - `0:37` **Reply** · Maya’s wording tells you how to frame the next request.

@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 40s](field.mp4?raw=1)
 
+**Try it** · `./start field` · The [relay](relay.md) and [feedback](feedback.md) videos continue this saved comparison. For your own walkthrough, keep this folder open. The example fixes the random seed. A lead in the simulation still needs a real track record before it can become a recommendation.
+
 The crew must send a survey before the relay sleeps. Follow a suspected delay, link a guide to one choice and inspect a simulated run.
 
 [![Connect a station, a guide and a simulation. A silent recording with captions. The transcript follows.](field.webp)](field.mp4?raw=1)
@@ -14,11 +16,11 @@ The crew must send a survey before the relay sleeps. Follow a suspected delay, l
 - `0:07` **Connection** · A shared relay might add delay. That link is an assumption.
 - `0:11` **Field guide** · Read the exact passage before deciding what the rule means.
 - `0:15` **Method** · Link the signal check to a choice. Its claimed benefit stays open.
-- `0:19` **Four choices** · The results are too close to call after 200 paired runs.
+- `0:19` **Four choices** · Starting now leads after 80 pairs. Other runs test changed assumptions.
 - `0:23` **Timing rule** · A check takes one hour. The model assumes no improvement in signal.
 - `0:27` **Guidance** · Only the signal-check choice offers this passage.
-- `0:31` **One run** · After an hour for the check, this upload arrives before closing.
-- `0:35` **The check costs an hour.** · Start now — 64.5% on time · Check first — 62.5% on time · Wait 3 h — 27.5% on time. This model has no evidence of a speed boost. The two leading plans are too close to call.
+- `0:31` **One run** · This check uses an hour. No receipt appears before the relay closes.
+- `0:35` **The check costs an hour.** · Start now — 71.3% on time · Check first — 46.3% on time · Wait 3 h — 37.5% on time. Starting now leads in this sample. A recommendation still needs scored history.
 
 </details>
 

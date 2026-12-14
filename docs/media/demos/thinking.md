@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 29s](thinking.mp4?raw=1)
 
+**Try it** · `./start` · In an empty folder, open **How Rehearsal thinks**. This five-step illustration uses fixed sample counts.
+
 Try five illustrated steps in an empty folder. See what happens when the crew corrects one estimate before a six-hour deadline.
 
 [![See how one assumption changes the result. A silent recording with captions. The transcript follows.](thinking.webp)](thinking.mp4?raw=1)

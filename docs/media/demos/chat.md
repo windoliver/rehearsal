@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Try chat](../../../integrations/README.md#practise-a-conversation) · [Download MP4 · 28s](chat.mp4?raw=1)
 
+**Try it** · `./start replay chat` · Guided replay with invented data. This guided replay uses stored replies. A personal folder requires a model that passes the reliability check. Without it, you can still write a draft and check past messages.
+
 Ask Ann for two more weeks. When the first simulated reply keeps Friday on the table, try Monday. Watch how the next turn uses that exchange.
 
 [![Two pixel characters take turns by the river. An envelope marks the first simulated reply, then 20 lights show the range of responses.](chat.webp)](chat.mp4?raw=1)

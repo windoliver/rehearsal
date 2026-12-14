@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 32s](supplier.mp4?raw=1)
 
+**Try it** · `./start updates`
+
 Dispatch reports 25 minutes per crate. Check the estimate of 20 and save 24 after reviewing the report.
 
 [![Correct an estimate from a supplier message. A silent recording with captions. The transcript follows.](supplier.webp)](supplier.mp4?raw=1)

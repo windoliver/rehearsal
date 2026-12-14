@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 50s](policy.mp4?raw=1)
 
+**Try it** · `./start replay policy` · Guided replay with invented data.
+
 Import a policy, check the source, amend a statement and record guidance with the chosen action.
 
 [![Turn a policy into reviewable guidance. A silent recording with captions. The transcript follows.](policy.webp)](policy.mp4?raw=1)

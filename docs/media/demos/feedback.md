@@ -2,7 +2,9 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 46s](feedback.mp4?raw=1)
 
-The crew receives a log after comparing four actions. Review the change, rerun the comparison and reopen the original results.
+**Try it** · `./start field` · Continue the same [field example](field.md). Import [the seven-hour field log](../../../integrations/examples/fieldsite-observation.txt) as a record. Check the original estimate, revise it and start a new comparison.
+
+The crew receives a log after comparing four actions. The example uses the same random stream before and after the change. It stops after 80 pairs in the first comparison and 120 in the second. Review the change, rerun the comparison and reopen the original results.
 
 [![Replay an upload with new evidence. A silent recording with captions. The transcript follows.](feedback.webp)](feedback.mp4?raw=1)
 
@@ -11,17 +13,17 @@ The crew receives a log after comparing four actions. Review the change, rerun t
 
 - `0:00` **What if the upload takes seven hours?** · A field log challenges a four-hour estimate.
 - `0:03` **Cedar Ridge** · The crew needs to finish before the relay closes.
-- `0:06` **First run** · With a four-hour estimate, starting now works in 74.4% of runs.
+- `0:06` **First run** · The original comparison shows 71.3% on time when starting now.
 - `0:10` **Assumption** · Check the starting estimate on the station’s card.
 - `0:13` **New evidence** · Import a field log as a record. This upload took seven hours.
 - `0:17` **Today** · The new reading differs from the estimate. Open the change.
 - `0:20` **Review** · One slow transfer could be unusual. Was it representative?
 - `0:24` **Correction** · For this exercise, save seven hours as the new best estimate.
 - `0:27` **History** · The station’s change history preserves both values.
-- `0:30` **New run** · With the new estimate, just 26.7% of immediate uploads arrive on time.
+- `0:30` **New run** · With seven hours as the new estimate, starting now works in 35% of runs.
 - `0:34` **Method** · Check the revised assumption behind the new comparison.
 - `0:37` **Original run** · Reopen the first result. Its estimate is still four hours.
-- `0:41` **The old comparison stays intact.** · 4 hours — 74.4% on time · 7 hours — 26.7% on time · History — Both runs saved. These are simulated shares for starting now. The forecast is still untested.
+- `0:41` **The old comparison stays intact.** · 4 hours — 71.3% on time · 7 hours — 35% on time · History — Both runs saved. The example reuses its random seed. The revised estimate changes the outcome.
 
 </details>
 

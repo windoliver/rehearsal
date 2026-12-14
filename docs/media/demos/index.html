@@ -59,13 +59,13 @@ const demos = {
   order: ["Delivery", 34, "Order today or next week?", [
     [0, "Intro", "The boxes have 14 days to arrive."],
     [3, "The quote", "Kestrel quoted a lead time. Which plans get the boxes there in 14 days?"],
-    [7, "Order today", "Ordering today works in 85% of runs. Inspect the 80% interval."],
-    [11, "Wait a week", "Half the window is gone. The on-time share drops to 65%."],
+    [7, "Order today", "Ordering today works in 92.5% of these runs. Inspect the 80% interval."],
+    [11, "Wait a week", "Waiting a week leaves seven days. The on-time share falls to 70%."],
     [15, "Ask first", "A question about lead time places no order."],
     [18, "Skip", "Without an order there is no delivery in this model."],
     [21, "Inspect", "Select the supplier inquiry and open its simulated runs."],
     [25, "One run", "This run ends with a question. No shipment was scheduled."],
-    [29, "Takeaway", "One week changes the odds. Next week — 65% on time · Today — 85% on time · Ask only — No order placed. These are on-time shares in this simulation. Check the quote before ordering."]
+    [29, "Takeaway", "One week changes the odds. Next week — 70% on time · Today — 92.5% on time · Ask only — No order placed. These are on-time shares in this simulation. Check the quote before ordering."]
   ]],
   thinking: ["Getting started", 29, "What if the estimate is wrong?", [
     [0, "Intro", "One station. One deadline. Two estimates."],
@@ -84,7 +84,7 @@ const demos = {
     [14, "Relationship", "Maya reviews Cedar. The strength of that effect is an assumption."],
     [18, "Check the link", "Hide model links. The original message stays on the map."],
     [22, "Decision", "Follow the link to the open question about section two."],
-    [25, "Results", "Both ways of asking get a reply in 52.5% of runs. Check the intervals."],
+    [25, "Results", "Both messages use the same reply model. Each gets 45% in this comparison."],
     [29, "Comparison", "The two choices tie. How much does the model actually know?"],
     [33, "Walkthrough", "Retrace the original request for a review of section one."],
     [37, "Reply", "Maya’s wording tells you how to frame the next request."],
@@ -93,9 +93,9 @@ const demos = {
   review: ["Decision", 57, "Ask for a review or wait?", [
     [0, "Intro", "A reply could still be a refusal."],
     [3, "Question", "Should I ask Maya to review section two today?"],
-    [7, "Compare", "Both ways of asking get a reply in 65% of runs. Waiting gets none."],
+    [7, "Compare", "Both messages get replies in 45% of this sample. Waiting gets none."],
     [11, "Watch", "Watch comparison follows the selected message. The green frame marks a simulation."],
-    [15, "Ranges", "Both options show 65%, with an 80% interval of 55% to 75%. A reply can be a refusal."],
+    [15, "Ranges", "The 80% interval is 35% to 55% for each message. A reply can be a refusal."],
     [20, "No pick", "The leading options tied across all 40 paired runs. There is no scored history yet."],
     [24, "Today", "The app holds back its recommendation until it can check past results."],
     [28, "Assumption", "Check the starting reply rate and what counts as success."],
@@ -104,7 +104,7 @@ const demos = {
     [40, "Source", "She asked for one section at a time. Keep the draft specific."],
     [44, "Choice", "Record the first option in this example. This sends no message."],
     [48, "Ledger", "The forecast remains open until evidence arrives."],
-    [52, "Takeaway", "Two ways to ask. One model. Ask now — 65% reply · Ask first — 65% reply · Wait — 0% reply. The deadline matters. The model has no track record to justify a recommendation."]
+    [52, "Takeaway", "Two ways to ask. One model. Ask now — 45% reply · Ask first — 45% reply · Wait — 0% reply. The deadline matters. The model has no track record to justify a recommendation."]
   ]],
   chat: ["Conversation", 28, "Can we move the review?", [
     [0, "Intro", "Practise two private turns with Ann."],
@@ -117,19 +117,19 @@ const demos = {
   ]],
   personal: ["Your priorities", 53, "What needs my attention?", [
     [0, "Intro", "Start with a month of your own messages."],
-    [3, "Activity", "Four weeks, seven outgoing messages and no decisions recorded."],
+    [3, "Activity", "This larger example adds six sent messages to the one in the Maya demo."],
     [6, "Reasoning", "The bars count your messages. Missing sources can leave gaps."],
     [10, "Priority", "Choose “Learn from my choices” to check your history."],
-    [14, "Follow-up", "Switch to planning. Inspect the suggestion before acting on it."],
+    [14, "Follow-up", "Automatic mode can suggest the same follow-up. Check why it chose Maya."],
     [18, "Connections", "Four people exchanged messages with you. Open one conversation."],
     [22, "Maya", "One message went out. One came back. What did she ask for?"],
     [25, "Evidence", "One section at a time. The 50% starting reply rate is an assumption."],
     [29, "Goal", "Change the goal to plan a follow-up. Check the format and deadline."],
-    [33, "Compare", "Both ways of asking get a reply in 60% of runs. That’s a tie."],
+    [33, "Compare", "Both options tie at 45%. The extra conversations were with other people."],
     [37, "Decide", "Choose to ask what Maya thinks before deciding. Nothing is sent."],
     [41, "Ledger", "The forecast stays open while you wait for an outcome."],
     [44, "Feedback", "Your first choice is now in Today. Return when you have a result."],
-    [48, "Takeaway", "Your goal changes the next step. Activity — 7 sent messages · Priority — Plan a follow-up · Decision — Ask Maya first. After deciding, return to Today to compare the forecast with what happened."]
+    [48, "Takeaway", "Which step fits your goal? Activity — 7 sent messages · Priority — Plan a follow-up · Decision — Ask Maya first. Automatic priority can select a follow-up. Choose history to revisit a decision."]
   ]],
   watch: ["New evidence", 36, "Did the deadline change?", [
     [0, "Intro", "Maya sends a smaller request with a new deadline."],
@@ -158,35 +158,35 @@ const demos = {
     [7, "Connection", "A shared relay might add delay. That link is an assumption."],
     [11, "Field guide", "Read the exact passage before deciding what the rule means."],
     [15, "Method", "Link the signal check to a choice. Its claimed benefit stays open."],
-    [19, "Four choices", "The results are too close to call after 200 paired runs."],
+    [19, "Four choices", "Starting now leads after 80 pairs. Other runs test changed assumptions."],
     [23, "Timing rule", "A check takes one hour. The model assumes no improvement in signal."],
     [27, "Guidance", "Only the signal-check choice offers this passage."],
-    [31, "One run", "After an hour for the check, this upload arrives before closing."],
-    [35, "Takeaway", "The check costs an hour. Start now — 64.5% on time · Check first — 62.5% on time · Wait 3 h — 27.5% on time. This model has no evidence of a speed boost. The two leading plans are too close to call."]
+    [31, "One run", "This check uses an hour. No receipt appears before the relay closes."],
+    [35, "Takeaway", "The check costs an hour. Start now — 71.3% on time · Check first — 46.3% on time · Wait 3 h — 37.5% on time. Starting now leads in this sample. A recommendation still needs scored history."]
   ]],
   relay: ["Run replay", 28, "Will the survey make it?", [
     [0, "Intro", "Follow one upload across the mountains."],
     [3, "Six hours", "The relay closes in six hours. Compare four upload plans."],
-    [7, "Every run", "Each square is one run. Blue means the survey arrived on time."],
+    [7, "Every run", "Starting now made the deadline in 57 of 80 runs. Follow one blue square."],
     [11, "One upload", "The operator starts the transfer. Follow the survey across the valley."],
-    [14, "Receipt", "The survey arrives 4 hours and 31 minutes later, inside the window."],
+    [14, "Receipt", "The survey arrives 1 hour and 31 minutes later, inside the window."],
     [18, "Replay", "Replaying the saved steps leaves the result unchanged."],
-    [23, "Takeaway", "This upload made it. Others missed. 2:08 AM — Upload starts · 6:39 AM — Survey received · 140 of 200 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked."]
+    [23, "Takeaway", "This upload made it. Others missed. 1:23 PM — Upload starts · 2:54 PM — Survey received · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked."]
   ]],
   feedback: ["Feedback", 46, "What if the upload takes seven hours?", [
     [0, "Intro", "A field log challenges a four-hour estimate."],
     [3, "Cedar Ridge", "The crew needs to finish before the relay closes."],
-    [6, "First run", "With a four-hour estimate, starting now works in 74.4% of runs."],
+    [6, "First run", "The original comparison shows 71.3% on time when starting now."],
     [10, "Assumption", "Check the starting estimate on the station’s card."],
     [13, "New evidence", "Import a field log as a record. This upload took seven hours."],
     [17, "Today", "The new reading differs from the estimate. Open the change."],
     [20, "Review", "One slow transfer could be unusual. Was it representative?"],
     [24, "Correction", "For this exercise, save seven hours as the new best estimate."],
     [27, "History", "The station’s change history preserves both values."],
-    [30, "New run", "With the new estimate, just 26.7% of immediate uploads arrive on time."],
+    [30, "New run", "With seven hours as the new estimate, starting now works in 35% of runs."],
     [34, "Method", "Check the revised assumption behind the new comparison."],
     [37, "Original run", "Reopen the first result. Its estimate is still four hours."],
-    [41, "Takeaway", "The old comparison stays intact. 4 hours — 74.4% on time · 7 hours — 26.7% on time · History — Both runs saved. These are simulated shares for starting now. The forecast is still untested."]
+    [41, "Takeaway", "The old comparison stays intact. 4 hours — 71.3% on time · 7 hours — 35% on time · History — Both runs saved. The example reuses its random seed. The revised estimate changes the outcome."]
   ]],
   hypothesis: ["Competing evidence", 35, "Will two devices become one?", [
     [0, "Intro", "A design talk and a pilot report disagree."],
@@ -236,9 +236,9 @@ const demos = {
     [3, "Threshold", "Start at $6,845. How often does the balance dip below $6,000?"],
     [7, "Paths", "Each band shows the middle 80% of 500 paths over twelve months."],
     [12, "Risk", "With $250 less spending each month, 55.2% of paths dip below $6,000."],
-    [17, "Method", "Check what varies in the simulation and which costs stay fixed."],
+    [17, "Method", "Ask first and wait use the same cash flows. Both end at a $4,014 median."],
     [21, "Statement", "A later statement settles one question. Others remain open."],
-    [25, "Takeaway", "An ending balance can hide a dip. Spend less — 55.2% dip below · Ask first — 88.6% dip below · No change — 90% dip below. The model checks every month. A higher median at year-end can still hide earlier shortfalls."]
+    [25, "Takeaway", "An ending balance can hide a dip. Spend less — 55.2% dip below · Ask first — 88.6% dip below · No change — 88.6% dip below. Asking alone changes no cash flows. The model checks for a dip every month."]
   ]]
 };
 const nav = document.querySelector('nav');

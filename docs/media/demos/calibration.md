@@ -2,6 +2,8 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 23s](calibration.mp4?raw=1)
 
+**Try it** · `./start calibration`
+
 Across 180 scored examples, the overall reply rate stays at 50%. Check September through November to see where the estimates go wrong.
 
 [![Explore three months of forecast accuracy. A silent recording with captions. The transcript follows.](calibration.webp)](calibration.mp4?raw=1)
