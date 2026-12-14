@@ -133,6 +133,18 @@ pub fn finish(
     Ok(())
 }
 
+/// Whether a read of any source is storing its records now.
+pub fn reading(db: &Db) -> Result<bool> {
+    Ok(db.read_sql(|c| {
+        c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM jobs WHERE subject LIKE 'sync:%'
+               AND kind = 'run_set' AND state = 'running')",
+            [],
+            |r| r.get(0),
+        )
+    })?)
+}
+
 /// What one source's sync did.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct SourceReport {
@@ -219,7 +231,8 @@ pub fn sync(
             }
         };
         match ingest.read(source, reader.as_ref(), now) {
-            Ok(part) => {
+            Ok(mut part) => {
+                ingest.derive(&mut part, hooks, now);
                 parts.push(part);
                 leases.push(lease);
             }

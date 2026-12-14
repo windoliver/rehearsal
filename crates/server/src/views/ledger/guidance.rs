@@ -60,15 +60,17 @@ pub(super) fn for_page(
 }
 
 fn empty(db: &Db, now: Time) -> Result<Guidance, String> {
-    // Use the same loaded rules, kinds and handle ownership as the sync.
-    // They describe today's setup, which may have changed since import.
-    let world = wire::world(db).ok();
+    // Use the same loaded rules, kinds and handle ownership as the sync, so an
+    // archived pack counts as none. They describe today's setup, which may have
+    // changed since import.
+    let found = wire::Loop::read(db).ok();
     let mut setup = Setup::Unknown;
     let mut targets = BTreeSet::new();
     let mut handles = Handles::default();
-    if let Some(world) = &world {
-        let kinds: BTreeSet<_> = wire::reply_rules(&world.schema)
+    if let Some(wire::Loop { world, rules, .. }) = &found {
+        let kinds: BTreeSet<_> = rules
             .iter()
+            .filter(|r| r.on.as_str() == MESSAGE)
             .map(|r| &world.schema.questions[&r.opens].about)
             .collect();
         if kinds.is_empty() {

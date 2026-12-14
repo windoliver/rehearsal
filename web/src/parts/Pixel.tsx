@@ -31,7 +31,12 @@ const paths = Object.fromEntries(Object.entries(sprites).map(([key, rows]) =>
   [key, ["a", "b", "i"].map(color => rows.map((row, y) =>
     [...row].map((cell, x) => cell === color ? `M${x} ${y}h1v1h-1z` : "").join("")).join(""))]));
 
-export function Pixel({ icon }: { icon: keyof typeof sprites }) {
+export type Icon = keyof typeof sprites;
+
+/** The icon of a kind, by its name, where there is one. */
+export const kindIcon = (kind: string): Icon | undefined => kind === "person" ? kind : undefined;
+
+export function Pixel({ icon }: { icon: Icon }) {
   return <svg className="pixel" width="39" height="39" viewBox="0 0 13 13" shapeRendering="crispEdges" aria-hidden="true">
     {paths[icon].map((d, i) => d && <path key={i} d={d} fill={["var(--accent)", "var(--s1)", "var(--ink)"][i]} />)}
   </svg>;

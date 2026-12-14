@@ -130,11 +130,11 @@ fn the_binary_alone_serves_every_screen_and_up_prints_the_link_that_opens_them()
     let cookie = header(&head, "set-cookie").unwrap();
     let cookie = cookie.split(';').next().unwrap().to_owned();
     let jar = [("Cookie", cookie)];
-    // The binary now serves all eight live screens.
+    // The binary now serves all eight live screens, and the answers World shows (#173).
     let (_, _, home) = get(file.port, "/", &jar);
     assert!(
         String::from_utf8_lossy(&home)
-            .contains(r#"<meta name="rehearsal-views" content="compare entity ledger rehearse runs sources today world">"#),
+            .contains(r#"<meta name="rehearsal-views" content="compare entity ledger map rehearse runs sources today world">"#),
         "{}",
         String::from_utf8_lossy(&home)
     );

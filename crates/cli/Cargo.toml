@@ -48,5 +48,7 @@ wasm-host = { path = "../wasm-host" }
 scoring = { path = "../scoring" }
 tempfile = "3"
 wat = "1"
+# The map test checks every answer against the screen's JSON Schema (issue 173).
+jsonschema = { version = "0.65.0", default-features = false }
 # The skills test reads each skill's frontmatter (package 6.3).
 serde-saphyr = "3.0.0"

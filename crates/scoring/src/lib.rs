@@ -14,6 +14,8 @@
 //!   after the grace it is void, "not observable"; late evidence adds a correction row.
 //! - [`calibrate`]: the calibration map per question template under its set-up, once 50
 //!   forecasts are scored, and the display threshold from adaptive conformal coverage.
+//! - [`Logs`]: both logs read once for a sync and kept up as it stores, so a large mailbox
+//!   does not read them again for each record.
 //! - [`ledger`]: the views: forecasts, current resolutions after corrections, scores
 //!   beside their three baselines, void rows with their reasons, track records per set-up.
 //! - [`select`]: one active behaviour per governed thing, and tier badges 3 and 4.
@@ -27,12 +29,15 @@ pub mod baselines;
 pub mod calendar;
 pub mod calibrate;
 pub mod ledger;
+mod logs;
 pub mod observe;
+pub mod own;
 pub mod select;
 mod settle;
 mod shadow;
 mod wording;
 
+pub use logs::Logs;
 pub use shadow::{Engine, OpenRule, Opened, Predictor, Scoring, Seen};
 #[cfg(feature = "first-wording")]
 pub use wording::FirstWording;

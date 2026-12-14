@@ -15,7 +15,8 @@
 //!   until the record is); then the forecasts it opens ([`Hooks::open`]); then the record,
 //!   its cursor and its watermark in one transaction; then its raw file or attachment
 //!   kept in `blobs/`; then what it answers is settled ([`Hooks::settle`]). Package 2.2
-//!   fills the two hooks and 2.4 wires them in.
+//!   fills the two hooks and 2.4 wires them in. Before any of that, the rows a pack's
+//!   mail layouts read out of a message ([`Hooks::derive`]) are staged beside it.
 //! - [`identity`]: handles linked to entities beside the records, versioned and undoable.
 //! - [`episodes`]: records threaded into episodes, and the gaps scope leaves in them.
 //! - [`job`]: each source syncs as a job on the server's job table, one per source at a
@@ -35,6 +36,7 @@ use std::fmt;
 
 use kernel::api::{Cursor, Row, StoreError};
 use kernel::nouns::{Event, EventId, SourceId, Time};
+use sources::files::envelope::Mapped;
 use store::Db;
 use store::rusqlite::{OptionalExtension, params};
 
@@ -74,15 +76,28 @@ pub trait Hooks {
     fn settle(&self, db: &Db, now: Time) -> Result<(), String>;
 
     /// Settle after this observed append committed, including any attachments and
-    /// cursor. Other sources may also have committed since the preceding call.
+    /// cursor: nothing on a retry, or when another writer had stored one of them. Other
+    /// sources may also have committed since the preceding call. `coming`
+    /// is the source time of the earliest record this read has yet to store, if it has
+    /// one: an answer dated from then on may still be on its way (issue #151).
     fn settle_after(
         &self,
         db: &Db,
         now: Time,
         _rows: &[Row],
         _cursor: Option<&Cursor>,
+        _coming: Option<Time>,
     ) -> Result<(), String> {
         self.settle(db, now)
+    }
+
+    /// The rows a pack's layouts read out of a record as it is staged, each with the
+    /// name of the layout that read it: a code host's notice read into a work event by
+    /// a mail layout, say (#131). Each becomes a record that follows this one's scope and
+    /// episode, as the records read from an attachment do. None unless a wiring reads
+    /// some.
+    fn derive(&self, _record: &Event) -> Vec<(String, Mapped)> {
+        Vec::new()
     }
 }
 

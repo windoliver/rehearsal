@@ -144,7 +144,7 @@ test("How Rehearsal thinks replays an estimate correction without writing to the
 test("the link up prints opens Today on an empty folder, with its first action, and survives a reload", async ({ page, up, seen }) => {
   await enter(page, up);
   await firstScreen(page);
-  await expect(page.getByRole("button", { name: "Add situation" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm and save" })).toHaveCount(0);
   expect(views(seen)).toEqual(["/view/today"]);
   expect(seen.failed, "requests the server refused").toEqual([]);
 
@@ -177,10 +177,12 @@ test("add a person by keyboard, review the draft and describe the first decision
   await expect(confirm).toBeInViewport();
   await expect(panel(page, "world", "graph")).not.toContainText("Maya");
   await confirm.press("Enter");
-  await expect(page.getByLabel("Situation in your words")).toBeFocused();
+  await expect(page.getByLabel(/in your words/)).toBeFocused();
   await expect(page.getByLabel("About whom")).toHaveValue("maya");
-  await page.getByLabel("Situation in your words").fill("Should I ask for a review today?");
-  await page.getByRole("button", { name: "Add situation" }).press("Enter");
+  await page.getByLabel(/in your words/).fill("Should I ask for a review today?");
+  await page.getByRole("button", { name: "Sort it" }).press("Enter");
+  await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Maya");
+  await page.getByRole("button", { name: "Confirm and save" }).press("Enter");
   await expect(page.getByRole("article").getByRole("link", { name: "Compare choices" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("link", { name: "Add a person" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -1325,7 +1327,7 @@ test("slash commands navigate locally and never intercept a draft or run a shell
     await command("/map");
     await expect(page.getByRole("searchbox")).toBeVisible();
     await command("/simulate");
-    await expect(page.getByLabel("Situation in your words")).toBeVisible();
+    await expect(page.getByLabel(/in your words/)).toBeVisible();
     await page.getByRole("button",{name:"Commands",exact:true}).click();
     await input.fill("/agent");
     await input.press("Enter");

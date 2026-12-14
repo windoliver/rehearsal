@@ -4,6 +4,7 @@ export type * from "./today";
 export type * from "./compare";
 export type * from "./runs";
 export type * from "./rehearse";
+export type * from "./map";
 export type * from "./world";
 export type * from "./entity";
 export type * from "./ledger";

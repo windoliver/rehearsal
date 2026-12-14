@@ -15,6 +15,7 @@ export const VIEWS = {
   rehearse: "RehearseView",
   world: "WorldView",
   entity: "EntityView",
+  map: "MapView",
   ledger: "LedgerView",
   sources: "SourcesView",
 };
