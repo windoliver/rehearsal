@@ -19,9 +19,9 @@ The relay goes to sleep in six hours. Should Cedar Ridge upload now, check the s
 - `0:03` **Six hours** · The relay closes in six hours. Compare four upload plans.
 - `0:07` **Every run** · Starting now made the deadline in 57 of 80 runs. Follow one blue square.
 - `0:11` **One upload** · The operator starts the transfer. Follow the survey across the valley.
-- `0:14` **Receipt** · The survey arrives 1 hour and 31 minutes later, inside the window.
+- `0:14` **Receipt** · The survey arrives at 15:54, well inside the six-hour window.
 - `0:18` **Replay** · Replaying the saved steps leaves the result unchanged.
-- `0:23` **This upload made it. Others missed.** · 1:23 PM — Upload starts · 2:54 PM — Survey received · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked.
+- `0:23` **This upload made it. Others missed.** · 14:22 — Upload starts · 15:54 — Survey received · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked.
 
 </details>
 

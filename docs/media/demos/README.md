@@ -8,6 +8,8 @@ These 16 captioned walkthroughs use the running app and invented data. Some wait
 
 **Want to try it?** Ask Claude Code or Codex to run the command alongside the video. A guided `replay` uses Chromium and closes when the walkthrough finishes. The other commands open a folder for you to explore. [Setup and requirements](../../getting-started.md#replay-a-recording-in-the-app).
 
+**Choose a story.** Maya reviews the Cedar survey. Cedar Mill is a supplier in the packing example. Cedar Ridge is a field station with a six-hour upload window. Each story opens in a separate sample folder unless the instructions say to continue.
+
 **Follow one decision.** [Compare upload times](field.md), [watch one upload](relay.md), then [change the estimate](feedback.md). With the same sample inputs, starting now works in 57 of 80 runs. After the correction, it works in 42 of 120.
 
 The launcher fixes the random draws for these examples. Your own decisions use independent draws. The [40-run lesson](thinking.md) uses a smaller, separate sample.

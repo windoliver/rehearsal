@@ -15,7 +15,7 @@ Trace a survey request through the original messages, a project relationship and
 - `0:03` **World** · Start with Maya. Blue nodes show observed records.
 - `0:06` **Source** · Read the reply. Maya wants the survey one section at a time.
 - `0:10` **Statement** · “Replied that afternoon” is an interpretation you can correct.
-- `0:14` **Relationship** · Maya reviews Cedar. The strength of that effect is an assumption.
+- `0:14` **Relationship** · Cedar has two records from this thread. The link’s strength is an assumption.
 - `0:18` **Check the link** · Hide model links. The original message stays on the map.
 - `0:22` **Decision** · Follow the link to the open question about section two.
 - `0:25` **Results** · Both messages use the same reply model. Each gets 45% in this comparison.

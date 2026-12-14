@@ -59,8 +59,8 @@ const demos = {
   order: ["Delivery", 34, "Order today or next week?", [
     [0, "Intro", "The boxes have 14 days to arrive."],
     [3, "The quote", "Kestrel quoted a lead time. Which plans get the boxes there in 14 days?"],
-    [7, "Order today", "Ordering today works in 92.5% of these runs. Inspect the 80% interval."],
-    [11, "Wait a week", "Waiting a week leaves seven days. The on-time share falls to 70%."],
+    [7, "Order today", "Order today · 92.5% on time. The 80% interval runs from 87.5% to 97.5%."],
+    [11, "Wait a week", "Wait a week · 70% on time. The 80% interval runs from 60% to 80%."],
     [15, "Ask first", "A question about lead time places no order."],
     [18, "Skip", "Without an order there is no delivery in this model."],
     [21, "Inspect", "Select the supplier inquiry and open its simulated runs."],
@@ -81,7 +81,7 @@ const demos = {
     [3, "World", "Start with Maya. Blue nodes show observed records."],
     [6, "Source", "Read the reply. Maya wants the survey one section at a time."],
     [10, "Statement", "“Replied that afternoon” is an interpretation you can correct."],
-    [14, "Relationship", "Maya reviews Cedar. The strength of that effect is an assumption."],
+    [14, "Relationship", "Cedar has two records from this thread. The link’s strength is an assumption."],
     [18, "Check the link", "Hide model links. The original message stays on the map."],
     [22, "Decision", "Follow the link to the open question about section two."],
     [25, "Results", "Both messages use the same reply model. Each gets 45% in this comparison."],
@@ -101,7 +101,7 @@ const demos = {
     [28, "Assumption", "Check the starting reply rate and what counts as success."],
     [32, "Draft", "Try asking for a review by Friday. Nothing goes out."],
     [36, "Ask", "Check what Maya actually said about the river survey."],
-    [40, "Source", "She asked for one section at a time. Keep the draft specific."],
+    [38, "Source", "She asked for one section at a time. Keep the draft specific."],
     [44, "Choice", "Record the first option in this example. This sends no message."],
     [48, "Ledger", "The forecast remains open until evidence arrives."],
     [52, "Takeaway", "Two ways to ask. One model. Ask now — 45% reply · Ask first — 45% reply · Wait — 0% reply. The deadline matters. The model has no track record to justify a recommendation."]
@@ -111,9 +111,9 @@ const demos = {
     [3, "Draft", "Ask Ann for two more weeks. The character in headphones is you."],
     [7, "First reply", "One simulated reply accepts the delay if the review stays on Friday."],
     [11, "Follow-up", "Try Monday while the other samples finish. Nothing is sent."],
-    [15, "20 samples", "Each light is one sample. Nine of the 20 push back on your request."],
-    [19, "Same chat", "This simulated reply declines Monday and suggests keeping Friday."],
-    [23, "Takeaway", "The first answer is just one example. 9 replies — Push back · 6 replies — Lean toward yes · 5 replies — Other positions. First turn · 20 stored model samples. A condition can change the meaning of a yes."]
+    [15, "20 samples", "The first draft gets 4 refusals, 5 doubts, 1 neutral reply, 5 leaning yes and 5 yeses."],
+    [19, "Same chat", "Sample 1 needs Friday to move. In this turn, 10 of 20 lean yes or agree to Monday."],
+    [23, "Takeaway", "Monday depends on Friday. 3 — Refuse · 6 — Doubt or block · 1 — Neutral · 6 — Lean yes · 4 — Agree. Monday · 10 of 20 lean yes or agree. The other 10 range from a question to a refusal."]
   ]],
   personal: ["Your priorities", 53, "What needs my attention?", [
     [0, "Intro", "Start with a month of your own messages."],
@@ -169,9 +169,9 @@ const demos = {
     [3, "Six hours", "The relay closes in six hours. Compare four upload plans."],
     [7, "Every run", "Starting now made the deadline in 57 of 80 runs. Follow one blue square."],
     [11, "One upload", "The operator starts the transfer. Follow the survey across the valley."],
-    [14, "Receipt", "The survey arrives 1 hour and 31 minutes later, inside the window."],
+    [14, "Receipt", "The survey arrives at 15:54, well inside the six-hour window."],
     [18, "Replay", "Replaying the saved steps leaves the result unchanged."],
-    [23, "Takeaway", "This upload made it. Others missed. 1:23 PM — Upload starts · 2:54 PM — Survey received · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked."]
+    [23, "Takeaway", "This upload made it. Others missed. 14:22 — Upload starts · 15:54 — Survey received · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked."]
   ]],
   feedback: ["Feedback", 46, "What if the upload takes seven hours?", [
     [0, "Intro", "A field log challenges a four-hour estimate."],

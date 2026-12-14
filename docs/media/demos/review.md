@@ -21,7 +21,7 @@ Try asking for a review, checking first or waiting. Inspect the original message
 - `0:28` **Assumption** · Check the starting reply rate and what counts as success.
 - `0:32` **Draft** · Try asking for a review by Friday. Nothing goes out.
 - `0:36` **Ask** · Check what Maya actually said about the river survey.
-- `0:40` **Source** · She asked for one section at a time. Keep the draft specific.
+- `0:38` **Source** · She asked for one section at a time. Keep the draft specific.
 - `0:44` **Choice** · Record the first option in this example. This sends no message.
 - `0:48` **Ledger** · The forecast remains open until evidence arrives.
 - `0:52` **Two ways to ask. One model.** · Ask now — 45% reply · Ask first — 45% reply · Wait — 0% reply. The deadline matters. The model has no track record to justify a recommendation.
