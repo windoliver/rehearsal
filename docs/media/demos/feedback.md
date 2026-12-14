@@ -2,7 +2,7 @@
 
 [All demos](README.md) · [Rehearsal](../../../README.md) · [Download MP4 · 46s](feedback.mp4?raw=1)
 
-**Try it** · `./start field` · Continue the same [field example](field.md). Import [the seven-hour field log](../../../integrations/examples/fieldsite-observation.txt) as a record. Check the original estimate, revise it and start a new comparison.
+**Try it** · `./start field` · Continue the same [field example](field.md). Choose **Record** for [the seven-hour field log](../../../integrations/examples/fieldsite-observation.txt). Sources saves it as a document and proposes a new reading. Check the original estimate, revise it and start a new comparison.
 
 The crew receives a log after comparing four actions. The example uses the same random stream before and after the change. It stops after 80 pairs in the first comparison and 120 in the second. Review the change, rerun the comparison and reopen the original results.
 
@@ -15,7 +15,7 @@ The crew receives a log after comparing four actions. The example uses the same 
 - `0:03` **Cedar Ridge** · The crew needs to finish before the relay closes.
 - `0:06` **First run** · The original comparison shows 71.3% on time when starting now.
 - `0:10` **Assumption** · Check the starting estimate on the station’s card.
-- `0:13` **New evidence** · Import a field log as a record. This upload took seven hours.
+- `0:13` **New evidence** · The field log is saved as a document. This upload took seven hours.
 - `0:17` **Today** · The new reading differs from the estimate. Open the change.
 - `0:20` **Review** · One slow transfer could be unusual. Was it representative?
 - `0:24` **Correction** · For this exercise, save seven hours as the new best estimate.

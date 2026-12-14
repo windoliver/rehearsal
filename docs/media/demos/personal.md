@@ -23,7 +23,7 @@ Follow seven sent messages across four weeks. Pick a priority, open one of four 
 - `0:33` **Compare** · Both options tie at 45%. The extra conversations were with other people.
 - `0:37` **Decide** · Choose to ask what Maya thinks before deciding. Nothing is sent.
 - `0:41` **Ledger** · The forecast stays open while you wait for an outcome.
-- `0:44` **Feedback** · Your first choice is now in Today. Return when you have a result.
+- `0:44` **Feedback** · Today files your choice under Cedar. Return when you have a result.
 - `0:48` **Which step fits your goal?** · Activity — 7 sent messages · Priority — Plan a follow-up · Decision — Ask Maya first. Automatic priority can select a follow-up. Choose history to revisit a decision.
 
 </details>
