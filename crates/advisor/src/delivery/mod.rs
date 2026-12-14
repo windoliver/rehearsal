@@ -37,6 +37,7 @@ pub mod clock;
 pub mod links;
 pub mod meetings;
 pub mod notify;
+mod sittings;
 mod tables;
 
 use std::collections::BTreeMap;

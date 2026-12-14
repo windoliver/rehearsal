@@ -519,3 +519,451 @@ fn before_a_meeting_on_an_imported_calendar_its_batch_lists_what_is_open_with_th
     );
     running.stop();
 }
+
+/// An invite names Tomas by an address.
+fn name_tomas_by_address(root: &Path, at: Time) {
+    let db = Db::open(root).unwrap();
+    let mut tomas = wire::world(&db).unwrap().entities[&EntityId::new("tomas")].clone();
+    tomas
+        .keys
+        .insert("email".into(), "tomas@example.invalid".into());
+    db.put_entity(&tomas, at).unwrap();
+}
+
+/// Add the invented weekly planning meeting of the calendar importer's fixture: Mondays at
+/// 15:00 in London with Maya and Tomas, whose ask of 3 March is open. 23 March and
+/// 20 April are taken out of its rule, 30 March is cancelled, and 6 April is moved to the
+/// Tuesday at 11:00.
+fn add_weekly_planning(root: &Path, imported: Time) {
+    name_tomas_by_address(root, imported);
+    let db = Db::open(root).unwrap();
+    let added = ingest::add_file(
+        &db,
+        &ingest::AddFile {
+            path: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../sources/tests/fixtures/calendar/series.ics"),
+            format: sources::files::Format::Calendar,
+            options: Default::default(),
+            source: SourceId::new("calendar"),
+        },
+        &ingest::NoHooks,
+        imported,
+    )
+    .expect("the invented calendar is added");
+    assert_eq!(added.counts.added, 3, "{:?}", added.counts);
+}
+
+/// Run the scheduled delivery at every batch after `from` up to `to`, and give the starts
+/// of the meetings prepared by then, in order.
+fn meetings_prepared(root: &Path, from: &str, to: &str) -> Vec<String> {
+    let config = server::delivery::config(&wire::read_settings(root));
+    let mut at = t(from);
+    while let Some(slot) = dclock::next_slot(&config.zone, &config.batch_times, at) {
+        if slot > t(to) {
+            break;
+        }
+        deliver(root, slot);
+        at = slot;
+    }
+    let db = Db::open(root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let mut made: Vec<Time> = Delivery::new(&db, &world, config)
+        .unwrap()
+        .check_ins()
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.kind == CheckInKind::BeforeMeeting)
+        .map(|c| c.due)
+        .collect();
+    made.sort();
+    made.into_iter().map(|s| s.to_string()).collect()
+}
+
+/// #136, sentences 1 and 3, for a repeating meeting, from an imported calendar file: it is
+/// prepared before each sitting, a sitting taken out of its rule or cancelled delivers
+/// nothing, and a moved one is prepared at its new time and not at its old one.
+#[test]
+fn a_weekly_meeting_on_an_imported_calendar_is_prepared_before_each_sitting_still_on() {
+    let root = people_folder("weekly-file", t("2026-03-13T09:00:00Z"));
+    add_weekly_planning(&root, t("2026-03-13T10:00:00Z"));
+    assert_eq!(
+        meetings_prepared(&root, "2026-03-15T00:00:00Z", "2026-04-28T00:00:00Z"),
+        [
+            "2026-03-16T15:00:00Z",
+            "2026-04-07T10:00:00Z",
+            "2026-04-13T14:00:00Z",
+            "2026-04-27T14:00:00Z",
+        ]
+    );
+}
+
+/// Sync the invented live calendar once, on the stored replies of `http`.
+fn sync_calendar(
+    root: &Path,
+    kind: sources::live::Kind,
+    http: &dyn sources::live::Transport,
+    now: Time,
+) {
+    use sources::live::{Config as Account, Reader};
+
+    let db = Db::open(root).unwrap();
+    let source = SourceId::new("live");
+    let book = privacy::Book::open(&db).unwrap();
+    if book.get(&source).unwrap().is_none() {
+        book.add(&source, Default::default(), now).unwrap();
+        book.allow(&source, &privacy::Rule::new(privacy::On::All, ""))
+            .unwrap();
+    }
+    let account = Account {
+        kind,
+        account: "sam@example.com".into(),
+        container: "box".into(),
+        ..Default::default()
+    };
+    let reader: Box<dyn kernel::api::Source> = Box::new(Reader::new(account, http, now));
+    ingest::sync(&db, vec![(source, reader)], &ingest::NoHooks, now).unwrap();
+}
+
+/// The same from a live Google calendar, on stored replies. Google sends a cancelled
+/// sitting as little more than its id. One of them comes in a later sync, without its
+/// series. The same meeting was also added from a file, so the series is one record seen
+/// by two routes, and each route names it by an id of its own.
+#[test]
+fn a_sitting_cancelled_on_a_synced_calendar_is_never_prepared() {
+    use sources::live::{Kind, Request, Response, Transport};
+
+    struct Reply(Value);
+    impl Transport for Reply {
+        fn send(&self, _: Request) -> Result<Response, String> {
+            Ok(Response {
+                status: 200,
+                bytes: self.0.to_string().into_bytes(),
+                ..Default::default()
+            })
+        }
+    }
+    let synced = |root: &Path, items: Value, now: &str| {
+        let reply = Reply(json!({"items": items, "nextSyncToken": now}));
+        sync_calendar(root, Kind::Calendar, &reply, t(now));
+    };
+    let people = json!([{"email": "sam@example.com"}, {"email": "tomas@example.invalid"}]);
+    let series = json!({
+        "id": "weekly", "summary": "Weekly planning", "updated": "2026-03-09T09:00:00Z",
+        "organizer": {"email": "maya@example.invalid"}, "attendees": people,
+        "start": {"dateTime": "2026-02-02T15:00:00Z", "timeZone": "Europe/London"},
+        "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO", "EXDATE;TZID=Europe/London:20260323T150000"],
+    });
+    let cancelled = |id: &str, start: &str| {
+        json!({"id": id, "status": "cancelled", "recurringEventId": "weekly",
+               "originalStartTime": {"dateTime": start, "timeZone": "Europe/London"}})
+    };
+    let moved = json!({
+        "id": "weekly_3", "summary": "Weekly planning", "updated": "2026-03-10T09:30:00Z",
+        "organizer": {"email": "maya@example.invalid"}, "attendees": people,
+        "recurringEventId": "weekly",
+        "originalStartTime": {"dateTime": "2026-04-06T15:00:00+01:00"},
+        "start": {"dateTime": "2026-04-07T11:00:00+01:00"},
+    });
+    for also_from_a_file in [false, true] {
+        let root = people_folder(
+            &format!("weekly-synced-{also_from_a_file}"),
+            t("2026-03-13T09:00:00Z"),
+        );
+        name_tomas_by_address(&root, t("2026-03-13T10:00:00Z"));
+        if also_from_a_file {
+            add_weekly_planning(&root, t("2026-03-13T10:00:00Z"));
+        }
+        synced(
+            &root,
+            json!([
+                cancelled("weekly_1", "2026-03-30T15:00:00+01:00"),
+                moved,
+                series
+            ]),
+            "2026-03-13T11:00:00Z",
+        );
+        assert_eq!(
+            meetings_prepared(&root, "2026-03-15T00:00:00Z", "2026-04-08T00:00:00Z"),
+            ["2026-03-16T15:00:00Z", "2026-04-07T10:00:00Z"],
+            "also from a file: {also_from_a_file}"
+        );
+        synced(
+            &root,
+            json!([cancelled("weekly_4", "2026-04-13T15:00:00+01:00")]),
+            "2026-04-08T09:00:00Z",
+        );
+        assert_eq!(
+            meetings_prepared(&root, "2026-04-08T09:00:00Z", "2026-04-28T00:00:00Z")[2..],
+            // The file took 20 April out as well.
+            if also_from_a_file {
+                vec!["2026-04-27T14:00:00Z"]
+            } else {
+                vec!["2026-04-20T14:00:00Z", "2026-04-27T14:00:00Z"]
+            },
+            "also from a file: {also_from_a_file}"
+        );
+    }
+}
+
+/// The same from a live Microsoft calendar, on stored replies. Its list leaves out what
+/// became of a sitting, so the series is asked for. The sitting moved to a Tuesday is then
+/// cancelled, and at last the series is deleted: it is no longer listed.
+#[test]
+fn a_weekly_meeting_on_a_synced_microsoft_calendar_is_prepared_until_it_is_deleted() {
+    use sources::live::{Kind, Request, Response, Transport};
+
+    /// The list, and the answer for the series.
+    struct Graph(Value, Value);
+    impl Transport for Graph {
+        fn send(&self, r: Request) -> Result<Response, String> {
+            let body = if r.url.contains("/events/weekly?") {
+                &self.1
+            } else {
+                &self.0
+            };
+            Ok(Response {
+                status: 200,
+                bytes: body.to_string().into_bytes(),
+                ..Default::default()
+            })
+        }
+    }
+    let meeting = |id: &str, start: &str| {
+        json!({
+            "id": id, "subject": "Weekly planning", "isCancelled": false,
+            "lastModifiedDateTime": "2026-03-09T09:00:00Z",
+            "organizer": {"emailAddress": {"address": "maya@example.invalid"}},
+            "attendees": [{"emailAddress": {"address": "sam@example.com"}},
+                          {"emailAddress": {"address": "tomas@example.invalid"}}],
+            "start": {"dateTime": start, "timeZone": "UTC"},
+        })
+    };
+    let mut series = meeting("weekly", "2026-02-02T15:00:00.0000000");
+    series["type"] = json!("seriesMaster");
+    series["originalStartTimeZone"] = json!("GMT Standard Time");
+    series["recurrence"] = json!({
+        "pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday"], "firstDayOfWeek": "sunday"},
+        "range": {"type": "noEnd", "startDate": "2026-02-02", "endDate": "0001-01-01"},
+    });
+    let mut moved = meeting("tuesday", "2026-04-07T10:00:00.0000000");
+    moved["originalStart"] = json!("2026-04-06T14:00:00Z");
+
+    let root = people_folder("weekly-microsoft", t("2026-03-13T09:00:00Z"));
+    name_tomas_by_address(&root, t("2026-03-13T10:00:00Z"));
+    let synced = |listed: Value, off: Value, changed: Value, now: &str| {
+        let http = Graph(
+            json!({ "value": listed }),
+            json!({"cancelledOccurrences": off, "exceptionOccurrences": changed}),
+        );
+        sync_calendar(&root, Kind::GraphCalendar, &http, t(now));
+    };
+    synced(
+        json!([series]),
+        json!(["OID.weekly.2026-03-23"]),
+        json!([moved]),
+        "2026-03-13T11:00:00Z",
+    );
+    let mut on = vec!["2026-03-16T15:00:00Z", "2026-03-30T14:00:00Z"];
+    assert_eq!(
+        meetings_prepared(&root, "2026-03-15T00:00:00Z", "2026-04-01T00:00:00Z"),
+        on
+    );
+    synced(
+        json!([series]),
+        json!(["OID.weekly.2026-03-23", "OID.weekly.2026-04-06"]),
+        json!([]),
+        "2026-04-01T09:00:00Z",
+    );
+    on.push("2026-04-13T14:00:00Z");
+    assert_eq!(
+        meetings_prepared(&root, "2026-04-01T09:00:00Z", "2026-04-14T00:00:00Z"),
+        on,
+        "the moved sitting was cancelled"
+    );
+    synced(json!([]), json!([]), json!([]), "2026-04-14T09:00:00Z");
+    assert_eq!(
+        meetings_prepared(&root, "2026-04-14T09:00:00Z", "2026-04-28T00:00:00Z"),
+        on,
+        "the series was deleted"
+    );
+}
+
+/// #136, sentence 3, end to end. The weekly planning meeting's check-in has gone out when
+/// the calendar is added again with that meeting cancelled: the same event, organiser,
+/// start and title, now `STATUS:CANCELLED`. The next run closes the check-in, and
+/// `GET /delivery` no longer lists it.
+#[test]
+fn a_meeting_cancelled_in_a_calendar_added_again_closes_its_check_in() {
+    use ingest::{AddFile, NoHooks};
+    use sources::files::Format;
+
+    let imported = t("2026-03-13T10:00:00Z");
+    let root = people_folder("meeting-cancelled-again", t("2026-03-13T09:00:00Z"));
+    let db = Db::open(&root).unwrap();
+    // The invite names Tomas by an address; his ask of 3 March is open.
+    let mut tomas = wire::world(&db).unwrap().entities[&EntityId::new("tomas")].clone();
+    tomas
+        .keys
+        .insert("email".into(), "tomas@example.invalid".into());
+    db.put_entity(&tomas, imported).unwrap();
+    let add = |path: PathBuf, now: Time| {
+        ingest::add_file(
+            &db,
+            &AddFile {
+                path,
+                format: Format::Calendar,
+                options: Default::default(),
+                source: SourceId::new("calendar"),
+            },
+            &NoHooks,
+            now,
+        )
+        .expect("the invented calendar is added")
+        .counts
+    };
+    let calendar =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/calendar/meetings.ics");
+    assert_eq!(add(calendar.clone(), imported).added, 2);
+
+    let config = server::delivery::config(&wire::read_settings(&root));
+    let batch = dclock::last_slot(
+        &config.zone,
+        &config.batch_times,
+        Time(t("2026-03-16T15:00:00Z").0 - 1),
+    )
+    .unwrap();
+    deliver(&root, batch);
+    let clock: Arc<ManualClock> = Arc::new(ManualClock::new(batch));
+    let running = start(
+        options(&root, &clock).routes(vec![server::core_routes(), server::delivery::routes()]),
+    );
+    let file = running.info().clone();
+    let planning = || {
+        let all = read(&file, "/checkins").1;
+        let found: Vec<Value> = all["check_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["meeting"]["title"] == "Weekly planning")
+            .cloned()
+            .collect();
+        let [c] = found.as_slice() else {
+            panic!("one check-in for the meeting: {all:#}");
+        };
+        c.clone()
+    };
+    let listed = |id: &str| {
+        read(&file, "/delivery").1["check_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == id)
+    };
+    let before = planning();
+    assert_eq!(before["state"], "open", "{before:#}");
+    let id = before["id"].as_str().unwrap().to_owned();
+    assert!(listed(&id));
+
+    // Cancelled at the source ten minutes later, and the calendar added again.
+    let ics = fs::read_to_string(&calendar).unwrap();
+    let (planned, rest) = ics.split_once("END:VEVENT").unwrap();
+    assert!(planned.contains("SUMMARY:Weekly planning") && !planned.contains("STATUS:"));
+    let again = root.join("meetings-again.ics");
+    let cancelled_at = batch.plus(Span(600));
+    let stamp = cancelled_at.to_string().replace(['-', ':'], "");
+    fs::write(
+        &again,
+        format!(
+            "{}STATUS:CANCELLED\nEND:VEVENT{rest}",
+            planned.replace(
+                "LAST-MODIFIED:20260310T090000Z",
+                &format!("LAST-MODIFIED:{stamp}")
+            )
+        ),
+    )
+    .unwrap();
+    let counts = add(again, cancelled_at);
+    assert_eq!((counts.versions, counts.unchanged), (1, 1), "{counts:?}");
+
+    let later = batch.plus(Span(900));
+    clock.set(later);
+    deliver(&root, later);
+    let after = planning();
+    assert_eq!(after["id"], before["id"]);
+    assert_eq!(after["state"], "closed", "{after:#}");
+    assert_eq!(after["note"], "the meeting was cancelled or moved");
+    assert!(!listed(&id));
+    running.stop();
+}
+
+/// #136, sentence 3. An answer to the invite after the batch makes a new version of the
+/// meeting's record. The meeting is still on, so its check-in stays.
+#[test]
+fn an_answer_to_the_invite_leaves_the_meeting_check_in_open() {
+    use advisor::delivery::CheckInState;
+    use ingest::{AddFile, NoHooks};
+    use sources::files::Format;
+
+    let imported = t("2026-03-13T10:00:00Z");
+    let root = people_folder("meeting-answered", t("2026-03-13T09:00:00Z"));
+    let db = Db::open(&root).unwrap();
+    let mut tomas = wire::world(&db).unwrap().entities[&EntityId::new("tomas")].clone();
+    tomas
+        .keys
+        .insert("email".into(), "tomas@example.invalid".into());
+    db.put_entity(&tomas, imported).unwrap();
+    let add = |path: PathBuf, now: Time| {
+        ingest::add_file(
+            &db,
+            &AddFile {
+                path,
+                format: Format::Calendar,
+                options: Default::default(),
+                source: SourceId::new("calendar"),
+            },
+            &NoHooks,
+            now,
+        )
+        .expect("the invented calendar is added")
+        .counts
+    };
+    let calendar =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/calendar/meetings.ics");
+    add(calendar.clone(), imported);
+    let config = server::delivery::config(&wire::read_settings(&root));
+    let batch = dclock::last_slot(
+        &config.zone,
+        &config.batch_times,
+        Time(t("2026-03-16T15:00:00Z").0 - 1),
+    )
+    .unwrap();
+    deliver(&root, batch);
+
+    let answered = batch.plus(Span(600));
+    let stamp = answered.to_string().replace(['-', ':'], "");
+    let again = root.join("meetings-again.ics");
+    let ics = fs::read_to_string(&calendar).unwrap();
+    fs::write(
+        &again,
+        ics.replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED")
+            .replace(
+                "LAST-MODIFIED:20260310T090000Z",
+                &format!("LAST-MODIFIED:{stamp}"),
+            ),
+    )
+    .unwrap();
+    assert_eq!(add(again, answered).versions, 1);
+    deliver(&root, batch.plus(Span(900)));
+
+    let world = wire::world(&db).unwrap();
+    let d = Delivery::new(&db, &world, config).unwrap();
+    let all = d.check_ins().unwrap();
+    let [c] = all
+        .iter()
+        .filter(|c| c.kind == CheckInKind::BeforeMeeting)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one check-in for the meeting: {all:#?}");
+    };
+    assert_eq!(c.state, CheckInState::Open, "{c:#?}");
+}

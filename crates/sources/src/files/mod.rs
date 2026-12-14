@@ -24,14 +24,14 @@ pub mod session;
 pub mod sniff;
 pub mod table;
 
-mod calendar;
+pub(crate) mod calendar;
 mod chat;
 mod ledger;
 mod mail;
 mod ofx;
 mod pdf;
 mod pst;
-mod time;
+pub(crate) mod time;
 
 use envelope::{Origin, Record, envelope, hex};
 pub use notices::Notices;
