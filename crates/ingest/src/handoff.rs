@@ -118,7 +118,8 @@ pub fn stage(ingest: &Ingest, page: &Page, now: Time) -> Result<Part> {
 /// became of each record, in page order.
 pub fn hand_in(db: &store::Db, page: &Page, hooks: &dyn Hooks, now: Time) -> Result<HandedIn> {
     let ingest = Ingest::open(db)?;
-    let part = stage(&ingest, page, now)?;
+    let mut part = stage(&ingest, page, now)?;
+    ingest.derive(&mut part, hooks, now);
     let source = part.source.clone();
     let lease = match job::claim(db, &source, now)? {
         Claim::Taken(lease) => lease,

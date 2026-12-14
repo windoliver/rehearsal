@@ -19,7 +19,7 @@
   font: inherit; color: var(--ink); cursor: pointer; text-align: left; overflow-wrap: anywhere;
 }
 .km-results button:hover { background: var(--accent-wash); }
-.km-legend, .km-detail small, .km-guide span, .km-meta { color: var(--ink-2); font: 400 var(--t-sm)/1.5 var(--f-body); }
+.km-legend, .km-detail small, .km-guide span, .km-pages span { color: var(--ink-2); font: 400 var(--t-sm)/1.5 var(--f-body); }
 .km-legend span::before, .km-kicker::before {
   content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--tone);
 }
@@ -69,6 +69,12 @@
 .km-detail blockquote { padding: 11px 13px; margin: 14px 0; border-left: 3px solid var(--s1); background: var(--paper); font-size: 14px; }
 .km-detail blockquote small { display: block; margin-top: 10px; }
 .km-detail summary { color: var(--accent); cursor: pointer; margin-top: 14px; }
+.km-detail h4 { margin: 18px 0 4px; font: 600 var(--t-md)/1.3 var(--f-body); }
+.km-state, .km-pages { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.km-places { list-style: none; margin: 4px 0 12px; padding: 0; }
+.km-places li { padding: 6px 0; border-top: 1px solid var(--rule); }
+.km-places small { display: block; }
+.km-attached { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 14px; }
 .km-open { display: block; border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 12px; font-weight: 500; }
 .km-detail:has(.km-outcome) { padding: 14px 16px; }
 .km-detail:has(.km-outcome) p { margin: 6px 0; }

@@ -28,7 +28,7 @@ events:
     about: its date was moved later in the tracker
   work/question:
     version: 1
-    about: you asked its owner where it stands
+    about: you asked where something stands, such as a project's owner about its date, or wrote about a review, such as a nudge to the reviewer a change waits on or a word to its author about when you will review it
   work/cancelled:
     version: 1
     about: it was dropped before it landed
