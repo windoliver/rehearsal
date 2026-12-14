@@ -282,7 +282,7 @@ export function World({ which }: { which: string }) {
           note={live ? "Select a node to show details" : "solid box: scored or exact · dashed box: assumed, not scored yet"}
           panel={graph} isEmpty={(d) => d.nodes.length === 0}
           empty={live && new URLSearchParams(location.search).has("focus") ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
-          {(d) => live && served("entity") && (hasBehaviour || d.nodes.some((n) => n.totals.records > 0) || new URLSearchParams(location.search).has("focus"))
+          {(d) => live && served("entity") && (hasBehaviour || d.nodes.some((n) => n.totals.records > 0) || /[?&](focus|ask)=/.test(location.search))
             ? <KnowledgeMap graph={d} /> : <WorldGraph g={d} />}
         </Panel>
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&

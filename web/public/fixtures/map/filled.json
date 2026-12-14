@@ -1,0 +1,68 @@
+{
+  "status": "ready",
+  "data": {
+    "version": 1,
+    "ask": "top",
+    "asked": "Most important now · kind person",
+    "matched": 2,
+    "withheld": 0,
+    "entity": null,
+    "about": null,
+    "entities": [
+      {
+        "id": "maya",
+        "name": "Maya Okafor",
+        "kind": "person",
+        "group": "person",
+        "state": "active",
+        "last": "",
+        "score": 0,
+        "totals": {
+          "records": 0,
+          "sent": 0,
+          "received": 0,
+          "meetings": 0,
+          "turns": 0,
+          "links": 1,
+          "statements": 0,
+          "decisions": 0,
+          "promises": 0,
+          "forecasts": 0
+        },
+        "place": 1,
+        "why": "1 of 10. 1 link points to it.",
+        "matched_on": []
+      },
+      {
+        "id": "priya",
+        "name": "Priya Nair",
+        "kind": "person",
+        "group": "person",
+        "state": "active",
+        "last": "",
+        "score": 0,
+        "totals": {
+          "records": 0,
+          "sent": 0,
+          "received": 0,
+          "meetings": 0,
+          "turns": 0,
+          "links": 1,
+          "statements": 0,
+          "decisions": 0,
+          "promises": 0,
+          "forecasts": 0
+        },
+        "place": 2,
+        "why": "2 of 10. Nothing open, no link points to it and no recent record.",
+        "matched_on": []
+      }
+    ],
+    "links": [],
+    "paths": [],
+    "leads": [],
+    "candidates": [],
+    "note": null,
+    "address": "http://127.0.0.1:4317/world?ask=top&kind=person"
+  }
+}

@@ -672,7 +672,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "Those its kind's behaviours read, then the rest by name."
+          "description": "Those its pack says lead, those its kind's behaviours read, then the rest by name."
         },
         "events": {
           "type": "array",

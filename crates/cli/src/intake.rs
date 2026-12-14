@@ -32,7 +32,7 @@ pub fn module() -> CommandModule {
     }
 }
 
-fn finish(r: Result<()>) -> ExitCode {
+pub(crate) fn finish(r: Result<()>) -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

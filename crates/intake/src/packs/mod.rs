@@ -1,6 +1,7 @@
 //! Package 3.6. Shipped files, CLI folders and browser uploads all use the
 //! same snapshot, kernel checks and set-up keys.
 mod folder;
+pub mod map;
 mod record;
 
 pub use folder::Folder;
@@ -77,6 +78,7 @@ fn check(db: &Db, folder: &Folder, installed: &[Pack]) -> Result<Pin> {
         "{}",
         report.reasons.join("; ")
     );
+    map::read(&dir, &m.pack, &pack.schema)?;
 
     // Validate consumers too. An upgrade cannot take away a kind another
     // installed pack still references, or introduce a cycle in uses.

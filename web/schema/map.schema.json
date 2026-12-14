@@ -1,0 +1,689 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/Panel%3CMapAnswer%3E",
+  "description": "What `/view/map` sends the screen.",
+  "definitions": {
+    "Panel<MapAnswer>": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Loading"
+        },
+        {
+          "$ref": "#/definitions/Failed"
+        },
+        {
+          "$ref": "#/definitions/Ready%3CMapAnswer%3E"
+        }
+      ],
+      "description": "Every panel is in one of four states: filled or empty (ready), loading, failed."
+    },
+    "Loading": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "loading"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "description": "A panel that is still being filled."
+    },
+    "Failed": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "failed"
+        },
+        "error": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "status",
+        "error"
+      ],
+      "additionalProperties": false,
+      "description": "A panel whose data could not be read. The error says what failed, in words."
+    },
+    "Text": {
+      "type": "string",
+      "description": "Text shown to the person. Never empty.",
+      "minLength": 1
+    },
+    "Ready<MapAnswer>": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "ready"
+        },
+        "caveat": {
+          "$ref": "#/definitions/Caveat"
+        },
+        "data": {
+          "$ref": "#/definitions/MapAnswer"
+        }
+      },
+      "required": [
+        "status",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "A panel with its data. Empty data renders the panel's empty state."
+    },
+    "Caveat": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "partial",
+            "stale"
+          ]
+        },
+        "text": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "additionalProperties": false,
+      "description": "Data that is partial or stale says so in words."
+    },
+    "MapAnswer": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1,
+          "description": "The version of the model it was read from."
+        },
+        "ask": {
+          "type": "string",
+          "enum": [
+            "find",
+            "about",
+            "links",
+            "path",
+            "top",
+            "quiet",
+            "leads"
+          ]
+        },
+        "asked": {
+          "$ref": "#/definitions/Text",
+          "description": "The question and its filters, in words."
+        },
+        "matched": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How many match, listed here or not. For `about`, how many links it has."
+        },
+        "withheld": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Those kept on this machine. The address shows them."
+        },
+        "entity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FoundEntity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entity asked about."
+        },
+        "about": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "summary": {
+                  "type": "string"
+                },
+                "details": {
+                  "$ref": "#/definitions/Details"
+                },
+                "statements": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "$ref": "#/definitions/Text"
+                      },
+                      "known": {
+                        "type": "string",
+                        "enum": [
+                          "inferred",
+                          "stated",
+                          "modelled"
+                        ],
+                        "description": "From records, stated by you, or modelled for every entity of its kind."
+                      },
+                      "candidate": {
+                        "type": "boolean",
+                        "description": "It waits for more evidence."
+                      },
+                      "records": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "Records behind it."
+                      },
+                      "last": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "known",
+                      "candidate",
+                      "records",
+                      "last"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "The key ones. `totals.statements` counts them all."
+                }
+              },
+              "required": [
+                "summary",
+                "details",
+                "statements"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FoundEntity"
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Tie"
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/Tie"
+            }
+          },
+          "description": "Each chain of links in order, from the first entity to the second."
+        },
+        "leads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Lead"
+          }
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Named"
+          },
+          "description": "The entities a name may mean, when it names no entity or more than one."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a reader should know that the rows do not say."
+        },
+        "address": {
+          "$ref": "#/definitions/Text",
+          "description": "The same answer on the map."
+        }
+      },
+      "required": [
+        "version",
+        "ask",
+        "asked",
+        "matched",
+        "withheld",
+        "entity",
+        "about",
+        "entities",
+        "links",
+        "paths",
+        "leads",
+        "candidates",
+        "note",
+        "address"
+      ],
+      "additionalProperties": false,
+      "description": "The answer to a question about the map (issue 173). The CLI and the agent tools get the same one, without what is kept on this machine."
+    },
+    "FoundEntity": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "$ref": "#/definitions/Text",
+          "description": "The id of its group."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "active",
+            "quiet"
+          ],
+          "description": "Active with a record in the last 60 days or something open."
+        },
+        "last": {
+          "type": "string",
+          "description": "The day of its last record. Empty if it has none."
+        },
+        "score": {
+          "type": "number",
+          "description": "How much it matters to what is open now.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "totals": {
+          "$ref": "#/definitions/Totals"
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        },
+        "place": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Its place among every entity, from 1."
+        },
+        "why": {
+          "$ref": "#/definitions/Text",
+          "description": "Why it ranks there, in counts."
+        },
+        "matched_on": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "name",
+              "kind",
+              "topic",
+              "statement"
+            ]
+          },
+          "description": "What held the words asked for."
+        }
+      },
+      "required": [
+        "group",
+        "id",
+        "kind",
+        "last",
+        "matched_on",
+        "name",
+        "place",
+        "score",
+        "state",
+        "totals",
+        "why"
+      ],
+      "additionalProperties": false,
+      "description": "An entity as a row of an answer."
+    },
+    "Totals": {
+      "type": "object",
+      "properties": {
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Records that name it. What the app reads off a record is not another one."
+        },
+        "sent": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Messages from you to it alone, and from it."
+        },
+        "received": {
+          "type": "number",
+          "minimum": 0
+        },
+        "meetings": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Calendar events."
+        },
+        "turns": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Turns it speaks in transcripts."
+        },
+        "links": {
+          "type": "number",
+          "minimum": 0
+        },
+        "statements": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Statements on its card: from memory, stated by you, and modelled for its kind."
+        },
+        "decisions": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open decisions about it."
+        },
+        "promises": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open requests and promises between you and it."
+        },
+        "forecasts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open forecasts about it."
+        }
+      },
+      "required": [
+        "records",
+        "sent",
+        "received",
+        "meetings",
+        "turns",
+        "links",
+        "statements",
+        "decisions",
+        "promises",
+        "forecasts"
+      ],
+      "additionalProperties": false
+    },
+    "Details": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string"
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "about": {
+                "type": "string"
+              },
+              "unit": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Text"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "known": {
+                "type": "string",
+                "enum": [
+                  "observed",
+                  "stated",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "about",
+              "unit",
+              "value",
+              "known"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Those its pack says lead, those its kind's behaviours read, then the rest by name."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "about": {
+                "type": "string"
+              },
+              "count": {
+                "type": "number",
+                "minimum": 0
+              },
+              "last": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "about",
+              "count",
+              "last"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Most often first, then those no record shows yet."
+        }
+      },
+      "required": [
+        "about",
+        "attributes",
+        "events"
+      ],
+      "additionalProperties": false,
+      "description": "What a kind declares about an entity, with what its records say."
+    },
+    "Tie": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "The link in words."
+        },
+        "known": {
+          "$ref": "#/definitions/Known"
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "up",
+            "down",
+            null
+          ]
+        },
+        "strength": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "weak",
+            "medium",
+            "strong",
+            null
+          ]
+        },
+        "since": {
+          "$ref": "#/definitions/Text",
+          "description": "When it began: the date you gave, or the first record with both."
+        },
+        "records": {
+          "type": "number",
+          "description": "Records that name both ends."
+        },
+        "from": {
+          "$ref": "#/definitions/Named"
+        },
+        "to": {
+          "$ref": "#/definitions/Named"
+        },
+        "relation": {
+          "$ref": "#/definitions/Text",
+          "description": "What kind of link it is."
+        }
+      },
+      "required": [
+        "direction",
+        "from",
+        "known",
+        "label",
+        "records",
+        "relation",
+        "since",
+        "strength",
+        "to"
+      ],
+      "additionalProperties": false,
+      "description": "A link with both its ends."
+    },
+    "Known": {
+      "type": "string",
+      "enum": [
+        "confirmed",
+        "observed"
+      ],
+      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
+    },
+    "Named": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "An entity by name, where an answer points to it."
+    },
+    "Lead": {
+      "type": "object",
+      "properties": {
+        "lead": {
+          "type": "string",
+          "enum": [
+            "missing_link",
+            "not_in_world",
+            "much_depends"
+          ]
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Named"
+          }
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is not in World yet, in the words of the records."
+        },
+        "count": {
+          "type": "number",
+          "minimum": 0
+        },
+        "why": {
+          "$ref": "#/definitions/Text"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The newest records behind it."
+        }
+      },
+      "required": [
+        "lead",
+        "entities",
+        "name",
+        "count",
+        "why",
+        "records"
+      ],
+      "additionalProperties": false,
+      "description": "Worth a look, and not a fact."
+    }
+  },
+  "$id": "map.schema.json",
+  "title": "MapView: the view model of the map screen"
+}

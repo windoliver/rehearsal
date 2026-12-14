@@ -7,8 +7,10 @@
 //!
 //! Its written shape is `web/src/view/map.ts` and the JSON Schemas made from it.
 
+pub mod ask;
 mod detail;
 mod join;
+mod leads;
 pub mod rank;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -16,11 +18,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use anyhow::Result;
 use commitments::{Commitments, Party};
 use intake::Intake;
+use intake::packs::map::Tuning;
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::nouns::{Belief, BeliefState, Event, Span, Time};
 use kernel::schema::Grounding;
 use scoring::ledger::{Ledger, is_live};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
 use join::{Join, Part, Parties};
@@ -41,7 +44,7 @@ pub struct Map {
     /// does not take the place of what you are part of.
     pub start: Option<String>,
     pub caps: Caps,
-    /// One for each kind with an entity, by its id.
+    /// Each kind with an entity, or the group a pack puts it in, by its id.
     pub groups: Vec<Group>,
     /// Every entity, by its id.
     pub nodes: Vec<Node>,
@@ -92,16 +95,18 @@ pub const CAPS: Caps = Caps {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Group {
-    /// The kind, such as `pack/kind`.
+    /// The kind, such as `pack/kind`, or the name a pack gives the group in its `map.yaml`.
     pub id: String,
     pub name: String,
     pub about: String,
+    /// The kinds inside, as a filter names them.
+    pub kinds: BTreeSet<String>,
     pub entities: usize,
     pub active: usize,
     pub quiet: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// A record in the last [`rank::QUIET_AFTER`] days, or something open.
@@ -157,7 +162,7 @@ pub struct Totals {
 }
 
 /// How a link is known.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Known {
     /// You confirmed it. Only these reach a simulation.
@@ -182,6 +187,10 @@ pub struct Link {
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
+    /// What it points to matters more for it. Every confirmed link does, unless a pack says
+    /// which of its relations mean "depends on".
+    #[serde(skip)]
+    pub depends: bool,
 }
 
 /// What the records say of one entity.
@@ -215,6 +224,10 @@ pub struct Model<'a> {
     pairs: BTreeMap<(&'a str, &'a str), Pair>,
     /// The pairs seen together that the map counts and does not list.
     unlisted: Vec<(&'a str, &'a str)>,
+    /// What the packs say about the map.
+    tuning: Tuning,
+    /// What each score counts, and its place among them all, from 1.
+    standing: BTreeMap<String, (rank::Signals, usize)>,
 }
 
 /// An open decision still waits for an answer, has not been put aside and has time left.
@@ -232,6 +245,23 @@ pub(crate) fn seen_together(records: usize) -> String {
 
 fn day(t: Time) -> String {
     t.to_string()[..10].to_owned()
+}
+
+/// An entity whose last record is on this day or before it has had nothing for `days`.
+fn quiet_before(now: Time, days: i64) -> String {
+    day(now.plus(Span(-days * 86_400)))
+}
+
+/// Nothing open, and no record since the cutoff.
+fn is_quiet(t: &Totals, last: &str, cutoff: &str) -> bool {
+    t.decisions + t.promises + t.forecasts == 0 && last <= cutoff
+}
+
+/// The order of every list of entities: by score, then the newest record, then the id.
+fn most_important(a: &Node, b: &Node) -> std::cmp::Ordering {
+    (b.score, &b.last)
+        .cmp(&(a.score, &a.last))
+        .then_with(|| a.id.cmp(&b.id))
 }
 
 /// The last part of a pack's name, in words: `pack/fed_by` is "fed by".
@@ -260,6 +290,8 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         ids: records.iter().map(|e| e.id.as_str()).collect(),
         pairs: BTreeMap::new(),
         unlisted: vec![],
+        tuning: Tuning::read(s.root(), &i.schema)?,
+        standing: BTreeMap::new(),
     };
     model.fold_readings();
     let mut tallies = model.tally(now);
@@ -400,6 +432,7 @@ impl<'a> Model<'a> {
             strength: None,
             since: String::new(),
             records: 0,
+            depends: true,
         };
         for (from, p) in &i.profiles {
             for l in &p.links {
@@ -427,6 +460,7 @@ impl<'a> Model<'a> {
                 },
                 kind,
                 since: r.since.to_string(),
+                depends: self.tuning.depends(&r.kind),
                 ..blank.clone()
             };
             add(r.from.as_str(), r.to.as_str(), link);
@@ -466,6 +500,7 @@ impl<'a> Model<'a> {
                 strength: None,
                 since: p.since.to_string(),
                 records: p.records,
+                depends: false,
             })
             .collect();
         self.unlisted = rest.into_iter().map(|(ends, _)| *ends).collect();
@@ -479,16 +514,21 @@ impl<'a> Model<'a> {
         local: &BTreeSet<String>,
         now: Time,
     ) {
-        let mut pointed: BTreeMap<&str, f64> = BTreeMap::new();
+        let mut pointed: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
         let mut words = vec![];
         let confirmed = |l: &&Link| l.known == Known::Confirmed;
         for l in self.map.links.iter().filter(confirmed) {
-            *pointed.entry(&l.to).or_default() += rank::weight(l.strength.as_deref());
+            if l.depends {
+                let (links, weight) = pointed.entry(&l.to).or_default();
+                *links += 1;
+                *weight += rank::weight(l.strength.as_deref());
+            }
             let name = |id: &str| i.profiles[id].name.as_str();
             words.push(format!("{} → {} ({})", name(&l.from), name(&l.to), l.label));
         }
-        let quiet = day(now.plus(Span(-rank::QUIET_AFTER * 86_400)));
-        let mut groups: BTreeMap<&str, Group> = BTreeMap::new();
+        let cutoff = quiet_before(now, rank::QUIET_AFTER);
+        let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        let mut standing = BTreeMap::new();
         let mut nodes = vec![];
         let mut start = None;
         let entities = i
@@ -497,26 +537,31 @@ impl<'a> Model<'a> {
             .filter(|(id, _)| !i.merged.contains_key(*id));
         for (n, (id, p)) in entities.enumerate() {
             let t = tallies.remove(id.as_str()).unwrap_or_default();
-            let group = p.entity.kind.as_str();
-            let open = t.totals.decisions + t.totals.promises;
-            let state = if open + t.totals.forecasts > 0 || t.last > quiet {
-                State::Active
-            } else {
+            let id_of_kind = p.entity.kind.as_str();
+            let kind = kind_name(id_of_kind).to_owned();
+            let tuned = self.tuning.group(&p.entity.kind);
+            let group = tuned.unwrap_or(id_of_kind).to_owned();
+            let state = if is_quiet(&t.totals, &t.last, &cutoff) {
                 State::Quiet
+            } else {
+                State::Active
             };
-            let g = groups.entry(group).or_insert_with(|| Group {
-                id: group.to_owned(),
-                name: kind_name(group).to_owned(),
-                about: i
-                    .schema
-                    .kinds
-                    .get(&p.entity.kind)
-                    .map(|k| k.about.clone())
-                    .unwrap_or_default(),
+            let g = groups.entry(group.clone()).or_insert_with(|| Group {
+                id: group.clone(),
+                name: tuned.unwrap_or(&kind).to_owned(),
+                about: String::new(),
+                kinds: BTreeSet::new(),
                 entities: 0,
                 active: 0,
                 quiet: 0,
             });
+            if g.kinds.insert(kind.clone())
+                && let Some(def) = i.schema.kinds.get(&p.entity.kind)
+                && !def.about.is_empty()
+            {
+                let more = if g.about.is_empty() { "" } else { " · " };
+                g.about.push_str(&format!("{more}{}", def.about));
+            }
             g.entities += 1;
             match state {
                 State::Active => g.active += 1,
@@ -527,11 +572,20 @@ impl<'a> Model<'a> {
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }
+            let (pointing, links) = pointed.get(id.as_str()).copied().unwrap_or_default();
+            let signals = rank::Signals {
+                decisions: t.totals.decisions,
+                promises: t.totals.promises,
+                pointing,
+                links,
+                forecasts: t.totals.forecasts,
+                records: t.recent,
+            };
             nodes.push(Node {
                 id: id.clone(),
                 name: p.name.clone(),
-                kind: kind_name(group).to_owned(),
-                group: group.to_owned(),
+                kind,
+                group,
                 col: n % 4,
                 row: n / 4,
                 scored: self.scored.contains(id)
@@ -540,17 +594,21 @@ impl<'a> Model<'a> {
                         .any(|b| b.grounding == Grounding::Rule),
                 local: local.contains(id),
                 state,
-                score: rank::score(&rank::Signals {
-                    open,
-                    links: pointed.get(id.as_str()).copied().unwrap_or_default(),
-                    forecasts: t.totals.forecasts,
-                    records: t.recent,
-                }),
+                score: rank::score(&signals),
                 totals: t.totals,
                 last: t.last,
                 sources: t.sources,
             });
+            standing.insert(id.clone(), (signals, 0));
         }
+        let mut ranked: Vec<&Node> = nodes.iter().collect();
+        ranked.sort_by(|a, b| most_important(a, b));
+        for (n, node) in ranked.iter().enumerate() {
+            if let Some((_, place)) = standing.get_mut(&node.id) {
+                *place = n + 1;
+            }
+        }
+        self.standing = standing;
         let named = nodes.iter().map(|n| {
             let how = if n.scored {
                 "scored or exact"
@@ -575,13 +633,8 @@ impl<'a> Model<'a> {
     }
 }
 
-/// What the card lists, over every entity in one pass.
-fn count_statements<'a>(
-    s: &Shared,
-    i: &'a Intake<'_>,
-    tallies: &mut BTreeMap<&'a str, Tally>,
-    now: Time,
-) -> Result<()> {
+/// The latest version of every belief memory has not closed, about any entity.
+fn open_beliefs(s: &Shared, now: Time) -> Result<Vec<Belief>> {
     let mut latest: HashMap<String, Belief> = HashMap::new();
     for row in s.db().read(LogId::Beliefs, &Cut { recorded_at: now })?.rows {
         if let Row::Belief(b) = row
@@ -592,7 +645,18 @@ fn count_statements<'a>(
             latest.insert(b.id.to_string(), b);
         }
     }
-    for b in latest.values().filter(|b| b.state != BeliefState::Closed) {
+    latest.retain(|_, b| b.state != BeliefState::Closed);
+    Ok(latest.into_values().collect())
+}
+
+/// What the card lists, over every entity in one pass.
+fn count_statements<'a>(
+    s: &Shared,
+    i: &'a Intake<'_>,
+    tallies: &mut BTreeMap<&'a str, Tally>,
+    now: Time,
+) -> Result<()> {
+    for b in open_beliefs(s, now)? {
         // As on the card, what was said of an entity merged into another stays with it.
         if let Some((id, _)) = i.profiles.get_key_value(b.about.as_str()) {
             tallies.entry(id).or_default().totals.statements += 1;

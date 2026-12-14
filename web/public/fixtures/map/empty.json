@@ -1,0 +1,19 @@
+{
+  "status": "ready",
+  "data": {
+    "version": 1,
+    "ask": "quiet",
+    "asked": "Nothing open and no record in 60 days",
+    "matched": 0,
+    "withheld": 0,
+    "entity": null,
+    "about": null,
+    "entities": [],
+    "links": [],
+    "paths": [],
+    "leads": [],
+    "candidates": [],
+    "note": null,
+    "address": "http://127.0.0.1:4317/world?ask=quiet"
+  }
+}

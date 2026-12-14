@@ -1,11 +1,11 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
-import { served, useView } from "../data/source";
+import { pick, served, useView } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
-import type { EntityView, Graph, GraphNode, MapCaps, Overview } from "../view";
+import type { EntityView, Graph, GraphNode, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
 import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
@@ -17,13 +17,36 @@ const cardUrl = (n: GraphNode) => "/world/" + n.kind + "/" + encodeURIComponent(
 const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => sentence(name.replaceAll("_", " ")));
 const stamp = (at: string) => at.slice(0, 10) + " · " + at.slice(11, 16) + " UTC";
 
+/**
+ * The question in the page's address, such as `?ask=top&kind=…`, as the server reads it.
+ * The entity it is about is the one the map selects.
+ */
+function useAnswer(search: string) {
+  const asked = new URLSearchParams(search).has("ask");
+  const read = useCallback(() => {
+    const fields = new URLSearchParams(search);
+    const focus = fields.get("focus");
+    fields.delete("focus");
+    if (focus) fields.set("entity", focus);
+    return "?" + fields.toString();
+  }, [search]);
+  const view = useView<MapView>("map", undefined, undefined, read, asked && served("map"));
+  return asked ? pick(view, (v) => v) : null;
+}
+
+/** The entities an answer lists, in its order. */
+const listed = (a: MapAnswer): Named[] => [...a.entities, ...a.candidates, ...a.leads.flatMap((l) => l.entities)];
+
 export function KnowledgeMap({ graph }: { graph: Graph }) {
-  const params = new URLSearchParams(useLocation().search);
+  const { search: address } = useLocation();
+  const params = new URLSearchParams(address);
   const mine = params.has("me");
   const requested = params.get("focus");
-  const [query, search] = useState("");
+  const answer = useAnswer(address);
+  const [query, search] = useState(params.get("words") ?? "");
   const [browsing, browse] = useState(false);
-  const start = requested === null || mine ? graph.start : requested;
+  const first = answer?.status === "ready" ? listed(answer.data)[0]?.id : undefined;
+  const start = requested === null || mine ? first ?? graph.start : requested;
   const focus = graph.nodes.find((n) => n.id === start);
   if (!focus) return <p role="status">This card is unavailable. <Link href="/world">Open map</Link></p>;
   const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(query.trim().toLowerCase()));
@@ -83,7 +106,11 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
       {mine ? <MyConnections graph={graph} /> : (
         <Neighbourhood key={focus.id} focus={focus} caps={graph.caps} visit={visit} focusPin={requested !== null && !browsing} />
       )}
-      {!mine && confirmed.length > 0 && (
+      {answer && answer.status !== "ready" && (
+        <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
+      )}
+      {answer?.status === "ready" && <Answer a={answer.data} />}
+      {!answer && !mine && confirmed.length > 0 && (
         <div className="relation-list km-links">
           {confirmed.map((e, i) => {
             const a = graph.nodes.find((n) => n.id === e.from),
@@ -99,6 +126,32 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The rows of an answer, where the map lists its links. They are the ones the CLI and an agent get. */
+function Answer({ a }: { a: MapAnswer }) {
+  const to = (n: Named) => <Link href={focusUrl(n.id)}>{n.name}</Link>;
+  const tie = (l: MapAnswer["links"][number]) => (
+    <>{to(l.from)} {l.known === "confirmed" ? "→" : "↔"} {to(l.to)} · {l.label}</>
+  );
+  const rows: ReactNode[] = [
+    ...(a.entity ? [<>{to(a.entity)} · {a.entity.why}</>] : []),
+    ...a.entities.map((n) => <>{to(n)} · {n.why}</>),
+    ...a.links.map(tie),
+    ...a.paths.map((chain) => chain.map((l, i) => <span key={i}>{i > 0 && " · "}{tie(l)}</span>)),
+    ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {l.why}</>),
+    ...a.candidates.map((n) => <>{to(n)} · {n.kind} · {n.id}</>),
+  ];
+  const shown = a.entities.length + a.links.length + a.paths.length + a.leads.length;
+  return (
+    <div role="group" aria-label="Answer" className="relation-list km-links">
+      <strong>{a.asked}</strong>
+      <span>{a.matched} {a.about ? "links" : "matched"}{shown < a.matched && `, ${shown} shown`}</span>
+      <Link href="/world">Show every link</Link>
+      {a.note && <span>{a.note}</span>}
+      {rows.map((row, i) => <span key={i}>{row}</span>)}
     </div>
   );
 }
