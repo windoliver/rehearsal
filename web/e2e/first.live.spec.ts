@@ -378,6 +378,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await capture("tour-handoff", ".agent-import");
     await page.getByRole("link", { name: "World", exact: true }).click();
     const graph = panel(page, "world", "graph");
+    await graph.getByRole("switch", { name: "Show quiet entities" }).check();
     await expect(graph.locator(".relation-list")).toContainText("Maya → Cedar · Reviews");
     await expect(graph).toContainText("Cedar Mill");
     await expect(graph).toContainText("Adds delay");
@@ -606,6 +607,9 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await select(/Statement.*Replied/);
     await expect(detail).toContainText("When the draft was ready");
     await expect(detail).toContainText("Your statement");
+    const quiet = map.getByRole("switch", { name: "Show quiet entities" });
+    await expect(map).toContainText("3 quiet entities hidden");
+    await quiet.check();
     await select(/Reviews.*Cedar/);
     await expect(detail).toContainText("medium");
     await expect(detail).toContainText(/assumption/i);
@@ -613,6 +617,26 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect(detail).toContainText(/reply within two days/i, {timeout:120000});
     await expect(detail.getByRole("link",{name:"Compare choices"})).toBeVisible();
     await expect(detail).toContainText(/runs · done/, {timeout:120000});
+    // #169. A hidden relation still belongs to the world that produced this run.
+    const comparison = await detail.getByRole("link", { name: "Compare choices" }).getAttribute("href");
+    const snapshot = () => page.evaluate(async (id) => {
+      const get = async (path: string) => (await fetch("/view/" + path)).json();
+      const graph = (await get("world")).panels.graph.data;
+      const { shown } = await get("compare/" + id);
+      const { forecasts, tiles } = (await get("ledger")).panels;
+      return { graph, shown, forecasts, tiles };
+    }, comparison!.split("/").pop());
+    const full = await snapshot();
+    expect(full.graph.links).toContainEqual(expect.objectContaining({ from: "maya", to: "cedar" }));
+    expect(full.shown.choices.length).toBeGreaterThan(1);
+    expect(full.forecasts.data.rows.length).toBeGreaterThan(0);
+    await quiet.uncheck();
+    await expect(map.locator(".relation-list")).toHaveCount(0);
+    await expect(detail).toContainText(/runs · done/);
+    expect(await snapshot()).toEqual(full);
+    await quiet.check();
+    await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
+    expect(await snapshot()).toEqual(full);
     // The desktop demo should expose both actions without scrolling inside a panel.
     const clipped = await detail.evaluate(el => {
       const edge = el.getBoundingClientRect().bottom;

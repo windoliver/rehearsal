@@ -4,13 +4,15 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
-import type { Details, EntityView, Linked, MapCaps, Places, RecordPage, Statement } from "../view";
+import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement } from "../view";
 import { date, linkLabel, recordName, shortLabel } from "./Connections";
 import { sentence } from "./decision/shared";
 
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+export const quietLabel = (n: Pick<GraphNode, "state" | "last">) =>
+  n.state === "quiet" ? (n.last ? "Quiet since " + date(n.last) : "Quiet") : undefined;
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
 export const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
 
@@ -162,9 +164,8 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
       <h3>{name}</h3>
       {name !== view.name && <small>{view.name}</small>}
       <div className="km-state">
-        {node.state === "active" && <StateBadge badge={{ text: "Active", tone: "good" }} />}
-        {node.state === "quiet" && node.last && <StateBadge badge={{ text: "Quiet since " + date(node.last), tone: "neutral" }} />}
-        <small>{node.last ? "Last record " + date(node.last) : "No record yet"}</small>
+        <StateBadge badge={{ text: quietLabel(node) ?? "Active", tone: node.state === "quiet" ? "neutral" : "good" }} />
+        <small>{node.last ? "Last record " + date(node.last) : t.records ? "No past record yet" : "No record yet"}</small>
       </div>
       <p>
         {line(

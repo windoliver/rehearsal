@@ -29,6 +29,12 @@ export const stamp = (at: string) => day(at) + " · " + at.slice(11, 16) + " UTC
 export interface Bodies {
   link: (l: Linked) => ReactNode;
   question: (q: OpenQuestion) => ReactNode;
+  showQuiet: boolean;
+}
+
+/** Filter before taking a page. A quiet neighbour can otherwise use an active one's slot. */
+export function visibleGroup(group: Attached, showQuiet: boolean): Attached {
+  return !showQuiet && group.type === "links" && group.active ? { ...group, ...group.active } : group;
 }
 
 interface Row {
@@ -158,7 +164,7 @@ export function attachment(groups: Attached[], selection: string, entity: string
     const { title, one } = NAMES[g.type];
     const items = rows(g, bodies);
     if (selection === allId(g.type))
-      return { tone: items[0]?.tone ?? "fact", title, body: <All key={entity + g.type} entity={entity} group={g} per={per} bodies={bodies} /> };
+      return { tone: items[0]?.tone ?? "fact", title, body: <All key={entity + g.type + (g.type === "links" && bodies.showQuiet)} entity={entity} group={g} per={per} bodies={bodies} /> };
     const row = items.find((r) => r.id === selection);
     if (row) return { tone: row.tone, title: one, body: row.body };
   }
@@ -278,6 +284,7 @@ function All({ entity, group, per, bodies }: { entity: string; group: Attached; 
   const [page, go] = useState(1);
   const query = useCallback(() => "?page=" + page, [page]);
   const state = useView<Attached>(`entity/${encodeURIComponent(entity)}/attached/${group.type}`, undefined, variant(), query);
+  const current = state.status === "ready" && visibleGroup(state.view, bodies.showQuiet);
   const heading = useRef<HTMLHeadingElement>(null);
   // The list opens in the panel beside the map, or below it on a phone.
   useEffect(() => heading.current?.focus(), []);
@@ -305,14 +312,14 @@ function All({ entity, group, per, bodies }: { entity: string; group: Attached; 
       <small>{sentence(group.sorted)}</small>
       {state.status === "loading" && <p role="status">Loading…</p>}
       {state.status === "failed" && <p role="alert">{state.error}</p>}
-      {state.status === "ready" && (
+      {current && (
         <>
-          {rows(state.view, brief).map((r, i) => (
+          {rows(current, brief).map((r, i) => (
             <div className="km-item" data-tone={r.tone} key={i}>
               {r.body}
             </div>
           ))}
-          <Pager what={title.toLowerCase()} page={page} pages={Math.ceil(state.view.total / per)} go={go} />
+          <Pager what={title.toLowerCase()} page={page} pages={Math.ceil(current.total / per)} go={go} />
         </>
       )}
     </>

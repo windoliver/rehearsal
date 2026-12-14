@@ -551,7 +551,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record. Empty if it has none."
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
         "sources": {
           "type": "array",
@@ -1038,6 +1038,28 @@
               "items": {
                 "$ref": "#/definitions/Linked"
               }
+            },
+            "active": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "number",
+                  "description": "All there are, however many `items` has.",
+                  "minimum": 0
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/Linked"
+                  }
+                }
+              },
+              "required": [
+                "total",
+                "items"
+              ],
+              "additionalProperties": false,
+              "description": "The same window after hiding quiet neighbours. Absent when the lists agree."
             },
             "sorted": {
               "$ref": "#/definitions/Text",
