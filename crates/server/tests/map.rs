@@ -2,6 +2,9 @@
 //! invented worlds: the `_toy` pack, the shipped delivery, money and people packs, and a
 //! pack this file writes for itself.
 
+#[path = "fixtures/history.rs"]
+#[allow(dead_code)]
+mod history;
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -161,8 +164,21 @@ impl World {
         self.get("/view/world")["panels"]["graph"]["data"].clone()
     }
 
+    /// An entity's part of the map. Whatever its kind, what is attached to it adds up to
+    /// the totals on its node.
     fn card(&self, id: &str) -> Value {
-        self.get(&format!("/view/entity/{id}"))["overview"].clone()
+        let card = self.get(&format!("/view/entity/{id}"))["overview"].clone();
+        for g in card["attached"].as_array().unwrap() {
+            let kind = g["type"].as_str().unwrap();
+            let total = match kind {
+                "topics" => continue,
+                _ => &card["node"]["totals"][kind],
+            };
+            assert_eq!(g["total"], *total, "{kind} of {id}");
+            let shown = total.as_u64().unwrap().min(3);
+            assert_eq!(g["items"].as_array().unwrap().len() as u64, shown);
+        }
+        card
     }
 
     fn page(&self, id: &str, page: usize) -> Value {
@@ -628,6 +644,149 @@ fn a_receipt_a_balance_and_a_message_count_alike() {
         map["start"], "maya",
         "the last exchange decides where the map opens, not the bank's daily line"
     );
+    w.running.stop();
+}
+
+/// #169: the test server's clock reads 1 December, independent of the machine's date.
+#[test]
+fn quiet_after_sixty_days_and_the_map_opens_on_an_active_entity() {
+    let w = World::new(
+        "map-quiet",
+        &["people", "_toy"],
+        &[],
+        &[
+            (
+                "lee",
+                "people/person",
+                &[("email", "lee@example.invalid")],
+                &[],
+            ),
+            ("tank", "_toy/tank", &[("tag", "A")], &[]),
+            ("empty", "_toy/tank", &[("tag", "B")], &[]),
+        ],
+    );
+    w.message(
+        "2026-10-02T09:00:00Z",
+        "lee@example.invalid",
+        &["sam@example.invalid"],
+        "Plans",
+    );
+    w.saw(
+        "_toy/level",
+        "2026-10-03T09:00:00Z",
+        &["tank"],
+        &[("litres", "1")],
+    );
+    // A future reading is already on file. It has not happened yet.
+    w.saw(
+        "_toy/level",
+        "2026-12-02T09:00:00Z",
+        &["empty"],
+        &[("litres", "2")],
+    );
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "quiet");
+    assert_eq!(node(&map, "tank")["state"], "active");
+    assert_eq!(
+        map["start"], "tank",
+        "a quiet exchange cannot take first place"
+    );
+    assert_eq!(node(&map, "empty")["state"], "quiet");
+    assert_eq!(node(&map, "empty")["last"], "");
+    assert_eq!(node(&map, "empty")["totals"]["records"], 1);
+    w.message(
+        LATELY,
+        "lee@example.invalid",
+        &["sam@example.invalid"],
+        "New plans",
+    );
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "active");
+    assert_eq!(map["start"], "lee");
+    w.running.stop();
+}
+
+#[test]
+fn open_decisions_requests_and_forecasts_keep_otherwise_quiet_entities_active() {
+    let w = World::new(
+        "map-open",
+        &["people"],
+        &[],
+        &[
+            (
+                "kim",
+                "people/person",
+                &[("email", "kim@example.invalid")],
+                &[],
+            ),
+            (
+                "lee",
+                "people/person",
+                &[("email", "lee@example.invalid")],
+                &[],
+            ),
+            (
+                "jo",
+                "people/person",
+                &[("email", "jo@example.invalid")],
+                &[],
+            ),
+            (
+                "reader99999",
+                "people/person",
+                &[("email", "reader@example.invalid")],
+                &[],
+            ),
+        ],
+    );
+    let s = w.running.shared();
+    let now = s.now();
+    let world = wire::world(s.db()).unwrap();
+    let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![]).unwrap();
+    let decision = advisor
+        .describe_candidates("Who can review?", &["lee".into(), "kim".into()], now)
+        .unwrap();
+    history::newest(s.db(), now);
+    let mut event = Event::draft(
+        "message",
+        now,
+        vec![],
+        BTreeMap::from([("sender_id".into(), Field::Text("jo@example.invalid".into()))]),
+    );
+    event.id = "ask".into();
+    let record = commitments::records::Record::of(1, event);
+    let items = commitments::Commitments::open(s.db()).unwrap();
+    let ask = items
+        .asked(
+            &record,
+            "Please reply.",
+            "Reply",
+            1.,
+            "local",
+            &commitments::NoPeople,
+            now,
+        )
+        .unwrap();
+    let map = w.map();
+    for (id, signal) in [
+        ("lee", "decisions"),
+        ("kim", "decisions"),
+        ("jo", "promises"),
+        ("reader99999", "forecasts"),
+    ] {
+        let n = node(&map, id);
+        assert_eq!(n["totals"]["records"], 0, "{id}");
+        assert_eq!(n["totals"][signal], 1, "{id}");
+        assert_eq!(n["state"], "active", "{id}");
+    }
+    advisor.dismiss(&decision.id, now).unwrap();
+    drop(advisor);
+    items.dismiss(&ask, &commitments::NoPeople, now).unwrap();
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "quiet");
+    assert_eq!(node(&map, "kim")["state"], "quiet");
+    assert_eq!(node(&map, "jo")["state"], "quiet");
+    assert_eq!(map["start"], "reader99999");
     w.running.stop();
 }
 
@@ -1346,6 +1505,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         "question",
         "received",
         "decisions",
+        "due",
         "held",
         "change",
         "merged",
@@ -1366,6 +1526,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
     let mut files = vec![
         repo("web/src/screens/EntityDetails.tsx"),
         repo("web/src/screens/KnowledgeMap.tsx"),
+        repo("web/src/screens/Attached.tsx"),
         repo("web/src/view/map.ts"),
     ];
     files.extend(
@@ -1397,7 +1558,7 @@ fn fields(v: &Value) -> Vec<&str> {
 
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_two_of_the_model_has_this_shape() {
+fn version_three_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -1435,7 +1596,7 @@ fn version_two_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        2,
+        3,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -1450,6 +1611,7 @@ fn version_two_of_the_model_has_this_shape() {
     shape.insert("details", fields(&card["details"]));
     shape.insert("attribute", fields(&card["details"]["attributes"][0]));
     shape.insert("event", fields(&card["details"]["events"][0]));
+    shape.insert("attached", fields(&card["attached"][0]));
     let page = w.page("maya", 1);
     shape.insert("places", fields(&card["places"]));
     shape.insert("place", fields(&card["places"]["threads"]["items"][0]));
@@ -1473,6 +1635,7 @@ fn version_two_of_the_model_has_this_shape() {
         (
             "caps",
             vec![
+                "attached",
                 "contacts",
                 "crowd",
                 "links",
@@ -1531,6 +1694,7 @@ fn version_two_of_the_model_has_this_shape() {
         ("details", vec!["about", "attributes", "events"]),
         ("attribute", vec!["about", "known", "name", "unit", "value"]),
         ("event", vec!["about", "count", "kind", "last", "name"]),
+        ("attached", vec!["items", "sorted", "total", "type"]),
         ("places", vec!["files", "links", "threads"]),
         ("place", vec!["at", "name", "records", "source"]),
         ("page", vec!["items", "page", "pages", "total"]),

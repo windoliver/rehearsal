@@ -14,6 +14,8 @@ export type Choice = {
   role: string;
   opens: { template: string; forecast: boolean; why_not?: string }[];
   not_forecast: string[];
+  /** The person this choice asks, when the choices ask different people. */
+  candidate?: { subject: string; asks: number; replied: number; held_back?: string };
 };
 export type Verdict = { shown: string; choice?: string; why: string };
 export const percent = (value: number) => Math.round(value * 1000) / 10;
@@ -22,6 +24,7 @@ export const pretty = (s: string) =>
   s
     .split("/")
     .pop()!
+    .replace(/@.*$/, "")
     .replace(/-v\d+$/, "")
     .replaceAll("_", " ");
 export const sentence = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
@@ -57,7 +60,7 @@ export const date = (s: string) => {
 };
 export const key = encodeURIComponent;
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+export async function request<T>(path: string, init: RequestInit): Promise<T> {
   const r = await fetch(path, { ...init, cache: "no-store", headers: { accept: "application/json", "Content-Type": "application/json" } });
   if (!r.ok) {
     const why = await r.json().catch(() => null);

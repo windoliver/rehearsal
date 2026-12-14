@@ -5,8 +5,9 @@
 mod support;
 
 use kernel::api::{LogId, Row, Store};
-use kernel::nouns::Value;
+use kernel::nouns::{Time, Value};
 use store::Db;
+use store::rusqlite::StatementStatus;
 use support::*;
 
 fn columns(db: &Db, table: &str) -> Vec<(String, String)> {
@@ -296,4 +297,48 @@ fn cursors_keep_their_history_and_the_latest_watermark_per_source() {
             ("mail".into(), "b".into(), t2.0)
         ]
     );
+}
+
+/// An import keeps one cursor per message, so a mailbox leaves thousands of them.
+#[test]
+fn the_latest_watermarks_of_a_long_import_are_read_in_one_pass_over_its_cursors() {
+    let db = fresh("many-cursors");
+    let cursors = 200;
+    db.write_sql(|tx| {
+        let mut q = tx.prepare(
+            "INSERT INTO cursors (source, position, watermark, recorded_at)
+             VALUES (?1, ?2, ?3, ?2)",
+        )?;
+        q.execute(("chat", 1, 50))?;
+        // The latest cursor is the last one stored, not the one read furthest.
+        q.execute(("chat", 2, 40))?;
+        for n in 3..=cursors {
+            q.execute(("mail", n, n))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let read = |wanted: &str| -> (Vec<(String, String, Time)>, i32) {
+        db.read_sql(|c| {
+            let mut q = c.prepare(&format!(
+                "SELECT source, position, watermark FROM watermarks {wanted}"
+            ))?;
+            let rows = q
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, Time(r.get(2)?))))?
+                .collect::<Result<_, _>>()?;
+            Ok((rows, q.get_status(StatementStatus::VmStep)))
+        })
+        .unwrap()
+    };
+    let chat = ("chat".into(), "2".into(), Time(40));
+    let mail = ("mail".into(), "200".into(), Time(200));
+
+    let (rows, steps) = read("ORDER BY source");
+    assert_eq!(rows, [chat.clone(), mail]);
+    assert!(steps < 50 * cursors, "{steps} steps for {cursors} cursors");
+    // One source is read without walking the cursors of the others.
+    let (rows, steps) = read("WHERE source = 'chat'");
+    assert_eq!(rows, [chat]);
+    assert!(steps < cursors, "{steps} steps for a source of 2 cursors");
 }

@@ -204,13 +204,13 @@ impl Predictor for Knows {
         q: &Question,
         _: &kernel::engine::Frame,
         _: &scoring::Seen,
-    ) -> Result<kernel::questions::Distribution, String> {
+    ) -> Result<Option<kernel::questions::Distribution>, String> {
         let day = (q.opened.0 - mon("00:00").0).div_euclid(86_400);
-        Ok(yes_no(if replies(q.subject.as_str(), day) {
+        Ok(Some(yes_no(if replies(q.subject.as_str(), day) {
             0.95
         } else {
             0.05
-        }))
+        })))
     }
 }
 

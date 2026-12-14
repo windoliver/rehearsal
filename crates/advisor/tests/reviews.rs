@@ -75,6 +75,7 @@ fn reviewed(reviewer: &str, name: &str) -> BTreeMap<String, f64> {
             first: 200,
             max: 200,
         },
+        candidates: Vec::new(),
     };
     runner.create("job", &ask, t(AS_OF)).unwrap();
     assert_eq!(runner.work("job", || t(AS_OF)).unwrap(), Step::Settled);

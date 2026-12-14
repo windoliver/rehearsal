@@ -45,9 +45,9 @@ test("a project without a common outcome can be reviewed without waiting for a n
     cli(["intake"], "A design review.\nthing\nCedar\nwork/project\nA milestone slips\nDesign team\nWill it land on time?\nCalendar\nyes\n");
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     await page.getByRole("button", { name: "Describe a situation" }).click();
-    await page.getByLabel("About whom").selectOption("cedar");
-    await page.getByLabel("Situation in your words").fill("Check on the Cedar milestone?");
-    await page.getByRole("button", { name: "Add situation" }).click();
+    await page.getByLabel(/in your words/).fill("Check on the Cedar milestone?");
+    await page.getByRole("button", { name: "Sort it" }).click();
+    await page.getByRole("button", { name: "Confirm and save" }).click();
     const card = page.getByRole("article").filter({ hasText: "Cedar milestone" });
     await expect(card).toContainText("no shared outcome");
     await expect(card).not.toContainText(/Waiting for simulation|name the lead/);
@@ -221,11 +221,13 @@ test("299 replies, failure, pass and rollback on saved turns, Runs, history and 
 });
 test("Today to Compare, a simulation, a taken choice and its Ledger entry", async ({ page, change }) => {
   await button(page, "Describe a situation").click();
-  await page.getByLabel("Situation in your words").fill("Ann needs a new launch date");
-  await page.getByLabel("About whom").selectOption("ann");
-  await button(page, "Add situation").click();
-  await expect(page.locator("main")).toContainText("Ann needs a new launch date");
-  await expect(page.getByText("Ann needs a new launch date", { exact: true })).toHaveCount(1);
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Sort it").click();
+  await button(page, "Confirm and save").click();
+  // For you repeats the question of the decision it suggests, so count on the card.
+  const added = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Ann needs a new launch date" }) });
+  await expect(added).toBeVisible();
+  await expect(added.getByText("Ann needs a new launch date", { exact: true })).toHaveCount(1);
   await capture(page, "today");
   await link(page, "Compare choices").first().click();
   await expect(page.locator("main")).toContainText("80% interval", { timeout: 180000 });
@@ -375,9 +377,13 @@ test("a send-now choice fills the draft box with a first draft to copy", async (
   const sendDraft = "Here are the launch dates you asked for: [dates]. I will confirm them in writing by [day].";
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await button(page, "Describe a situation").click();
-  await page.getByLabel("Situation in your words").fill("Ann asked for the launch dates in writing");
-  await page.getByLabel("About whom").selectOption("ann");
-  await button(page, "Add situation").click();
+  await page.getByLabel(/in your words/).fill("Ann asked for the launch dates in writing");
+  await button(page, "Sort it").click();
+  // What Ann did is something for her card. Here it is only the thing to decide about.
+  await page.getByRole("dialog").getByRole("button", { name: "Leave out Ann" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
+  await button(page, "Add a decision").click();
+  await button(page, "Confirm and save").click();
   await link(page, "Compare choices").first().click();
   await page.getByRole("form", { name: /send them the message now/i }).getByRole("link", { name: "Rehearse" }).click();
   const editor = page.getByLabel("Your draft");
@@ -400,7 +406,7 @@ test("Today offers editable examples for the selected subject without replacing 
   void change;
   await button(page, "Describe a situation").click();
   const subject = page.getByLabel("About whom");
-  const text = page.getByLabel("Situation in your words");
+  const text = page.getByLabel(/in your words/);
   await subject.selectOption("ann");
   const example = button(page, "Should I send them the message now?");
   await expect(example).toBeVisible();
@@ -411,11 +417,61 @@ test("Today offers editable examples for the selected subject without replacing 
   await expect(text).toBeFocused();
   await expect(text).toHaveValue("Should I put the proposal to the team now?");
   await text.fill("Can we change the launch date?");
-  await subject.selectOption("ann");
+  await expect(subject).toHaveCount(0);
   await expect(example).toHaveCount(0);
   await expect(text).toHaveValue("Can we change the launch date?");
   await text.clear();
+  await subject.selectOption("ann");
   await example.click();
-  await button(page, "Add situation").click();
+  await button(page, "Sort it").click();
+  await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Ann");
+  await button(page, "Confirm and save").click();
   await expect(page.getByRole("heading", { name: /Should I send them the message now/ })).toBeVisible();
+});
+
+test("an accepted move becomes a choice only after installing the Methods draft", async ({ page }) => {
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-method-pack-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const move = "Ask the reviewer what is still unclear before you escalate";
+  try {
+    cli(["intake"], "Maya reviews the draft.\nperson\nMaya\nI asked for a review.\nWhen it was ready\nAsked a question\nmaya@example.org\nMail\nyes\n");
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/world?methods=1", page.url()).href);
+    await button(page, "Add a method").click();
+    await page.getByLabel("Method name").fill("Review guide");
+    await page.getByLabel("Text or recalled guidance").fill(move);
+    await button(page, "Draft statements").click();
+    await expect(button(page, "Accept")).toBeVisible();
+    await expect(button(page, "Draft pack")).toHaveCount(0);
+    await button(page, "Accept").click();
+    await expect(page.getByLabel("Kind for this pack")).toHaveValue("people/person");
+    await button(page, "Draft pack").click();
+    const methods = page.locator('[data-panel="world.methods"]');
+    await expect(methods).toContainText("pack add");
+    await expect(methods).toContainText("Note only");
+    await expect(methods).toContainText("Not forecast");
+    await capture(page, "method-pack");
+    const folder = await methods.getByLabel("Draft folder").inputValue();
+    cli(["pack", "add", folder]);
+    await expect(methods).toContainText("Choice · ");
+    await expect(methods).toContainText("Helped 0 · harmed 0");
+    cli(["recommend", "Should I check with Maya?", "--about", "maya", "--wait", "0"]);
+    await page.goto(new URL("/today", page.url()).href);
+    await page.getByRole("article").filter({ hasText: "Should I check with Maya?" }).getByRole("link", { name: "Compare choices" }).click();
+    const option = page.getByRole("radio", { name: new RegExp(move) });
+    await expect(option).toHaveAccessibleName(/Not forecast/);
+    await expect(page.locator(".choice-picker .sw")).toHaveCount(3);
+    await expect(button(page, "I’m taking this")).toBeEnabled({ timeout: 120_000 });
+    await expect(page.locator(".comparison-summary")).toContainText(/Recommendation held back|No recommendation/);
+    await option.check();
+    await page.getByText("Guidance used", { exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: /Review guide/ })).toBeVisible();
+    await expect(page.locator(".cmp .ivl")).toHaveCount(3);
+    await capture(page, "method-choice");
+  } finally {
+    await page.close();
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

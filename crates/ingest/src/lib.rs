@@ -76,13 +76,17 @@ pub trait Hooks {
     fn settle(&self, db: &Db, now: Time) -> Result<(), String>;
 
     /// Settle after this observed append committed, including any attachments and
-    /// cursor. Other sources may also have committed since the preceding call.
+    /// cursor: nothing on a retry, or when another writer had stored one of them. Other
+    /// sources may also have committed since the preceding call. `coming`
+    /// is the source time of the earliest record this read has yet to store, if it has
+    /// one: an answer dated from then on may still be on its way (issue #151).
     fn settle_after(
         &self,
         db: &Db,
         now: Time,
         _rows: &[Row],
         _cursor: Option<&Cursor>,
+        _coming: Option<Time>,
     ) -> Result<(), String> {
         self.settle(db, now)
     }

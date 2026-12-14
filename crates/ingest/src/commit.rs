@@ -12,7 +12,8 @@
 //! 3. `Record`: the record (with the records read from its attachments) and its source's
 //!    cursor and watermark, in one transaction.
 //! 4. `Keep`: its raw item into `blobs/`, by hash.
-//! 5. `Settle`: what it answers ([`Hooks::settle`]).
+//! 5. `Settle`: what it answers ([`Hooks::settle`]). It says how far the batch has got: a
+//!    record still to store may hold an answer, so until then there is no silence.
 //!
 //! A cursor written with a record that is not its source's last in the batch keeps the
 //! position the sync started from, so a crash re-reads the batch; its watermark moves to
@@ -173,7 +174,8 @@ enum Write {
         cursor: Option<Cursor>,
     },
     Keep(Vec<EventId>),
-    Settle,
+    /// The source time of the earliest record still to store after it.
+    Settle(Option<Time>),
 }
 
 /// The durable writes still to make for one batch, in order.
@@ -216,6 +218,8 @@ struct Latest {
     line: Option<Line>,
     /// What it says, for a calendar event.
     said: Option<Said>,
+    /// It is a repeating event.
+    repeats: bool,
 }
 
 impl Latest {
@@ -228,6 +232,7 @@ impl Latest {
             kind: e.kind.clone(),
             line: first_line(e),
             said: Said::of(e),
+            repeats: e.fields.contains_key(RULE),
         }
     }
 
@@ -301,6 +306,10 @@ impl Said {
     }
 }
 
+/// The field of a repeating event's rule, and the one of a sitting's series.
+const RULE: &str = "recurrence";
+const SERIES: &str = "series_id";
+
 type LineKey = (String, String, String);
 
 fn line_key(line: &Line) -> LineKey {
@@ -332,6 +341,8 @@ enum Class {
     /// The next version, and the key it is stored under when its content key is held.
     Version(Latest, Option<String>),
     Tombstone(Latest),
+    /// A sitting of a repeating event that is held, cancelled before it was held itself.
+    Cancelled,
     Dropped,
 }
 
@@ -500,7 +511,7 @@ impl Ingest<'_> {
                 writes.push_back(Write::Keep(keeps));
             }
             if record {
-                writes.push_back(Write::Settle);
+                writes.push_back(Write::Settle(None));
             }
             committed
                 .counts
@@ -520,13 +531,23 @@ impl Ingest<'_> {
                     rows: Vec::new(),
                     cursor: Some(cursor),
                 });
-                writes.push_back(Write::Settle);
+                writes.push_back(Write::Settle(None));
             }
         }
         // A retry after a crash between Record and Settle may have nothing
         // left to append, even though a committed answer still needs settling.
-        if !writes.iter().any(|w| matches!(w, Write::Settle)) {
-            writes.push_back(Write::Settle);
+        if !writes.iter().any(|w| matches!(w, Write::Settle(_))) {
+            writes.push_back(Write::Settle(None));
+        }
+        let mut earliest: Option<Time> = None;
+        for write in writes.iter_mut().rev() {
+            match write {
+                Write::Record { rows, .. } => {
+                    earliest = rows.iter().map(|e| e.at).chain(earliest).min();
+                }
+                Write::Settle(coming) => *coming = earliest,
+                _ => {}
+            }
         }
         committed.done.sort_by_key(|d| (d.part, d.index));
         Ok(Pending {
@@ -563,7 +584,7 @@ impl Ingest<'_> {
                     .db
                     .append(LogId::Observed, at, &rows, cursor.as_ref())?;
                 // A link found at append time means another writer got there
-                // first. In that case only a full settle is safe.
+                // first. Then the settle is told of no append, and finds the log moved.
                 pending.appended = (result.linked == 0).then_some((rows, cursor));
                 pending.floor = at;
             }
@@ -573,11 +594,12 @@ impl Ingest<'_> {
                     self.keep_rows(rows)?;
                 }
             }
-            Write::Settle => match pending.appended.take() {
-                Some((rows, cursor)) => hooks.settle_after(self.db, now, &rows, cursor.as_ref()),
-                None => hooks.settle(self.db, now),
+            Write::Settle(coming) => {
+                let (rows, cursor) = pending.appended.take().unwrap_or_default();
+                hooks
+                    .settle_after(self.db, now, &rows, cursor.as_ref(), coming)
+                    .map_err(IngestError::Hook)?;
             }
-            .map_err(IngestError::Hook)?,
         }
         Ok(!pending.writes.is_empty())
     }
@@ -658,7 +680,8 @@ impl Ingest<'_> {
                     .insert("version".into(), Value::Number(of.version + 1.0));
                 (e, Outcome::Version)
             }
-            Class::Tombstone(of) => (tombstone(&of, s), Outcome::Tombstone),
+            Class::Tombstone(of) => (tombstone(Some(&of), s), Outcome::Tombstone),
+            Class::Cancelled => (tombstone(None, s), Outcome::Tombstone),
         };
         let id = record.id.clone();
         planned.done.id = Some(id.clone());
@@ -715,7 +738,7 @@ impl Ingest<'_> {
                         planned.done.children.push(id);
                         continue;
                     }
-                    Class::Dropped => continue,
+                    Class::Cancelled | Class::Dropped => continue,
                 };
                 planned
                     .side
@@ -896,8 +919,17 @@ impl Ingest<'_> {
     }
 
     fn classify(&self, s: &Staged, known: &Known) -> Result<Class> {
+        // A sitting changed but not moved can have been taken for its series, as they have
+        // one content key. What happens to it next does not happen to the series.
+        let sitting = s.record.fields.contains_key(SERIES);
+        let latest = |line: &Line| -> Result<Option<Latest>> {
+            Ok(self
+                .latest(line, known)?
+                .filter(|l| !(sitting && l.repeats)))
+        };
         if s.delete {
-            return Ok(match self.latest(&s.line, known)? {
+            return Ok(match latest(&s.line)? {
+                None if sitting && self.series_held(s, known)? => Class::Cancelled,
                 None => Class::Dropped,
                 Some(l) if l.deleted => self.already(l.id, s, known)?,
                 Some(l) => Class::Tombstone(l),
@@ -909,11 +941,21 @@ impl Ingest<'_> {
             return self.already(id, s, known);
         }
         if !place_based(&s.line.native_id)
-            && let Some(latest) = self.latest(&s.line, known)?
+            && let Some(latest) = latest(&s.line)?
         {
             return Ok(Class::Version(latest, None));
         }
         Ok(Class::Added)
+    }
+
+    /// Whether the series a sitting names is held. Nothing is stored for one that is not:
+    /// it may be out of scope.
+    fn series_held(&self, s: &Staged, known: &Known) -> Result<bool> {
+        let series = Line {
+            native_id: text(&s.record, SERIES).to_owned(),
+            ..s.line.clone()
+        };
+        Ok(self.latest(&series, known)?.is_some_and(|l| !l.deleted))
     }
 
     fn held_key(&self, key: &str, known: &Known) -> Result<Option<EventId>> {
@@ -1295,16 +1337,26 @@ fn item_cursor(head: &Head, last: &mut Cursor, next: Option<Time>) -> Option<Cur
     Some(want)
 }
 
-/// A delete at the source: the next version, with no content.
-fn tombstone(of: &Latest, s: &Staged) -> Event {
-    let key = serde_json::json!(["tombstone", of.id.as_str()]).to_string();
+/// A delete at the source: the next version, with no content. For a sitting cancelled
+/// before it was held there is no earlier one, and the route it came by names it. A
+/// sitting keeps which one it was, so its series does not count it as on.
+fn tombstone(of: Option<&Latest>, s: &Staged) -> Event {
+    let key = match of {
+        Some(of) => serde_json::json!(["tombstone", of.id.as_str()]),
+        None => {
+            let l = &s.line;
+            serde_json::json!(["tombstone", l.source, l.account_id, l.native_id])
+        }
+    }
+    .to_string();
     let mut fields = BTreeMap::new();
-    fields.insert("version".into(), Value::Number(of.version + 1.0));
+    let version = of.map_or(0.0, |of| of.version) + 1.0;
+    fields.insert("version".into(), Value::Number(version));
     fields.insert(
         "seen_via".into(),
         Value::Text(serde_json::json!([s.line]).to_string()),
     );
-    for name in ["fetched_at", "method"] {
+    for name in ["fetched_at", "method", SERIES, "original_start"] {
         let value = text(&s.record, name);
         if !value.is_empty() {
             fields.insert(name.into(), Value::Text(value.to_owned()));
@@ -1313,13 +1365,13 @@ fn tombstone(of: &Latest, s: &Staged) -> Event {
     fields.insert("untrusted_content".into(), Value::Bool(true));
     Event {
         id: EventId::new(id_of(&key)),
-        kind: of.kind.clone(),
+        kind: of.map_or(&s.record.kind, |of| &of.kind).clone(),
         at: s.record.at,
         recorded_at: Time::EARLIEST,
         entities: Vec::new(),
         fields,
         content_key: Some(key),
-        supersedes: Some(of.id.clone()),
+        supersedes: of.map(|of| of.id.clone()),
         deleted: true,
         erased: false,
     }

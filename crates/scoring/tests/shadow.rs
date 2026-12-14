@@ -93,6 +93,7 @@ fn a_dated_event_a_pack_declares_opens_its_question_and_the_engine_forecasts_it(
         via: Vec::new(),
         opens: QuestionTemplateId::new("_toy/filled_by-v1"),
         window: Window::Horizon,
+        plays: None,
     }];
     let s = Scoring::new(
         &world,

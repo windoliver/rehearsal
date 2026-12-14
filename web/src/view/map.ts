@@ -19,10 +19,12 @@ export interface MapCaps {
   statements: Count;
   /** Threads, files or links its records name. */
   places: Count;
-  /** Rows on a page of its statements, links or records. */
+  /** Rows on a page of anything attached to it. */
   page: Count;
   records: Count;
   topics: Count;
+  /** Of each type of what is attached to an expanded entity. */
+  attached: Count;
   /** The most entities on one record that links each pair of them. */
   crowd: Count;
   /** Pairs seen together in `links`. */
@@ -88,7 +90,7 @@ export interface GraphNode {
    */
   score: number;
   totals: Totals;
-  /** The day of its last record. Empty if it has none. */
+  /** The day of its last record as of the app's clock. Empty if it has none yet. */
   last: string;
   sources: string[];
   /** The person using the app. */
@@ -118,10 +120,10 @@ export interface GraphLink {
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 2;
+  version: 3;
   /** The graph in words, for a screen reader. */
   description: Text;
-  /** Where the map opens: the last exchange, or with none the newest record. */
+  /** Prefer active entities, then the last exchange, then the newest record. */
   start: Text | null;
   caps: MapCaps;
   groups: GraphGroup[];
@@ -234,14 +236,38 @@ export interface Lead {
   records: { id: Text; at: Text; kind: Text; source: string }[];
 }
 
+/** Open asks in either direction, with the day of the last exchange if known. */
+export interface BothWays {
+  entity: Named;
+  you_owe: Count;
+  owed_to_you: Count;
+  last_exchange: string;
+  /** You are waiting on them and they have no open ask of you. */
+  one_way: boolean;
+}
+
+/** Someone on records with the same intermediary. */
+export interface SharedWith {
+  entity: Named;
+  count: Count;
+  records: Lead["records"];
+}
+
+/** A lead. Count distinct pairs who share no record, with examples from each side. */
+export interface Passage {
+  via: Named;
+  count: Count;
+  pairs: [SharedWith, SharedWith][];
+}
+
 /**
  * The answer to a question about the map (issue 173). The CLI and the agent tools get the
  * same one, without what is kept on this machine.
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 2;
-  ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads";
+  version: 3;
+  ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;
   /** How many match, listed here or not. For `about`, how many links it has. */
@@ -270,6 +296,8 @@ export interface MapAnswer {
   /** Each chain of links in order, from the first entity to the second. */
   paths: Tie[][];
   leads: Lead[];
+  both_ways: BothWays[];
+  passes_through: Passage[];
   /** The entities a name may mean, when it names no entity or more than one. */
   candidates: Named[];
   /** What a reader should know that the rows do not say. */

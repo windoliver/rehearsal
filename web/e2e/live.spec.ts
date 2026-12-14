@@ -121,16 +121,17 @@ production("first mail on the production entry link explains missing sender and 
   await page.reload();
   await expect(forecasts).toContainText("none were recognized as sent by you");
   await expect(forecasts).toContainText("next");
-  await expect(forecasts).toContainText("No pack");
-  await expect(forecasts.getByRole("link", { name: "Open World" })).toHaveAttribute("href", "/world");
+  // A new folder holds the people pack, which opens reply forecasts from mail (issue 151).
+  await expect(forecasts).not.toContainText("No pack");
   await sources.press("Enter");
   await page.getByLabel("Your email addresses").fill("pat@example.net");
   await chooseMail(page, "mailbox.mbox");
   await expect(forecasts).toContainText("Sent messages recognized");
-  await expect(forecasts).toContainText("No pack");
+  await expect(forecasts).toContainText("No recipient");
   await expect(forecasts).not.toContainText("none were recognized");
+  await expect(forecasts.getByRole("link", { name: "Open World" })).toHaveAttribute("href", "/world");
 
-  // The same records survive a setup change. This pack can forecast replies
+  // The same records survive a setup change. Another pack can forecast replies too,
   // but the production folder still has no modeled people.
   cpSync(join(FIXTURES, "packs", "fx"), join(live.data, "packs", "fx"), { recursive: true });
   await page.reload();
@@ -644,6 +645,7 @@ production("World keeps a draft apart until confirmed and the card closes edited
   await expect(panel(page,"world","graph")).not.toContainText("Opal");
   await intake.getByRole("button", { name:"Confirm" }).click();
   const graph = panel(page, "world", "graph");
+  await graph.getByRole("switch", { name: "Show quiet entities" }).check();
   await expect(graph.getByRole("button",{name:/person · Opal/i})).toBeVisible();
   await expect(graph.getByText("assumed",{exact:true}).first()).toBeVisible();
   await graph.getByRole("link", { name: /Opal/ }).first().click();
