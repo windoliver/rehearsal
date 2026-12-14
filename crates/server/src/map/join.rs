@@ -34,6 +34,7 @@ impl Part<'_> {
 pub(super) type Parties<'a, 'e> = BTreeMap<&'a str, Part<'e>>;
 
 type Owners<'a> = HashMap<String, Option<&'a str>>;
+type ScopedId<'a> = (&'a str, &'a str, &'a str, &'a str);
 
 /// An identifier two entities claim identifies neither.
 fn claim<'a>(owners: &mut Owners<'a>, value: &str, entity: &'a str) {
@@ -58,6 +59,8 @@ pub(super) struct Join<'a> {
     any: Owners<'a>,
     /// Who a value belongs to when a record holds it in a field named like the key.
     named: BTreeMap<&'a str, Owners<'a>>,
+    /// Scoped record ids never participate in handle or display-name matching.
+    scoped: HashMap<ScopedId<'a>, Option<&'a str>>,
 }
 
 impl<'a> Join<'a> {
@@ -66,10 +69,21 @@ impl<'a> Join<'a> {
             ids: BTreeMap::new(),
             any: Owners::new(),
             named: BTreeMap::new(),
+            scoped: HashMap::new(),
         };
         for (id, p) in &i.profiles {
             let root = i.merged.get(id).unwrap_or(id).as_str();
             join.ids.insert(id, root);
+            for entry in &p.identifiers {
+                let key = &entry.key;
+                let owner = join
+                    .scoped
+                    .entry((&key.source, &key.account_id, &key.field, &key.value))
+                    .or_insert(Some(root));
+                if *owner != Some(root) {
+                    *owner = None;
+                }
+            }
             // Two entities can have one name, so a name identifies neither, as when World
             // looks for the same thing twice.
             let identifies = |(key, _): &(&String, &String)| !key.contains("name");
@@ -109,6 +123,25 @@ impl<'a> Join<'a> {
             }
         } else if let Some(id) = intake::correspondent(e).and_then(|h| self.owner(&h)) {
             found.insert(id, if yours { Part::Sent } else { Part::Received });
+        }
+        if !self.scoped.is_empty()
+            && e.kind.as_str() == MESSAGE
+            && let Some(via) = text(e, "seen_via")
+            && let Ok(lines) = serde_json::from_str::<Vec<ingest::Line>>(via)
+        {
+            for line in lines {
+                for field in ["thread_id", "channel_id"] {
+                    let Some(value) = text(e, field) else {
+                        continue;
+                    };
+                    if let Some(Some(id)) =
+                        self.scoped
+                            .get(&(&line.source, &line.account_id, field, value))
+                    {
+                        found.entry(id).or_insert(Part::Named);
+                    }
+                }
+            }
         }
         // Whatever the record's type: the entities a pack's event names, the other ends
         // of the record, and any field named like a key of some kind.

@@ -80,7 +80,16 @@ impl Timing {
         grounding: Grounding,
         basis: String,
     ) -> Timing {
-        let delay = hours.map(|h| format!("{} hours", (h * 100.0).round() / 100.0));
+        let delay = hours.map(|h| {
+            let minutes = (h * 60.).round() as i64;
+            match (minutes / 60, minutes % 60) {
+                (0, 0) => "under a minute".to_owned(),
+                (0, m) => format!("{m} min"),
+                (1, 0) => "1 hour".to_owned(),
+                (h, 0) => format!("{h} hours"),
+                (h, m) => format!("{h} h {m} min"),
+            }
+        });
         let mut summary = format!(
             "Reply within {} in {} of runs",
             span_words(within),

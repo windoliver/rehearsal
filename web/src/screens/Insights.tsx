@@ -1,3 +1,4 @@
+import { localMoment } from "../time";
 import type { useIntake } from "./intake";
 import { useState } from "react";
 import { Link } from "../app/Link";
@@ -23,7 +24,7 @@ function personSummary(v: Card, goal: Focus) {
     .find((s) => /^(please |could you |can you |would you |i prefer |por favor |prefiro )/i.test(s) && !s.endsWith("…"));
   const fact = entry ? request || entry.body : "";
   const source = entry
-    ? [entry.source, entry.direction === "Transcript" ? "Imported transcript" : "Received", entry.at.slice(0, 10)].join(" · ")
+    ? [entry.source, entry.direction === "Transcript" ? "Imported transcript" : "Received", localMoment(entry.at)].join(" · ")
     : "Check the original exchange before relying on a statement.";
   const suggestion = !fact
     ? "Add one exchange in their own words. Include what you asked and what happened next."
@@ -83,9 +84,9 @@ function contextSummary(v: Card, goal: Focus) {
   return {
     fact: record?.detail || recent?.body || recent?.title || "No recent source excerpt on this card.",
     source: record
-      ? [record.reason, record.source, record.at.slice(0, 10)].filter(Boolean).join(" · ")
+      ? [record.reason, record.source, localMoment(record.at)].filter(Boolean).join(" · ")
       : recent
-        ? [recent.direction === "Measurement" && "Recorded measurement", recent.source, recent.at.slice(0, 10)].filter(Boolean).join(" · ")
+        ? [recent.direction === "Measurement" && "Recorded measurement", recent.source, localMoment(recent.at)].filter(Boolean).join(" · ")
         : "Add a dated observation to check the model.",
     quoted: !!(record?.detail || recent?.body),
     suggestion,

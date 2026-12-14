@@ -8,10 +8,15 @@ mod judged;
 mod rehearse_support;
 mod support;
 use advisor::rehearse::{Voice, Wire};
-use fidelity_support::{ann, cal, days, dee, prompts, t0};
+use fidelity_support::{ann, cal, days, dee, prompts};
+
+// Keep the invented conversation and its holdout on the demo timeline.
+fn t0() -> kernel::nouns::Time {
+    fidelity_support::t("2026-12-14T19:00:00Z")
+}
 use kernel::api::{Call, ModelError, ModelPort, Reply};
 use learn::fidelity::Fidelity;
-use rehearse_support::{LOCAL, Wired, fixture, served};
+use rehearse_support::{LOCAL, Wired, fixture, served_at};
 use schedule::{Clock, ManualClock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -71,7 +76,7 @@ impl Wire for Voiced {
 #[test]
 #[ignore = "started and stopped by Playwright"]
 fn decision_server() {
-    let root = served("decision-browser", LOCAL);
+    let root = served_at("decision-browser", LOCAL, t0());
     let replies = Arc::new(rehearse_support::Replies::default());
     let mut registry = gateway::Registry::default();
     advisor::rehearse::register(&mut registry).unwrap();

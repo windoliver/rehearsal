@@ -41,6 +41,7 @@ test("Today drafts the week's status note by project, and you edit and copy it w
     const draft = panel.getByLabel("Draft for someone else");
     await expect(draft).toHaveValue(/^Status, .*\n\nCedar\n- Decided: .*“Check on the Cedar milestone\?”.*\[[^\]]+\]\n$/s);
     await expect(draft).not.toHaveValue(/%/);
+    await expect(draft).toHaveValue(/\[Source 1\]/, { timeout: 1500 });
     await expect.soft(draft).not.toHaveValue(/[a-f0-9]{64}/i,{timeout:1000});
     const rule = panel.getByText(/the project with the latest record first/);
     await expect.soft(rule).toBeHidden({timeout:1000});

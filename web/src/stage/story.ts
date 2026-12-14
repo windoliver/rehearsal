@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+/// <reference lib="es2023.intl" />
 import type { Comparison } from "../screens/decision/Compare";
 import type { LedgerRow, Said } from "../view";
 import { missingVerdict, percent, pretty, sentence, verdictReason } from "../screens/decision/shared";
@@ -41,7 +42,25 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const allowed = (sequence: SceneKind[]) => same(sequence, order) || same(sequence, order.slice(1));
 const pct = (p: number) => percent(p) + "%";
 export const interval = (b: Bar) => pct(b.low) + "–" + pct(b.high);
-export const formatSaid = (s: Said) => (s.shape === "outcomes" ? s.p + "%" : s.lo + " to " + s.hi + " " + s.unit);
+// Pass exact decimal strings straight to Intl. Converting through Number can
+// change a balance by a cent or more. The ledger and CSV keep full precision.
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const dollars = (value: string) => usd.format(value as `${number}`);
+
+export function formatSaid(s: Said) {
+  if (s.shape === "outcomes") return s.p + "%";
+  if (s.shape === "decimal" && s.unit === "USD") {
+    const lo = dollars(s.lo), hi = dollars(s.hi);
+    return lo === hi ? lo : lo + " to " + hi;
+  }
+  return (s.lo === s.hi ? s.lo : s.lo + " to " + s.hi) + " " + s.unit;
+}
+
+/** Settled amounts and the amount inside a baseline label include their unit. */
+export function ledgerValue(s: Said, text: string) {
+  if (s.shape !== "decimal" || s.unit !== "USD") return text;
+  return text.replace(/(^|\s)(-?\d+(?:\.\d+)?) USD\b/g, (_, space, amount) => space + dollars(amount));
+}
 
 export function comparisonStory(v: Comparison, explore?: string): Story | null {
   const s = v.shown;
@@ -150,7 +169,7 @@ export function comparisonStory(v: Comparison, explore?: string): Story | null {
 export function ledgerStory(row: LedgerRow): Story | null {
   if (row.result === "void" || row.result === "open" || row.superseded || !row.score) return null;
   const forecast = formatSaid(row.said);
-  const result = row.outcome;
+  const result = ledgerValue(row.said, row.outcome);
   const expression =
     row.result === "yes" || row.result === "no" ? row.result : row.result === "silent" ? "waiting" : "neutral";
   const scenes: Scene[] = [
@@ -172,9 +191,9 @@ export function ledgerStory(row: LedgerRow): Story | null {
     },
     {
       kind: "score",
-      title: "Score · " + row.score,
+      title: "Score · " + ledgerValue(row.said, row.score),
       caption:
-        [row.baseline, row.changed].filter((x) => x && x !== "none").join(" · ") || "Recorded outcome · " + result,
+        [row.baseline && ledgerValue(row.said, row.baseline), row.changed].filter((x) => x && x !== "none").join(" · ") || "Recorded outcome · " + result,
       simulated: false,
     },
   ];

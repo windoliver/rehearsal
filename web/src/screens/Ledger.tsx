@@ -1,5 +1,5 @@
 import { StoryButton } from "../stage/Stage";
-import { formatSaid, ledgerStory } from "../stage/story";
+import { formatSaid, ledgerStory, ledgerValue } from "../stage/story";
 import { Calibration } from "./Calibration";
 import { SpotCheck } from "./decision/Library";
 import { Component, useCallback, useState, type ReactNode } from "react";
@@ -53,7 +53,7 @@ function Result({ r }: { r: LedgerRow }) {
     <>
       <span className="res">
         {mark}
-        {r.outcome}
+        {ledgerValue(r.said, r.outcome)}
       </span>
       {r.outcomeNote && <small>{r.outcomeNote}</small>}
     </>
@@ -140,6 +140,7 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
         {rows.map((r, i) => {
           const story = ledgerStory(r);
           const scored = r.result !== "open" && r.result !== "void";
+          const score = scored ? ledgerValue(r.said, r.score) : "";
           return (
             <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}>
               <td>
@@ -158,8 +159,8 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
                 <Result r={r} />
               </td>
               <td className="p" data-score="">
-                {scored ? r.superseded ? <s>{r.score}</s> : story ? <StoryButton story={story}>{r.score}</StoryButton> : r.score : ""}
-                {scored && r.baseline && <small>{r.baseline}</small>}
+                {scored && r.superseded ? <s>{score}</s> : story ? <StoryButton story={story}>{score}</StoryButton> : score}
+                {scored && r.baseline && <small>{ledgerValue(r.said, r.baseline)}</small>}
               </td>
               <td>{scored ? r.changed : ""}</td>
             </tr>

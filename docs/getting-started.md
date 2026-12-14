@@ -29,7 +29,11 @@ Ask **“Open the Rehearsal knowledge map with sample data”** or run `./start 
 
 [![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 
-Blue nodes show records and topics. Orange links show model assumptions. Green nodes show the decision and results. Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.
+Blue nodes show records and topics. Model links show assumptions. Green nodes show the decision and results. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
+
+**Why did this rank first?** The map weighs open decisions, requests, forecasts, recent records and the strength of confirmed dependencies at either end of an arrow. Sharing a record alone adds no dependency weight. In `./start case`, the hypothesis has two outgoing links to evidence. Each source has just one incoming link. The rank helps you decide what to inspect first. It says nothing about whether the hypothesis is true.
+
+Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.
 
 ### Understand one subject or review a change
 

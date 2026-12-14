@@ -119,6 +119,7 @@ elif [[ ${1:-} == demo || ${1:-} == map || ${1:-} == updates ]]; then
   interview 'Cedar is the river survey project.' thing Cedar work/project 'A milestone slips' \
     'Maya reviews the draft' 'Will it land on time?' demo-mail
   interview 'Maya reviews Cedar before publication.' link Reviews maya cedar up medium
+  "$bin" --data "$data" intake import integrations/examples/cedar-thread.json --apply >/dev/null
   interview 'Supplies wooden boxes.' thing 'Cedar Mill' vendor 'Dispatches an order' \
     'Number in stock' 'When an order ships' 'Purchase orders'
   interview 'Time to pack a crate.' number 'Packing time' delay 'Minutes per crate' 10 30 20 80

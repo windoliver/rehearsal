@@ -330,6 +330,7 @@ impl Intake<'_> {
                 description: input.sentence,
                 account,
                 sources,
+                identifiers: vec![],
                 range,
                 prediction,
                 statements,

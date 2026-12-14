@@ -1,6 +1,7 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
 import { useCallback, useRef, useState, type ReactNode } from "react";
+import { localMoment as stamp } from "../time";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { pick, served, useView } from "../data/source";
@@ -14,7 +15,7 @@ import "../styles/knowledge.css";
 
 const focusUrl = (id: string) => "/world?focus=" + encodeURIComponent(id);
 const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
-const stamp = (at: string) => at.slice(0, 10) + " · " + at.slice(11, 16) + " UTC";
+
 
 /**
  * The question in the page's address, such as `?ask=top&kind=…`, as the server reads it.
@@ -408,7 +409,7 @@ function Neighbourhood({ focus, caps, visit, focusPin, models }: {
           <blockquote>
             {o.recent[0].body}
             <small>
-              {o.recent[0].source} · {o.recent[0].at.slice(0, 10)}
+              {o.recent[0].source} · {stamp(o.recent[0].at)}
             </small>
           </blockquote>
         )}

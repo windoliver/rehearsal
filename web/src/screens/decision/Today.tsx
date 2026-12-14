@@ -277,6 +277,7 @@ export function LiveToday() {
       </button>
     </>
   );
+  const openItems = v ? v.items.you_owe.length + v.items.owed_to_you.length : 0;
   const card = (s: Situation) => (
     <Card key={s.id} className="sit" as="article">
       <div className="sit-top">
@@ -285,14 +286,7 @@ export function LiveToday() {
       </div>
       <p className="sit-why" data-why="">
         {v?.starters.subjects[s.subject]?.name ?? sentence(s.subject)} · {s.trigger === "advisor/described" ? "Described by you" : "Surfaced by " + pretty(s.trigger)}
-        {s.quote
-          ? s.quote !== s.text && (
-              <>
-                {" "}
-                · <q className="ev">{s.quote}</q>
-              </>
-            )
-          : s.record && <> · Record {s.record}</>}
+        {s.quote && s.quote !== s.text && <> · <q className="ev">{s.quote}</q></>}
       </p>
       <div className="choices">
         {s.choices.map((c, i) => (
@@ -342,7 +336,7 @@ export function LiveToday() {
           <>
             {cards.length === 0 && held.length > 0
               ? "You can compare choices even when a recommendation is held back."
-              : `${cards.length} to decide · ${held.length} held back · ${v.items.you_owe.length + v.items.owed_to_you.length} open action items.`}{" "}
+              : `${cards.length} to decide · ${held.length} held back · ${openItems} open action ${openItems === 1 ? "item" : "items"}.`}{" "}
             {v.sync && "Last sync " + v.sync + ". "}
             {(!v.sync || !v.people.length) && <Link href="/sources">Add a source</Link>}
           </>

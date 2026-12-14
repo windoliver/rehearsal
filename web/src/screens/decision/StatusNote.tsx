@@ -22,7 +22,7 @@ export function StatusNote() {
   const ids = new Map<string, number>();
   const draft = note.text.replace(/\[([\w., -]+)\]$/gm, (_, refs: string) =>
     "[" + refs.split(", ").map(id => {
-      if (!/^(?:app-)?[a-f0-9]{64}$/i.test(id)) return id;
+      if (!id) return id;
       if (!ids.has(id)) ids.set(id, ids.size + 1);
       return "Source " + ids.get(id);
     }).join(", ") + "]"

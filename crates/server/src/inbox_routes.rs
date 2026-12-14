@@ -206,7 +206,11 @@ async fn blocking(
 /// meeting its speakers and the names its invite suggests.
 fn shown(inbox: &Inbox<'_>, item: &Item) -> Value {
     let mut v = json!(item);
-    v["receipt"] = json!(item.to_string());
+    v["receipt"] = json!(if document_saved(item) {
+        format!("{} · Saved as a document", item.name)
+    } else {
+        item.to_string()
+    });
     if item.meeting.is_some() {
         v["speakers"] = json!(inbox.speakers(&item.id).unwrap_or_default());
         v["suggestions"] = json!(inbox.suggestions(&item.id).unwrap_or_default());
@@ -540,11 +544,19 @@ fn sentence(text: &str) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
+// File hashes remain available to clients on the structured item.
+fn document_saved(item: &Item) -> bool {
+    item.state == ItemState::Filed
+        && item.source.as_deref() == Some("documents")
+        && item.stored.starts_with("a document under its hash,")
+}
+
 /// One item as the Sources screen lists it: its receipt and what it waits for.
 fn row(inbox: &Inbox<'_>, item: &Item) -> Value {
     use ingest::inbox::Audio;
     let route = item.route.map(Route::name).unwrap_or_default();
     let detail = match item.state {
+        ItemState::Filed if document_saved(item) => "Saved as a document".to_owned(),
         ItemState::Filed => format!("Routed: {route} · {}", item.stored),
         ItemState::Proposed => format!("Proposed: {route} · it waits for your yes"),
         _ => sentence(&item.stored),

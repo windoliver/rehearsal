@@ -81,7 +81,7 @@ function Evidence({ lines }: { lines: Citation[] }) {
         <li key={c.record}>
           {c.text && <q className="ev">{c.text}</q>}
           <span className="src">
-            {[c.from, c.source, evidenceDay.format(new Date(c.at)), c.record].filter(Boolean).join(" · ")}
+            {[c.from, c.source, evidenceDay.format(new Date(c.at)), !/^(?:app-)?[a-f0-9]{64}$/i.test(c.record) && c.record].filter(Boolean).join(" · ")}
           </span>
         </li>
       ))}

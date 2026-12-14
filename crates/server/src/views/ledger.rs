@@ -205,14 +205,24 @@ struct Names<'w> {
 
 impl Names<'_> {
     fn subject(&self, id: &EntityId) -> String {
-        let stated = self
-            .world
-            .and_then(|w| w.entities.get(id))
-            .and_then(|e| e.stated.get("name"))
-            .and_then(Value::as_text)
-            .filter(|n| !n.trim().is_empty());
-        match stated {
-            Some(name) => name.to_owned(),
+        // Imported accounts can carry a display name alongside their bank key.
+        // A name confirmed later on the card takes precedence.
+        let Some(entity) = self.world.and_then(|w| w.entities.get(id)) else {
+            return format::capital(id.as_str());
+        };
+        let stated = entity.stated.get("name").and_then(Value::as_text);
+        let imported = entity.keys.get("name").map(String::as_str);
+        let account = entity.keys.get("account").map(String::as_str);
+        for name in [stated, imported].into_iter().flatten() {
+            if !name.trim().is_empty() && Some(name.trim()) != account {
+                return name.to_owned();
+            }
+        }
+        match account {
+            Some(n) if n.len() > 4 && n.bytes().all(|b| b.is_ascii_digit()) => {
+                format!("Account ending in {}", &n[n.len() - 4..])
+            }
+            Some(_) => "Account".into(),
             None => format::capital(id.as_str()),
         }
     }

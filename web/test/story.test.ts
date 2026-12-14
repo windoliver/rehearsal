@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Comparison } from "../src/screens/decision/Compare";
 import type { LedgerRow } from "../src/view";
-import { comparisonStory, ledgerStory, planFor, resolvePlan } from "../src/stage/story";
+import { comparisonStory, formatSaid, ledgerStory, planFor, resolvePlan } from "../src/stage/story";
 
 const choices = ["person_send_now", "person_ask_them", "person_do_nothing"].map((name, i) => ({
   choice: "people/" + name,
@@ -139,4 +139,17 @@ it("a clear simulated lead with no verdict or track record explains why it canno
     shown: { ...example.shown!, order },
   })!;
   expect(story.scenes.at(-1)?.caption).toMatch(/no past results|no scored history/i);
+});
+
+it("shows dollar forecasts and scores to cents, keeping exact decimals until display", () => {
+  const said = { shape: "decimal" as const, unit: "USD", lo: "6845.3", hi: "6845.30" };
+  expect.soft(formatSaid(said)).toBe("$6,845.30");
+  expect.soft(formatSaid({ ...said, lo: "-1234.565", hi: "9007199254740993.01" }))
+    .toBe("-$1,234.57 to $9,007,199,254,740,993.01");
+  const story = ledgerStory({ ...row, said, result: "value", outcome: "6535.15 USD", score: "155.075 USD",
+    baseline: "best baseline 32.955 USD (last outcome)" })!;
+  expect.soft(story.scenes[2].right).toBe("$6,535.15");
+  expect.soft(story.scenes[3].title).toBe("Score · $155.08");
+  expect.soft(story.scenes[3].caption).toContain("$32.96");
+  expect(formatSaid({ ...said, lo: "1.124", hi: "1.126", unit: "kg" })).toBe("1.124 to 1.126 kg");
 });

@@ -53,7 +53,7 @@ async function capture(page: Page, name: string) {
     if (name === "compare") {
       await expect(page.locator('[data-panel="compare.paths"] svg.viz')).toHaveCount(3);
     } else {
-      await expect(page.locator("main")).toContainText("6535.15");
+      await expect(page.locator("main")).toContainText("$6,535.15");
     }
   }
   async function shot(label: string) {
@@ -86,7 +86,9 @@ test("a money situation opens Compare in the money view, and its balance questio
   await expect(paths).toContainText("your floor, $6,000");
   const fans = paths.locator("svg.viz");
   await expect(fans).toHaveCount(3);
-  for (const name of ["Spend 250.00 a month less from it", "Ask", "Do nothing for now"]) await expect(paths.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
+  for (const name of ["Spend $250 less per month", "Ask", "Do nothing for now"]) {
+    await expect(paths.getByRole("heading", { name })).toBeVisible();
+  }
   await expect(fans.first().locator("line.floor")).toHaveCount(1);
   const table = page.locator('[data-panel="compare.table"]');
   await expect(table.getByRole("row", { name: /Median balance/ })).toBeVisible();
@@ -118,7 +120,13 @@ test("a money situation opens Compare in the money view, and its balance questio
 
   await served.step("statement");
   await page.goto(new URL("/ledger", page.url()).href);
-  await expect(main).toContainText("6535.15");
+  const forecasts = page.locator('[data-panel="ledger.forecasts"]');
+  await expect(forecasts).toContainText("Everyday account: What will the balance be in 35 days?");
+  await expect(forecasts).not.toContainText("00004217");
+  await expect(forecasts).toContainText("$5,088.09 to $6,822.75");
+  const settled = forecasts.getByRole("row").filter({ hasText: "$6,535.15" });
+  await expect(settled.getByRole("cell", { name: "$6,845.30", exact: true })).toBeVisible();
+  await expect(settled).toContainText("$155.08");
   await expect(page.locator('[data-panel="ledger.judge"]')).toContainText("No replies need a review.");
   await capture(page, "ledger");
 });
@@ -128,7 +136,7 @@ test("Today can start a question from an account or a contract", async ({ page, 
   await page.getByRole("button", { name: "Describe a situation" }).click();
   const subject = page.getByLabel("About whom");
   await subject.selectOption({ label: "Everyday account · account" });
-  const cut = page.getByRole("button", { name: /Should I spend 250/ });
+  const cut = page.getByRole("button", { name: /Should I spend \$250/ });
   await expect(cut).toBeVisible();
   await subject.selectOption({ label: "Power tariff · contract" });
   await expect(cut).toHaveCount(0);

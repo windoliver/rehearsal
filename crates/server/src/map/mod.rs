@@ -522,14 +522,22 @@ impl<'a> Model<'a> {
         local: &BTreeSet<String>,
         now: Time,
     ) {
-        let mut pointed: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
+        let mut dependencies: BTreeMap<&str, (usize, usize, f64)> = BTreeMap::new();
         let mut words = vec![];
         let confirmed = |l: &&Link| l.known == Known::Confirmed;
         for l in self.map.links.iter().filter(confirmed) {
             if l.depends {
-                let (links, weight) = pointed.entry(&l.to).or_default();
-                *links += 1;
-                *weight += rank::weight(l.strength.as_deref());
+                // Both ends deserve attention. Keep the counts directional so
+                // the "much depends on it" signal still uses only incoming links.
+                let weight = rank::weight(l.strength.as_deref());
+                let incoming = dependencies.entry(&l.to).or_default();
+                incoming.0 += 1;
+                incoming.2 += weight;
+                if l.from != l.to {
+                    let outgoing = dependencies.entry(&l.from).or_default();
+                    outgoing.1 += 1;
+                    outgoing.2 += weight;
+                }
             }
             let name = |id: &str| i.profiles[id].name.as_str();
             words.push(format!("{} → {} ({})", name(&l.from), name(&l.to), l.label));
@@ -580,11 +588,13 @@ impl<'a> Model<'a> {
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }
-            let (pointing, links) = pointed.get(id.as_str()).copied().unwrap_or_default();
+            let (pointing, outgoing, links) =
+                dependencies.get(id.as_str()).copied().unwrap_or_default();
             let signals = rank::Signals {
                 decisions: t.totals.decisions,
                 promises: t.totals.promises,
                 pointing,
+                outgoing,
                 links,
                 forecasts: t.totals.forecasts,
                 records: t.recent,

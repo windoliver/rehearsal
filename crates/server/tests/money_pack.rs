@@ -1161,4 +1161,34 @@ fn a_money_situation_opens_compare_in_the_money_view_and_its_number_question_set
         panic!("not an exact amount: {found:?}")
     };
     assert_eq!(actual.amount.to_string(), "6535.15");
+
+    let as_of = t("2026-04-02T09:00:00Z");
+    let ledger_view = server::views::ledger::view(&db, as_of, &[]).unwrap();
+    let server::views::Panel::Ready { data, .. } = ledger_view.panels.forecasts;
+    let balance = data.rows.iter().find(|r| r.result == "value").unwrap();
+    assert_eq!(
+        (balance.text.as_str(), cut["about"].as_str()),
+        (
+            "Everyday account: What will the balance be in 35 days?",
+            Some("spend $250 less per month, starting this month")
+        )
+    );
+    let csv = server::views::ledger::csv(&db, as_of).unwrap();
+    assert!(
+        csv.contains("6535.15 USD,155.075,"),
+        "CSV retains exact loss"
+    );
+
+    // Bank downloads do not always include a user-friendly account name.
+    let mut unnamed = world.entities[&situation.subject].clone();
+    unnamed.keys.remove("name");
+    db.put_entity(&unnamed, as_of).unwrap();
+    let unnamed_view = server::views::ledger::view(&db, as_of, &[]).unwrap();
+    let server::views::Panel::Ready { data, .. } = unnamed_view.panels.forecasts;
+    assert!(data.rows.iter().all(|r| !r.text.contains("00004217")));
+    assert!(
+        data.rows
+            .iter()
+            .any(|r| r.text.starts_with("Account ending in 4217"))
+    );
 }

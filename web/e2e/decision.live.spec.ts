@@ -360,7 +360,7 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await expect(history).toContainText("ann-1");
   await expect(history).toContainText("mail");
   // Use the same UTC day as the card even for readers west of Greenwich.
-  await expect(history.locator("li").filter({ hasText: "ann-1" })).toContainText(/Apr 22, 2027|22 Apr 2027/);
+  await expect(history.locator("li").filter({ hasText: "ann-1" })).toContainText(/Nov 4, 2026|4 Nov 2026/);
   await expect(history).not.toContainText("escalates to her manager");
   await capture(page, "evidence");
 
@@ -493,6 +493,8 @@ test("live chat shows one checked response before all samples finish and carries
     const count = Number((await bar.getAttribute("aria-label"))!.match(/(\d+) of 20 samples/)![1]);
     await expect(page.locator(`.story-scene [data-sample="${i}"]`)).toHaveCount(count);
   }
+  await expect(page.locator(".conversation-turn")).toContainText(/14 Dec|15 Dec/);
+  await expect(page.locator(".conversation-turn")).not.toContainText(/2027|\d+\.\d+ hours/);
   const url = page.url();
   await expect(editor).toHaveValue("I can do Monday.");
   await expect(editor).toBeFocused();

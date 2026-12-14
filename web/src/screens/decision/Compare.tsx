@@ -72,7 +72,7 @@ export type Comparison = Base & {
   record?: { scored: number; compared: number; beats_baselines: boolean };
   weakest?: { name: string; why: string; replies: number };
   gaps?: { lead: string; other: string; gap: number; untested: boolean; why?: string }[];
-  basis?: { classes: string[]; sharedReply?: boolean; timing?: { delay: number; unit: string; chance: number | null } | null };
+  basis?: { classes: string[]; measure?: string | null; timingBehaviour?: string | null; sharedReply?: boolean; timing?: { delay: number; unit: string; chance: number | null } | null };
   sensitivity?: string;
   questionText?: Record<string, string>;
   goals?: { question: string; outcome: string }[];
@@ -249,6 +249,11 @@ function GoalPicker({ v, busy, run }: { v: Comparison; busy: boolean; run: (key:
   );
 }
 
+function timingName(v: Comparison) {
+  if (v.basis?.measure) return v.basis.measure;
+  return v.basis?.timingBehaviour === "people/reply_assumed-v1" ? "Reply time" : "Time estimate";
+}
+
 function ComparisonBasis({ v }: { v: Comparison }) {
   const shown = v.shown;
   if (!shown || v.withheld) return null;
@@ -260,7 +265,7 @@ function ComparisonBasis({ v }: { v: Comparison }) {
   const unit = timing && (timing.delay === 1 ? timing.unit.replace(/s$/, "") : timing.unit);
   const assumption = timing
     ? (timing.chance != null ? percent(timing.chance) + "% is the starting " + (reply ? "reply " : "") + "chance. " : "") +
-      "Starting delay · " +
+      timingName(v) + " · " +
       number.format(timing.delay) +
       " " +
       unit +
@@ -332,7 +337,10 @@ export function LiveCompare({ id }: { id: string }) {
   const pair = !failed && !p?.partial && p?.state === "done" ? shown?.order : undefined;
   const name = (id: string) => v?.choices.find((c) => c.choice === id)?.about ?? pretty(id);
   const explain = (text?: string) => text?.replace(/^[Uu]ntested: /, "").replace(/\b[\w-]+\/[\w-]+/g, name);
-  const sensitivity = explain(v?.sensitivity);
+  const behaviour = v?.basis?.timingBehaviour;
+  const sensitivity = v && behaviour
+    ? explain(v.sensitivity?.replaceAll("delay of " + behaviour, () => timingName(v)))
+    : explain(v?.sensitivity);
   const gapLeader = v?.gaps?.[0]?.lead;
   // A situation about an account is drawn in the money view, in place of the outcomes.
   const money = useRemote<Money>("/view/compare/" + key(id) + "/money");

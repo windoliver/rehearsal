@@ -110,6 +110,21 @@ async function sourcesScreen(page: Page) {
   expect(hrefs.filter((h) => h !== "/world" && h !== "/today" && /^\/(today|s|chat|world)(\/|$)/.test(h))).toEqual([]);
 }
 
+// The app remembers its own theme. A browser color preference alone
+// leaves both recordings dark. Check what the user actually sees.
+async function shotTheme(page: Page, theme: "dark" | "light") {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const html = page.locator("html");
+  if (await html.getAttribute("data-theme") !== theme) {
+    await page.getByRole("button", { name: "Commands", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Command", exact: true });
+    await input.fill("/theme");
+    await input.press("Enter");
+  }
+  await expect(html).toHaveAttribute("data-theme", theme);
+  await expect(html).toHaveCSS("color-scheme", theme);
+}
+
 test("How Rehearsal thinks replays an estimate correction without writing to the personal folder", async ({ page, up, seen }) => {
   const writes:string[] = [];
   page.on("request", r=>{ if(r.method()==="POST") writes.push(r.url()); });
@@ -120,7 +135,7 @@ test("How Rehearsal thinks replays an estimate correction without writing to the
     if (!process.env.THINKING_SHOTS) return;
     await page.evaluate(() => document.fonts.ready);
     for (const theme of ["dark","light"] as const) {
-      await page.emulateMedia({colorScheme:theme});
+      await shotTheme(page, theme);
       await lesson.screenshot({path: join(ROOT,"web/shots/live/thinking-"+step+"-"+theme+".png")});
     }
   };
@@ -288,7 +303,7 @@ test("the calibration demo compares three months of scored forecasts and exposes
         await select.click();
         await page.evaluate(() => document.fonts.ready);
         for (const theme of ["light", "dark"] as const) {
-          await page.emulateMedia({ colorScheme: theme });
+          await shotTheme(page, theme);
           await chart.screenshot({ path: join(ROOT, "web/shots/live/calibration-" + month.toLowerCase() + "-" + theme + ".png") });
         }
       }
@@ -299,7 +314,7 @@ test("the calibration demo compares three months of scored forecasts and exposes
     await expect(chart.getByRole("status")).toContainText("30%");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     if (process.env.CALIBRATION_SHOTS) {
-      await page.emulateMedia({ colorScheme: "light" });
+      await shotTheme(page, "light");
       await page.evaluate(() => document.fonts.ready);
       await chart.screenshot({ path: join(ROOT, "web/shots/live/calibration-nov-phone.png") });
     }
@@ -318,7 +333,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
       if (!process.env.AGENT_SHOTS) return;
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await shotTheme(page, theme);
         await page.locator(selector).screenshot({ path: join(ROOT, "web/shots/live/" + name + "-" + theme + ".png") });
       }
     };
@@ -335,6 +350,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await compare.click();
     const reasoning = page.getByRole("region",{name:"Behind this comparison"});
     await expect(reasoning).toContainText(/50%.*starting/i);
+    await expect.soft(reasoning).toContainText("Reply time · 1 hour", {timeout:1200});
     await expect(reasoning).toContainText(/reply within two days/i);
     await expect(reasoning).toContainText("agreement");
     const send = page.getByRole("form", { name: /send them the message now/i });
@@ -349,6 +365,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     const evidence = page.getByRole("region", { name: "Past evidence" });
     await expect(evidence).toContainText("Please send the river survey one section at a time.");
     await expect(evidence).toContainText("demo-mail");
+    await expect.soft(evidence).not.toContainText(/[0-9a-f]{64}/i, {timeout:1200});
     await capture("tour-evidence", '[data-panel="rehearse.chat"]');
     await page.getByRole("button", { name: "Back to draft" }).click();
     await expect(page.getByLabel("Your draft")).toHaveValue("Could you review section two by Friday?");
@@ -610,7 +627,9 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await select(/Received message/);
     await expect(detail).toContainText("one section at a time");
     await expect(detail).toContainText("demo-mail");
-    await expect(detail).toContainText("14:00");
+    const received = new Date("2026-12-07T14:00:00Z");
+    await expect.soft(detail).toContainText(received.toTimeString().slice(0,5), {timeout:1200});
+    await expect.soft(detail).not.toContainText(" UTC", {timeout:1200});
     await expect.soft(map.getByRole("button",{name:/^Statement.*Replied/}).first()).not.toContainText("Observation");
     await select(/Statement.*Replied/);
     await expect.soft(detail).not.toContainText("What the model believes");
@@ -618,6 +637,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect(detail).toContainText("Your statement");
     await select(/Reviews.*Cedar/);
     await expect(detail).toContainText("medium");
+    await expect(detail.getByRole("region", {name:"About Cedar"})).toContainText("2 records");
     await expect(detail).toContainText(/assumption/i);
     await select(/Decision.*section two/);
     await expect(detail).toContainText(/reply within two days/i, {timeout:120000});
@@ -643,7 +663,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     if (process.env.AGENT_SHOTS) {
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["dark", "light"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await shotTheme(page, theme);
         await map.screenshot({ path: join(ROOT, "web/shots/live/knowledge-map-" + theme + ".png") });
       }
     }
@@ -860,6 +880,8 @@ test("field demo opens a four-choice simulation for a new kind and checks the or
     const firstComparison = page.url();
     const explanation = page.getByRole("region",{name:"Behind this comparison"});
     await expect(explanation).toContainText("4 hours");
+    await expect.soft(explanation).toContainText("Hours per upload · 4 hours",{timeout:1200});
+    await expect.soft(panel(page,"compare","ranking")).not.toContainText("delay of transfer",{timeout:1200});
     await page.getByRole("link",{name:"Open map"}).click();
     await page.getByRole("link",{name:/Open Cedar Ridge/}).click();
     const info = page.getByRole("region",{name:"At a glance"});
@@ -874,6 +896,8 @@ test("field demo opens a four-choice simulation for a new kind and checks the or
       document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles:true }));
     },log);
     await page.getByLabel(/Place pasted text as/).selectOption("record");
+    await expect.soft(page.locator("main")).toContainText("Saved as a document",{timeout:2500});
+    await expect.soft(page.locator("main")).not.toContainText(/sha256:/i,{timeout:1000});
     await expect(page.getByRole("link",{name:"Review in World"})).toBeVisible();
     await nav(page).filter({hasText:"Today"}).click();
     await page.getByRole("region",{name:"What changed"}).getByRole("link",{name:"Cedar Ridge"}).click();
@@ -912,6 +936,11 @@ test("agent snapshots stay in scope and a new message appears on Today without a
     const duplicate=list.find((d:{input:{name:string}})=>d.input.name==="Maya");
     expect(duplicate).toBeTruthy();
     await api("/intake",{action:"confirm",id:duplicate.id});
+    // Acknowledge the sample setup before watching the incoming thread.
+    await page.reload();
+    const baseline = page.getByRole("region", { name: "What changed" });
+    await baseline.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(baseline).toHaveCount(0);
     const dir = mkdtempSync(join(tmpdir(), "rehearsal-approved-"));
     const snapshot = join(dir, "conversation.json");
     const cli = ["--data", folder, "watch"];
@@ -933,8 +962,11 @@ test("agent snapshots stay in scope and a new message appears on Today without a
       renameSync(snapshot+".new",snapshot);
       const changed = page.getByRole("region",{name:"What changed"});
       await expect(changed).toContainText("New message",{timeout:18000});
+      await expect.soft(changed).not.toContainText("Cedar Mill",{timeout:900});
+      await expect.soft(page.locator("main")).not.toContainText(/1 open action items|two days ago and you|Record people-[a-f0-9]{20}/,{timeout:900});
       await changed.getByRole("link",{name:"Maya",exact:true}).first().click();
       await expect(page.getByRole("region",{name:"Relationship overview"})).toContainText("Thursday noon");
+      await expect.soft(page.getByRole("region",{name:"Relationship overview"})).not.toContainText(" UTC",{timeout:900});
       await link("Sources");
       await expect(status).toContainText("2 snapshots");
       await status.getByRole("button",{name:"Stop watching"}).click();
@@ -985,9 +1017,10 @@ test("For you separates my sent activity from incoming evidence and remembers my
     await expect(context).toContainText("Your conversations");
     await page.getByRole("button",{name:"Messages · Maya"}).click();
     await expect(context).toContainText("2 sent · 2 received");
+    await expect(context.getByRole("region", { name: "About Maya" })).toBeVisible();
     if (process.env.AGENT_SHOTS) {
       for (const theme of ["dark","light"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await shotTheme(page, theme);
         await page.locator(".km-workspace").screenshot({path:join(ROOT,"web/shots/live/tour-my-map-"+theme+".png")});
       }
     }
@@ -1285,6 +1318,7 @@ test("a public decision case traces competing hypotheses back to dated sources a
     const detail=map.getByRole("region",{name:"Selected context"});
     await expect(detail).toContainText("Aster Audio");
     await expect(detail).toContainText("June 2027");
+    await expect(detail).toContainText("Ranks 1 of 3. 2 outgoing links");
     await linger();
     await map.getByRole("button",{name:/^Supported by.*Design talk/}).click();
     await expect(detail).toContainText("assumption");
