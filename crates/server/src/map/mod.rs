@@ -45,9 +45,8 @@ pub struct Map {
     pub version: u32,
     /// The entities and their confirmed links in words, for a screen reader.
     pub description: String,
-    /// Where the map opens: the entity you last exchanged something with. With no
-    /// exchange, the one with the newest record, so a log that writes itself every day
-    /// does not take the place of what you are part of.
+    /// Prefer an active entity, then the last exchange, then the newest record.
+    /// If all are quiet this gives the starting point when they are shown.
     pub start: Option<String>,
     pub caps: Caps,
     /// Each kind with an entity, or the group a pack puts it in, by its id.
@@ -148,7 +147,7 @@ pub struct Node {
     /// From 0 to 100, by [`rank::score`].
     pub score: u8,
     pub totals: Totals,
-    /// The day of its last record. Empty if it has none.
+    /// The day of its last record as of the app's clock. Empty if it has none yet.
     pub last: String,
     pub sources: BTreeSet<String>,
 }
@@ -390,10 +389,11 @@ impl<'a> Model<'a> {
                     Part::Named => {}
                 }
                 t.recent += usize::from(e.at > lately && e.at <= now);
-                if on > t.last {
+                // A future event stays on file but does not count as past activity.
+                if e.at <= now && on > t.last {
                     t.last.clone_from(&on);
                 }
-                if *part != Part::Named && on > t.exchanged {
+                if e.at <= now && *part != Part::Named && on > t.exchanged {
                     t.exchanged.clone_from(&on);
                 }
                 t.sources.extend(sources.iter().cloned());
@@ -583,7 +583,7 @@ impl<'a> Model<'a> {
                 State::Quiet => g.quiet += 1,
             }
             // The first by id among those with the newest day.
-            let newest = (t.exchanged, t.last.clone());
+            let newest = (state == State::Active, t.exchanged, t.last.clone());
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }
@@ -709,7 +709,8 @@ fn count_open<'a>(
     Ok(())
 }
 
-/// Every open decision, with the entity it is about.
+/// A comparison can name several candidates. Its subject is the first one.
+/// Count each decision once per entity, even after a merge.
 fn decisions<'a>(
     s: &Shared,
     i: &Intake<'_>,
@@ -721,11 +722,23 @@ fn decisions<'a>(
     }
     let world = i.world();
     let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
-    let all = advisor.situations()?.into_iter();
-    Ok(all
+    let mut open = vec![];
+    for decision in advisor
+        .situations()?
+        .into_iter()
         .filter(|x| waiting(x, now))
-        .filter_map(|x| Some((join.entity(x.subject.as_str())?, x)))
-        .collect())
+    {
+        let choices = decision
+            .choices
+            .iter()
+            .map(|c| c.subject(&decision.subject));
+        let ids: BTreeSet<_> = std::iter::once(&decision.subject)
+            .chain(choices)
+            .filter_map(|id| join.entity(id.as_str()))
+            .collect();
+        open.extend(ids.into_iter().map(|id| (id, decision.clone())));
+    }
+    Ok(open)
 }
 
 /// Every open request and promise between you and an entity, with that entity.

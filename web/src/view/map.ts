@@ -90,7 +90,7 @@ export interface GraphNode {
    */
   score: number;
   totals: Totals;
-  /** The day of its last record. Empty if it has none. */
+  /** The day of its last record as of the app's clock. Empty if it has none yet. */
   last: string;
   sources: string[];
   /** The person using the app. */
@@ -123,7 +123,7 @@ export interface Graph {
   version: 3;
   /** The graph in words, for a screen reader. */
   description: Text;
-  /** Where the map opens: the last exchange, or with none the newest record. */
+  /** Prefer active entities, then the last exchange, then the newest record. */
   start: Text | null;
   caps: MapCaps;
   groups: GraphGroup[];

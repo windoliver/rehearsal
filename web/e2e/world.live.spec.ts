@@ -76,6 +76,10 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel(/evidence/).fill("Purchase orders");
     await button("Save draft").click();
     await button("Confirm").click();
+    const quiet = graph.getByRole("switch", { name: "Show quiet entities" });
+    await expect(graph).toContainText("1 quiet entity hidden");
+    await expect(graph).not.toContainText("Cedar Mill");
+    await quiet.check();
     await expect(graph).toContainText("Cedar Mill");
     await expect(graph).toBeInViewport();
 
@@ -113,7 +117,11 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await expect(intake).toContainText("Cedar Mill → Packing time");
     await button("Confirm").click();
     await expect(graph).toContainText("Adds delay");
+    await quiet.uncheck();
     await page.reload();
+    await expect(graph).toContainText("3 quiet entities hidden");
+    await expect(graph.locator("svg")).toHaveCount(0);
+    await quiet.check();
     await expect(graph.locator(".relation-list")).toContainText("up strong");
     const target = graph.locator("svg").getByRole("link", { name: "Packing time" });
     await expect(target).toBeInViewport({ ratio: 1 });
@@ -149,6 +157,21 @@ test("an answer from the terminal opens on the map with its selection, filters a
     cli("set", "endpoints.default", "hosted");
     await page.goto(up);
     const answer = page.getByRole("group", { name: "Answer" });
+
+    // The whole grid is quiet. It still has search, and a result opens in place.
+    const quiet = ask("quiet");
+    await page.goto(new URL("/world", page.url()).href);
+    const map = page.getByRole("region", { name: "Knowledge map" });
+    await expect(map).toContainText(quiet.matched + " quiet entities hidden");
+    await map.getByRole("searchbox").fill("Field Desk");
+    await expect(map.getByRole("button", { name: "Show Field Desk" })).toContainText("Quiet");
+    await map.getByRole("searchbox").press("Enter");
+    await expect(map.locator(".km-state")).toContainText("Quiet");
+    await map.getByRole("switch", { name: "Show quiet entities" }).uncheck();
+    await expect(map).not.toContainText("Field Desk");
+    await page.goto(quiet.address);
+    await expect(answer).toContainText("3 matched");
+    await expect(answer).toContainText("Quiet");
 
     const top = ask("top", "--kind", "relay");
     expect(top.matched).toBe(2);
