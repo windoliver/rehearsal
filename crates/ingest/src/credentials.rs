@@ -32,8 +32,9 @@ pub const MARKER: &str = "[masked credential]";
 /// counts the records that have it.
 pub const FIELD: &str = "credentials_masked";
 
-/// The envelope's own bookkeeping: never text from the source.
-const BOOKKEEPING: [&str; 2] = ["seen_via", "raw_ref"];
+/// The envelope's own bookkeeping: never text from the source. `series_id` is the id of
+/// another record, as that record's `seen_via` has it, and must stay equal to it.
+const BOOKKEEPING: [&str; 3] = ["seen_via", "raw_ref", "series_id"];
 
 /// One kind of credential. `groups` names the capture groups that hold the credential,
 /// first match wins; with none, the whole match is the credential.

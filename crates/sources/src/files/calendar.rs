@@ -1,17 +1,19 @@
 //! Calendar files (iCalendar, `.ics`): each event is one record.
 //!
-//! A repeating event is one record that carries its rule in `recurrence`; a changed
-//! occurrence (`RECURRENCE-ID`) is a record of its own. The source time of an event is
-//! when it was last changed, not when it happens, so a meeting next year does not move
-//! the watermark past today.
+//! A repeating event is one record that carries its rule in `recurrence`, the sittings
+//! taken out of it (`EXDATE`) in `exdates`, and the zone it repeats in in `time_zone`; a
+//! changed or cancelled occurrence (`RECURRENCE-ID`) is a record of its own that names its
+//! series and the start it had there. The source time of an event is when it was last
+//! changed, not when it happens, so a meeting next year does not move the watermark past
+//! today.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kernel::nouns::{Span, Time};
 
-use super::envelope::{Body, CalendarEvent, Record, handle};
+use super::envelope::{Body, CalendarEvent, Record, Sitting, handle};
 use super::time;
-use super::{Context, Parse, Parsed, Problem, zone_of};
+use super::{Context, Options, Parse, Parsed, Problem, zone_of};
 
 /// One content line after unfolding: its name, parameters and value, and the line of
 /// the file it starts on.
@@ -38,6 +40,7 @@ pub(crate) fn parse(bytes: &[u8], cx: &Context) -> Parse {
     };
     let mut open: Vec<(String, usize)> = Vec::new();
     let mut props: Vec<Line> = Vec::new();
+    let mut unplaced: BTreeSet<String> = BTreeSet::new();
     let mut saw_calendar = false;
     for line in lines {
         match line.name.as_str() {
@@ -74,10 +77,13 @@ pub(crate) fn parse(bytes: &[u8], cx: &Context) -> Parse {
                 }
                 let parent = open.last().map(|(w, _)| w.as_str());
                 match (what.as_str(), parent) {
-                    ("VEVENT", _) => match event(&props, cx) {
-                        Ok(r) => parsed.records.push(r),
-                        Err(p) => problems.push(p),
-                    },
+                    ("VEVENT", _) => {
+                        unplaced.extend(unplaced_change(&props, cx));
+                        match event(&props, cx) {
+                            Ok(r) => parsed.records.push(r),
+                            Err(p) => problems.push(p),
+                        }
+                    }
                     ("VTODO" | "VJOURNAL" | "VFREEBUSY", Some("VCALENDAR")) => {
                         parsed.skipped.push(Problem::new(
                             format!("line {}", line.at),
@@ -103,6 +109,18 @@ pub(crate) fn parse(bytes: &[u8], cx: &Context) -> Parse {
     if !saw_calendar {
         problems.push(Problem::new("the whole file", "it holds no calendar"));
     }
+    for r in &mut parsed.records {
+        if let Body::Event(e) = &mut r.body
+            && unplaced.contains(&r.native_id)
+        {
+            e.exdates = None;
+        }
+    }
+    // A sitting changed but not moved has its series' content key. The series goes first
+    // whatever the file's order, so it is always the one that keeps that key.
+    parsed
+        .records
+        .sort_by_key(|r| matches!(&r.body, Body::Event(e) if e.sitting.is_some()));
     if problems.is_empty() {
         Ok(parsed)
     } else {
@@ -198,6 +216,82 @@ fn split_line(l: &str) -> Option<(String, BTreeMap<String, String>, String)> {
     Some((name, params, value.to_owned()))
 }
 
+/// The series of a change that cannot be tied to one sitting: its `RECURRENCE-ID` is not
+/// a time, or it changes every later sitting as well (`RANGE`).
+fn unplaced_change(props: &[Line], cx: &Context) -> Option<String> {
+    let of = props.iter().find(|l| l.name == "RECURRENCE-ID")?;
+    if !of.params.contains_key("RANGE") && moment(of, cx).is_ok() {
+        return None;
+    }
+    let uid = props.iter().find(|l| l.name == "UID")?;
+    Some(unescape(&uid.value))
+}
+
+/// The sittings `EXDATE` takes out of a repeating event. None if they cannot all be read,
+/// or if a rule (`EXRULE`) takes out more.
+fn exclusions(lines: &[Line], cx: &Context) -> Option<Vec<String>> {
+    if lines.iter().any(|l| l.name == "EXRULE") {
+        return None;
+    }
+    let mut out = Vec::new();
+    for l in lines.iter().filter(|l| l.name == "EXDATE") {
+        for value in l.value.split(',') {
+            let one = Line {
+                value: value.to_owned(),
+                ..l.clone()
+            };
+            out.push(written(moment(&one, cx).ok()?));
+        }
+    }
+    Some(out)
+}
+
+/// The same, from the lines a calendar service gives for a repeating event in `zone`.
+pub(crate) fn exclusions_in(lines: &[String], zone: Option<&str>) -> Option<Vec<String>> {
+    let lines: Vec<Line> = lines
+        .iter()
+        .map(|l| {
+            let (name, params, value) = split_line(l)?;
+            Some(Line {
+                at: 0,
+                name,
+                params,
+                value,
+            })
+        })
+        .collect::<Option<_>>()?;
+    let options = Options {
+        zone: zone.map(str::to_owned),
+        ..Options::default()
+    };
+    let cx = Context {
+        options: &options,
+        sha256: "",
+        fetched_at: Time::EARLIEST,
+    };
+    exclusions(&lines, &cx)
+}
+
+/// A time, or the date of one with no time of day.
+fn written((t, is_date): (Time, bool)) -> String {
+    if is_date {
+        time::date(t)
+    } else {
+        t.to_string()
+    }
+}
+
+/// The zone a start is written in.
+fn zone_name(l: &Line, cx: &Context) -> Option<String> {
+    if l.value.trim().ends_with('Z') {
+        return Some("UTC".into());
+    }
+    match l.params.get("TZID") {
+        Some(zone) => Some(zone.trim_matches('"').to_owned()),
+        None => cx.options.zone.clone(),
+    }
+}
+
 fn event(props: &[Line], cx: &Context) -> Result<Record, Problem> {
     let first_line = props.first().map(|l| l.at).unwrap_or(0);
     let get = |name: &str| props.iter().find(|l| l.name == name);
@@ -231,6 +325,13 @@ fn event(props: &[Line], cx: &Context) -> Result<Record, Problem> {
         attendees.push(who);
     }
     let text = |name: &str| get(name).map(|l| unescape(&l.value));
+    let sitting = get("RECURRENCE-ID").and_then(|l| {
+        Some(Sitting {
+            series_id: uid.clone()?,
+            original_start: written(moment(l, cx).ok()?),
+        })
+    });
+    let repeats = get("RRULE").is_some();
     let native_id = match (uid, get("RECURRENCE-ID")) {
         (Some(u), Some(r)) => format!("{u} {}", r.value),
         (Some(u), None) => u,
@@ -254,6 +355,11 @@ fn event(props: &[Line], cx: &Context) -> Result<Record, Problem> {
             attendees,
             responses,
             recurrence: get("RRULE").map(|l| l.value.clone()),
+            exdates: repeats.then(|| exclusions(props, cx)).flatten(),
+            time_zone: (repeats && !all_day)
+                .then(|| zone_name(start_line, cx))
+                .flatten(),
+            sitting,
             status: get("STATUS").map(|l| l.value.to_ascii_lowercase()),
         }),
     })
