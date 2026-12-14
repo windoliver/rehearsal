@@ -10,12 +10,15 @@ https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
 
 ## Quickstart
 
-Open this repository in your agent and send one command.
+Paste this into **Claude Code** or **Codex**.
 
-| Claude Code | Codex |
-|---|---|
-| `/rehearsal` | `$rehearsal` |
+```text
+Set up https://github.com/windoliver/rehearsal locally, open it in my browser,
+and help me compare my first decision. Ask before importing anything.
+```
 
-Your agent opens Rehearsal locally. Try a sample or approve one conversation or file. Check the evidence, compare your options, then come back to record what happened.
+Already in this repository? Send `/rehearsal` in Claude Code or `$rehearsal` in Codex.
 
-[Setup help](docs/getting-started.md#build-tools) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)
+Try a sample or approve one conversation or file. Review the evidence, compare your options, then return to record what happened.
+
+[Install guide](docs/install.md) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)

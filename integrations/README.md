@@ -173,7 +173,7 @@ claude --plugin-dir integrations/claude
 
 ### Codex
 
-Put the `rehearsal` binary on your PATH, copy or link the seven folders in `codex/skills/` into `~/.agents/skills/`, and add the server to `~/.codex/config.toml`:
+[Install the `rehearsal` binary](../docs/install.md) on your PATH, copy or link the seven folders in `codex/skills/` into `~/.agents/skills/`, and add the server to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.rehearsal]
@@ -185,4 +185,15 @@ Mention a skill to run it: `$rehearsal-sync`.
 
 ### Release
 
-`release/build` makes one signed archive for this machine, notarized on macOS, adds it to `SHA256SUMS`, and pins its hash in `claude/release.pins`. Run it once on each platform at release.
+A version tag releases. [`release.yml`](../.github/workflows/release.yml) builds an archive on each platform with [`release/build`](../release/build), publishes them with `SHA256SUMS`, and commits their hashes to `claude/release.pins` on `main`. The plugin and `install.sh` run only an archive whose hash is there.
+
+1. Set the new version in `Cargo.toml` and `claude/.claude-plugin/plugin.json`. Run `cargo update --workspace` to carry it into `Cargo.lock`. Run `./preflight`, because the release runs no tests. Merge to `main`.
+2. Tag that commit. A tag that differs from the version in `Cargo.toml` stops the release before it builds.
+
+   ```sh
+   git fetch origin main
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
+   ```
+
+3. When the run ends, try the [install command](../docs/install.md#install).

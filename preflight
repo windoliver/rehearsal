@@ -54,16 +54,20 @@ step() {
   fi
 }
 
-no_workflows() {
-  local found
-  found=$(find .github/workflows -type f 2>/dev/null)
+only_the_release_workflow() {
+  local release=.github/workflows/release.yml found
+  found=$(find .github/workflows -type f ! -path "$release")
   if [[ -n $found ]]; then
     printf 'No check may run on push or on a pull request. Remove:\n%s\n' "$found"
     return 1
   fi
+  if [[ $(sed -n '/^on:/,/^$/p' "$release") != $'on:\n  push:\n    tags: ["v*"]' ]]; then
+    printf 'Only a version tag may start %s.\n' "$release"
+    return 1
+  fi
 }
 
-step "no workflow files" no_workflows
+step "no workflow but the release" only_the_release_workflow
 # The binary embeds the built screens (package 2.4), so they are built first.
 step "screens: install" npm --prefix web ci
 step "screens: build" npm --prefix web run build
