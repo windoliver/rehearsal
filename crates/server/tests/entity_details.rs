@@ -259,6 +259,27 @@ fn the_details_count_what_is_attached_and_name_where_to_read_more() {
         "/recommend",
         json!({"text": "Should I ask Maya for section two?", "about": "maya", "wait_ms": 0}),
     );
+    // Discover counts the decision and the two open items. Its evidence is
+    // the records behind them, not every message on Maya's card.
+    let world = read(&file, "/view/world");
+    let lead = world["panels"]["found"]["data"]["leads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["lead"] == "much_depends" && l["entities"][0]["id"] == "maya")
+        .expect("Three open items and nothing stated since March");
+    let titles: Vec<_> = lead["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        ["Should I ask Maya for section two?", "Boat", "Tides"]
+    );
+    let answer = read(&file, "/view/map?ask=leads&lead=much_depends");
+    assert!(!answer.to_string().contains("Should I ask Maya"));
     ask(
         &file,
         "POST",

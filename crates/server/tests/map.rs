@@ -961,6 +961,182 @@ fn world_of(name: &str, ids: &[(String, String)]) -> World {
     World::new(name, &["people"], &[], &things)
 }
 
+impl World {
+    fn discover(&self) -> Vec<Value> {
+        self.get("/view/world")["panels"]["found"]["data"]["leads"]
+            .as_array()
+            .expect("Discover in Found in your records")
+            .clone()
+    }
+}
+
+#[test]
+fn discover_five_shared_records_make_one_lead_until_the_link_is_confirmed() {
+    let w = world_of("discover-link", &people(2));
+    for _ in 0..5 {
+        w.message(
+            LATELY,
+            "p000@example.invalid",
+            &["p001@example.invalid"],
+            "",
+        );
+    }
+    let leads = w.discover();
+    assert_eq!(leads.len(), 1);
+    let pair = &leads[0];
+    assert_eq!(pair["lead"], "missing_link");
+    assert_eq!(pair["count"], 5);
+    assert_eq!(pair["records"].as_array().unwrap().len(), 5);
+    assert_eq!(pair["entities"][0]["id"], "p000");
+    assert_eq!(pair["entities"][1]["id"], "p001");
+    let draft = w.post(
+        json!({"action":"draft","input":{"mode":"link","name":"Reviews",
+        "from":"p001","to":"p000","sentence":"Reviews the survey.","answers":["up","medium"]}}),
+    );
+    assert_eq!(w.discover(), leads, "a draft changes no relation");
+    w.post(json!({"action":"confirm","id":draft["id"]}));
+    assert!(
+        w.discover().is_empty(),
+        "a link in either direction resolves it"
+    );
+    w.running.stop();
+}
+
+#[test]
+fn discover_counts_each_record_once_and_remembers_ignored_leads() {
+    let w = world_of("discover-counts", &people(2));
+    let add = |automatic| {
+        w.saw(
+            "message",
+            LATELY,
+            &["p000", "p001"],
+            &[
+                ("automated", automatic),
+                ("subject", "Re: River survey"),
+                (
+                    "attachments",
+                    r#"[{"name":"Depth.csv"},{"name":"depth.csv"},{"name":"P000"}]"#,
+                ),
+                ("source", "private"),
+                ("body_text", "Do not use the body as evidence text."),
+            ],
+        )
+    };
+    let machine = add("true");
+    add("false");
+    add("false");
+    assert!(w.discover().is_empty());
+    add("false");
+    let leads = w.discover();
+    assert_eq!(leads.len(), 3, "{leads:?}");
+    assert_eq!(leads[0]["lead"], "missing_link");
+    assert_eq!(leads[1]["name"], "Depth.csv");
+    assert_eq!(leads[2]["name"], "River survey");
+    for lead in leads {
+        assert_eq!(lead["count"], 3);
+        let records = lead["records"].as_array().unwrap();
+        assert_eq!(records.len(), 3);
+        assert!(
+            records
+                .iter()
+                .all(|r| r["id"] != machine && r["source"] == "private")
+        );
+        assert!(!lead.to_string().contains("evidence text"));
+        w.post(json!({"action":"ignore","id":lead["id"]}));
+    }
+    add("false");
+    assert!(w.discover().is_empty(), "a new count cannot undo Ignore");
+
+    let address = "cedar@example.invalid";
+    for _ in 0..3 {
+        w.message(LATELY, address, &["sam@example.invalid"], address);
+    }
+    let leads = w.discover();
+    assert_eq!(leads.len(), 1);
+    assert_eq!(leads[0]["name"], address);
+    w.post(json!({"action":"ignore","id":leads[0]["id"]}));
+    assert!(
+        w.discover().is_empty(),
+        "an ignored sender cannot come back as a subject"
+    );
+    w.running.stop();
+}
+
+#[test]
+fn discover_keeps_the_sources_of_a_drafted_subject_after_review() {
+    let w = world_of("discover-subject", &[]);
+    for n in 0..5 {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[
+                ("subject", "Harbour plans"),
+                ("source", if n == 0 { "private" } else { "mail" }),
+            ],
+        );
+    }
+    let lead = &w.discover()[0];
+    let input = json!({"mode":"thing","name":"Harbour plans","kind":"project",
+        "sentence":"A survey.","answers":["Review","Weather","When will it finish?","mail"]});
+    let d = w.post(json!({"action":"draft","input":input,"lead":lead["id"]}));
+    let d = w.post(json!({"action":"draft","input":input,"replace":d["id"]}));
+    assert_eq!(d["sources"], json!(["mail", "private"]));
+    assert_eq!(w.map()["nodes"], json!([]));
+    w.post(json!({"action":"confirm","id":d["id"]}));
+    assert!(w.discover().is_empty());
+    assert_eq!(w.map()["nodes"][0]["name"], "Harbour plans");
+    w.running.stop();
+}
+
+#[test]
+fn discover_shows_what_depends_on_a_card_until_there_is_a_new_statement() {
+    let w = world_of("discover-depends", &people(4));
+    for id in ["p001", "p002", "p003"] {
+        let d = w.post(
+            json!({"action":"draft","input":{"mode":"link","name":"Needs",
+            "from":id,"to":"p000","sentence":"Needs a review.","answers":["up","medium"]}}),
+        );
+        w.post(json!({"action":"confirm","id":d["id"]}));
+    }
+    let record = w.message(
+        LATELY,
+        "p000@example.invalid",
+        &["p001@example.invalid"],
+        "Review",
+    );
+    w.saw(
+        "message",
+        LATELY,
+        &["p000", "p001"],
+        &[("automated", "true")],
+    );
+    // The app clock is December 1. A statement on September 2 is exactly 90 days old.
+    memory::Memory::open(w.running.shared().db())
+        .unwrap()
+        .state(
+            &memory::Claim {
+                about: "p000".into(),
+                situation: "asked about shipping".into(),
+                behaviour: "replies the next day".into(),
+            },
+            t("2026-09-02T09:00:00Z"),
+        )
+        .unwrap();
+    let leads = w.discover();
+    assert_eq!(leads.len(), 1);
+    let lead = &leads[0];
+    assert_eq!(lead["lead"], "much_depends");
+    assert!(lead["why"].as_str().unwrap().contains("2026-09-02"));
+    assert_eq!(lead["dependencies"].as_array().unwrap().len(), 3);
+    assert_eq!(lead["count"], 3);
+    assert_eq!(lead["records"].as_array().unwrap().len(), 1);
+    assert_eq!(lead["records"][0]["id"], record);
+    w.post(json!({"action":"observe","entity":"p000","when":"asked for a review","then":"replied within a day"}));
+    assert!(w.discover().is_empty());
+    w.running.stop();
+}
+
 /// The total of statements is the length of the list on the card: what stands in memory,
 /// what you stated, and what the packs model for its kind. A kind with no model has none.
 #[test]

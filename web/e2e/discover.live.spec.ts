@@ -143,3 +143,69 @@ test("paste a transcript, review the speakers and inspect their shared context",
     rmSync(data, { recursive: true, force: true });
   }
 });
+
+test("Discover shows the shared records and opens editable drafts without confirming them", async ({ page }) => {
+  test.setTimeout(90_000);
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-leads-"));
+  const bin = join(import.meta.dirname, "../../target/debug/rehearsal");
+  const cli = (args: string[], input?: string) =>
+    execFileSync(bin, ["--data", data, ...args], { encoding: "utf8", input });
+  const found = page.locator('[data-panel="world.found"]');
+  const intake = page.locator('[data-panel="world.intake"]');
+  const discover = found.getByRole("group", { name: "Discover" });
+  const button = (name: string) => intake.getByRole("button", { name, exact: true });
+  try {
+    cli(["scope", "add", "demo-mail"]);
+    for (const name of ["Maya", "Dan"]) {
+      const email = name.toLowerCase() + "@example.org";
+      cli(["scope", "allow", "demo-mail", "person", email]);
+      cli(["intake"], [name + " reviews the survey.", "person", name, "I asked about the survey.",
+        "Asked to review a draft", "Replied within a day", email, "demo-mail", "yes", ""].join("\n"));
+    }
+    cli(["ingest", "--stdin"], JSON.stringify({
+      source: "demo-mail", account_id: "sam@example.com",
+      records: Array.from({ length: 5 }, (_, n) => ({
+        type: "message", native_id: "note-" + n, thread_id: "crossing",
+        source_ts: "2026-11-2" + n + "T10:00:00Z", sender_id: "maya@example.org",
+        recipients: { to: ["sam@example.com"], cc: ["dan@example.org"] },
+        subject: "Cedar crossing", body_text: "Site note " + n, is_from_self: false,
+      })),
+    }));
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/world", page.url()).href);
+    const pair = discover.locator("details").filter({ hasText: "Missing link" });
+    const subject = discover.locator("details").filter({ hasText: "Not in World yet" });
+    await expect(discover.getByText("Worth a look. Not a fact.", { exact: true })).toHaveCount(2);
+    await expect(pair.locator("summary")).toContainText("5");
+    await pair.locator("summary").press("Enter");
+    await expect(pair.getByRole("link")).toHaveText(["Dan", "Maya"]);
+    await expect(pair.getByRole("listitem")).toHaveCount(5);
+    await expect(pair.getByRole("listitem").first()).toContainText("demo-mail");
+    await expect(pair.getByRole("listitem").first()).toContainText("2026-11-24");
+    await page.setViewportSize({ width: 360, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await pair.getByRole("button", { name: "Draft a link" }).click();
+    await expect(intake.getByLabel("From")).toHaveValue("dan");
+    await expect(intake.getByRole("combobox", { name: "To", exact: true })).toHaveValue("maya");
+    await intake.getByLabel("Name", { exact: true }).fill("Reviews");
+    await intake.getByLabel("Describe it").fill("Dan reviews Maya’s draft.");
+    await button("Save draft").click();
+    await expect(intake).toContainText("Dan → Maya");
+    await page.reload();
+    await expect(pair).toHaveCount(1);
+    await button("Confirm").click();
+    await expect(pair).toHaveCount(0);
+    await subject.locator("summary").click();
+    await subject.getByRole("button", { name: "Draft an entity" }).click();
+    await expect(intake.getByLabel("Name", { exact: true })).toHaveValue("Cedar crossing");
+    await button("Cancel").click();
+    await subject.getByRole("button", { name: "Ignore" }).click();
+    await expect(found).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('[data-panel="world.graph"]')).toContainText("Reviews");
+    await expect(found).toHaveCount(0);
+  } finally {
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true });
+  }
+});

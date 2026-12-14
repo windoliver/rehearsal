@@ -83,7 +83,7 @@ fn addresses(text: &str) -> Vec<&str> {
 }
 
 /// The names of the files attached to a record, and its own if it is one.
-fn files(e: &Event) -> impl Iterator<Item = String> {
+pub(super) fn files(e: &Event) -> impl Iterator<Item = String> {
     let attached = serde_json::from_str::<Vec<serde_json::Value>>(text(e, "attachments"));
     let attached = attached.unwrap_or_default().into_iter();
     let own = (e.kind.as_str() == DOCUMENT).then(|| subject(e));

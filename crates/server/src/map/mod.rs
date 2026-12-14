@@ -248,6 +248,8 @@ pub struct Model<'a> {
     unlisted: Vec<(&'a str, &'a str)>,
     /// What the packs say about the map.
     tuning: Tuning,
+    /// Source records of the open decisions, requests and promises on each card.
+    open_records: BTreeMap<&'a str, BTreeSet<String>>,
     /// What each score counts, and its place among them all, from 1.
     standing: BTreeMap<String, (rank::Signals, usize)>,
 }
@@ -314,6 +316,7 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         unlisted: vec![],
         tuning: Tuning::read(s.root(), &i.schema)?,
         standing: BTreeMap::new(),
+        open_records: BTreeMap::new(),
     };
     model.fold_readings();
     let mut tallies = model.tally(now);
@@ -333,7 +336,7 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         }
     }
     count_statements(s, i, &mut tallies, now)?;
-    count_open(s, i, &join, &mut tallies, now)?;
+    count_open(s, i, &join, &mut tallies, &mut model.open_records, now)?;
     let local = access::local(s, i, records, |n| model.names(n).collect())?;
     model.nodes(i, tallies, &local, now);
     Ok(model)
@@ -704,15 +707,23 @@ fn count_open<'a>(
     i: &Intake<'_>,
     join: &Join<'a>,
     tallies: &mut BTreeMap<&'a str, Tally>,
+    records: &mut BTreeMap<&'a str, BTreeSet<String>>,
     now: Time,
 ) -> Result<()> {
-    for (id, _) in decisions(s, i, join, now)? {
+    for (id, open) in decisions(s, i, join, now)? {
         tallies.entry(id).or_default().totals.decisions += 1;
+        if let Some(record) = open.raised_by {
+            records.entry(id).or_default().insert(record.to_string());
+        }
     }
     for (id, item) in promises(s, join)? {
         let tally = tallies.entry(id).or_default();
         tally.totals.promises += 1;
         tally.you_owe += usize::from(item.owner.is_you());
+        records
+            .entry(id)
+            .or_default()
+            .insert(item.record.to_string());
     }
     for (id, _) in forecasts(&Ledger::read(s.db(), now)?, join) {
         tallies.entry(id).or_default().totals.forecasts += 1;

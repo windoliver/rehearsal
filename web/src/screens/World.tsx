@@ -1,7 +1,8 @@
 import { KnowledgeMap } from "./KnowledgeMap";
+import { Discover } from "./Discover";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
-import type { Graph, Panel as PanelState, Proposal, WorldView } from "../view";
+import type { Found, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
 import { Interview, useIntake, type Start } from "./intake";
@@ -150,6 +151,8 @@ function Proposals({ items, decide }: { items: Proposal[]; decide: (item: Propos
   );
 }
 
+const nothingFound = (d: Found) => !d.leads?.length && !d.items.length && !d.merges.length && !d.unclassified.length;
+
 export function World({ which }: { which: string }) {
   const live = isLive();
   const add = live && served("today") ? new URLSearchParams(location.search).get("add") : null;
@@ -192,7 +195,7 @@ export function World({ which }: { which: string }) {
     <Panel id="world.intake" title={guided ? "Add a person" : "Intake"} note="Drafts stay out of forecasts" panel={intake} isEmpty={() => false} empty="">
       {(d) => <>
         {start && notice}
-        <Interview key={start?.draft?.id ?? start?.id ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
+        <Interview key={start?.draft?.id ?? start?.lead ?? start?.id ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
           kinds={kinds.status === "ready" ? kinds.data.items.map((kind) => kind.name) : []}
           intake={d} start={start} open={open} act={act} busy={busy}
           onConfirmed={(mode) => {
@@ -205,28 +208,38 @@ export function World({ which }: { which: string }) {
     </Panel>
   );
   const found = p((v) => v.panels.found);
-  const hasProposals = found.status !== "ready" || found.data.items.length + found.data.merges.length + found.data.unclassified.length > 0;
+  const hasProposals = found.status !== "ready" || !nothingFound(found.data);
   const proposals = (
-    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => d.items.length + d.merges.length + d.unclassified.length === 0} empty="Nothing new found in your records.">
-      {(d) => (
-        <>
-          {d.items.length > 0 && <Proposals decide={decide} items={d.items} />}
-          {d.merges.length > 0 && (
-            <>
-              <div className="hr" />
-              <h3 className="ai-h">The same thing twice?</h3>
-              <Proposals decide={decide} items={d.merges} />
-            </>
-          )}
-          {d.unclassified.length > 0 && (
-            <>
-              <div className="hr" />
-              <h3 className="ai-h">Fits no kind</h3>
-              <Proposals decide={decide} items={d.unclassified} />
-            </>
-          )}
-        </>
-      )}
+    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={nothingFound} empty="Nothing new found in your records.">
+      {(d) => {
+        // A recurring name already has a proposal. Keep its actions on the same row.
+        const leads = d.leads ?? [];
+        const shown = new Set(leads.map((l) => l.id));
+        const other = (p: Proposal) => !p.id || !shown.has(p.id);
+        const items = d.items.filter(other), unclassified = d.unclassified.filter(other);
+        const byId = new Map([...d.items, ...d.unclassified].flatMap((p) => p.id ? [[p.id, p] as const] : []));
+        return (
+          <>
+            {leads.length > 0 && <Discover leads={leads} proposals={byId} open={open} decide={decide}
+              ignore={(id) => void act("ignore", { id })} busy={busy} />}
+            {items.length > 0 && <Proposals decide={decide} items={items} />}
+            {d.merges.length > 0 && (
+              <>
+                <div className="hr" />
+                <h3 className="ai-h">The same thing twice?</h3>
+                <Proposals decide={decide} items={d.merges} />
+              </>
+            )}
+            {unclassified.length > 0 && (
+              <>
+                <div className="hr" />
+                <h3 className="ai-h">Fits no kind</h3>
+                <Proposals decide={decide} items={unclassified} />
+              </>
+            )}
+          </>
+        );
+      }}
     </Panel>
   );
   const packs = (

@@ -1,5 +1,5 @@
 import type { Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
-import type { Graph } from "./map";
+import type { Graph, Lead } from "./map";
 
 /** How a part of a kind is modelled, with its grounding. */
 export interface Modelled {
@@ -37,7 +37,15 @@ export interface Proposal {
   actions?: Text[];
 }
 
+/** A map lead on this machine, with the titles of its records and the links behind it. */
+export interface Discovery extends Lead {
+  id: Text;
+  dependencies?: Text[];
+  records: { id: Text; at: Text; kind: Text; source: string; title: string }[];
+}
+
 export interface Found {
+  leads?: Discovery[];
   items: Proposal[];
   /** Merge proposals: the same thing twice. */
   merges: Proposal[];

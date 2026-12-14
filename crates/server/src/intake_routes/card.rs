@@ -247,7 +247,7 @@ pub(super) fn attached(
 /// The day you stated each part you did: that of the oldest version since which it has
 /// stood unchanged. The first version is from when the app first read the entity, which
 /// can be after it was added.
-fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
+pub(crate) fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
     let parts = |p: &Profile| -> BTreeSet<String> {
         let stated = stated(p).into_iter();
         stated

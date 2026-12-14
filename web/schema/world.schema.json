@@ -792,6 +792,12 @@
     "Found": {
       "type": "object",
       "properties": {
+        "leads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Discovery"
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -819,6 +825,116 @@
         "unclassified"
       ],
       "additionalProperties": false
+    },
+    "Discovery": {
+      "type": "object",
+      "properties": {
+        "lead": {
+          "type": "string",
+          "enum": [
+            "missing_link",
+            "not_in_world",
+            "much_depends"
+          ]
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Named"
+          }
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is not in World yet, in the words of the records."
+        },
+        "count": {
+          "type": "number",
+          "minimum": 0
+        },
+        "why": {
+          "$ref": "#/definitions/Text"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "source",
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The newest records behind it."
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        }
+      },
+      "required": [
+        "count",
+        "entities",
+        "id",
+        "lead",
+        "name",
+        "records",
+        "why"
+      ],
+      "additionalProperties": false,
+      "description": "A map lead on this machine, with the titles of its records and the links behind it."
+    },
+    "Named": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "An entity by name, where an answer points to it."
     },
     "Proposal": {
       "type": "object",
