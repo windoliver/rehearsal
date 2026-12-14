@@ -1,5 +1,5 @@
 import type { Figure, Grounding, Item, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
-import type { Said } from "./ledger";
+import type { GraphEntity, Linked } from "./map";
 
 /** A belief, written as situation and behaviour. No type labels and no trait scores. */
 export interface Belief {
@@ -67,37 +67,7 @@ export interface Fidelity {
   figures: Figure[];
 }
 
-export interface Activity {
-  id: string;
-  sent: number;
-  received: number;
-  meetings: number;
-  turns: number;
-  shared: Record<string, number>;
-  sources: string[];
-  last: string;
-}
-
-/** One stored record, or one line of a transcript, as the card and the map show it. */
-export interface RecordLine {
-  at: string;
-  direction: string;
-  source: string;
-  title: string;
-  body: string;
-}
-
-/** A link to another entity: stated by you, or observed in shared records. */
-export interface LinkLine {
-  id: string;
-  name: string;
-  kind: string;
-  label: string;
-  incoming: boolean;
-  observed: boolean;
-  since?: string | null;
-}
-
+/** A question you have not answered yet. */
 export interface OpenQuestion {
   id: string;
   text: string;
@@ -105,7 +75,7 @@ export interface OpenQuestion {
   simulated: boolean;
 }
 
-/** An open item between you and the entity. */
+/** An open request or promise between you and the entity. */
 export interface Promised {
   id: string;
   way: "you_owe" | "owed_to_you";
@@ -113,42 +83,46 @@ export interface Promised {
   /** The sentence it came from. */
   sentence: string;
   due: string | null;
-  source: string | null;
-  at: string | null;
+  source: string;
+  at: string;
 }
 
-/** A live forecast about the entity. */
+/** A forecast about the entity that has no answer yet. */
 export interface Forecasted {
   id: string;
   text: string;
-  said: Said;
+  said:
+    | { shape: "outcomes"; p: Percent }
+    | { shape: "decimal"; lo: string; hi: string; unit: string }
+    | { shape: "number"; lo: number; hi: number; unit: string };
   at: string;
   due: string;
-  status: string;
 }
 
 interface Counted {
+  /** The order the list is in, in words to show beside it. */
+  sorted: Text;
   /**
-   * Everything of this type, counted by the server before `items` was cut.
+   * All there are, however many `items` has.
    * @minimum 0
    * @TJS-type integer
    */
   total: number;
-  /** The order `items` is in, in the words the map shows. */
-  order: Text;
 }
 
-/** One type of thing attached to an entity: its total, and the first few in order. */
+/** One type of what is attached to an entity (issue 165): its total and its first few. */
 export type Attached =
-  | (Counted & { type: "records"; items: RecordLine[] })
+  | (Counted & { type: "records"; items: GraphEntity["recent"] })
   | (Counted & { type: "statements"; items: ({ belief: Belief } | { part: Text; grounding: Grounding })[] })
-  | (Counted & { type: "links"; items: LinkLine[] })
-  | (Counted & { type: "topics"; items: { name: string; count: number }[] })
-  | (Counted & { type: "questions"; items: OpenQuestion[] })
+  | (Counted & { type: "links"; items: Linked[] })
+  | (Counted & { type: "topics"; items: GraphEntity["topics"] })
+  | (Counted & { type: "decisions"; items: OpenQuestion[] })
   | (Counted & { type: "promises"; items: Promised[] })
   | (Counted & { type: "forecasts"; items: Forecasted[] });
 
-export interface Overview extends Activity {
+export interface Overview extends GraphEntity {
+  /** Every type, also those with nothing attached. */
+  attached: Attached[];
   outgoing?: { name: string; previous: { to: string; label: string; direction: string; strength: string; since: string } }[];
   estimate?: { param: string; low: number; best: number; high: number; sure: number };
   update?: {
@@ -162,14 +136,8 @@ export interface Overview extends Activity {
     source: string | null;
     sample: number | null;
   };
-  recent: RecordLine[];
-  links: LinkLine[];
-  topics: { name: string; count: number }[];
-  observation?: { when: string; then: string };
-  decision?: OpenQuestion;
+  decision?: { id: string; text: string; at: string; simulated: boolean };
   recorded?: { id: string; text: string; at: string; choice: string };
-  /** What is attached, by type. Every type is present, with a total of 0 when it has none. */
-  attached: Attached[];
 }
 
 export interface EntityView extends ScreenBase {

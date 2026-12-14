@@ -58,7 +58,7 @@ function personSummary(v: Card, goal: Focus) {
 
 function contextSummary(v: Card, goal: Focus) {
   const input = v.modelled.find((m) => !m.method && m.part !== "Behaviour");
-  const link = v.overview.links.find((l) => !l.observed);
+  const link = v.overview.links.find((l) => l.known === "confirmed");
   const range = input?.range;
   const project = v.kind === "project";
   const suggestion =
@@ -97,7 +97,7 @@ function basis(v: Card) {
   const estimate = v.overview.estimate;
   const model = v.modelled.find((row) => row.method && row.part === "people/replied") ?? v.modelled.find((row) => row.method);
   const input = v.modelled.find((row) => !row.method && row.part !== "Behaviour");
-  const link = v.overview.links.find((l) => !l.observed);
+  const link = v.overview.links.find((l) => l.known === "confirmed");
   if (estimate)
     return {
       assumption: estimate.param + " · " + estimate.low + " to " + estimate.high + ", best " + estimate.best,
@@ -239,7 +239,7 @@ function Estimate({ v, intake }: { v: Card; intake: ReturnType<typeof useIntake>
           e.preventDefault();
           const data = new FormData(e.currentTarget);
           void intake.act("estimate", {
-            entity: v.overview.id,
+            entity: v.overview.node.id,
             previous: estimate,
             reviewed: update?.token,
             range: {

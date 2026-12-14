@@ -14,7 +14,7 @@ use commitments::records::Record;
 use commitments::{Commitments, Found};
 use kernel::api::{LogId, Row, Store};
 use kernel::engine::Frame;
-use kernel::ledger::{Forecast, Origin, SetupKey};
+use kernel::ledger::{Forecast, Origin, Resolution, Resolved, SettledBy, SetupKey};
 use kernel::nouns::{EntityId, Event, EventId, Span, Time, Value as Field};
 use kernel::questions::Distribution;
 use serde_json::{Value, json};
@@ -226,8 +226,9 @@ fn questions(db: &Db, now: Time) {
         .unwrap();
 }
 
-/// Six live forecasts about Maya, a backtest about her, and one about a colleague. They
-/// come before the questions: a dismissal writes to the same log, which keeps time order.
+/// Six live forecasts about Maya, the newest of them settled, a backtest about her, and
+/// one about a colleague. They come before the questions: a dismissal writes to the same
+/// log, which keeps time order.
 fn forecasts(db: &Db, now: Time) {
     let world = wire::world(db).unwrap();
     let template = world
@@ -257,8 +258,20 @@ fn forecasts(db: &Db, now: Time) {
         let yes = 0.5 + n as f64 / 100.;
         let said = BTreeMap::from([("yes".into(), yes), ("no".into(), 1. - yes)]);
         let f = Forecast::new(question, frame, Distribution::Outcomes(said), origin, at);
-        db.append(LogId::Ledger, at, &[Row::Forecast(f)], None)
-            .unwrap();
+        let answer = Resolution {
+            id: format!("answer-{n}"),
+            forecast: f.id.clone(),
+            found: Resolved::Value(Field::Text("yes".into())),
+            by: SettledBy::Rule,
+            cites: vec![],
+            as_of: at,
+            recorded_at: at,
+        };
+        let mut rows = vec![Row::Forecast(f)];
+        if n == 5 {
+            rows.push(Row::Resolution(answer));
+        }
+        db.append(LogId::Ledger, at, &rows, None).unwrap();
     }
 }
 
@@ -331,24 +344,27 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
             ("statements", 5 + modelled, 3),
             ("links", PROJECTS as u64 + COLLEAGUES as u64, 3),
             ("topics", 29, 3),
-            ("questions", 4, 3),
+            ("decisions", 4, 3),
             ("promises", 4, 3),
-            ("forecasts", 6, 3),
+            ("forecasts", 5, 3),
         ]
     );
 
-    // The totals agree with the counts the card already shows.
-    let o = &card["overview"];
-    assert_eq!(
-        o["sent"].as_u64().unwrap() + o["received"].as_u64().unwrap(),
-        group(&card, "records")["total"].as_u64().unwrap()
-    );
-    let figures = card["panels"]["communicates"]["data"]["figures"].to_string();
-    assert!(figures.contains("0 of 6 forecasts scored"), "{figures}");
+    // They are the totals of its node, here and on the whole map. A topic has none there.
+    let map = read(file, "/view/world")["panels"]["graph"]["data"].clone();
+    let nodes = map["nodes"].as_array().unwrap();
+    let maya = nodes.iter().find(|n| n["id"] == "maya").unwrap();
+    assert_eq!(*maya, card["overview"]["node"]);
+    for (kind, total, shown) in totals {
+        if kind != "topics" {
+            assert_eq!(maya["totals"][kind], total, "{kind}");
+        }
+        assert_eq!(map["caps"]["attached"], shown, "{kind}");
+    }
 
     // Each list starts where its stated order says.
-    let order = |kind| group(&card, kind)["order"].as_str().unwrap().to_owned();
-    assert_eq!(order("records"), "newest first");
+    let sorted = |kind| group(&card, kind)["sorted"].as_str().unwrap().to_owned();
+    assert_eq!(sorted("records"), "newest first");
     assert_eq!(
         column(group(&card, "records"), "body"),
         [
@@ -357,23 +373,23 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
             "I'll book the venue."
         ]
     );
-    assert!(order("links").starts_with("strongest first"));
+    assert!(sorted("links").starts_with("strongest first"));
     assert_eq!(
         column(group(&card, "links"), "label"),
         ["Reviews · up strong"; 3]
     );
-    assert_eq!(order("topics"), "most records first");
+    assert_eq!(sorted("topics"), "most records first");
     assert_eq!(group(&card, "topics")["items"][0]["name"], "Venue");
     assert_eq!(group(&card, "topics")["items"][0]["count"], 100);
     assert_eq!(
-        column(group(&card, "questions"), "text"),
+        column(group(&card, "decisions"), "text"),
         [
             "Should I ask about part 3?",
             "Should I ask about part 2?",
             "Should I ask about part 1?"
         ]
     );
-    assert_eq!(order("promises"), "due soonest first");
+    assert_eq!(sorted("promises"), "due soonest first");
     assert_eq!(
         column(group(&card, "promises"), "what"),
         [
@@ -386,7 +402,7 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
         column(group(&card, "promises"), "way"),
         ["you_owe", "owed_to_you", "owed_to_you"]
     );
-    assert_eq!(group(&card, "forecasts")["items"][0]["said"]["p"], 55.0);
+    assert_eq!(group(&card, "forecasts")["items"][0]["said"]["p"], 54.0);
 
     // "Show all" reads on in pages to the last item, each item once, under one total.
     let page =
@@ -415,11 +431,11 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
             assert!(seen.is_sorted_by(|a, b| a["at"].as_str() >= b["at"].as_str()));
         } else {
             // Every stated link by strength, then the colleagues by shared records.
-            let strength = |r: &Value| match r["label"].as_str().unwrap() {
-                "Reviews · up strong" => 1_003,
-                "Reviews · up medium" => 1_002,
-                "Reviews · up weak" => 1_001,
-                shared => shared.split(' ').next().unwrap().parse().unwrap(),
+            let strength = |r: &Value| match r["strength"].as_str() {
+                Some("strong") => 1_003,
+                Some("medium") => 1_002,
+                Some("weak") => 1_001,
+                _ => r["records"].as_u64().unwrap(),
             };
             assert!(seen.is_sorted_by(|a, b| strength(a) >= strength(b)));
         }
@@ -428,14 +444,16 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
     let (code, _) = send_json(
         file,
         "GET",
-        "/view/entity/maya/attached/secrets",
+        "/view/entity/maya/attached/other",
         &Value::Null,
     );
     assert_eq!(code, 400);
 
     // An entity with nothing attached says so, and the empty model part is not counted.
     let quiet = read(file, "/view/entity/project-1");
-    for g in quiet["overview"]["attached"].as_array().unwrap() {
+    let groups = quiet["overview"]["attached"].as_array().unwrap();
+    assert_eq!(groups.len(), 7);
+    for g in groups {
         let links = u64::from(g["type"] == "links");
         assert_eq!(g["total"], links, "{g}");
     }

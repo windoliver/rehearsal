@@ -364,14 +364,16 @@ fn world_reroutes_links_from_the_merged_entity_until_undo() {
     let pair = |v: &Value| v["found"]["data"]["merges"][0]["id"].clone();
     post(json!({"action":"merge","id":pair(&before)}));
     let merged = world();
+    let links = merged["graph"]["data"]["links"].as_array().unwrap();
+    assert_eq!(links.len(), 1);
     assert_eq!(
-        merged["graph"]["data"]["edges"],
-        json!([{"from":"a","to":"c","label":"Supports · up strong"}])
+        [&links[0]["from"], &links[0]["to"], &links[0]["label"]],
+        ["a", "c", "Supports · up strong"]
     );
     post(json!({"action":"undo","id":pair(&merged)}));
     assert_eq!(
-        world()["graph"]["data"]["edges"],
-        before["graph"]["data"]["edges"]
+        world()["graph"]["data"]["links"],
+        before["graph"]["data"]["links"]
     );
     running.stop();
 }

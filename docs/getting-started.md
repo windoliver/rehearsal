@@ -27,6 +27,8 @@ The [project skill](../integrations/skills/rehearsal/SKILL.md) needs no separate
 
 Ask **“Open the Rehearsal knowledge map with sample data”** or run `./start map`. Select **Walk through** to follow the original exchange, the model’s assumptions, and the simulated results. Choose **Open a run** to see one possible path.
 
+Choose a person, project or other entity on the map to see everything attached to it, by type, with the total of each. **Show all** lists the rest. Press Escape or click the background to fold it.
+
 [![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 
 Blue nodes show records and topics. Orange links show model assumptions. Green nodes show the decision and results. Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.

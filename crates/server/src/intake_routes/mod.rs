@@ -1,11 +1,10 @@
 //! #23. Both clients use the same draft, decision and card code. Serialise
 //! an entire load / decision / write so two tabs cannot confirm one proposal.
-mod attached;
-mod card;
-mod connections;
+pub(crate) mod access;
+pub(crate) mod card;
 mod world;
 
-use crate::{Route, RouteModule, Shared, context_items::ContextItems, wire};
+use crate::{Route, RouteModule, Shared, context_items::ContextItems, map::Page, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -60,7 +59,7 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                             Some(n) => n.parse().context("page takes a whole number")?,
                             None => 0,
                         };
-                        card::page(s, i, &id, items, attached::Page { kind, number })
+                        card::page(s, i, &id, items, &Page { kind, number })
                     })
                 },
             ),
@@ -322,6 +321,6 @@ fn edit(
     i.save_profile(profile)
 }
 
-fn kind_name(kind: &str) -> &str {
+pub(crate) fn kind_name(kind: &str) -> &str {
     kind.rsplit('/').next().unwrap_or(kind)
 }

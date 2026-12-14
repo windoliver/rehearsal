@@ -1,5 +1,4 @@
 //! The World graph, the kind list, record counts and the intake panel.
-use super::kind_name;
 use crate::remember::Door;
 use crate::{Shared, views::Panel};
 use anyhow::Result;
@@ -7,7 +6,7 @@ use intake::{Intake, Mode, questions};
 use kernel::nouns::Time;
 use kernel::schema::{Grounding, Target};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::Draft>> {
     match D::gateway(s.db()).map_err(anyhow::Error::msg)? {
@@ -23,50 +22,9 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
 
 pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     let db = s.db();
-    let scored: BTreeSet<String> = db.read_sql(|c| {
-        c.prepare(
-            "SELECT DISTINCT f.subject FROM forecasts f JOIN scores s ON f.id=s.forecast
-                   WHERE f.erased=0 AND f.origin!='backtest' AND f.subject IS NOT NULL",
-        )?
-        .query_map([], |r| r.get(0))?
-        .collect()
-    })?;
+    let records = i.records()?;
+    let crate::map::Model { map, scored, .. } = crate::map::read(s, i, &records)?;
     let world = i.world();
-    let mut nodes = vec![];
-    let mut edges = vec![];
-    let mut description = vec![];
-    for (n, (id, e)) in world.entities.iter().enumerate() {
-        let p = &i.profiles[id.as_str()];
-        let kind = kind_name(e.kind.as_str());
-        let is_scored = scored.contains(id.as_str())
-            || i.schema
-                .behaviours_of(&e.kind)
-                .any(|b| b.grounding == Grounding::Rule);
-        description.push(format!(
-            "{} ({kind}, {})",
-            p.name,
-            if is_scored {
-                "scored or exact"
-            } else {
-                "assumed"
-            }
-        ));
-        nodes.push(
-            json!({"id":id,"label":p.name,"kind":kind,"col":n%4,"row":n/4,"scored":is_scored}),
-        );
-    }
-    // Use the same projected endpoints as the engine, including links
-    // originally attached to either half of a merged identity.
-    for relation in &world.relations {
-        let from = relation.from.as_str();
-        let to = relation.to.as_str();
-        let label = &world.schema.relation_types[&relation.kind].about;
-        description.push(format!(
-            "{} → {} ({label})",
-            i.profiles[from].name, i.profiles[to].name
-        ));
-        edges.push(json!({"from":from,"to":to,"label":label}));
-    }
     let mut kinds = vec![];
     let reads = last_reads(s, i)?;
     for (id, k) in &i.schema.kinds {
@@ -156,18 +114,23 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         )
     })
     .collect();
+    let relations = map
+        .links
+        .iter()
+        .filter(|l| l.known == crate::map::Known::Confirmed)
+        .count();
     let count =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let summary = [
-        count(nodes.len(), "entity", "entities"),
-        count(edges.len(), "relation", "relations"),
+        count(map.nodes.len(), "entity", "entities"),
+        count(relations, "relation", "relations"),
         count(kinds.len(), "kind", "kinds"),
         count(drafts.len(), "draft", "drafts"),
     ]
     .join(" · ");
     Ok(
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
-            "graph":Panel::ready(json!({"nodes":nodes,"edges":edges,"activity":super::connections::overview(i,&i.records()?,None).0,"description":if description.is_empty(){"No entities".into()}else{description.join(". ")}})),
+            "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
             "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified})),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),

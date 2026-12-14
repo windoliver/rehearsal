@@ -212,35 +212,91 @@
     "Overview": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
+        "node": {
+          "$ref": "#/definitions/GraphNode"
         },
-        "sent": {
-          "type": "number"
+        "details": {
+          "$ref": "#/definitions/Details"
         },
-        "received": {
-          "type": "number"
-        },
-        "meetings": {
-          "type": "number"
-        },
-        "turns": {
-          "type": "number"
-        },
-        "shared": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "number"
-          }
-        },
-        "sources": {
+        "links": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/definitions/Linked"
+          },
+          "description": "Seen together first, then the links you confirmed."
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "direction",
+              "source",
+              "title",
+              "body"
+            ],
+            "additionalProperties": false
           }
         },
-        "last": {
-          "type": "string"
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "count": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "observation": {
+          "type": "object",
+          "properties": {
+            "when": {
+              "type": "string"
+            },
+            "then": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "when",
+            "then"
+          ],
+          "additionalProperties": false
+        },
+        "attached": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Attached"
+          },
+          "description": "Every type, also those with nothing attached."
         },
         "outgoing": {
           "type": "array",
@@ -364,55 +420,29 @@
           ],
           "additionalProperties": false
         },
-        "recent": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/RecordLine"
-          }
-        },
-        "links": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/LinkLine"
-          }
-        },
-        "topics": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "count": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "name",
-              "count"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "observation": {
+        "decision": {
           "type": "object",
           "properties": {
-            "when": {
+            "id": {
               "type": "string"
             },
-            "then": {
+            "text": {
               "type": "string"
+            },
+            "at": {
+              "type": "string"
+            },
+            "simulated": {
+              "type": "boolean"
             }
           },
           "required": [
-            "when",
-            "then"
+            "id",
+            "text",
+            "at",
+            "simulated"
           ],
           "additionalProperties": false
-        },
-        "decision": {
-          "$ref": "#/definitions/OpenQuestion"
         },
         "recorded": {
           "type": "object",
@@ -437,122 +467,345 @@
             "choice"
           ],
           "additionalProperties": false
-        },
-        "attached": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Attached"
-          },
-          "description": "What is attached, by type. Every type is present, with a total of 0 when it has none."
         }
       },
       "required": [
         "attached",
-        "id",
-        "last",
+        "details",
         "links",
-        "meetings",
-        "received",
+        "node",
         "recent",
-        "sent",
-        "shared",
-        "sources",
-        "topics",
-        "turns"
+        "topics"
       ],
       "additionalProperties": false
     },
-    "RecordLine": {
-      "type": "object",
-      "properties": {
-        "at": {
-          "type": "string"
-        },
-        "direction": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "body": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "at",
-        "direction",
-        "source",
-        "title",
-        "body"
-      ],
-      "additionalProperties": false,
-      "description": "One stored record, or one line of a transcript, as the card and the map show it."
-    },
-    "LinkLine": {
+    "GraphNode": {
       "type": "object",
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/definitions/Text"
         },
         "name": {
-          "type": "string"
+          "$ref": "#/definitions/Text"
         },
         "kind": {
-          "type": "string"
+          "$ref": "#/definitions/Text",
+          "description": "The kind without its pack's prefix, as the address of a card has it."
         },
-        "label": {
-          "type": "string"
+        "group": {
+          "$ref": "#/definitions/Text",
+          "description": "The id of its group."
         },
-        "incoming": {
-          "type": "boolean"
+        "col": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Grid column, from 0."
         },
-        "observed": {
-          "type": "boolean"
+        "row": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Grid row, from 0."
         },
-        "since": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "scored": {
+          "type": "boolean",
+          "description": "Scored or exact (solid), or assumed and not scored yet (dashed)."
+        },
+        "local": {
+          "type": "boolean",
+          "description": "It stays on this machine, by the rule the card applies before an agent reads it."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "active",
+            "quiet"
+          ],
+          "description": "Active with a record in the last 60 days or something open."
+        },
+        "score": {
+          "type": "number",
+          "description": "How much it matters to what is open now.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "totals": {
+          "$ref": "#/definitions/Totals"
+        },
+        "last": {
+          "type": "string",
+          "description": "The day of its last record. Empty if it has none."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "you": {
+          "type": "boolean",
+          "description": "The person using the app."
         }
       },
       "required": [
         "id",
         "name",
         "kind",
-        "label",
-        "incoming",
-        "observed"
+        "group",
+        "col",
+        "row",
+        "scored",
+        "local",
+        "state",
+        "score",
+        "totals",
+        "last",
+        "sources"
       ],
-      "additionalProperties": false,
-      "description": "A link to another entity: stated by you, or observed in shared records."
+      "additionalProperties": false
     },
-    "OpenQuestion": {
+    "Totals": {
       "type": "object",
       "properties": {
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Records that name it. What the app reads off a record is not another one."
+        },
+        "sent": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Messages from you to it alone, and from it."
+        },
+        "received": {
+          "type": "number",
+          "minimum": 0
+        },
+        "meetings": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Calendar events."
+        },
+        "turns": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Turns it speaks in transcripts."
+        },
+        "links": {
+          "type": "number",
+          "minimum": 0
+        },
+        "statements": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Statements on its card: from memory, stated by you, and modelled for its kind."
+        },
+        "decisions": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open decisions about it."
+        },
+        "promises": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open requests and promises between you and it."
+        },
+        "forecasts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open forecasts about it."
+        }
+      },
+      "required": [
+        "records",
+        "sent",
+        "received",
+        "meetings",
+        "turns",
+        "links",
+        "statements",
+        "decisions",
+        "promises",
+        "forecasts"
+      ],
+      "additionalProperties": false
+    },
+    "Details": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string"
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "about": {
+                "type": "string"
+              },
+              "unit": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Text"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "known": {
+                "type": "string",
+                "enum": [
+                  "observed",
+                  "stated",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "about",
+              "unit",
+              "value",
+              "known"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Those its kind's behaviours read, then the rest by name."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "about": {
+                "type": "string"
+              },
+              "count": {
+                "type": "number",
+                "minimum": 0
+              },
+              "last": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "about",
+              "count",
+              "last"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Most often first, then those no record shows yet."
+        }
+      },
+      "required": [
+        "about",
+        "attributes",
+        "events"
+      ],
+      "additionalProperties": false,
+      "description": "What a kind declares about an entity, with what its records say."
+    },
+    "Linked": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "The link in words."
+        },
+        "known": {
+          "$ref": "#/definitions/Known"
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "up",
+            "down",
+            null
+          ]
+        },
+        "strength": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "weak",
+            "medium",
+            "strong",
+            null
+          ]
+        },
+        "since": {
+          "$ref": "#/definitions/Text",
+          "description": "When it began: the date you gave, or the first record with both."
+        },
+        "records": {
+          "type": "number",
+          "description": "Records that name both ends."
+        },
         "id": {
-          "type": "string"
+          "$ref": "#/definitions/Text",
+          "description": "The other end."
         },
-        "text": {
-          "type": "string"
+        "name": {
+          "$ref": "#/definitions/Text"
         },
-        "at": {
-          "type": "string"
+        "kind": {
+          "$ref": "#/definitions/Text"
         },
-        "simulated": {
+        "relation": {
+          "$ref": "#/definitions/Text",
+          "description": "What kind of link it is."
+        },
+        "incoming": {
           "type": "boolean"
         }
       },
       "required": [
+        "direction",
         "id",
-        "text",
-        "at",
-        "simulated"
+        "incoming",
+        "kind",
+        "known",
+        "label",
+        "name",
+        "records",
+        "relation",
+        "since",
+        "strength"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "A link of one entity, from its side."
+    },
+    "Known": {
+      "type": "string",
+      "enum": [
+        "confirmed",
+        "observed"
+      ],
+      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
     },
     "Attached": {
       "anyOf": [
@@ -567,22 +820,47 @@
             "items": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/RecordLine"
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "direction": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "direction",
+                  "source",
+                  "title",
+                  "body"
+                ],
+                "additionalProperties": false
               }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
             },
             "total": {
               "type": "number",
-              "description": "Everything of this type, counted by the server before `items` was cut.",
+              "description": "All there are, however many `items` has.",
               "minimum": 0
-            },
-            "order": {
-              "$ref": "#/definitions/Text",
-              "description": "The order `items` is in, in the words the map shows."
             }
           },
           "required": [
             "items",
-            "order",
+            "sorted",
             "total",
             "type"
           ]
@@ -630,19 +908,19 @@
                 ]
               }
             },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
             "total": {
               "type": "number",
-              "description": "Everything of this type, counted by the server before `items` was cut.",
+              "description": "All there are, however many `items` has.",
               "minimum": 0
-            },
-            "order": {
-              "$ref": "#/definitions/Text",
-              "description": "The order `items` is in, in the words the map shows."
             }
           },
           "required": [
             "items",
-            "order",
+            "sorted",
             "total",
             "type"
           ]
@@ -658,22 +936,22 @@
             "items": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/LinkLine"
+                "$ref": "#/definitions/Linked"
               }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
             },
             "total": {
               "type": "number",
-              "description": "Everything of this type, counted by the server before `items` was cut.",
+              "description": "All there are, however many `items` has.",
               "minimum": 0
-            },
-            "order": {
-              "$ref": "#/definitions/Text",
-              "description": "The order `items` is in, in the words the map shows."
             }
           },
           "required": [
             "items",
-            "order",
+            "sorted",
             "total",
             "type"
           ]
@@ -705,19 +983,19 @@
                 "additionalProperties": false
               }
             },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
             "total": {
               "type": "number",
-              "description": "Everything of this type, counted by the server before `items` was cut.",
+              "description": "All there are, however many `items` has.",
               "minimum": 0
-            },
-            "order": {
-              "$ref": "#/definitions/Text",
-              "description": "The order `items` is in, in the words the map shows."
             }
           },
           "required": [
             "items",
-            "order",
+            "sorted",
             "total",
             "type"
           ]
@@ -728,7 +1006,7 @@
           "properties": {
             "type": {
               "type": "string",
-              "const": "questions"
+              "const": "decisions"
             },
             "items": {
               "type": "array",
@@ -736,19 +1014,19 @@
                 "$ref": "#/definitions/OpenQuestion"
               }
             },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
             "total": {
               "type": "number",
-              "description": "Everything of this type, counted by the server before `items` was cut.",
+              "description": "All there are, however many `items` has.",
               "minimum": 0
-            },
-            "order": {
-              "$ref": "#/definitions/Text",
-              "description": "The order `items` is in, in the words the map shows."
             }
           },
           "required": [
             "items",
-            "order",
+            "sorted",
             "total",
             "type"
           ]
@@ -767,19 +1045,19 @@
                 "$ref": "#/definitions/Promised"
               }
             },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
             "total": {
               "type": "number",
-              "description": "Everything of this type, counted by the server before `items` was cut.",
+              "description": "All there are, however many `items` has.",
               "minimum": 0
-            },
-            "order": {
-              "$ref": "#/definitions/Text",
-              "description": "The order `items` is in, in the words the map shows."
             }
           },
           "required": [
             "items",
-            "order",
+            "sorted",
             "total",
             "type"
           ]
@@ -798,25 +1076,25 @@
                 "$ref": "#/definitions/Forecasted"
               }
             },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
             "total": {
               "type": "number",
-              "description": "Everything of this type, counted by the server before `items` was cut.",
+              "description": "All there are, however many `items` has.",
               "minimum": 0
-            },
-            "order": {
-              "$ref": "#/definitions/Text",
-              "description": "The order `items` is in, in the words the map shows."
             }
           },
           "required": [
             "items",
-            "order",
+            "sorted",
             "total",
             "type"
           ]
         }
       ],
-      "description": "One type of thing attached to an entity: its total, and the first few in order."
+      "description": "One type of what is attached to an entity (issue 165): its total and its first few."
     },
     "Belief": {
       "type": "object",
@@ -902,6 +1180,31 @@
       ],
       "description": "The closed list of groundings (design section 03)."
     },
+    "OpenQuestion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "simulated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "at",
+        "simulated"
+      ],
+      "additionalProperties": false,
+      "description": "A question you have not answered yet."
+    },
     "Promised": {
       "type": "object",
       "properties": {
@@ -929,16 +1232,10 @@
           ]
         },
         "source": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "at": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [
@@ -951,7 +1248,7 @@
         "at"
       ],
       "additionalProperties": false,
-      "description": "An open item between you and the entity."
+      "description": "An open request or promise between you and the entity."
     },
     "Forecasted": {
       "type": "object",
@@ -963,15 +1260,80 @@
           "type": "string"
         },
         "said": {
-          "$ref": "#/definitions/Said"
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "shape": {
+                  "type": "string",
+                  "const": "outcomes"
+                },
+                "p": {
+                  "$ref": "#/definitions/Percent"
+                }
+              },
+              "required": [
+                "shape",
+                "p"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "shape": {
+                  "type": "string",
+                  "const": "decimal"
+                },
+                "lo": {
+                  "type": "string"
+                },
+                "hi": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "shape",
+                "lo",
+                "hi",
+                "unit"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "shape": {
+                  "type": "string",
+                  "const": "number"
+                },
+                "lo": {
+                  "type": "number"
+                },
+                "hi": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "shape",
+                "lo",
+                "hi",
+                "unit"
+              ],
+              "additionalProperties": false
+            }
+          ]
         },
         "at": {
           "type": "string"
         },
         "due": {
-          "type": "string"
-        },
-        "status": {
           "type": "string"
         }
       },
@@ -980,83 +1342,10 @@
         "text",
         "said",
         "at",
-        "due",
-        "status"
+        "due"
       ],
       "additionalProperties": false,
-      "description": "A live forecast about the entity."
-    },
-    "Said": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "shape": {
-              "type": "string",
-              "const": "outcomes"
-            },
-            "p": {
-              "$ref": "#/definitions/Percent"
-            }
-          },
-          "required": [
-            "shape",
-            "p"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "shape": {
-              "type": "string",
-              "const": "decimal"
-            },
-            "lo": {
-              "$ref": "#/definitions/Text"
-            },
-            "hi": {
-              "$ref": "#/definitions/Text"
-            },
-            "unit": {
-              "$ref": "#/definitions/Text"
-            }
-          },
-          "required": [
-            "shape",
-            "lo",
-            "hi",
-            "unit"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "shape": {
-              "type": "string",
-              "const": "number"
-            },
-            "lo": {
-              "type": "number"
-            },
-            "hi": {
-              "type": "number"
-            },
-            "unit": {
-              "$ref": "#/definitions/Text"
-            }
-          },
-          "required": [
-            "shape",
-            "lo",
-            "hi",
-            "unit"
-          ],
-          "additionalProperties": false
-        }
-      ],
-      "description": "What the forecast said, in its answer shape."
+      "description": "A forecast about the entity that has no answer yet."
     },
     "Percent": {
       "type": "number",
