@@ -16,11 +16,14 @@ import { ItemList } from "../parts/Lists";
 
 const NW = 130, NH = 40, PX = 45;
 
+/** The links you confirmed. The grid draws no pair that was only seen together. */
+const confirmed = (g: Graph) => g.links.filter((l) => l.known === "confirmed");
+
 /** Use the existing grid slots, placing connected nodes in edge order.
  * Keep shared endpoints once and fill the remaining slots with isolated nodes. */
 export function layoutGraph(g: Graph, narrow: boolean) {
   const byId = new Map(g.nodes.map((node) => [node.id, node]));
-  const order = new Set(g.edges.flatMap(({ from, to }) => [from, to]));
+  const order = new Set(confirmed(g).flatMap(({ from, to }) => [from, to]));
   for (const id of byId.keys()) order.add(id);
   return [...order].filter((id) => byId.has(id)).map((id, index) => {
     const { row, col } = g.nodes[index];
@@ -40,10 +43,11 @@ function WorldGraph({ g }: { g: Graph }) {
     phone.addEventListener("change", update);
     return () => phone.removeEventListener("change", update);
   }, []);
+  const links = confirmed(g);
   const nodes = live ? layoutGraph(g, narrow) : g.nodes;
   const DX = live ? 235 : 200;
   const DY = live ? 112 : 85;
-  const PY = live && g.edges.length ? 51 : 20;
+  const PY = live && links.length ? 51 : 20;
   const cols = Math.max(...nodes.map((n) => n.col)) + 1;
   const rowsN = Math.max(...nodes.map((n) => n.row)) + 1;
   const W = PX * 2 + DX * (cols - 1) + NW, H = PY * 2 + DY * (rowsN - 1) + NH;
@@ -57,7 +61,7 @@ function WorldGraph({ g }: { g: Graph }) {
             <path className="wa" d="M0 0L10 5L0 10z" />
           </marker>
         </defs>
-        {g.edges.map((e, index) => {
+        {links.map((e, index) => {
           const a = at.get(e.from), b = at.get(e.to);
           if (!a || !b) return null;
           let d: string, lx: number, ly: number, anchor: "start" | "middle";
@@ -90,7 +94,7 @@ function WorldGraph({ g }: { g: Graph }) {
             d = `M${x1} ${y1}L${x2} ${y2}`;
             [lx, ly, anchor] = [(x1 + x2) / 2 + 8, (y1 + y2) / 2, "start"];
           }
-          const label = live ? e.label.split(" · ")[0] : e.label;
+          const label = live ? e.kind : e.label;
           return (
             <g key={`${e.from}-${e.to}-${index}`}>
               <path className="we" d={d} markerEnd="url(#arrow)" />
@@ -101,12 +105,12 @@ function WorldGraph({ g }: { g: Graph }) {
           );
         })}
         {[...at.values()].map(({ x, y, n }) => (
-          <a key={n.id} href={live ? `/world/${n.kind}/${n.id}` : undefined} aria-label={live ? n.label : undefined}>
-          {live && <title>{n.label} · {n.kind}</title>}
+          <a key={n.id} href={live ? `/world/${n.kind}/${n.id}` : undefined} aria-label={live ? n.name : undefined}>
+          {live && <title>{n.name} · {n.kind}</title>}
           <g data-node={n.id} data-scored={String(n.scored)}>
             <rect className={`wn${n.you ? " wn-a" : ""}${n.scored ? "" : " wn-d"}`} x={x} y={y} width={NW} height={NH} rx={6} />
             <text className="wt" x={x + NW / 2} y={y + 18} textAnchor="middle">
-              {live && n.label.length > 18 ? n.label.slice(0, 17) + "…" : n.label}
+              {live && n.name.length > 18 ? n.name.slice(0, 17) + "…" : n.name}
             </text>
             <text className="wk" x={x + NW / 2} y={y + 32} textAnchor="middle">
               {live && n.kind.length > 10 && !n.scored ? `${n.kind.slice(0, 9)}… · assumed` : n.scored ? n.kind : `${n.kind} · assumed`}
@@ -116,10 +120,10 @@ function WorldGraph({ g }: { g: Graph }) {
         ))}
       </svg>
     </div>
-      {live && g.edges.length > 0 && <div className="src relation-list">{g.edges.map((e, index) => {
+      {live && links.length > 0 && <div className="src relation-list">{links.map((e, index) => {
         const a = at.get(e.from)?.n, b = at.get(e.to)?.n;
         return a && b && <div key={index}>
-          <Link href={`/world/${a.kind}/${a.id}`}>{a.label}</Link> → <Link href={`/world/${b.kind}/${b.id}`}>{b.label}</Link> · {e.label}
+          <Link href={`/world/${a.kind}/${a.id}`}>{a.name}</Link> → <Link href={`/world/${b.kind}/${b.id}`}>{b.name}</Link> · {e.label}
         </div>;
       })}</div>}
     </>
@@ -174,9 +178,10 @@ export function World({ which }: { which: string }) {
   const hasBehaviour = kinds.status === "ready" && kinds.data.items.some(
     (kind) => kind.count > 0 && kind.modelled.some((part) => part.detail),
   );
+  const links = graph.status === "ready" ? confirmed(graph.data).length : 0;
   const summary = live && graph.status === "ready"
     ? [`${graph.data.nodes.length} confirmed`,
-       graph.data.edges.length > 0 && `${graph.data.edges.length} modelled ${graph.data.edges.length === 1 ? "link" : "links"}`,
+       links > 0 && `${links} modelled ${links === 1 ? "link" : "links"}`,
        "Shared records show who appeared together."].filter(Boolean).join(" · ")
     : vs.status === "ready" ? vs.view.summary : "";
   const intake = p((v) => v.panels.intake);
@@ -277,7 +282,7 @@ export function World({ which }: { which: string }) {
           note={live ? "Select a node to show details" : "solid box: scored or exact · dashed box: assumed, not scored yet"}
           panel={graph} isEmpty={(d) => d.nodes.length === 0}
           empty={live && new URLSearchParams(location.search).has("focus") ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
-          {(d) => live && served("entity") && (hasBehaviour || d.activity?.length || d.nodes.some(n=>n.kind==="person") || new URLSearchParams(location.search).has("focus"))
+          {(d) => live && served("entity") && (hasBehaviour || d.nodes.some((n) => n.totals.records > 0) || /[?&](focus|ask)=/.test(location.search))
             ? <KnowledgeMap graph={d} /> : <WorldGraph g={d} />}
         </Panel>
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&

@@ -1,41 +1,5 @@
 import type { Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
-import type { Activity } from "./entity";
-
-export interface GraphNode {
-  id: Text;
-  label: Text;
-  kind: Text;
-  /**
-   * Grid column, from 0.
-   * @minimum 0
-   * @TJS-type integer
-   */
-  col: number;
-  /**
-   * Grid row, from 0.
-   * @minimum 0
-   * @TJS-type integer
-   */
-  row: number;
-  /** Scored or exact (solid), or assumed and not scored yet (dashed). */
-  scored: boolean;
-  /** The person using the app. */
-  you?: boolean;
-}
-
-export interface GraphEdge {
-  from: Text;
-  to: Text;
-  label: Text;
-}
-
-export interface Graph {
-  activity?: Activity[];
-  /** The graph in words, for a screen reader. */
-  description: Text;
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-}
+import type { Graph } from "./map";
 
 /** How a part of a kind is modelled, with its grounding. */
 export interface Modelled {

@@ -13,6 +13,7 @@ pub mod inbox;
 pub mod intake;
 pub mod items;
 pub mod ledger;
+mod map;
 pub mod mcp;
 mod methods;
 pub mod modules;

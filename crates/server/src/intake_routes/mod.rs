@@ -1,14 +1,14 @@
 //! #23. Both clients use the same draft, decision and card code. Serialise
 //! an entire load / decision / write so two tabs cannot confirm one proposal.
-mod card;
-mod connections;
+pub(crate) mod access;
+pub(crate) mod card;
 mod world;
 
 use crate::{Route, RouteModule, Shared, context_items::ContextItems, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, RawQuery, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -19,8 +19,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone)]
-struct Routes {
+#[derive(Clone, Default)]
+pub(crate) struct Routes {
     serial: Arc<Mutex<()>>,
 }
 
@@ -31,11 +31,10 @@ pub fn routes(items: ContextItems) -> RouteModule {
 /// Deployments with a gateway register intake::naming_prompt and supply
 /// the same Door that provides the memory job with its gateway.
 pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule {
-    let base = Routes {
-        serial: Arc::default(),
-    };
+    let base = Routes::default();
     let world = base.clone();
     let card = base.clone();
+    let records = base.clone();
     let context = base.clone();
     RouteModule {
         name: "intake",
@@ -49,6 +48,12 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                     card.run(s, move |s, i| card::view(s, i, &id, items))
                 },
             ),
+            Route::get(
+                "/view/entity/{entity}/records",
+                move |State(s), Path(id): Path<String>, RawQuery(query)| {
+                    records.run(s, move |s, i| card::records(s, i, &id, query.as_deref()))
+                },
+            ),
             Route::post("/context", move |State(s), Json(q): Json<Query>| {
                 context.run(s, move |s, i| card::context(s, i, &q.entity, items))
             }),
@@ -60,7 +65,7 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
 }
 
 impl Routes {
-    async fn run(
+    pub(crate) async fn run(
         self,
         s: Shared,
         work: impl FnOnce(&Shared, &mut Intake<'_>) -> Result<Value> + Send + 'static,
@@ -81,7 +86,7 @@ impl Routes {
             Ok(Err(e)) => (StatusCode::BAD_REQUEST, json!({"error":format!("{e:#}")})),
             Err(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"The card could not be read"}),
+                json!({"error":"World could not be read"}),
             ),
         };
         (code, [(header::CACHE_CONTROL, "no-store")], Json(data)).into_response()
@@ -307,6 +312,6 @@ fn edit(
     i.save_profile(profile)
 }
 
-fn kind_name(kind: &str) -> &str {
+pub(crate) fn kind_name(kind: &str) -> &str {
     kind.rsplit('/').next().unwrap_or(kind)
 }
