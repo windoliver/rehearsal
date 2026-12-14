@@ -8,9 +8,23 @@ Compare your options before you act. Trace the evidence behind each choice, then
 
 [Film with sound · 42s](docs/media/birthday-kite/film.mp4?raw=1) · [Watch the real app compare deliveries · 28s](docs/media/demos/order.md) · [All 14 demos](docs/media/demos/README.md)
 
+## Install
+
+Paste this into Claude Code or Codex. It needs no build tools and no copy of this repository.
+
+```text
+Install Rehearsal for me and open it. Follow "For agents" in https://github.com/windoliver/rehearsal/blob/main/docs/install.md
+```
+
+**No agent?** Run this on macOS or Linux, then `rehearsal up`. [Install guide](docs/install.md)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.sh | sh
+```
+
 ## Quickstart
 
-Open this repository and enter **one command in your agent chat**.
+To build from source and let your agent guide you, open this repository and enter **one command in your agent chat**.
 
 | Claude Code | Codex |
 |---|---|

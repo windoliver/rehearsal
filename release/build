@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# One release archive for this machine (design §15 "Release"; package 6.3, sentence 6),
-# run by hand at release, once on each platform. Nothing runs on push or on a pull
-# request.
+# One release archive for this machine (design §15 "Release"; package 6.3, sentence 6).
+# At release, .github/workflows/release.yml runs it on each platform.
 #
 #   release/build [--out DIR] [--base-url URL] [--pins FILE] [--binary FILE] [--unsigned]
 #
@@ -19,7 +18,9 @@
 #    release.pins, or --pins FILE): the plugin's launcher runs nothing else.
 #
 # Without the signing identity, the notary profile or the SSH key the build stops,
-# unless --unsigned is given; an unsigned archive is for a test, never for a release.
+# unless --unsigned is given. The workflow gives it and signs the archives' provenance
+# instead. macOS runs that binary when install.sh or the plugin fetched it, and blocks a
+# browser's download until a Developer ID signs it (docs/install.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -41,7 +42,7 @@ done
 
 need() {
   if [[ -z ${!1:-} ]] && ! $unsigned; then
-    printf 'release/build: set %s, or pass --unsigned for a test archive\n' "$1" >&2
+    printf 'release/build: set %s, or pass --unsigned\n' "$1" >&2
     exit 1
   fi
 }
@@ -119,5 +120,5 @@ old_base=$(sed -n 's/^base //p' "$pins" 2>/dev/null || true)
 mv "$pins.new" "$pins"
 
 printf 'release/build: %s\n  %s\n' "$out/$archive" "$line"
-$unsigned && printf '  unsigned: for a test only\n'
+$unsigned && printf '  unsigned\n'
 exit 0
