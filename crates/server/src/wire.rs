@@ -12,6 +12,10 @@
 //!   is the template's horizon counted in working time: whole days as working days,
 //!   whole hours as working hours (§08 "Reply window"). Working hours are yours, from
 //!   `settings.toml`, in the machine's time zone.
+//! - It opens the people pack's own reply questions too (issue #151). They settle on
+//!   `people/replied`, which a later pass writes without saying what it answers, so a
+//!   question opened by a message is settled by the reply message itself. The engine plays
+//!   the message as the pack's `people/message`, as a choice to send one does.
 //! - A dated event a pack declares opens a question too (§07 "every dated event another
 //!   kind declares"; issue 63): an observed event of a type that one of the pack's choice
 //!   templates injects opens each question that choice opens, for each entity of the
@@ -44,17 +48,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::path::Path;
 
+use advisor::situations::asks;
 use ingest::Hooks;
-use ingest::job::Wire;
+use ingest::job::{self, Wire};
 use jiff::tz::TimeZone;
 use kernel::api::{Cursor, Row, Source};
 use kernel::engine::World;
 use kernel::nouns::{
     Change, Entity, EntityId, Event, EventType, KindId, Relation, SourceId, Span, Time, Value,
 };
-use kernel::questions::Predicate;
+use kernel::questions::{Predicate, QuestionTemplate};
 use kernel::schema::records::is_record_type;
-use kernel::schema::{Manifest, Pack, Schema, load_pack};
+use kernel::schema::{ChoiceTemplate, Manifest, Pack, Schema, load_pack};
 use schedule::{JobContext, JobModule, JobSpec, Stage, cadence};
 use scoring::calendar::{Calendars, Window, WorkingHours};
 use scoring::observe::{Automated, Handles, MESSAGE, REPLY};
@@ -223,14 +228,30 @@ impl<M: Model> Hooks for ScoringHooks<M> {
         if !self.found.could_open(record) {
             return Ok(());
         }
-        let cites = M::open(&self.found.scoring(), db, record, now)?;
+        let scoring = self.found.scoring();
+        if !scoring.opens(record) {
+            return Ok(());
+        }
+        let cites = {
+            let mut last = self.last.borrow_mut();
+            let kept =
+                settlement::Checkpoint::after(&mut last, db, now, &self.found.handles, &[], None)?;
+            let held = || kept.logs.borrow().ledger().forecasts().len();
+            let before = held();
+            let cites = M::open(&scoring.with_logs(&kept.logs), db, record, now)?;
+            let opened = held() - before;
+            kept.wrote(opened);
+            cites
+        };
         // A citation the door refuses is not recorded; the forecast stands without it.
         remember::cite(db, record, &cites, now).map(|_| ())
     }
 
     fn settle(&self, db: &Db, now: Time) -> Result<(), String> {
         self.last.take();
-        if !has_forecasts(db)? {
+        // A read that is storing settles as it goes, and only it knows what it has yet to
+        // store. Its last step leaves nothing for this one to settle.
+        if !has_forecasts(db)? || job::reading(db).map_err(|e| e.to_string())? {
             return Ok(());
         }
         let settled = self
@@ -252,17 +273,26 @@ impl<M: Model> Hooks for ScoringHooks<M> {
         now: Time,
         rows: &[Row],
         cursor: Option<&Cursor>,
+        coming: Option<Time>,
     ) -> Result<(), String> {
-        let moved = settlement::Checkpoint::settle_after(
-            &mut self.last.borrow_mut(),
-            &self.found,
-            db,
-            now,
-            rows,
-            cursor,
-        )?;
+        let mut last = self.last.borrow_mut();
+        if last.is_none() && !has_forecasts(db)? {
+            return Ok(());
+        }
+        let handles = &self.found.handles;
+        let kept = settlement::Checkpoint::after(&mut last, db, now, handles, rows, cursor)?;
+        let scoring = self.found.scoring();
+        let settled = match scoring.settle_from(db, kept.logs.get_mut(), coming) {
+            Ok(settled) => settled,
+            Err(e) => {
+                *last = None;
+                return Err(e.to_string());
+            }
+        };
+        let moved = settled.resolved + settled.corrected;
+        kept.wrote(moved + settled.voided + settled.scored);
         // As in `settle`: a new resolution or correction steps the beliefs cited.
-        if moved {
+        if moved > 0 {
             remember::settle(db, now)?;
         }
         Ok(())
@@ -462,20 +492,40 @@ fn entities(db: &Db, schema: &Schema) -> Result<BTreeMap<EntityId, Entity>, Stri
     Ok(out)
 }
 
-/// A message you send opens each template a reply settles.
+/// A message you send opens each template a reply settles, and each reply question a
+/// choice to send a message opens: one its template settles on the pack's own
+/// `people/replied`, such as whether they reply or how long until they do.
 pub fn reply_rules(schema: &Schema) -> Vec<OpenRule> {
+    let by_message =
+        |t: &QuestionTemplate| t.settle.is_none() && t.observer.as_deref() == Some(REPLY);
+    let by_event = |t: &QuestionTemplate| {
+        let replied = match &t.settle {
+            Some(Predicate::EventBy { event } | Predicate::TimeTo { event }) => event,
+            _ => return false,
+        };
+        replied.as_str() == asks::REPLIED
+            && schema.choices.values().any(|c| {
+                c.for_kind == t.about && c.opens.contains(&t.question) && injects(c, asks::SENT)
+            })
+    };
     schema
         .questions
         .values()
-        .filter(|t| t.settle.is_none() && t.observer.as_deref() == Some(REPLY))
+        .filter(|t| by_message(t) || by_event(t))
         .map(|t| OpenRule {
             on: EventType::new(MESSAGE),
             when: BTreeMap::from([("is_from_self".to_owned(), Value::Bool(true))]),
             via: Vec::new(),
             opens: t.question.clone(),
             window: window(t.horizon),
+            plays: by_event(t).then(|| EventType::new(asks::SENT)),
         })
         .collect()
+}
+
+fn injects(choice: &ChoiceTemplate, event: &str) -> bool {
+    matches!(&choice.change, Change::Inject(injects)
+        if injects.iter().any(|i| i.event.as_str() == event))
 }
 
 /// A dated event a pack declares opens each question a choice that injects it opens: the
@@ -509,6 +559,7 @@ pub fn dated_rules(schema: &Schema) -> Vec<OpenRule> {
                     via: Vec::new(),
                     opens: q.clone(),
                     window: Window::Horizon,
+                    plays: None,
                 });
             }
         }

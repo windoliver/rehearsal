@@ -162,6 +162,8 @@ test("an entity expands in place to everything attached to it, by type, and fold
     await map.locator(".km-plane").click({ position: { x: 320, y: 8 } });
     await expect(ring(label)).toHaveCount(0);
     expect(await places()).toEqual(folded);
+    // What you had chosen is still beside the map.
+    await expect(detail.getByRole("link", { name: `Open ${label}’s card ↗` })).toBeVisible();
 
     await page.setViewportSize({ width: 360, height: 810 });
     await maya.click();

@@ -471,6 +471,12 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
         assert_eq!(g["total"], links, "{g}");
     }
 
+    // Messages to someone else that only copy a colleague count as records, and their
+    // subjects are not a topic with that colleague.
+    let copied = read(file, "/view/entity/colleague-9");
+    assert_eq!(group(&copied, "records")["total"], 10);
+    assert_eq!(group(&copied, "topics")["total"], 0);
+
     // A record taken back leaves the total, as it leaves the card.
     let mut gone = message("m7", now, MAYA, &[YOU.into()], "", "");
     gone.id = EventId::new("m7-gone");

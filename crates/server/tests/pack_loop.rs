@@ -564,5 +564,5 @@ fn an_archived_pack_opens_nothing_new_and_its_open_forecast_settles_and_replays(
         view: &view,
     };
     let again = engine.predict(&f.question, &f.frame, &seen).unwrap();
-    assert_eq!(again, f.distribution, "the forecast replays");
+    assert_eq!(again, Some(f.distribution), "the forecast replays");
 }
