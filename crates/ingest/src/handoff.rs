@@ -19,6 +19,8 @@
 //! `amount`, `currency`, `counterparty`, `memo`, `pending`) and `document` (`title`,
 //! `media_type`, `body_text`, `pages`). Every record has `native_id` and `source_ts`, and
 //! may have `edited_at`; `"deleted": true` with only those is a delete at the source.
+//! An `event` sent again under its `native_id` with other details, such as another
+//! `status`, is its next version.
 //!
 //! An agent marks a message `"automated": true` when its connector shows a machine sent
 //! it: an `Auto-Submitted`, `List-Id` or `Precedence: bulk` header, or a bot id. The
