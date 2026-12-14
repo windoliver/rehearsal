@@ -1,0 +1,117 @@
+//! `rehearsal note` (issue 137): a draft status note of the week, for someone else. It
+//! calls the running server's route, starting the server first if none runs.
+//!
+//! - `note [--lines N] [--json]`: from the week's records, what landed, what is waiting
+//!   and on whom since when, what you decided and what is next, at most N lines (12
+//!   unless set), grouped by project, each line citing its record.
+//!
+//! The note goes to standard output, to edit and copy; the rule that orders its lines,
+//! and how many were left out, go to standard error beside it. Nothing is sent.
+
+use std::process::{Command as Process, ExitCode, Stdio};
+use std::time::Duration;
+
+use serde_json::Value;
+use server::ServerFile;
+use server::client;
+use server::commands::{Command, CommandModule, Context};
+
+pub fn module() -> CommandModule {
+    CommandModule {
+        name: "status note",
+        commands: vec![Command {
+            name: "note",
+            about: "note [--lines N] [--json]: a draft status note of the week for someone else, grouped by project; nothing is sent",
+            hidden: false,
+            run: note,
+        }],
+    }
+}
+
+const USAGE: &str = "rehearsal note [--lines N] [--json]";
+
+/// How long the draft may take.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// The running server, started if none runs.
+fn server(ctx: &Context) -> Result<ServerFile, String> {
+    if let Some(file) = client::running_server(&ctx.data) {
+        return Ok(file);
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+    let up = Process::new(exe)
+        .arg("--data")
+        .arg(&ctx.data)
+        .arg("up")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("the server could not be started: {e}"))?;
+    if !up.status.success() {
+        return Err(String::from_utf8_lossy(&up.stderr).trim().to_owned());
+    }
+    client::running_server(&ctx.data).ok_or_else(|| "the server started but does not answer".into())
+}
+
+fn usage() -> ExitCode {
+    eprintln!("usage: {USAGE}");
+    ExitCode::from(2)
+}
+
+fn note(ctx: &Context, args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut lines: Option<usize> = None;
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--lines" => match rest.next().map(|n| n.parse()) {
+                Some(Ok(n)) => lines = Some(n),
+                _ => return usage(),
+            },
+            _ => return usage(),
+        }
+    }
+    let file = match server(ctx) {
+        Ok(f) => f,
+        Err(why) => {
+            eprintln!("rehearsal note: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let path = match lines {
+        Some(n) => format!("/status-note?lines={n}"),
+        None => "/status-note".to_owned(),
+    };
+    let reply = match client::request(&file, "GET", &path, WAIT) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("rehearsal note: the server did not answer: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let body: Value = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
+    if reply.status != 200 {
+        let why = body["error"].as_str().unwrap_or("the server refused it");
+        eprintln!("rehearsal note: {why}");
+        return ExitCode::FAILURE;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        );
+        return ExitCode::SUCCESS;
+    }
+    print!("{}", body["text"].as_str().unwrap_or_default());
+    eprintln!();
+    eprintln!("{}", body["order"].as_str().unwrap_or_default());
+    match body["left_out"].as_u64().unwrap_or(0) {
+        0 => {}
+        1 => eprintln!("1 more line is left out, past the limit."),
+        n => eprintln!("{n} more lines are left out, past the limit."),
+    }
+    eprintln!("A draft: edit it and copy it. Nothing is sent.");
+    ExitCode::SUCCESS
+}
