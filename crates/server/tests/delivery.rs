@@ -117,7 +117,7 @@ fn deliver(root: &Path, now: Time) {
     let db = Db::open(root).unwrap();
     let job = server::delivery::jobs::<Recording>().jobs.remove(0);
     assert_eq!(job.name, "deliver");
-    (job.run)(&JobContext { db: &db, now }).unwrap();
+    (job.run)(&JobContext::new(&db, now)).unwrap();
 }
 
 /// `minutes` after midnight on the machine's clock, on 2 December 2026 (a Wednesday)

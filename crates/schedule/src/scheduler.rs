@@ -4,6 +4,7 @@
 //! waiting ──its time comes──▶ running ──▶ waiting, due again one period on
 //! waiting ──missed while the server was down──▶ runs once at the next start
 //! running ──fails 3 times──▶ paused, shown with its last error
+//! running ──leaves work when the server stops──▶ waiting, still due
 //! ```
 //!
 //! A job is due when its time has come. [`Scheduler::run_due`] runs each due job once, in
@@ -11,6 +12,9 @@
 //! missed many times while the server was down runs once. A failed job is tried again
 //! after [`RETRY_AFTER`], or at its next time if that comes sooner; after [`PAUSE_AFTER`]
 //! failures in a row it is paused and does not run again by itself.
+//!
+//! The server stops between two jobs ([`Scheduler::run_due_until`]). The jobs left are
+//! still due, so the next start runs them as it runs any missed job.
 
 use std::panic::{self, AssertUnwindSafe};
 
@@ -126,8 +130,24 @@ impl Scheduler {
 
     /// Run each job due at `now` once, in order, and record what happened.
     pub fn run_due(&self, db: &Db, now: Time) -> Result<Vec<Ran>, StoreError> {
+        self.run_due_until(db, now, &|| false)
+    }
+
+    /// [`Scheduler::run_due`], until `stop` says so. No job starts after that, and the one
+    /// running ends by itself: it is not cut off, and may ask through
+    /// [`JobContext::stopping`]. A job that left work because of it is not in the list
+    /// returned. It and the jobs that did not start are still due.
+    pub fn run_due_until(
+        &self,
+        db: &Db,
+        now: Time,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Ran>, StoreError> {
         let mut ran = Vec::new();
         for name in self.due(db, now)? {
+            if stop() {
+                break;
+            }
             let job = self.jobs.get(name).expect("a registered job");
             db.write_sql(|tx| {
                 tx.execute(
@@ -135,11 +155,20 @@ impl Scheduler {
                     [name],
                 )
             })?;
-            let context = JobContext { db, now };
+            let context = JobContext::until(db, now, stop);
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| (job.run)(&context)))
                 .unwrap_or_else(|panicked| {
                     Err(format!("the job panicked: {}", reason(&*panicked)))
                 });
+            if outcome.is_ok() && context.heard_stop() {
+                db.write_sql(|tx| {
+                    tx.execute(
+                        "UPDATE schedule SET state = 'waiting' WHERE name = ?1",
+                        [name],
+                    )
+                })?;
+                break;
+            }
             ran.push(self.record(db, name, job.every, now, outcome)?);
         }
         Ok(ran)

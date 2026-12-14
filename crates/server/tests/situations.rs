@@ -21,7 +21,7 @@ use kernel::api::{Cursor, LogId, Row, Store};
 use kernel::nouns::{SourceId, Span, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
-use schedule::{Clock, ManualClock};
+use schedule::{Clock, JobTable, Jobs, ManualClock, Scheduler, SeedState};
 use serde_json::{Value, json};
 use server::{ServerFile, wire};
 use store::Db;
@@ -198,7 +198,7 @@ fn the_scheduled_pass_and_recommend_at_once_raise_one_situation_and_play_it() {
         calls.push(std::thread::spawn(move || {
             let db = Db::open(&root).unwrap();
             let job = server::situations::jobs().jobs.remove(0);
-            (job.run)(&schedule::JobContext { db: &db, now }).unwrap();
+            (job.run)(&schedule::JobContext::new(&db, now)).unwrap();
         }));
         let file = file.clone();
         calls.push(std::thread::spawn(move || {
@@ -313,7 +313,7 @@ fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
         "it runs in the sync stage"
     );
     let now = clock().now();
-    (job.run)(&schedule::JobContext { db: &db, now }).unwrap();
+    (job.run)(&schedule::JobContext::new(&db, now)).unwrap();
     let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
     let all = advisor.situations().unwrap();
     assert_eq!(all.len(), 1, "{all:?}");
@@ -322,4 +322,46 @@ fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
         advisor::situations::State::Shown,
         "its choices played and shown in the same pass"
     );
+}
+
+#[test]
+fn a_stop_ends_the_scheduled_pass_between_two_runs_and_the_next_start_shows_the_situation() {
+    let now = clock().now();
+    let root = people_folder("stop-between-runs", now);
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
+    let table = JobTable::new(&db);
+    let seeds = || {
+        let queue = table.queue().unwrap();
+        queue
+            .first()
+            .map(|set| (set.done, set.running, set.queued))
+            .unwrap_or_default()
+    };
+    let scheduler = Scheduler::new(Jobs::new(vec![server::situations::jobs()]).unwrap());
+    scheduler.start(&db, now).unwrap();
+
+    // The server is asked to stop while the third run plays.
+    scheduler
+        .run_due_until(&db, now, &|| seeds().0 >= 3)
+        .unwrap();
+    let (done, running, queued) = seeds();
+    assert_eq!((done, running), (3, 0), "the run in hand is kept");
+    assert!(queued > 0, "the rest wait");
+    let state = advisor.situations().unwrap()[0].state;
+    assert_eq!(state, advisor::situations::State::Raised);
+
+    // The next start plays the rest and shows it: one situation, each run played once.
+    let set = table.queue().unwrap()[0].id.clone();
+    let restart = now.plus(Span(60));
+    table.resume().unwrap();
+    scheduler.start(&db, restart).unwrap();
+    scheduler.run_due(&db, restart).unwrap();
+    let all = advisor.situations().unwrap();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].state, advisor::situations::State::Shown);
+    for seed in table.seeds(&set).unwrap() {
+        assert_eq!((seed.state, seed.tries), (SeedState::Done, 1), "{seed:?}");
+    }
 }

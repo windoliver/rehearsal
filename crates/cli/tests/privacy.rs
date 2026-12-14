@@ -312,7 +312,7 @@ fn retention_erases_what_a_source_brought_in_before_its_period() {
         .expect("the retention job is registered");
     assert_eq!(job.every, schedule::cadence::DAILY);
     let db = Db::open(&root).unwrap();
-    (job.run)(&JobContext { db: &db, now }).unwrap();
+    (job.run)(&JobContext::new(&db, now)).unwrap();
     drop(db);
     let old = search(&root, &["marsh survey"]);
     assert!(
