@@ -821,6 +821,7 @@ dependencies = [
  "ingest",
  "intake",
  "jiff",
+ "jsonschema",
  "kernel",
  "learn",
  "memory",

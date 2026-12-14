@@ -72,10 +72,7 @@ fn sources<'a>(
             from.entry(id).or_default().insert(source);
         }
     }
-    let mut seen_via: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for (record, source) in pairs("SELECT DISTINCT record, source FROM ingest_lines")? {
-        seen_via.entry(record).or_default().insert(source);
-    }
+    let seen_via = seen_via(s)?;
     for (n, e) in records.iter().enumerate() {
         let people = privacy::author(e).into_iter().chain(privacy::others(e));
         let named: BTreeSet<&str> = people
@@ -95,6 +92,46 @@ fn sources<'a>(
         }
     }
     Ok(from)
+}
+
+/// Every source each record came by.
+fn seen_via(s: &Shared) -> Result<HashMap<String, BTreeSet<String>>> {
+    let lines: Vec<(String, String)> = s.db().read_sql(|c| {
+        c.prepare("SELECT DISTINCT record, source FROM ingest_lines")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    })?;
+    let mut via: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for (record, source) in lines {
+        via.entry(record).or_default().insert(source);
+    }
+    Ok(via)
+}
+
+/// The same rule for records that name no entity yet.
+pub(crate) struct Stay {
+    rules: Rules,
+    via: HashMap<String, BTreeSet<String>>,
+}
+
+impl Stay {
+    pub(crate) fn read(s: &Shared) -> Result<Stay> {
+        ingest::Ingest::open(s.db())?;
+        Ok(Stay {
+            rules: Rules::read(s)?,
+            via: seen_via(s)?,
+        })
+    }
+
+    /// What these records say stays on this machine.
+    pub(crate) fn here(&self, records: &[&Event]) -> bool {
+        let mut sources = BTreeSet::new();
+        for e in records {
+            sources.extend(intake::sources(e));
+            sources.extend(self.via.get(e.id.as_str()).into_iter().flatten().cloned());
+        }
+        self.rules.keep(&sources)
+    }
 }
 
 /// The scopes and endpoints you set. Settings that do not read keep everything here.

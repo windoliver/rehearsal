@@ -685,7 +685,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "Those its kind's behaviours read, then the rest by name."
+          "description": "Those its pack says lead, those its kind's behaviours read, then the rest by name."
         },
         "events": {
           "type": "array",
@@ -816,13 +816,13 @@
       "type": "object",
       "properties": {
         "threads": {
-          "$ref": "#/definitions/Named"
+          "$ref": "#/definitions/PlaceList"
         },
         "files": {
-          "$ref": "#/definitions/Named"
+          "$ref": "#/definitions/PlaceList"
         },
         "links": {
-          "$ref": "#/definitions/Named"
+          "$ref": "#/definitions/PlaceList"
         }
       },
       "required": [
@@ -833,7 +833,7 @@
       "additionalProperties": false,
       "description": "Where to read more about an entity."
     },
-    "Named": {
+    "PlaceList": {
       "type": "object",
       "properties": {
         "total": {

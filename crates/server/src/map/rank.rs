@@ -10,9 +10,13 @@ pub const RECENT: i64 = 30;
 /// What the score counts for one entity.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Signals {
-    /// Open decisions, requests and promises.
-    pub open: usize,
-    /// Confirmed links that point to it: a strong one counts 1, a weak one a third.
+    /// Open decisions about it.
+    pub decisions: usize,
+    /// Open requests and promises between you and it.
+    pub promises: usize,
+    /// Confirmed links that point to it and mean it is depended on.
+    pub pointing: usize,
+    /// The same links by strength: a strong one counts 1, a weak one a third.
     pub links: f64,
     /// Open forecasts about it.
     pub forecasts: usize,
@@ -41,8 +45,9 @@ pub fn weight(strength: Option<&str>) -> f64 {
 /// From 0 to 100. Only an entity with none of the signals has 0.
 pub fn score(s: &Signals) -> u8 {
     let part = |n: f64, (worth, full): (f64, f64)| worth * (n / full).min(1.);
+    let open = s.decisions + s.promises;
     let backed =
-        part(s.open as f64, OPEN) + part(s.links, LINKS) + part(s.forecasts as f64, FORECASTS);
+        part(open as f64, OPEN) + part(s.links, LINKS) + part(s.forecasts as f64, FORECASTS);
     let activity = part(s.records as f64, RECORDS) * if backed > 0. { 1. } else { ALONE };
     let total = backed + activity;
     if total > 0. {
@@ -52,13 +57,54 @@ pub fn score(s: &Signals) -> u8 {
     }
 }
 
+/// Why it ranks where it does, in counts. A signal with nothing in it is left out.
+pub fn why(s: &Signals, place: usize, of: usize) -> String {
+    let some = |n: usize, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}.")),
+        n => Some(format!("{n} {many}.")),
+    };
+    let signals = [
+        some(
+            s.decisions,
+            "open decision about it",
+            "open decisions about it",
+        ),
+        some(
+            s.promises,
+            "open request or promise with it",
+            "open requests and promises with it",
+        ),
+        some(s.pointing, "link points to it", "links point to it"),
+        some(
+            s.forecasts,
+            "open forecast about it",
+            "open forecasts about it",
+        ),
+        some(
+            s.records,
+            &format!("record in {RECENT} days"),
+            &format!("records in {RECENT} days"),
+        ),
+    ];
+    let counted: Vec<String> = signals.into_iter().flatten().collect();
+    let counted = if counted.is_empty() {
+        "Nothing open, no link points to it and no recent record.".to_owned()
+    } else {
+        counted.join(" ")
+    };
+    format!("{place} of {of}. {counted}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn at(open: usize, links: f64, forecasts: usize, records: usize) -> u8 {
         score(&Signals {
-            open,
+            decisions: open,
+            promises: 0,
+            pointing: 0,
             links,
             forecasts,
             records,

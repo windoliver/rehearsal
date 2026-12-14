@@ -26,14 +26,14 @@ pub struct Page {
 /// Where to read more about an entity.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Places {
-    pub threads: Named,
-    pub files: Named,
-    pub links: Named,
+    pub threads: PlaceList,
+    pub files: PlaceList,
+    pub links: PlaceList,
 }
 
 /// The newest few, and how many there are.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Named {
+pub struct PlaceList {
     pub total: usize,
     pub items: Vec<Place>,
 }
@@ -133,14 +133,14 @@ impl Found {
         }
     }
 
-    fn newest(self, unnamed: &str) -> Named {
+    fn newest(self, unnamed: &str) -> PlaceList {
         let total = self.places.len();
         let mut items = self.places;
         items.truncate(CAPS.places);
         for place in items.iter_mut().filter(|p| p.name.is_empty()) {
             place.name = unnamed.into();
         }
-        Named { total, items }
+        PlaceList { total, items }
     }
 }
 

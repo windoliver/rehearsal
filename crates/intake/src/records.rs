@@ -115,7 +115,8 @@ impl Intake<'_> {
         Ok(pending)
     }
 
-    pub(crate) fn current_counts(&self) -> Result<Vec<Draft>> {
+    /// The names that recur and no entity has, as they are now. Nothing is written.
+    pub fn current_counts(&self) -> Result<Vec<Draft>> {
         self.count(|_| Ok(Outcome::Failed(vec![])), false)
     }
 
