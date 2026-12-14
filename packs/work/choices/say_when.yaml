@@ -1,0 +1,5 @@
+choice: work/say_when
+for: work/change
+about: tell its author when you will review it
+change: {inject: [{event: work/question}]}
+opens: [work/reviewed_within-v1]

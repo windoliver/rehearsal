@@ -1,0 +1,5 @@
+choice: work/hand_on
+for: work/change
+about: hand the review on to someone else, who is asked as a fresh request
+change: {inject: [{event: work/review_waiting}]}
+opens: [work/reviewed_within-v1]

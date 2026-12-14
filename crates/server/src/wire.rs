@@ -22,6 +22,11 @@
 //!   settles and replays (issue 63).
 //! - Who a handle is: the world's keys, with the identity links of package 2.1 laid
 //!   over them, so a confirmed merge or its undoing moves a handle at the next read.
+//! - A message read by a sync, from a mailbox or a hand-off page, is read through the
+//!   mail layouts the packs ship in `sources/` (#131): each layout it matches adds an
+//!   event beside it, such as a code host's notice read into `work/review_asked`. A name
+//!   a layout reads for an entity is its id, or a key or handle of one the world holds.
+//!   An archived pack's layouts read nothing new.
 //! - A record a machine sent opens nothing (issue #128): the mark ingest put on it, with
 //!   your word on its sender laid over it, read at each sync.
 //! - A [`Model`] makes the forecast. The app's is [`Played`]: the kernel's engine plays
@@ -47,12 +52,15 @@ use kernel::engine::World;
 use kernel::nouns::{
     Change, Entity, EntityId, Event, EventType, KindId, Relation, SourceId, Span, Time, Value,
 };
+use kernel::questions::Predicate;
 use kernel::schema::records::is_record_type;
 use kernel::schema::{Manifest, Pack, Schema, load_pack};
 use schedule::{JobContext, JobModule, JobSpec, Stage, cadence};
 use scoring::calendar::{Calendars, Window, WorkingHours};
 use scoring::observe::{Automated, Handles, MESSAGE, REPLY};
 use scoring::{OpenRule, Scoring};
+use sources::files::envelope::Mapped;
+use sources::files::{Notices, pack_mappings};
 use store::Db;
 
 use crate::folder::SETTINGS_FILE;
@@ -127,12 +135,13 @@ pub fn hooks<M: Model>(db: &Db) -> Box<dyn Hooks + '_> {
 }
 
 /// The world, the rules that open questions in it, your working hours, who each handle
-/// is, and which records a machine sent.
+/// is, the mail layouts that read messages into events, and which records a machine sent.
 pub struct Loop {
     pub world: World,
     pub rules: Vec<OpenRule>,
     pub calendars: Calendars,
     pub handles: Handles,
+    pub notices: Notices,
     pub automated: Automated,
 }
 
@@ -148,6 +157,7 @@ impl Loop {
         rules.extend(dated_rules(&opening));
         let calendars = Calendars::only(yours(&read_settings(db.root())));
         let handles = handles(db, &world)?;
+        let notices = notices(&packs, &archived);
         let automated = ingest::Senders::open(db)
             .and_then(|s| s.overrules())
             .map(Automated::new)
@@ -157,8 +167,29 @@ impl Loop {
             rules,
             calendars,
             handles,
+            notices,
             automated,
         })
+    }
+
+    /// The events the packs' mail layouts read out of a record, each with the entities
+    /// it names as the world knows them: a name that is a key or handle of an entity is
+    /// that entity, and any other name stands as written.
+    pub fn derive(&self, record: &Event) -> Vec<(String, Mapped)> {
+        self.notices
+            .read(record)
+            .into_iter()
+            .map(|(layout, mut mapped)| {
+                for e in &mut mapped.entities {
+                    if !self.world.entities.contains_key(e)
+                        && let Some(owner) = self.handles.owner(e.as_str())
+                    {
+                        *e = owner.clone();
+                    }
+                }
+                (layout, mapped)
+            })
+            .collect()
     }
 
     pub fn scoring(&self) -> Scoring<'_> {
@@ -182,6 +213,10 @@ struct ScoringHooks<M> {
 }
 
 impl<M: Model> Hooks for ScoringHooks<M> {
+    fn derive(&self, record: &Event) -> Vec<(String, Mapped)> {
+        self.found.derive(record)
+    }
+
     fn open(&self, db: &Db, record: &Event, now: Time) -> Result<(), String> {
         // Reading the whole log for a record no rule names would cost every import
         // dearly, and open nothing.
@@ -303,6 +338,18 @@ pub fn packs(root: &Path) -> Result<Vec<Pack>, String> {
         loaded.push(pack);
     }
     Ok(loaded)
+}
+
+/// The mail layouts of the packs not archived. A pack whose layouts do not check reads
+/// no mail: `pack add` and the shipped packs' own checks name why.
+fn notices(packs: &[Pack], archived: &BTreeSet<String>) -> Notices {
+    let mappings: Vec<_> = packs
+        .iter()
+        .filter(|p| !archived.contains(&p.manifest.pack))
+        .filter_map(|p| pack_mappings(p).ok())
+        .flatten()
+        .collect();
+    Notices::of(&mappings).unwrap_or_default()
 }
 
 fn manifest_uses(folder: &Path) -> Result<Vec<String>, String> {
@@ -434,6 +481,9 @@ pub fn reply_rules(schema: &Schema) -> Vec<OpenRule> {
 /// A dated event a pack declares opens each question a choice that injects it opens: the
 /// observed event stands where the choice would have put it. Only the pack's own event
 /// types: a record type (a message, say) is the kernel's, and opens only by its own rule.
+/// A choice that puts a question's own answer on the clock, such as reviewing a change
+/// now, opens nothing by it: an observed review answers whether it was reviewed, and
+/// does not ask it again.
 pub fn dated_rules(schema: &Schema) -> Vec<OpenRule> {
     let mut out: Vec<OpenRule> = Vec::new();
     for choice in schema.choices.values() {
@@ -442,8 +492,13 @@ pub fn dated_rules(schema: &Schema) -> Vec<OpenRule> {
         };
         for inject in injects.iter().filter(|i| !is_record_type(&i.event)) {
             for q in &choice.opens {
-                let about = schema.questions.get(q).map(|t| &t.about);
+                let template = schema.questions.get(q);
+                let about = template.map(|t| &t.about);
+                let answers = template.is_some_and(|t| {
+                    matches!(&t.settle, Some(Predicate::EventBy { event }) if *event == inject.event)
+                });
                 if about != Some(&choice.for_kind)
+                    || answers
                     || out.iter().any(|r| r.on == inject.event && r.opens == *q)
                 {
                     continue;

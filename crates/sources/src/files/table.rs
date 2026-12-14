@@ -21,6 +21,24 @@
 //! balance (`LEDGERBAL`), is a row whose columns are its tags, such as `TRNAMT`, `FITID`
 //! or `BALAMT`, with the statement's `ACCTID`, `BANKID` and `CURDEF` on every row. Times
 //! in OFX are read with `format: ofx`.
+//!
+//! A mapping with `mail:` is a mail layout: it reads messages, not a file of its own
+//! ([`super::notices`]). Each message is a row whose columns are `From`, `To`, `Cc`,
+//! `Subject`, `Body` and `Date`. `mail:` gives a pattern for some of those columns; a
+//! message that matches every pattern becomes the event, and the named groups of the
+//! patterns are columns too. Its time is the message's own: `at: {column: Date, format:
+//! message}`.
+//!
+//! ```yaml
+//! source: work/notice_merged
+//! event: work/merged
+//! mail:
+//!   From: '^notices@code\.example\.invalid$'
+//!   Body: '(?m)^\S+ merged (?P<change>\S+![0-9]+)\.$'
+//! at: {column: Date, format: message}
+//! entities: [{column: change}]
+//! key: [change, Date]
+//! ```
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -36,6 +54,12 @@ use super::{Context, Parse, Parsed, Problem, decimal, ofx, time};
 
 /// The time format of OFX, `YYYYMMDD[HHMMSS[.XXX]][[±h:TZ]]`, for `at.format`.
 pub const OFX_TIME: &str = "ofx";
+
+/// For a mail layout's `at.format`: the time the message was sent.
+pub const MAIL_TIME: &str = "message";
+
+/// The columns of a message as a mail layout reads it.
+pub const MESSAGE_COLUMNS: [&str; 6] = ["From", "To", "Cc", "Subject", "Body", "Date"];
 
 /// A column mapping: one file layout, read as data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -65,6 +89,10 @@ pub struct Mapping {
     /// For a statement in OFX: the part each row is, in place of a table's rows.
     #[serde(default)]
     pub ofx: Option<OfxPart>,
+    /// For a mail layout: the pattern each of these message columns must match. Named
+    /// groups are columns of their own.
+    #[serde(default)]
+    pub mail: Option<BTreeMap<String, String>>,
     pub at: TimeColumn,
     #[serde(default)]
     pub entities: Vec<EntityColumn>,
@@ -184,6 +212,13 @@ impl Mapping {
         {
             r.push("an OFX layout reads no sheet, delimiter, decimal comma or title lines".into());
         }
+        match &self.mail {
+            Some(patterns) => r.extend(self.mail_problems(patterns)),
+            None if self.at.format == MAIL_TIME => {
+                r.push(format!("only a mail layout reads `format: {MAIL_TIME}`"));
+            }
+            None => {}
+        }
         for e in &self.entities {
             if e.column.is_some() == e.id.is_some() {
                 r.push("an entity names either a `column` or an `id`".into());
@@ -243,6 +278,69 @@ impl Mapping {
                     }
                 }
             }
+        }
+        r
+    }
+
+    /// What is wrong with a mail layout's own parts: it makes an event, reads only a
+    /// message's columns and the groups its patterns name, and takes its time from the
+    /// message.
+    fn mail_problems(&self, patterns: &BTreeMap<String, String>) -> Vec<String> {
+        let mut r = Vec::new();
+        if self.record.is_some() {
+            r.push("a mail layout makes an event, not a record".into());
+        }
+        if self.ofx.is_some()
+            || self.sheet.is_some()
+            || self.delimiter.is_some()
+            || self.decimal_comma
+            || self.skip_lines > 0
+        {
+            r.push(
+                "a mail layout reads no OFX part, sheet, delimiter, decimal comma or title lines"
+                    .into(),
+            );
+        }
+        if self.at.column != "Date" || self.at.format != MAIL_TIME || self.at.zone.is_some() {
+            r.push(format!(
+                "a mail layout takes its time from the message: `at: {{column: Date, format: {MAIL_TIME}}}`"
+            ));
+        }
+        if patterns.is_empty() {
+            r.push("a mail layout gives a pattern for at least one column".into());
+        }
+        let mut named: Vec<String> = Vec::new();
+        for (column, pattern) in patterns {
+            if !MESSAGE_COLUMNS.contains(&column.as_str()) || column == "Date" {
+                r.push(format!(
+                    "`{column}` is not a column a pattern reads; one of From, To, Cc, Subject or Body"
+                ));
+            }
+            match regex::Regex::new(pattern) {
+                Ok(re) => {
+                    for name in re.capture_names().flatten() {
+                        if MESSAGE_COLUMNS.contains(&name) || named.iter().any(|n| n == name) {
+                            r.push(format!("the group `{name}` names a column twice"));
+                        }
+                        named.push(name.to_owned());
+                    }
+                }
+                Err(e) => r.push(format!("the pattern for `{column}` does not read: {e}")),
+            }
+        }
+        for c in self.columns() {
+            if !MESSAGE_COLUMNS.contains(&c) && !named.iter().any(|n| n == c) {
+                r.push(format!(
+                    "`{c}` is neither a message column nor a group a pattern names"
+                ));
+            }
+        }
+        if self
+            .fields
+            .values()
+            .any(|f| f.credit.is_some() || f.debit.is_some())
+        {
+            r.push("a mail layout reads no money in and money out".into());
         }
         r
     }
@@ -327,6 +425,13 @@ pub(crate) fn parse(bytes: &[u8], path: &Path, m: &Mapping, cx: &Context) -> Par
             .into_iter()
             .map(|p| Problem::new("the layout", p))
             .collect());
+    }
+    if m.mail.is_some() {
+        return Err(vec![Problem::new(
+            "the layout",
+            "a mail layout reads messages as they are imported, not a file of its own: \
+             import the mailbox, and its messages are read through the layout",
+        )]);
     }
     let spreadsheet = path.extension().and_then(|x| x.to_str()).is_some_and(|x| {
         matches!(
@@ -511,7 +616,7 @@ fn cell_text(c: &Data) -> String {
     }
 }
 
-fn row(
+pub(super) fn row(
     at: &str,
     line: u64,
     cells: &BTreeMap<String, String>,
@@ -523,6 +628,8 @@ fn row(
     let when_text = cell(&m.at.column);
     let when = if m.at.format == OFX_TIME {
         ofx::ofx_time(when_text).map(|(_, t)| t)
+    } else if m.at.format == MAIL_TIME {
+        kernel::nouns::Time::parse(when_text)
     } else {
         time::with_format(when_text, &m.at.format, zone).or_else(|e| {
             // A spreadsheet date cell arrives as a full time.

@@ -1,0 +1,5 @@
+choice: work/review_now
+for: work/change
+about: review it now; it is reviewed within the morning
+change: {inject: [{event: work/reviewed, after: 3h}]}
+opens: [work/reviewed_within-v1]
