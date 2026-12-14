@@ -30,10 +30,7 @@ impl Reader<'_> {
             let v = r.json()?;
             for item in rows(&v, "value")? {
                 let id = field(item, "id")?;
-                if !item["@removed"].is_null()
-                    || item["deletedDateTime"].is_string()
-                    || item["isCancelled"] == true
-                {
+                if !item["@removed"].is_null() || item["deletedDateTime"].is_string() {
                     events.push(self.deleted(from, id));
                     continue;
                 }
