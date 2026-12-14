@@ -82,7 +82,11 @@ export function Commands() {
             onChange={e => change(e.target.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing) return;
-              if (e.key === "Enter" && choices.length === 1) select(choices[0]);
+              if (e.key === "Enter" && choices.length === 1) {
+                // Don't let the same Enter click the control that regains focus.
+                e.preventDefault();
+                select(choices[0]);
+              }
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 dialog.current?.querySelector<HTMLButtonElement>(".command-list button")?.focus();
