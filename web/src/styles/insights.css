@@ -53,6 +53,10 @@
 }
 .point-review { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); gap:20px; margin:14px 0; }
 .point-list { max-height:530px; overflow:auto; display:flex; flex-direction:column; gap:4px; }
+.method-chapter { display:grid; gap:4px; overflow-wrap:anywhere; }
+.method-chapter + .method-chapter { border-top:1px solid var(--rule); margin-top:10px; padding-top:14px; }
+.method-chapter h3 { margin:0; font:600 var(--t-md)/1.3 var(--f-display); }
+.method-chapter h4 { margin:8px 0 0; font-size:var(--t-sm); color:var(--ink-2); }
 .point-list button { font:inherit; cursor:pointer; text-align:left; padding:9px 11px; background:var(--paper); color:inherit; border:1px solid transparent; border-radius:6px; overflow-wrap:anywhere; }
 .point-list button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-wash); }
 .point-list button:hover { border-color:var(--accent); }

@@ -694,6 +694,48 @@ test("a profile labels suggestions separately from evidence and explains the mod
   });
 });
 
+test("guide review groups visible passages by chapter and section across revisions", async ({ page, seen }) => {
+  await withLauncher(page, "personal", async (folder) => {
+    const path = join(folder, "Shift handbook.html");
+    const html = readFileSync(join(ROOT, "crates/intake/tests/fixtures/shift-guide.html"), "utf8");
+    const draft = (text: string) => {
+      writeFileSync(path, text);
+      execFileSync(BINARY, ["--data", folder, "methods", "draft", path]);
+    };
+    draft(html);
+    await page.goto(new URL("/world?methods=1", page.url()).href);
+    const methods = panel(page, "world", "methods");
+    const list = methods.getByRole("group", { name: "Ideas by source" });
+    await expect(list.getByRole("button")).toHaveCount(27);
+    for (const title of ["Intake & triage", "Handoff", "Closeout"]) {
+      await expect(list.getByRole("heading", { name: title + " · 9 points" })).toBeVisible();
+    }
+    await expect(list.getByText("Practice", { exact: true })).toHaveCount(3);
+    await expect(list).not.toContainText("How do you answer?");
+    await methods.getByText("Source passage").click();
+    await expect(methods.locator("q")).toHaveText("Claim: A clear owner saves time.");
+    if (process.env.GUIDE_SHOTS) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await methods.screenshot({ path: join(ROOT, "target", "guide-" + colorScheme + ".png") });
+      }
+    }
+    await methods.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(methods.locator(".method")).toContainText("Assumed belief");
+    draft(html.replace("Offer a copy of the receipt.", "Offer a printed copy."));
+    await page.reload();
+    await expect(list.getByRole("button")).toHaveCount(27);
+    await expect(list.getByText("Assumed belief", { exact: false })).toHaveCount(1);
+    await list.getByRole("button", { name: /Offer a printed copy/ }).click();
+    await expect(methods.locator(".method")).toContainText("Closeout");
+    await expect(methods.locator(".method")).toContainText("How to do it");
+    await expect(methods.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    expect(seen.failed).toEqual([]);
+  });
+});
+
 test("an agent can propose cited guidance and the reader can change its use without changing the passage", async ({ page, seen }) => {
   await withLauncher(page, "personal", async (folder) => {
     const path = join(folder, "Planning.txt");

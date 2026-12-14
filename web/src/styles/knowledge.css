@@ -3,7 +3,8 @@
 .km [data-tone="fact"] { --tone: var(--s1); }
 .km [data-tone="model"] { --tone: var(--s2); }
 .km [data-tone="run"] { --tone: var(--s3); }
-.km-search, .km-guide, .km-legend, .km-links { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.km-search, .km-questions, .km-guide, .km-legend, .km-links { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.km-questions [aria-current] { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .km-search { justify-content: space-between; position: relative; margin-bottom: 14px; }
 .km-search input {
   width: min(100%, 290px); border: 1px solid var(--rule-2); border-radius: var(--r);
@@ -85,6 +86,17 @@
 .km-outcome i { display: block; background: var(--tone); height: 100%; }
 .km-claim + .km-claim { border-top: 1px solid var(--rule); padding-top: 10px; margin-top: 10px; }
 .km-links { margin-top: 12px; color: var(--ink-2); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.km-links + .km-workspace { margin-top: 16px; }
+.km-asks { width: 100%; border-collapse: collapse; color: var(--ink); font-variant-numeric: tabular-nums; }
+.km-asks :is(th, td) { text-align: center; padding: 9px 5px; border-bottom: 1px solid var(--rule); }
+.km-asks thead { color: var(--ink-2); background: var(--surface-2); }
+.km-asks th:first-child { text-align: left; width: 36%; }
+.km-asks th:last-child { width: 30%; }
+.km-asks strong { display: inline-block; margin-inline: 5px; padding: 2px 6px; border-radius: var(--r); background: var(--accent-wash); color: var(--accent); }
+.km-passage { width: 100%; border-top: 1px solid var(--rule); padding-top: 10px; }
+.km-passage > div, .km-passage details > div { margin-top: 6px; }
+.km-passage summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.km-passage ul { margin: 4px 0 12px; padding-left: 20px; }
 @container map (max-width: 805px) {
   .km-workspace { display: block; }
   .km-detail { padding: 16px; min-height: 0; max-height: none; border: 0; border-top: 1px solid var(--rule); }

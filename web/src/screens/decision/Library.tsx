@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
 import { key, pretty, sentence, useRemote } from "./shared";
@@ -11,6 +11,8 @@ export type Library = {
     kind: keyof typeof mapping;
     label: string;
     name: string;
+    chapter?: string;
+    section?: string;
     passage?: string;
     state: string;
     title: string;
@@ -21,6 +23,47 @@ export type Library = {
   people: Record<string, string>;
   lessons: (Counts & { origin: string; retired: boolean })[];
 };
+type Statement = Library["statements"][number];
+
+function PointList({ statements, selected, select }: {
+  statements: Statement[];
+  selected: string;
+  select: (id: string) => void;
+}) {
+  const chapters = new Map<string, Statement[]>();
+  for (const point of statements) {
+    const key = JSON.stringify([point.name, point.chapter]);
+    const group = chapters.get(key) ?? [];
+    group.push(point);
+    chapters.set(key, group);
+  }
+  return (
+    <div className="point-list" role="group" aria-label="Ideas by source">
+      {Array.from(chapters, ([id, points]) => {
+        const { name, chapter } = points[0];
+        return (
+          <div className="method-chapter" key={id}>
+            {chapter && <small>{name}</small>}
+            <h3>{chapter || name} · {points.length} {points.length === 1 ? "point" : "points"}</h3>
+            {points.map((s, i) => (
+              <Fragment key={s.id}>
+                {s.section && s.section !== points[i - 1]?.section && <h4>{s.section}</h4>}
+                <button type="button" aria-pressed={selected === s.id} onClick={() => select(s.id)}>
+                  <small>
+                    {s.state === "draft" ? sentence(s.kind) : s.title}
+                    {s.legacy && " · Choose a tie"}
+                  </small>
+                  <span>{s.text}</span>
+                </button>
+              </Fragment>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const mapping = {
   claim: ["Assumption", "Choose which decisions this claim applies to. You can change this later."],
   move: ["Possible choice", "Link to an existing choice or keep as a note."],
@@ -99,6 +142,7 @@ function MethodPoint({
         <b>{s.name}</b>
         <span className="tag">{s.state === "in_use" || s.state === "note" ? s.title : pretty(s.state)}</span>
       </div>
+      {s.chapter && <p className="src">{[s.chapter, s.section].filter(Boolean).join(" › ")}</p>}
       <p className="point">{draft ? text : s.text}</p>
       <div className="mapping">
         <b>{sentence(current)}</b> → {mapping[current][0]}
@@ -213,23 +257,14 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Review up to seven points per source. Tie a claim to a kind, trigger, person or question to see it in Compare.
+              Review up to seven points per section, with up to 200 new drafts per guide.
+              Tie a claim to a kind, trigger, person or question to see it in Compare.
               Accepted guidance never changes a person’s model.
             </p>
             {current && (
-              <div className={v.statements.length > 1 ? "point-review" : undefined}>
-                {v.statements.length > 1 && (
-                  <div className="point-list" role="group" aria-label="Ideas by source">
-                    {v.statements.map((s, i) => (
-                      <button type="button" key={s.id} aria-pressed={current.id === s.id} onClick={() => select(s.id)}>
-                        <small>
-                          {i + 1} · {s.name} · {s.state === "draft" ? sentence(s.kind) : s.title}
-                          {s.legacy && " · Choose a tie"}
-                        </small>
-                        <span>{s.text}</span>
-                      </button>
-                    ))}
-                  </div>
+              <div className={v.statements.length > 1 || current.chapter ? "point-review" : undefined}>
+                {(v.statements.length > 1 || current.chapter) && (
+                  <PointList statements={v.statements} selected={current.id} select={select} />
                 )}
                 <MethodPoint
                   key={current.id + current.state + (current.tie ? tieValue(current.tie) : "")}
@@ -269,8 +304,10 @@ export function Methods() {
                   <textarea required={given} name="text" rows={5} />
                 </label>
                 <span className="src">
-                  {!given && "With a connected model, leave this blank to recall guidance. "}Paste a guide or notes. Local extraction
-                  looks for steps, actions and questions. For a precise mapping, start each line with Claim, Move, Cue or Measure
+                  {given
+                    ? "Paste HTML, Markdown or plain text. Reuse the method name for an edited guide. Accepted points stay only where their passages still match. "
+                    : "With a connected model, leave this blank to recall guidance. "}
+                  A measure needs a count or a rule for settling the outcome. For a precise mapping, start each line with Claim, Move, Cue or Measure
                   followed by a colon.
                 </span>
                 <div className="actions">

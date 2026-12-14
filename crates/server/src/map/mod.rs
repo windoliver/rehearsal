@@ -151,6 +151,12 @@ pub struct Node {
     /// The day of its last record. Empty if it has none.
     pub last: String,
     pub sources: BTreeSet<String>,
+    /// The part of the open total you owe, and the day you last exchanged something.
+    /// Both ways reads these without adding fields to every map response.
+    #[serde(skip)]
+    you_owe: usize,
+    #[serde(skip)]
+    exchanged: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -212,6 +218,7 @@ pub struct Link {
 #[derive(Default)]
 struct Tally {
     totals: Totals,
+    you_owe: usize,
     recent: usize,
     last: String,
     /// The day of the last record in which it and you, or others, speak or meet.
@@ -583,7 +590,7 @@ impl<'a> Model<'a> {
                 State::Quiet => g.quiet += 1,
             }
             // The first by id among those with the newest day.
-            let newest = (t.exchanged, t.last.clone());
+            let newest = (t.exchanged.clone(), t.last.clone());
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }
@@ -613,6 +620,8 @@ impl<'a> Model<'a> {
                 totals: t.totals,
                 last: t.last,
                 sources: t.sources,
+                you_owe: t.you_owe,
+                exchanged: t.exchanged,
             });
             standing.insert(id.clone(), (signals, 0));
         }
@@ -700,8 +709,10 @@ fn count_open<'a>(
     for (id, _) in decisions(s, i, join, now)? {
         tallies.entry(id).or_default().totals.decisions += 1;
     }
-    for (id, _) in promises(s, join)? {
-        tallies.entry(id).or_default().totals.promises += 1;
+    for (id, item) in promises(s, join)? {
+        let tally = tallies.entry(id).or_default();
+        tally.totals.promises += 1;
+        tally.you_owe += usize::from(item.owner.is_you());
     }
     for (id, _) in forecasts(&Ledger::read(s.db(), now)?, join) {
         tallies.entry(id).or_default().totals.forecasts += 1;

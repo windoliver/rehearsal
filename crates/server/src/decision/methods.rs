@@ -39,7 +39,7 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
             .into_iter()
             .filter(|r| r.state != Standing::Rejected)
             .map(|r| {
-                json!({"id":r.id,"name":r.name,"text":r.text,"kind":r.kind,
+                json!({"id":r.id,"name":r.name,"chapter":r.chapter,"section":r.section,"text":r.text,"kind":r.kind,
                 "label":r.source_label(),"passage":r.passage,"state":r.state,"title":title(&r),
                 "tie":r.tie,"legacy":r.legacy_claim(),"helped":r.helped,"harmed":r.harmed})
             })
@@ -94,7 +94,12 @@ pub(super) async fn draft<D: crate::remember::Door>(
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let rows = Library::new(s.db(), s.now()).draft_points(source, points)?;
         let mut reply = updated(s);
-        reply["first"] = json!(rows[0].id);
+        reply["first"] = json!(
+            rows.iter()
+                .find(|r| r.state == Standing::Draft)
+                .unwrap_or(&rows[0])
+                .id
+        );
         Ok(reply)
     })
     .await
