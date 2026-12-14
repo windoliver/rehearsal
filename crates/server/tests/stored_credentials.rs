@@ -1,19 +1,23 @@
 //! #147: a server started on a data folder stored before ingest masked credentials (#129)
-//! masks its records once, before it serves: Sources counts them, and outside the raw
-//! items in `blobs/` no file of the folder keeps the credential.
+//! masks its records once, before it serves, with memory's own copy of their text: Sources
+//! counts them, memory holds them masked, and outside the raw items in `blobs/` no file of
+//! the folder keeps the credential.
 //!
 //! The credential and every name here are invented.
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ingest::{Ingest, NoHooks};
 use kernel::api::{Cursor, Page, Source, SourceError};
-use kernel::nouns::{Event, EventId, SourceId};
+use kernel::nouns::{Entity, EntityId, Event, EventId, KindId, SourceId};
+use memory::Memory;
 use privacy::{Book, Marks, On, Rule};
 use serde_json::Value;
+use server::{remember, wire};
 use sources::files::envelope::{self, Body, Message, Origin, Recipients, Record, id_of};
 use store::Db;
 use support::{folder, get, start_with, t};
@@ -74,13 +78,41 @@ fn line() -> Event {
     e
 }
 
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            copy_dir(&path, &to.join(entry.file_name()));
+        } else {
+            fs::copy(&path, to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
 /// A data folder as a build before #129 left it: the chat line stored with its text and
-/// content key as they came.
+/// content key as they came, handed to memory as an episode about Maya, and copied in a
+/// snapshot.
 fn old_folder() -> PathBuf {
     let root = folder("stored-credentials");
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/packs/fx");
+    copy_dir(&pack, &root.join("packs/fx"));
     let db = Db::open(&root).unwrap();
     let chat = SourceId::new("chat");
     let at = t("2026-11-20T09:00:00Z");
+    for kind in wire::packs(&root).unwrap()[0].schema.kinds.values() {
+        db.put_kind(kind, at).unwrap();
+    }
+    db.put_entity(
+        &Entity {
+            id: EntityId::new("maya"),
+            kind: KindId::new("fx/person"),
+            keys: BTreeMap::from([("email".to_owned(), "maya@example.org".into())]),
+            stated: BTreeMap::new(),
+        },
+        at,
+    )
+    .unwrap();
     let book = Book::open(&db).unwrap();
     book.add(&chat, Marks::default(), at).unwrap();
     book.allow(&chat, &Rule::new(On::All, "")).unwrap();
@@ -96,7 +128,26 @@ fn old_folder() -> PathBuf {
     ingest
         .commit(&batch, &NoHooks, t("2026-11-29T12:00:00Z"))
         .unwrap();
+    let done = remember::remember(&db, None, t("2026-11-29T13:00:00Z")).unwrap();
+    assert_eq!((done.stored, done.waiting), (1, 1), "{done:?}");
+    db.snapshot(t("2026-11-29T14:00:00Z")).unwrap();
     root
+}
+
+/// The lines memory holds, as an extraction prompt, a persona or a card reads them.
+fn remembered(root: &Path) -> Vec<String> {
+    let db = Db::open(root).unwrap();
+    let ids: Vec<String> = db
+        .read_sql(|c| {
+            let mut q = c.prepare("SELECT id FROM memory_episodes ORDER BY id")?;
+            q.query_map([], |r| r.get(0))?.collect()
+        })
+        .unwrap();
+    let memory = Memory::open(&db).unwrap();
+    ids.iter()
+        .flat_map(|id| memory.episode(id).unwrap().unwrap().0.lines)
+        .map(|l| l.text)
+        .collect()
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -119,6 +170,12 @@ fn a_server_started_on_an_old_folder_masks_its_records_before_it_serves() {
     let root = old_folder();
     let db_file = root.join(store::folder::DB_FILE);
     assert!(contains(&fs::read(&db_file).unwrap(), SECRET.as_bytes()));
+    assert_eq!(
+        remembered(&root),
+        vec![format!(
+            "Kite login password: {SECRET} (change it after Saturday)"
+        )]
+    );
 
     let running = start_with(
         &root,
@@ -140,6 +197,10 @@ fn a_server_started_on_an_old_folder_masks_its_records_before_it_serves() {
     assert_eq!(row["recordsNote"], "1 with a credential masked", "{row}");
     running.stop();
 
+    assert_eq!(
+        remembered(&root),
+        vec!["Kite login password: [masked credential] (change it after Saturday)"]
+    );
     let mut files = Vec::new();
     walk(&root, &mut files);
     for path in files {

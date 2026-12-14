@@ -30,6 +30,8 @@ schemars = "1.2.3"
 tempfile = "3"
 # #129: credentials in record text are found and masked at ingest.
 regex = "1.13.2"
+# #147: memory's own copy of record text stored before that is masked with it.
+memory = { path = "../memory" }
 
 [dev-dependencies]
 # The tests turn the first-wording switches on; the app never does.

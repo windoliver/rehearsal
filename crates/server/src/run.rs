@@ -178,7 +178,7 @@ pub fn bind(options: Options) -> Result<Bind, StartError> {
     if lock.is_some() {
         crate::screens::upload::recover(&db)?;
         // Records stored before ingest masked credentials (#129) are masked once, in
-        // place, before anything reads them (#147).
+        // place, with memory's copy of their text, before anything reads them (#147).
         ingest::credentials::mask_stored_once(&db, options.clock.now())
             .map_err(|e| StartError::Store(e.to_string()))?;
     }

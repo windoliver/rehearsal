@@ -1,7 +1,9 @@
 //! Episodes (Build 1; design §04 "Episode", §07 "Episodes · immutable rows"): a thread,
 //! meeting or stretch of related records, stored verbatim with its importance. An episode
 //! is never changed: the same episode again is no change, and the same id with anything
-//! else is refused. A thread that goes on later is a new episode in the same thread.
+//! else is refused. A thread that goes on later is a new episode in the same thread. The
+//! one exception is a credential in a line stored before ingest masked them
+//! ([`crate::mask_lines`]).
 //!
 //! Each episode is full-text indexed and has a vector, for retrieval.
 
