@@ -281,6 +281,9 @@ struct RecommendBody {
     text: Option<String>,
     #[serde(default)]
     about: Option<EntityId>,
+    /// Two to four people to put the ask in `text` to (issue #134).
+    #[serde(default)]
+    candidates: Vec<EntityId>,
     #[serde(default = "wait_ms")]
     wait_ms: u64,
 }
@@ -302,11 +305,20 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
                 "`about` goes with the words that describe a situation",
             ));
         }
+        if !b.candidates.is_empty() && (b.text.is_none() || b.about.is_some()) {
+            return Err(refused(
+                StatusCode::BAD_REQUEST,
+                "`candidates` go with the words of the ask, in place of `about`",
+            ));
+        }
         let synced = sync_if_stale::<W>(shared)?;
         let now = shared.now();
         let (passed, described) = with_advisor(shared.db(), |a| {
             let passed = a.pass(now)?;
             let described = match &b.text {
+                Some(words) if !b.candidates.is_empty() => {
+                    Some(a.describe_candidates(words, &b.candidates, now)?.id)
+                }
                 Some(words) => Some(a.describe(words, b.about.as_ref(), now)?.id),
                 None => None,
             };

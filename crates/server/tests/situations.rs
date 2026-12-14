@@ -301,6 +301,72 @@ fn take_and_dismiss_answer_a_situation_and_your_words_open_one() {
     assert_eq!(unanswered["dismissed"], 1, "{unanswered}");
 }
 
+/// Issue #134: one ask put to candidates, each shown with their share of runs, and
+/// taking one commits forecasts about that one only.
+#[test]
+fn one_ask_put_to_candidates_shows_each_and_taking_one_commits_only_theirs() {
+    let clock = clock();
+    let root = people_folder("candidates", clock.now());
+    synced_at(&root, clock.now());
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let ask = "Who should review the storage budget draft?";
+
+    for body in [
+        json!({"candidates": ["maya", "tomas"]}),
+        json!({"text": ask, "about": "maya", "candidates": ["maya", "tomas"]}),
+        json!({"text": ask, "candidates": ["maya"]}),
+    ] {
+        let (code, refused) = post(&file, "/recommend", &body);
+        assert_eq!(code, 400, "{body}: {refused}");
+    }
+    let (code, reply) = post(
+        &file,
+        "/recommend",
+        &json!({"text": ask, "candidates": ["maya", "tomas"], "wait_ms": 0}),
+    );
+    assert_eq!(code, 200, "{reply}");
+    let id = reply["described"].as_str().unwrap().to_owned();
+    let card = shown(&file, &id);
+    let maya = "people/person_ask_them@maya";
+    let tomas = "people/person_ask_them@tomas";
+    let names: Vec<&str> = card["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["choice"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [maya, tomas], "{card}");
+    for c in card["choices"].as_array().unwrap() {
+        assert!(c["lead"]["share"].is_number(), "a share for each: {c}");
+    }
+    let record = &card["situation"]["choices"][1]["candidate"];
+    assert_eq!(
+        (&record["asks"], &record["replied"]),
+        (&json!(1), &json!(0)),
+        "{card}"
+    );
+
+    let (code, taken) = post(
+        &file,
+        &format!("/situations/{id}/take"),
+        &json!({"choice": tomas}),
+    );
+    assert_eq!(code, 200, "{taken}");
+    let s = &taken["situation"];
+    assert_eq!(s["forecasts"][tomas], "committed", "{s}");
+    assert_eq!(s["forecasts"][maya], "void", "{s}");
+    let committed = s["committed"].as_array().unwrap();
+    assert!(!committed.is_empty(), "{s}");
+    let ledger =
+        scoring::ledger::Ledger::read(&Db::open(&root).unwrap(), Time(i64::MAX / 4)).unwrap();
+    for f in ledger.forecasts() {
+        if committed.iter().any(|c| c == f.id.as_str()) {
+            assert_eq!(f.question.subject.as_str(), "tomas", "{:?}", f.question);
+        }
+    }
+}
+
 #[test]
 fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
     let root = people_folder("scheduled", clock().now());

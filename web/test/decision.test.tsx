@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Pick, date, fidelityReason } from "../src/screens/decision/shared";
+import { Pick, date, fidelityReason, pretty } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -14,6 +14,11 @@ test("a missing track record and a close result give different explanations", ()
   expect(explanation("no scored record under this set-up yet")).toContain("no past results");
   expect(explanation("the choices' 80% intervals overlap")).toContain("too close to call");
   expect(explanation("still waiting for the last run")).toContain("still waiting for the last run");
+});
+
+test("a choice that asks one candidate reads as its choice, without the person's id", () => {
+  expect(pretty("people/person_ask_them@tomas")).toBe("person ask them");
+  expect(pretty("people/person_ask_them")).toBe("person ask them");
 });
 
 // #116. "Decide by Dec 13, 2:27 PM" was a deadline a year away.

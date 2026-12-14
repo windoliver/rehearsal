@@ -462,6 +462,7 @@ export function LiveCompare({ id }: { id: string }) {
                   />
                   <Swatch series={series(i)} />
                   {sentence(c.about)}
+                  {c.candidate && <small> · {sentence(c.why)}</small>}
                   {v.taken?.choice === c.choice && (
                     <b className="tag">
                       {v.taken.by === "deadline" ? "Default at deadline" : v.taken.by === "message" ? "Matched from message" : "Your choice"}
@@ -550,7 +551,7 @@ export function LiveCompare({ id }: { id: string }) {
                       </Link>
                     )}
                     {v.canRehearse && c.role !== "do_nothing" && (
-                      <Link className="btn" href={practise(v.subject, id, c)}>
+                      <Link className="btn" href={practise(c.candidate?.subject ?? v.subject, id, c)}>
                         Rehearse
                       </Link>
                     )}
