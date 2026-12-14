@@ -8,9 +8,23 @@ https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
 
 [Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
 
+## Install
+
+Paste this into Claude Code or Codex. It needs no build tools and no copy of this repository.
+
+```text
+Install Rehearsal for me and open it. Follow "For agents" in https://github.com/windoliver/rehearsal/blob/main/docs/install.md
+```
+
+**No agent?** Run this on macOS or Linux, then `rehearsal up`. [Install guide](docs/install.md)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.sh | sh
+```
+
 ## Quickstart
 
-Open this repository and enter **one command in your agent chat**.
+To build from source and let your agent guide you, open this repository and enter **one command in your agent chat**.
 
 | Claude Code | Codex |
 |---|---|
