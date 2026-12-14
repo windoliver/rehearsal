@@ -2,9 +2,11 @@
 
 **Big decisions should happen twice. Once in Rehearsal. Once in real life.**
 
-Rehearsal uses messages, notes, and files you choose to simulate decisions on your computer. Compare what could happen if you act now, wait, or try a different approach. See what the evidence supports and what the model assumes. After you decide, check the results against what actually happened.
+Rehearsal runs on your computer. Use your own messages, notes, and files to simulate what might happen if you act now, wait, or try another approach. See the evidence and assumptions behind each option, then check the results against what actually happened.
 
-[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Watch the full film with sound · 64s](docs/media/twice/film.mp4?raw=1)
+https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
+
+[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
 
 ## Quickstart
 
