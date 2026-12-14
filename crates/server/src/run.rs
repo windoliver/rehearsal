@@ -242,6 +242,7 @@ impl Bound {
             info: info.clone(),
             db: self.db,
             events: Events::default(),
+            handoffs: Default::default(),
             settings: RwLock::new(live),
             clock: self.clock,
             scheduler: self.scheduler,
@@ -502,6 +503,7 @@ struct Inner {
     info: ServerFile,
     db: Db,
     events: Events,
+    handoffs: crate::situations::Handoffs,
     settings: RwLock<Live>,
     clock: Arc<dyn Clock>,
     scheduler: Scheduler,
@@ -529,6 +531,10 @@ impl Shared {
 
     pub fn events(&self) -> &Events {
         &self.0.events
+    }
+
+    pub(crate) fn handoffs(&self) -> &crate::situations::Handoffs {
+        &self.0.handoffs
     }
 
     pub fn now(&self) -> Time {

@@ -146,6 +146,82 @@ fn pair(a: &str, b: &str) -> (String, String) {
 }
 
 #[test]
+fn a_hand_off_leaves_rule_misses_for_the_next_budgeted_model_read() {
+    use advisor::situations::Advisor;
+    use advisor::situations::asks::{Ask, MODEL_READS, Recognise, You};
+    use commitments::extract::Failed;
+    use commitments::records::Record;
+
+    // Replay an exhausted daily budget, then a model returning no asks.
+    struct Replay {
+        spent: bool,
+    }
+    impl Recognise for Replay {
+        fn recognise(&self, _: &Record, _: &You) -> Result<Vec<Ask>, Failed> {
+            if self.spent {
+                Err(Failed::Stop("daily budget".into()))
+            } else {
+                Ok(vec![])
+            }
+        }
+    }
+
+    let root = people("hand-off-budget");
+    let now = t("2026-11-30T12:00:00Z");
+    let running = serve(&root, &Arc::new(ManualClock::new(now)));
+    let file = running.info();
+    for change in [
+        json!({"action":"add","source":"chat"}),
+        json!({"action":"allow","source":"chat","on":"all"}),
+    ] {
+        let (code, body) = send_json(file, "POST", "/scope", &change);
+        assert_eq!(code, 200, "{body}");
+    }
+    let count = MODEL_READS + 1;
+    let mut records = (0..count)
+        .map(|n| {
+            json!({
+                "type":"message", "native_id":n.to_string(), "source_ts":"2026-11-30T11:00:00Z",
+                "sender_id":"tomas", "body_text":format!("Survey note {n}.")
+            })
+        })
+        .collect::<Vec<_>>();
+    records.push(
+        json!({"type":"message", "native_id":"auto", "source_ts":"2026-11-30T11:01:00Z",
+        "sender_id":"tomas", "automated":true, "body_text":"Can you confirm receipt?"}),
+    );
+    let page = json!({"source":"chat", "account_id":"sam", "records":records});
+    let (code, receipt) = send_json(file, "POST", "/ingest", &page);
+    assert_eq!(code, 200, "{receipt}");
+    assert_eq!(
+        receipt["pass"],
+        json!({"records":count, "model_reads":"next_scheduled_run"})
+    );
+    assert_eq!(read(file, "/view/today")["pendingRecords"], count);
+    eventually("the rule reads the hand-off", || {
+        read(file, "/view/today")["pendingRecords"] == 0
+    });
+    assert!(owed(file).is_empty());
+    let (_, replay) = send_json(file, "POST", "/ingest", &page);
+    assert_eq!(replay["counts"]["unchanged"], count + 1);
+    assert!(replay.get("pass").is_none());
+    assert_eq!(read(file, "/view/today")["pendingRecords"], 0);
+
+    let db = running.shared().db();
+    let world = wire::world(db).unwrap();
+    let a = Advisor::new(db, &world, vec![]).unwrap();
+    let stopped = a.read_asks(Some(&Replay { spent: true }), now).unwrap();
+    assert!(stopped.stopped);
+    assert_eq!((stopped.by_rule, stopped.by_model), (0, 0));
+    let later = || {
+        a.read_asks(Some(&Replay { spent: false }), now)
+            .unwrap()
+            .by_model
+    };
+    assert_eq!([later(), later(), later()], [MODEL_READS, 1, 0]);
+}
+
+#[test]
 fn sentences_2_and_5_a_replayed_mailbox_owes_the_ask_at_once_and_raises_both_triggers() {
     let root = people("asks-mailbox");
     let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
