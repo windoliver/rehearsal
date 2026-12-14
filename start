@@ -17,7 +17,7 @@ bin=${REHEARSAL_BIN:-./target/debug/rehearsal}
 if [[ -z ${REHEARSAL_BIN:-} ]]; then
   for tool in node npm cargo; do
     if ! command -v "$tool" >/dev/null; then
-      echo "Missing $tool. See Build tools in docs/getting-started.md." >&2
+      echo "Missing $tool. See Build tools in docs/getting-started.md, or install the released binary (docs/install.md) and set REHEARSAL_BIN=rehearsal." >&2
       exit 1
     fi
   done

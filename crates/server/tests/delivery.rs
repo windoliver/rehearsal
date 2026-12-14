@@ -353,3 +353,169 @@ fn a_check_in_question_is_listed_and_answered_over_http() {
     assert_eq!(event.fields["source"], Field::Text(APP_SOURCE.into()));
     assert_eq!(event.fields["answer"], Field::Text("yes".into()));
 }
+
+/// #136, sentences 1 to 4, end to end. An invented calendar and an invented mailbox are
+/// added through the importers. Before the weekly planning meeting, the scheduled
+/// delivery sends one check-in in the batch before it, and `GET /delivery` lists what is
+/// open with Maya and Tomas: her promise and yours from the mail, and his ask of
+/// 3 March. The cancelled "Storage sync" delivers nothing. The promises are the
+/// findings a stored extraction gives; nothing calls a model.
+#[test]
+fn before_a_meeting_on_an_imported_calendar_its_batch_lists_what_is_open_with_the_people_in_it() {
+    use commitments::extract::FoundKind;
+    use commitments::records::Record;
+    use commitments::{Commitments, Extraction, Found};
+    use ingest::{AddFile, NoHooks};
+    use kernel::nouns::Event;
+    use scoring::observe::Handles;
+    use sources::files::{Format, Options as FileOptions};
+
+    let imported = t("2026-03-13T10:00:00Z");
+    let root = people_folder("meeting-prep", t("2026-03-13T09:00:00Z"));
+    let db = Db::open(&root).unwrap();
+    // The invite names Tomas by an address.
+    let mut tomas = wire::world(&db).unwrap().entities[&EntityId::new("tomas")].clone();
+    tomas
+        .keys
+        .insert("email".into(), "tomas@example.invalid".into());
+    db.put_entity(&tomas, imported).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (file, format, source) in [
+        ("calendar/meetings.ics", Format::Calendar, "calendar"),
+        ("mail/meeting.mbox", Format::Mbox, "mbox"),
+    ] {
+        let added = ingest::add_file(
+            &db,
+            &AddFile {
+                path: fixtures.join(file),
+                format,
+                options: FileOptions {
+                    me: vec!["sam@example.com".into()],
+                    ..FileOptions::default()
+                },
+                source: SourceId::new(source),
+            },
+            &NoHooks,
+            imported,
+        )
+        .expect("the invented file is added");
+        assert!(added.counts.added >= 2, "{file}: {:?}", added.counts);
+    }
+
+    // What a stored extraction finds in the two messages, confirmed.
+    let world = wire::world(&db).unwrap();
+    let people = Handles::of_world(&world);
+    let observed: Vec<Event> = db
+        .read(
+            LogId::Observed,
+            &Cut {
+                recorded_at: imported,
+            },
+        )
+        .unwrap()
+        .rows
+        .into_iter()
+        .filter_map(|r| match r {
+            Row::Event(e) if e.kind.as_str() == "message" => Some(e),
+            _ => None,
+        })
+        .collect();
+    let items = Commitments::open(&db).unwrap();
+    for (says, what, due) in [
+        (
+            "I'll review the rollout plan",
+            "review the rollout plan",
+            None,
+        ),
+        (
+            "I'll send you the venue list",
+            "send the venue list",
+            Some("2026-03-18"),
+        ),
+    ] {
+        let message = observed
+            .iter()
+            .find(|e| e.fields["body_text"].as_text().unwrap().contains(says))
+            .unwrap_or_else(|| panic!("{says:?} was imported: {observed:#?}"));
+        let found = Found {
+            sentence: says.into(),
+            what: what.into(),
+            owner: "author".into(),
+            to: "recipient".into(),
+            due: due.map(str::to_owned),
+            kind: FoundKind::Other,
+            confidence: 0.95,
+            same_as: None,
+        };
+        let applied = items
+            .apply(
+                &Record::of(1, message.clone()),
+                &Extraction {
+                    found: vec![found],
+                    label: "stored".into(),
+                },
+                &people,
+                imported,
+            )
+            .unwrap();
+        items
+            .confirm(&applied.items[0], None, &people, imported)
+            .unwrap();
+    }
+
+    // The scheduled delivery, at the batch before each meeting.
+    let config = server::delivery::config(&wire::read_settings(&root));
+    let slot = |start: &str| {
+        dclock::last_slot(&config.zone, &config.batch_times, Time(t(start).0 - 1)).unwrap()
+    };
+    let planning = slot("2026-03-16T15:00:00Z");
+    let storage = slot("2026-03-16T15:30:00Z");
+    deliver(&root, planning);
+    deliver(&root, storage);
+
+    let clock: Arc<ManualClock> = Arc::new(ManualClock::new(planning));
+    let running = start(
+        options(&root, &clock).routes(vec![server::core_routes(), server::delivery::routes()]),
+    );
+    let file = running.info().clone();
+    let (code, board) = read(&file, "/delivery");
+    assert_eq!(code, 200, "{board}");
+    let meetings: Vec<&Value> = board["check_ins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "before_meeting")
+        .collect();
+    let [c] = meetings.as_slice() else {
+        panic!("one check-in, none for the cancelled meeting: {board:#}");
+    };
+    let m = &c["meeting"];
+    assert_eq!(m["title"], "Weekly planning", "{c:#}");
+    let who: Vec<&str> = m["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["entity"].as_str().unwrap())
+        .collect();
+    assert_eq!(who, ["maya", "tomas"], "{c:#}");
+    assert_eq!(
+        m["people"][0]["owed_to_you"][0]["what"],
+        "review the rollout plan"
+    );
+    assert_eq!(m["people"][0]["you_owe"][0]["what"], "send the venue list");
+    assert_eq!(m["people"][1]["asks"][0]["event"], "ev-06", "{c:#}");
+    assert!(
+        on_board(&board, "today").contains(&c["id"].as_str().unwrap().to_owned()),
+        "it went out in the batch before the meeting: {board:#}"
+    );
+    let all = read(&file, "/checkins").1;
+    assert!(
+        all["check_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["meeting"]["title"] != "Storage sync"),
+        "a cancelled meeting delivers nothing: {all:#}"
+    );
+    running.stop();
+}
