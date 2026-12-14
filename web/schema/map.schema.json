@@ -309,7 +309,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record. Empty if it has none."
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
         "score": {
           "type": "number",

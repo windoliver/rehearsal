@@ -19,6 +19,7 @@ export type Library = {
     tie: ClaimTie | null;
     legacy: boolean;
   })[];
+  kinds: string[];
   templates: Record<string, string[]>;
   people: Record<string, string>;
   lessons: (Counts & { origin: string; retired: boolean })[];
@@ -88,7 +89,7 @@ function ClaimScope({ library, value, choose }: {
 }) {
   const { templates, people } = library;
   const targets = {
-    kind: templates.kind,
+    kind: library.kinds,
     trigger: templates.cue,
     person: Object.keys(people),
     question: templates.measure,
@@ -125,10 +126,12 @@ function MethodPoint({
   s: Library["statements"][number];
   library: Library;
   busy: boolean;
-  post: (path: string, body: unknown) => Promise<unknown>;
+  post: <R = object>(path: string, body: unknown, reload?: boolean) => Promise<R | undefined>;
 }) {
   const [kind, change] = useState(s.kind);
   const [text, write] = useState(s.text);
+  const [pack, setPack] = useState<{ folder: string; data: string }>();
+  const others = library.statements.filter((p) => p.state === "note" && p.kind !== "claim" && p.id !== s.id);
   const draft = s.state === "draft";
   const path = "/methods/" + key(s.id);
   const current = draft ? kind : s.kind;
@@ -228,9 +231,58 @@ function MethodPoint({
           )}
         </>
       )}
+      {s.state === "note" && s.kind !== "claim" && library.kinds.length > 0 && (
+        <form
+          className="interview"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const fields = new FormData(e.currentTarget);
+            const ids = [s.id, ...fields.getAll("include")];
+            const result = await post<{ folder: string; data: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
+            if (result) setPack(result);
+          }}
+        >
+          <p>Draft YAML for this note. Review the files before installing the pack.</p>
+          <label>
+            Kind for this pack
+            <select name="kind" defaultValue={library.kinds.includes("people/person") ? "people/person" : library.kinds[0]}>
+              {library.kinds.map((kind) => <option key={kind}>{kind}</option>)}
+            </select>
+          </label>
+          {others.length > 0 && (
+            <details>
+              <summary>Include other notes</summary>
+              {others.map((p) => (
+                <label key={p.id} className="pack-note">
+                  <input type="checkbox" name="include" value={p.id} />
+                  {p.name} · {mapping[p.kind][0]} · {p.text}
+                </label>
+              ))}
+            </details>
+          )}
+          <button className="btn btn-s" disabled={busy}>Draft pack</button>
+        </form>
+      )}
+      {pack && (
+        <div className="guidance interview" role="status">
+          <label>
+            Draft folder
+            <input readOnly value={pack.folder} onFocus={(e) => e.currentTarget.select()} />
+          </label>
+          <p>
+            Review the passages in <code>points.yaml</code>. Follow <code>README.md</code> to fill in effects and questions.
+            Choices stay <b>Not forecast</b> until then. Triggers and questions in <code>drafts/</code> stay inactive.
+          </p>
+          <p>After review, run this command to install or update the pack.</p>
+          <code>rehearsal --data {quote(pack.data)} pack add {quote(pack.folder)}</code>
+        </div>
+      )}
     </div>
   );
 }
+
+// Only server-provided paths enter this shell command.
+const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
 
 export function Methods() {
   const { vs, post, busy, notice } = useRemote<Library>("/methods");
@@ -258,8 +310,8 @@ export function Methods() {
             </details>
             <p className="src">
               Review up to seven points per section, with up to 200 new drafts per guide.
-              Tie a claim to a kind, trigger, person or question to see it in Compare.
-              Accepted guidance never changes a person’s model.
+              Tie a claim to a kind, trigger, person or question to see it in Compare. Claims remain assumptions until scored.
+              Link other points to installed templates or keep them as notes to draft a pack.
             </p>
             {current && (
               <div className={v.statements.length > 1 || current.chapter ? "point-review" : undefined}>

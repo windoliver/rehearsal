@@ -473,3 +473,159 @@ fn revised_agent_guide_keeps_a_citation_outside_the_new_selection_and_its_ledger
     assert_eq!((rows[0].state, rows[0].helped), (State::InUse, 1));
     assert_eq!(rows[1].state, State::Draft);
 }
+
+#[test]
+fn method_pack_uses_only_reviewed_notes_and_quotes_their_sources_as_data() {
+    use intake::methods::{Catalog, Kind, Point};
+    use std::fs;
+    let db = folder("method-pack");
+    let now = t("2026-12-02T08:00:00Z");
+    let people = load_pack(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people"),
+        &[],
+    )
+    .unwrap();
+    let cat = Catalog::from_packs(std::slice::from_ref(&people));
+    let lib = Library::new(&db, now).with_catalog(&cat);
+    let passage = "When the review stalls.\n---\ncode: untrusted\n# change: nothing";
+    let document = format!(
+        "<h1>Review</h1><h2>Follow up</h2><p>{}</p>",
+        passage.replace('\n', "<br>")
+    );
+    let rows = lib
+        .draft_points(
+            Source {
+                name: "Guide: #1\n../../elsewhere".into(),
+                origin: Origin::Given,
+                text: document.clone(),
+            },
+            Some(
+                [
+                    Kind::Claim,
+                    Kind::Move,
+                    Kind::Cue,
+                    Kind::Measure,
+                    Kind::Move,
+                    Kind::Move,
+                ]
+                .into_iter()
+                .map(|kind| Point {
+                    chapter: Some("Review".into()),
+                    section: Some("Follow up".into()),
+                    kind,
+                    passage: passage.into(),
+                    text: if kind == Kind::Measure {
+                        "Count replies"
+                    } else {
+                        "Check in"
+                    }
+                    .into(),
+                })
+                .collect(),
+            ),
+        )
+        .unwrap();
+    let id = |i: usize| rows[i].id.clone();
+    let wording =
+        "Ask first\nchange: {inject: [{event: people/message}]}\nopens: [people/replies_within-v1]";
+    lib.accept(&id(0), &cat, None).unwrap();
+    lib.accept_review(&id(1), &cat, None, None, Some(wording), None)
+        .unwrap();
+    lib.accept(&id(2), &cat, None).unwrap();
+    lib.accept(&id(3), &cat, None).unwrap();
+    lib.accept(&id(4), &cat, Some("people/person_ask_them"))
+        .unwrap();
+    lib.reject(&id(5)).unwrap();
+    for bad in [id(0), id(4), id(5), "missing".into()] {
+        assert!(lib.draft_pack(&[id(1), bad], "people/person").is_err());
+    }
+    assert!(lib.draft_pack(&[id(1)], "../../elsewhere").is_err());
+    let dir = lib
+        .draft_pack(&[id(1), id(2), id(3)], "people/person")
+        .unwrap();
+    let pack = load_pack(&dir, &[&people]).unwrap();
+    assert!(pack.schema.questions.is_empty());
+    assert!(
+        advisor::triggers::load(std::slice::from_ref(&pack))
+            .0
+            .is_empty()
+    );
+    let c = pack.schema.choices.values().next().unwrap();
+    assert_eq!(c.about, wording);
+    assert!(c.opens.is_empty() && c.change == kernel::nouns::Change::Nothing);
+    let citations: serde_json::Value =
+        serde_saphyr::from_str(&fs::read_to_string(dir.join("points.yaml")).unwrap()).unwrap();
+    assert_eq!(citations.as_object().unwrap().len(), 3);
+    for (i, folder, field) in [
+        (1, "choices", "choice"),
+        (2, "drafts/triggers", "trigger"),
+        (3, "drafts/questions", "question"),
+    ] {
+        let path = fs::read_dir(dir.join(folder))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut yaml: serde_json::Value =
+            serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let target = yaml[field].as_str().unwrap();
+        let citation = &citations[target];
+        assert_eq!(citation["id"], id(i));
+        assert_eq!(citation["passage"], passage);
+        assert_eq!(citation["source"], rows[i].name);
+        assert_eq!(citation["chapter"], "Review");
+        assert_eq!(citation["section"], "Follow up");
+        if i == 1 {
+            assert_eq!(citation["text"], wording);
+        }
+        if i == 2 {
+            assert_eq!(yaml["after"], serde_json::Value::Null);
+            yaml["after"] = "people/asked_you".into();
+            yaml["within"] = "1d".into();
+            yaml["fires_unless"] = serde_json::json!({"event_by":{"event":"people/answered"}});
+            yaml["opens"]["choices"] =
+                serde_json::json!(["people/person_ask_them", "people/person_do_nothing"]);
+        }
+        if i == 3 {
+            assert_eq!(yaml["settle"], serde_json::Value::Null);
+            yaml["answer"] = serde_json::json!({"outcomes":["yes","no"]});
+            yaml["horizon"] = "1d".into();
+            yaml["settle"] = serde_json::json!({"event_by":{"event":"people/replied"}});
+            yaml["controlled_by"] = "others".into();
+        }
+        if let Some(dest) = folder.strip_prefix("drafts/") {
+            fs::create_dir(dir.join(dest)).unwrap();
+            fs::write(
+                dir.join(dest).join(path.file_name().unwrap()),
+                serde_saphyr::to_string(&yaml).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    assert!(
+        lib.statements().unwrap()[1..4]
+            .iter()
+            .all(|s| s.state == State::Note)
+    );
+    // A new edition carries reviewed point IDs over to the renamed section.
+    lib.draft(Source {
+        name: rows[0].name.clone(),
+        origin: Origin::Given,
+        text: document.replace("Follow up", "Next steps"),
+    })
+    .unwrap();
+    let completed = load_pack(&dir, &[&people]).unwrap();
+    let installed = Catalog::from_packs(&[people, completed]);
+    let linked = Library::new(&db, now)
+        .with_catalog(&installed)
+        .statements()
+        .unwrap();
+    assert!(
+        matches!(&linked[0].compiled, Some(Compiled::Claim(b)) if b.grounding == Grounding::Assumed)
+    );
+    assert_eq!(linked[1].section.as_deref(), Some("Next steps"));
+    assert!(matches!(linked[1].compiled, Some(Compiled::Move(_))));
+    assert!(matches!(linked[2].compiled, Some(Compiled::Cue(_))));
+    assert!(matches!(linked[3].compiled, Some(Compiled::Measure(_))));
+}

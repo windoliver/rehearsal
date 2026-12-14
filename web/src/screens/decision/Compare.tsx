@@ -328,6 +328,7 @@ export function LiveCompare({ id }: { id: string }) {
       : v?.taken?.choice ?? v?.choices[0]?.choice;
   const shown = v?.shown,
     p = v?.progress;
+  const played = v?.choices.filter((c) => c.opens.length > 0 && !c.candidate?.held_back) ?? [];
   const pair = !p?.partial && p?.state === "done" ? shown?.order : undefined;
   const name = (id: string) => v?.choices.find((c) => c.choice === id)?.about ?? pretty(id);
   const explain = (text?: string) => text?.replace(/^[Uu]ntested: /, "").replace(/\b[\w-]+\/[\w-]+/g, name);
@@ -454,7 +455,7 @@ export function LiveCompare({ id }: { id: string }) {
             }
           >
             <div className="choice-picker" role="radiogroup" aria-label="Explore a choice">
-              {v.choices.map((c, i) => (
+              {v.choices.map((c) => (
                 <label key={c.choice}>
                   <input
                     type="radio"
@@ -462,9 +463,12 @@ export function LiveCompare({ id }: { id: string }) {
                     checked={selected === c.choice}
                     onChange={() => explore({ id, choice: c.choice })}
                   />
-                  <Swatch series={series(i)} />
-                  {sentence(c.about)}
-                  {c.candidate && <small> · {sentence(c.why)}</small>}
+                  {played.includes(c) && <Swatch series={series(played.indexOf(c))} />}
+                  <span>
+                    {sentence(c.about)}
+                    {!c.opens.length && <> <b className="tag">Not forecast</b></>}
+                    {c.candidate && <small> · {sentence(c.why)}</small>}
+                  </span>
                   {v.taken?.choice === c.choice && (
                     <b className="tag">
                       {v.taken.by === "deadline" ? "Default at deadline" : v.taken.by === "message" ? "Matched from message" : "Your choice"}
@@ -500,6 +504,9 @@ export function LiveCompare({ id }: { id: string }) {
                   }}
                 >
                   <div>
+                    {!c.opens.length && (
+                      <p>Not forecast. Add an effect and a shared outcome question to the pack, then reinstall it for new decisions.</p>
+                    )}
                     <details>
                       <summary>Forecast details</summary>
                       <p>{rationale(c)}</p>
@@ -524,8 +531,8 @@ export function LiveCompare({ id }: { id: string }) {
                       >
                         <summary>Guidance used</summary>
                         <p>
-                          Check only what informed this choice. Recording it lets the ledger track results. The simulated shares
-                          stay the same.
+                          Check only what informed this choice. The ledger counts help or harm when a forecast is scored.
+                          Checking a point leaves these runs unchanged.
                         </p>
                         {legacy && (
                           <p>
@@ -549,7 +556,7 @@ export function LiveCompare({ id }: { id: string }) {
                                 })
                               }
                             />
-                            {m.name} · {m.title} · {m.text}
+                            {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + m.text}
                           </label>
                         ))}
                         {!all && methods.length > GUIDANCE_LIMIT && (

@@ -208,7 +208,9 @@ impl Advisor<'_> {
 
         let mut committed = Vec::new();
         let mut problems = Vec::new();
-        if let Some(i) = index {
+        if let Some(i) = index
+            && !s.choices[i].opens.is_empty()
+        {
             (committed, problems) = self.commit_choice(s, i, &event.id, event.at, now);
         }
         for (key, fc) in s.forecasts.iter_mut() {

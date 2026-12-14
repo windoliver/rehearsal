@@ -21,6 +21,9 @@
 .method .point { font-size: var(--t-md); font-weight: 500; margin: 8px 0; }
 .method .interview { display: block; margin: 10px 0 0; min-width: 0; }
 .method .interview label { margin: 9px 0; min-width: 0; }
+.method .interview .pack-note { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.method .pack-note input { width: auto; accent-color: var(--accent); }
+.method .guidance code { overflow-wrap: anywhere; user-select: all; }
 .method .interview .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .method .interview details { min-width: 0; }
 .method .interview summary { margin: 6px 0; }

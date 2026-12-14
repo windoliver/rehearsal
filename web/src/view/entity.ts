@@ -126,7 +126,12 @@ interface Counted {
 export type Attached =
   | (Counted & { type: "records"; items: GraphEntity["recent"] })
   | (Counted & { type: "statements"; items: Statement[] })
-  | (Counted & { type: "links"; items: Linked[] })
+  | (Counted & {
+      type: "links";
+      items: Linked[];
+      /** The same window after hiding quiet neighbours. Absent when the lists agree. */
+      active?: { total: Counted["total"]; items: Linked[] };
+    })
   | (Counted & { type: "topics"; items: GraphEntity["topics"] })
   | (Counted & { type: "decisions"; items: OpenQuestion[] })
   | (Counted & { type: "promises"; items: Promised[] })

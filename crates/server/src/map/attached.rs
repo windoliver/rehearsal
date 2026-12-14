@@ -4,6 +4,7 @@
 //! is the one on the entity's node.
 
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
 use anyhow::{Result, ensure};
 use intake::Intake;
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::detail::{recent, subject};
 use super::join::Join;
-use super::{CAPS, Linked, Model, decisions, forecasts, promises};
+use super::{CAPS, Linked, Model, State, decisions, forecasts, promises};
 use crate::Shared;
 use crate::views::ledger::{asked, said};
 
@@ -43,6 +44,15 @@ pub struct Attached {
     /// The order of the list, in the words the screen shows.
     pub sorted: &'static str,
     /// All there are, however many `items` has.
+    pub total: usize,
+    pub items: Vec<Value>,
+    /// The same window over active neighbours, only when hiding quiet ones changes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active: Option<ActiveLinks>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ActiveLinks {
     pub total: usize,
     pub items: Vec<Value>,
 }
@@ -101,6 +111,7 @@ impl<'a> Model<'a> {
             if page.is_some_and(|p| p.kind != kind) {
                 continue;
             }
+            let mut active = None;
             let (total, items) = match kind {
                 "records" => window.of(&self.records_of(id), |(e, part)| {
                     // The last thing said in it, when it has more than one line.
@@ -110,7 +121,20 @@ impl<'a> Model<'a> {
                 "links" => {
                     let mut links = self.links_of(i, id);
                     links.sort_by_key(strongest_first);
-                    window.of(&links, |l| json!(l))
+                    let all = window.of(&links, |l| json!(l));
+                    let quiet: HashSet<_> = self
+                        .map
+                        .nodes
+                        .iter()
+                        .filter(|n| n.state == State::Quiet)
+                        .map(|n| n.id.as_str())
+                        .collect();
+                    links.retain(|l| !quiet.contains(l.id.as_str()));
+                    if links.len() != all.0 {
+                        let (total, items) = window.of(&links, |l| json!(l));
+                        active = Some(ActiveLinks { total, items });
+                    }
+                    all
                 }
                 "topics" => window.of(&self.topics_of(id), |t| json!(t)),
                 "decisions" => {
@@ -144,6 +168,7 @@ impl<'a> Model<'a> {
                 sorted,
                 total,
                 items,
+                active,
             });
         }
         ensure!(!out.is_empty(), "Nothing of that type is attached");

@@ -4,11 +4,15 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 fn catalog(s: &Shared) -> Result<Catalog> {
-    let mut cat = Catalog::from_packs(&wire::packs(s.root()).map_err(|e| anyhow!(e))?);
+    Catalog::installed(s.db(), wire::packs(s.root()).map_err(anyhow::Error::msg)?)
+}
+
+fn claim_catalog(s: &Shared) -> Result<Catalog> {
+    let mut cat = catalog(s)?;
     let w = world(s)?;
     let names = reviewed_names(s.db())?;
     for (id, entity) in &w.entities {
-        if is_person(&w, id) {
+        if is_person(&w, id) && cat.kinds.contains(entity.kind.as_str()) {
             let name = names.get(id.as_str()).or_else(|| entity.keys.get("name"));
             cat.people
                 .insert(id.clone(), name.cloned().unwrap_or_else(|| id.to_string()));
@@ -23,6 +27,9 @@ fn title(row: &Statement) -> String {
             "Assumed belief · Methods only".into()
         }
         Some(Compiled::Claim(_)) => "Assumed belief".into(),
+        Some(Compiled::Move(c)) if c.opens.is_empty() => {
+            format!("Choice · {} · Not forecast", c.choice)
+        }
         Some(Compiled::Move(c)) => format!("Choice · {}", c.choice),
         Some(Compiled::Cue(c)) => format!("Trigger · {}", c.trigger),
         Some(Compiled::Measure(q)) => format!("Question · {}", q.question),
@@ -33,8 +40,9 @@ fn title(row: &Statement) -> String {
 
 pub(super) async fn list(State(s): State<Shared>) -> Response {
     read(s, |s| {
-        let cat = catalog(s)?;
+        let cat = claim_catalog(s)?;
         let statements = Library::new(s.db(), s.now())
+            .with_catalog(&cat)
             .statements()?
             .into_iter()
             .filter(|r| r.state != Standing::Rejected)
@@ -53,10 +61,28 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
                 })
             })
             .collect::<Vec<_>>();
-        Ok(json!({"statements":statements,"lessons":lessons,"people":cat.people,"templates":{
-            "kind":cat.kinds,
+        Ok(json!({"statements":statements,"lessons":lessons,"kinds":cat.kinds,"people":cat.people,"templates":{
             "move":cat.moves.keys().collect::<Vec<_>>(),"cue":cat.cues.keys().collect::<Vec<_>>(),
             "measure":cat.measures.keys().collect::<Vec<_>>()}}))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PackDraft {
+    ids: Vec<String>,
+    kind: String,
+}
+
+pub(super) async fn pack(State(s): State<Shared>, Json(b): Json<PackDraft>) -> Response {
+    read(s, move |s| {
+        let lock = crate::situations::writing(s.root());
+        let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let folder = Library::new(s.db(), s.now())
+            .with_catalog(&catalog(s)?)
+            .draft_pack(&b.ids, &b.kind)?;
+        Ok(json!({"folder":folder, "data":s.root()}))
     })
     .await
 }
@@ -125,7 +151,7 @@ pub(super) async fn review(
         if b.accept {
             lib.accept_review(
                 &id,
-                &catalog(s)?,
+                &claim_catalog(s)?,
                 b.target.as_deref(),
                 b.kind,
                 b.text.as_deref(),
@@ -155,7 +181,7 @@ pub(super) async fn tie(
     read(s, move |s| {
         let lock = crate::situations::writing(s.root());
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
-        Library::new(s.db(), s.now()).set_tie(&id, &catalog(s)?, b.tie)?;
+        Library::new(s.db(), s.now()).set_tie(&id, &claim_catalog(s)?, b.tie)?;
         Ok(updated(s))
     })
     .await
@@ -184,7 +210,9 @@ fn matches(
         }
 }
 pub(super) fn applicable(s: &Shared, w: &World, sit: &situations::Situation) -> Result<Vec<Value>> {
-    let mut rows = Library::new(s.db(), s.now()).statements()?;
+    let mut rows = Library::new(s.db(), s.now())
+        .with_catalog(&catalog(s)?)
+        .statements()?;
     // Stable ties keep library order. Each choice gets the same relative ranking.
     rows.sort_by_key(|r| r.harmed as i64 - r.helped as i64);
     Ok(rows
@@ -225,7 +253,8 @@ pub(super) async fn take(
         let sit = a.situation(&id)?;
         let choice = sit.choices.iter().find(|c| c.choice.as_str() == b.choice).context("Unknown choice")?;
         let now = s.now();
-        let lib = Library::new(s.db(), now);
+        let cat = catalog(s)?;
+        let lib = Library::new(s.db(), now).with_catalog(&cat);
         let rows = lib.statements()?.into_iter().filter(|r| b.methods.contains(&r.id) && matches(r, &w, &sit, choice)).collect::<Vec<_>>();
         ensure!(rows.len() == b.methods.len(), "This guidance no longer applies");
         let taken = a.take(&id, &b.choice, now)?;

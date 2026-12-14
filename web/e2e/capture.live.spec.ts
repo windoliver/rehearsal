@@ -103,6 +103,7 @@ test("a first day in your own words becomes a person, a project, a link and a co
   await page.goto(new URL("/world/person/maya", page.url()).href);
   await expect(page.locator("main")).toContainText("promised the notes by Friday");
   await page.getByRole("link", { name: "World", exact: true }).click();
+  await page.getByRole("switch", { name: "Show quiet entities" }).check();
   await expect(page.locator('[data-panel="world.graph"]')).toContainText("Orchid");
 
   // From now on the box waits behind the button.
