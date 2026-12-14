@@ -476,6 +476,21 @@ fn claims_follow_the_reviewed_tie_on_compare_and_take() {
     assert_eq!(retie(note, json!({"type":"person","id":"maya"})), 200);
     assert_eq!(compare(&maya.id)[0]["id"], *note);
     assert_eq!(compare(&ask).len(), 1);
+    let candidates = advisor
+        .describe_candidates(
+            "Who should review the draft?",
+            &[EntityId::new("tomas"), EntityId::new("maya")],
+            now,
+        )
+        .unwrap();
+    let guidance = compare(&candidates.id);
+    assert_eq!(guidance.len(), 1);
+    assert_eq!(guidance[0]["id"], *note);
+    assert_eq!(
+        guidance[0]["choices"],
+        json!(["people/person_ask_them@maya"])
+    );
+
     assert_eq!(
         retie(claim, json!({"type":"kind","id":"money/account"})),
         200
