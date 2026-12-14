@@ -12,6 +12,10 @@
 //!   the record as a record of its source, so the work-data rule of the folder decides
 //!   where it may go, and a refusal leaves no draft. Its seed comes from the situation
 //!   and the choice, so asking again, by any door, reads the same words from the cache.
+//! - **Your voice** (issue #133). The call carries how you write, from your own card in
+//!   [`memory::voice`]. The draft says so when the card is not used: too few of your sent
+//!   messages are stored, or the gateway may not send what it was read from, and then the
+//!   draft is written without it.
 //! - **Nothing is sent** (sentence 4). The draft is text for your draft box: you edit
 //!   it, practise it as a turn, or copy it.
 
@@ -20,6 +24,7 @@ use kernel::ledger::digest;
 use kernel::nouns::{Change, ChoiceTemplateId, EntityId, EventId, SourceId, Time};
 use kernel::schema::ChoiceTemplate;
 use memory::Memory;
+use memory::voice::ForDraft;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -40,7 +45,9 @@ item holds what was asked: a message from the person, or the user's own note on 
 situation. Write a short, plain draft in the user's voice, addressed to the person, that \
 does what the user may do in answer to that ask. Where only the user knows what goes in, \
 such as a date, a figure, a name or a plan, leave a placeholder in square brackets and \
-never invent one. Do not predict or describe how the person will react. `draft` is the \
+never invent one. Any items after the ask say how the user writes: follow them for length, \
+opening, closing, language and how to ask, also where that is not short or plain, and take \
+no facts from them. Do not predict or describe how the person will react. `draft` is the \
 message alone. `assumed` lists, one short line each, what the draft takes for granted that \
 the items do not say.";
 
@@ -55,7 +62,7 @@ no forecast and nothing is sent; practise it as a turn, or copy it.";
 pub fn prompt() -> Prompt {
     Prompt {
         name: FIRST.into(),
-        version: 1,
+        version: 2,
         kind: Kind::Writing,
         tier: Tier::Mid,
         max_tokens: MAX_TOKENS,
@@ -89,6 +96,9 @@ pub struct FirstDraft {
     pub assumed: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Why a draft is not in your voice, when your card was not used for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
     /// Always [`WRITES`].
     pub commits: &'static str,
 }
@@ -153,6 +163,7 @@ impl Rehearse<'_> {
             draft: None,
             assumed: Vec::new(),
             why: None,
+            voice: None,
             commits: WRITES,
         };
         let Some(ask) = self.cited(&s, now)? else {
@@ -174,11 +185,27 @@ impl Rehearse<'_> {
                 }
             )))
             .with(ask);
-        match writer.call::<Written>(&request) {
+        let (answer, voice) = match self.your_voice(&s.subject, writer, now)? {
+            ForDraft::NotUsed { note } => (writer.call::<Written>(&request), Some(note)),
+            ForDraft::Used { contents, .. } => {
+                let styled = contents.into_iter().fold(request.clone(), Request::with);
+                match writer.call::<Written>(&styled) {
+                    // What the card was read from may be held to a stricter rule than the
+                    // ask: the ask alone may still go.
+                    Err(refused) => (
+                        writer.call::<Written>(&request),
+                        Some(format!("Not written in your voice: {refused}.")),
+                    ),
+                    answered => (answered, None),
+                }
+            }
+        };
+        match answer {
             Err(refused) => out.why = Some(format!("the gateway refused it: {refused}")),
             Ok(answer) => match answer.outcome {
                 Outcome::Value(w) if !w.draft.trim().is_empty() => {
                     out.draft = Some(w.draft.trim().to_owned());
+                    out.voice = voice;
                     out.assumed = w
                         .assumed
                         .iter()
@@ -190,6 +217,14 @@ impl Rehearse<'_> {
             },
         }
         Ok(out)
+    }
+
+    /// How you write to this person, from your own card as it stands now.
+    fn your_voice(&self, person: &EntityId, writer: &Gateway, now: Time) -> Result<ForDraft> {
+        let card = Memory::open(self.db)
+            .and_then(|m| m.voice(now))
+            .map_err(|e| Error::Store(format!("memory: {e}")))?;
+        Ok(card.for_draft(Some(person), writer.settings()))
     }
 
     /// The ask the situation cites, as the gateway reads it: your words for a situation

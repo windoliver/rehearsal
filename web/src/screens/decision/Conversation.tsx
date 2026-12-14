@@ -60,7 +60,7 @@ type Simulation = Base & {
   withheld?: string;
 };
 /** A first draft: a suggestion for the draft box, never a forecast. */
-type First = { draft?: string | null; assumed: string[]; why?: string };
+type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string };
 type Citation = { record: string; text?: string | null; at: string; source?: string | null; from?: string | null };
 type Answer = {
   question: string;
@@ -485,7 +485,7 @@ export function LiveRehearse({ person }: { person: string }) {
                     ? !last.notes.length
                       ? "No wording changes suggested."
                       : undefined
-                    : first?.assumed.length
+                    : first?.assumed.length || first?.voice
                       ? undefined
                       : first?.why
                         ? "No suggested draft: " + first.why + "."
@@ -502,12 +502,17 @@ export function LiveRehearse({ person }: { person: string }) {
                   </ul>
                 ) : (
                   <>
-                    <p>The suggested draft assumes:</p>
-                    <ul className="learn">
-                      {first?.assumed.map((a, i) => (
-                        <li key={i}>{a}</li>
-                      ))}
-                    </ul>
+                    {first?.voice && <p>{first.voice}</p>}
+                    {!!first?.assumed.length && (
+                      <>
+                        <p>The suggested draft assumes:</p>
+                        <ul className="learn">
+                          {first.assumed.map((a, i) => (
+                            <li key={i}>{a}</li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
                   </>
                 )}
               </Section>

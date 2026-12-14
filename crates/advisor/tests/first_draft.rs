@@ -17,7 +17,8 @@ use advisor::situations::{Advisor, Situation};
 use fidelity_support::{SOURCE, e, t0};
 use kernel::api::{Cut, LogId, Store};
 use kernel::engine::World;
-use kernel::nouns::{ChoiceTemplateId, Time, Value};
+use kernel::nouns::{ChoiceTemplateId, EventId, SourceId, Span, Time, Value};
+use memory::{Episode, Line, Memory};
 use rehearse_support::{
     ASK_DRAFT, ASSUMED, SEND_DRAFT, first_draft_log, folder, leaks, world, writer,
 };
@@ -247,9 +248,11 @@ fn sentence_2_a_draft_is_a_suggestion_that_commits_nothing() {
             "draft",
             "person",
             "record",
-            "situation"
+            "situation",
+            "voice"
         ],
-        "a draft and what it assumed, and no forecast, sample or stance: {v}"
+        "a draft, what it assumed and whose voice it is in, and no forecast, sample or \
+         stance: {v}"
     );
     assert!(leaks(&v.to_string()).is_empty(), "{v}");
     assert_eq!(rows(&db, LogId::Ledger), ledger, "no forecast");
@@ -333,4 +336,131 @@ fn sentence_3_work_data_never_reaches_an_endpoint_not_approved_for_it() {
         d.why.as_deref(),
         Some("no model is set up to read your records")
     );
+}
+
+// ---------------------------------------------------------------------------
+// Issue #133: first drafts use your own card, read from messages you sent. With too few
+// of them it is not used, and the draft says so.
+
+/// Message `n` you sent Tomas, from `source`, `n` days into the month before his ask.
+fn you_wrote(db: &Db, n: i64, source: &str) {
+    let at = raised().plus(Span((n - 20) * 86_400));
+    let episode = Episode {
+        id: format!("ep-you-{n}"),
+        thread: format!("th-you-{n}"),
+        about: vec![e("tomas")],
+        lines: vec![Line {
+            record: EventId::new(format!("you-{n}")),
+            source: SourceId::new(source),
+            at,
+            from: "me".into(),
+            text: "Hi Tomas,\nCould you check the seating plan before Friday?\nThanks".into(),
+        }],
+        importance: 0.5,
+    };
+    Memory::open(db)
+        .unwrap()
+        .store_episode(&episode, at.plus(Span(3_600)))
+        .unwrap();
+}
+
+#[test]
+fn issue_133_a_first_draft_uses_your_card_and_says_so_when_too_few_messages_are_stored() {
+    let (db, world, s) = asked("first-voice", SOURCE);
+    let r = Rehearse::open(&db, &world, None).unwrap();
+    let seen = Arc::default();
+    let ask = |at: Time| {
+        r.first_draft(
+            Some(&writer(&db, &seen)),
+            &s.id,
+            &choice(SEND_NOW),
+            Channel::Message,
+            at,
+        )
+        .unwrap()
+    };
+    for n in 0..4 {
+        you_wrote(&db, n, SOURCE);
+    }
+    let few = ask(raised());
+    assert_eq!(few.draft.as_deref(), Some(SEND_DRAFT), "{few:?}");
+    assert_eq!(
+        few.voice.as_deref(),
+        Some(
+            "Not written in your voice: only 4 of your sent messages are stored, and 5 are \
+             needed."
+        )
+    );
+    assert!(!prompts(&seen)[0].contains("You open with"), "{seen:?}");
+
+    // One more, and the card goes in, with nothing left to say about it.
+    you_wrote(&db, 4, SOURCE);
+    let (ledger, observed) = (rows(&db, LogId::Ledger), rows(&db, LogId::Observed));
+    let enough = ask(raised());
+    assert_eq!(enough.draft.as_deref(), Some(SEND_DRAFT), "{enough:?}");
+    assert_eq!(enough.voice, None);
+    let prompt = prompts(&seen)[1].clone();
+    for line in [
+        "You open with “Hi” in 5 of 5 messages.",
+        "You close with “Thanks” in 5 of 5 messages.",
+        "You write in English in 5 of 5 messages.",
+        "You ask with “could you” in 5 of 5 requests.",
+    ] {
+        assert!(prompt.contains(line), "{line}: {prompt}");
+    }
+    assert!(prompt.contains(TOMAS_ASK), "it still answers the ask");
+    assert_eq!(
+        (rows(&db, LogId::Ledger), rows(&db, LogId::Observed)),
+        (ledger, observed),
+        "your card feeds no forecast"
+    );
+
+    // The same card days later is the same prompt, so the same words from the cache.
+    assert_eq!(ask(raised().plus(Span(3 * 86_400))), enough);
+    assert_eq!(prompts(&seen).len(), 2);
+
+    // Your edit of a line is what the next draft reads.
+    Memory::open(&db)
+        .unwrap()
+        .edit_voice("opening", "I open with the first name alone.", raised())
+        .unwrap();
+    ask(raised());
+    let edited = prompts(&seen)[2].clone();
+    assert!(
+        edited.contains("I open with the first name alone."),
+        "{edited}"
+    );
+    assert!(!edited.contains("You open with"), "{edited}");
+}
+
+#[test]
+fn issue_133_a_card_read_from_work_mail_never_costs_a_personal_ask_its_draft() {
+    // Tomas's ask is personal and may go to the endpoint. Your card was read from work
+    // mail, which may not: the draft is written without it and says why.
+    let (db, world, s) = asked("first-voice-work", SOURCE);
+    for n in 0..5 {
+        you_wrote(&db, n, "work-mail");
+    }
+    let seen = Arc::default();
+    let d = Rehearse::open(&db, &world, None)
+        .unwrap()
+        .first_draft(
+            Some(&writer(&db, &seen)),
+            &s.id,
+            &choice(SEND_NOW),
+            Channel::Message,
+            raised(),
+        )
+        .unwrap();
+    assert_eq!(d.draft.as_deref(), Some(SEND_DRAFT), "{d:?}");
+    assert_eq!(
+        d.voice.as_deref(),
+        Some(
+            "Not written in your voice: no endpoint is approved for work data; approve a \
+             local or employer-approved one in settings."
+        )
+    );
+    let seen = prompts(&seen);
+    assert_eq!(seen.len(), 1);
+    assert!(!seen[0].contains("You open with"), "{}", seen[0]);
 }
