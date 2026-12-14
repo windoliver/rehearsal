@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentRequest } from "../parts/AgentRequest";
+import { toggleTheme } from "./theme";
 import { navigate } from "./router";
 import "../styles/commands.css";
 
-// Browser commands only open a view or prepare a draft. No shell dispatch,
+// Commands navigate, prepare a draft or set a local preference. No shell dispatch,
 // connector calls or private arguments in external agent URLs.
 const commands = [
   ["agent", "Start with Claude Code or Codex", ""],
@@ -14,6 +15,7 @@ const commands = [
   ["chat", "Practise privately with a person · /chat maya", "/world"],
   ["compare", "Describe a decision", "/today?describe"],
   ["methods", "Review a guide or rule", "/world?methods=1"],
+  ["theme", "Switch between Crystal night and daylight", ""],
   ["ledger", "Check past outcomes", "/ledger"],
   ["kind", "Define a type", "/world?add=kind"],
   ["entity", "Describe an entity", "/world?add=thing"],
@@ -25,6 +27,7 @@ const commands = [
 const aliases = new Map([["map","world"],["intake","sources"],["simulate","compare"],["rehearse","chat"],["rehearsal","agent"],["help",""]]);
 
 export function Commands() {
+  const launcher = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, change] = useState("/");
@@ -58,12 +61,17 @@ export function Commands() {
       return;
     }
     dialog.current?.close();
+    if (name === "theme") {
+      toggleTheme();
+      launcher.current?.focus({ preventScroll: true });
+      return;
+    }
     if (name === "chat" && id) return navigate("/chat/" + encodeURIComponent(id));
     navigate(name === "context" && id ? "/world?focus=" + encodeURIComponent(id) : href);
   }
   return (
     <>
-      <button type="button" className="command-key" aria-label="Commands" aria-keyshortcuts="/" aria-haspopup="dialog" title="Commands (/)" onClick={open}>/</button>
+      <button ref={launcher} type="button" className="command-key" aria-label="Commands" aria-keyshortcuts="/" aria-haspopup="dialog" title="Commands (/)" onClick={open}>/</button>
       <dialog ref={dialog} className="commands" aria-label="Commands" onClose={() => showAgent(false)}>
         <div className="command-heading">
           <b>{agent ? "Start with an agent" : "Commands"}</b>

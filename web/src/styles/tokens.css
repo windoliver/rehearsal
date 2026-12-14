@@ -1,15 +1,11 @@
-/* The one token file: colour, type and spacing (design section 09, "One look").
-   Taken from the design page's style sheet. Light and dark share the same names;
-   there is no second palette. Every colour in the app is written here and only here.
-
-   Two values differ from the page, to reach 4.5 to 1 text contrast in both themes:
-   --ink-3 is #6e6675 in light (page: #766e7d) and #958d9c in dark (page: #8d8594). */
+/* Crystal's night and daylight palettes share token names. The ink tokens
+   must retain 4.5:1 contrast on every surface in both modes. */
 
 :root {
   color-scheme: light;
-  --paper: #f4f2f5;
+  --paper: #f7f3f6;
   --surface: #ffffff;
-  --surface-2: #ece8ee;
+  --surface-2: #f1e9ef;
   --ink: #1b1620;
   --ink-2: #5a5261;
   --ink-3: #6e6675;
@@ -20,7 +16,7 @@
   --accent-wash: #f6e9f1;
   --mark: #fff1b0;
   --s1: #257de0;
-  --s2: #f47230;
+  --s2: #c44f85;
   --s3: #00b894;
   --good: #0aac23;
   --warn: #fbb315;
@@ -28,6 +24,8 @@
   --crit: #dc3c3d;
   --grid: #e8e4ea;
   --axis: #c4bdc8;
+  --gold: #885212;
+  --mint: #12644d;
 
   --f-display: "Archivo Variable", "Helvetica Neue", Arial, system-ui, sans-serif;
   --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -39,7 +37,7 @@
   --t-sm: 12.5px;
   --t-md: 13.5px;
   --t-lg: 15px;
-  --t-xl: 21px;
+  --t-xl: 26px;
   --t-2xl: 26px;
 
   --sp-1: 2px;
@@ -52,52 +50,56 @@
   --sp-8: 18px;
   --sp-9: 22px;
 
-  --r: 6px;
-  --r-panel: 7px;
+  --r: 8px;
+  --r-panel: 12px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --paper: #141116;
-    --surface: #1d1920;
-    --surface-2: #28222c;
-    --ink: #efeaf1;
-    --ink-2: #aba3b1;
-    --ink-3: #958d9c;
-    --rule: #352e39;
-    --rule-2: #4a424f;
-    --accent: #e08bc0;
+    --paper: #110d1b;
+    --surface: #211929;
+    --surface-2: #30243a;
+    --ink: #faf5f8;
+    --ink-2: #d6c9de;
+    --ink-3: #bdaec9;
+    --rule: #49394f;
+    --rule-2: #77617f;
+    --accent: #f4a4cf;
     --accent-ink: #1b1620;
-    --accent-wash: #38212f;
+    --accent-wash: #44273e;
     --mark: #5c4b10;
-    --s1: #338ced;
-    --s2: #e76624;
-    --s3: #00a888;
-    --grid: #322c36;
-    --axis: #4a424f;
+    --s1: #75b7ef;
+    --s2: #f19bc8;
+    --s3: #5bdfb1;
+    --grid: #473650;
+    --axis: #77617f;
+    --gold: #ffcf83;
+    --mint: #72e4bc;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #141116;
-  --surface: #1d1920;
-  --surface-2: #28222c;
-  --ink: #efeaf1;
-  --ink-2: #aba3b1;
-  --ink-3: #958d9c;
-  --rule: #352e39;
-  --rule-2: #4a424f;
-  --accent: #e08bc0;
+  --paper: #110d1b;
+  --surface: #211929;
+  --surface-2: #30243a;
+  --ink: #faf5f8;
+  --ink-2: #d6c9de;
+  --ink-3: #bdaec9;
+  --rule: #49394f;
+  --rule-2: #77617f;
+  --accent: #f4a4cf;
   --accent-ink: #1b1620;
-  --accent-wash: #38212f;
+  --accent-wash: #44273e;
   --mark: #5c4b10;
-  --s1: #338ced;
-  --s2: #e76624;
-  --s3: #00a888;
-  --grid: #322c36;
-  --axis: #4a424f;
+  --s1: #75b7ef;
+  --s2: #f19bc8;
+  --s3: #5bdfb1;
+  --grid: #473650;
+  --axis: #77617f;
+  --gold: #ffcf83;
+  --mint: #72e4bc;
 }
 
 /* The pixel scenes keep the same sky and signal colours in both themes. */
@@ -121,3 +123,16 @@
 [data-sample="2"], .reply-spread .share:nth-child(3) { --signal: #d5b1ff; --c: #9762d1; }
 [data-sample="3"], .reply-spread .share:nth-child(4) { --signal: #7dc8ff; --c: #3e85d4; }
 [data-sample="4"], .reply-spread .share:nth-child(5) { --signal: #68ebc6; --c: #15997c; }
+
+/* The illustrated rail stays dark in daylight. */
+.app {
+  --midnight: #141021;
+  --rail-ink: #faf5f8;
+  --rail-type: #d7c8df;
+  --rail-hover: #342540;
+  --rail-rim: #564367;
+  --starlight: #ffcf83;
+  --rose: #f19bc8;
+  --emerald: #72e4bc;
+  --nebula: #743783;
+}

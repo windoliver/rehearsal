@@ -1,5 +1,17 @@
 import { expect, open, test } from "./support";
 
+test("the Timekeeper and clock identify the app even when motion is reduced", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await open(page, "/today");
+  const art = page.locator(".side .pixel-window");
+  await expect(art).toBeVisible();
+  const sheet = await art.evaluate(el => getComputedStyle(el, "::before").backgroundImage);
+  expect(sheet).toContain("timekeeper");
+  await expect(page.locator(".side .brand")).toHaveCSS("color", "rgb(250, 245, 248)");
+  await expect(page.locator(".screen")).toHaveCSS("background-image", /clock/);
+  expect(await art.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+});
+
 test("run artwork follows the job while the count stays tied to the server", async ({ page }) => {
   await open(page, "/s/atlas-slip", "running");
   const scene = page.locator(".side .pixel-window");

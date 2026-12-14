@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { StoryScene } from "./StoryScene";
 import "../../styles/thinking.css";
 
 // Fixed replay of the CLI test in crates/cli/tests/fieldsite.rs (seed 17).
@@ -30,31 +31,6 @@ const steps = [
     "At seven hours, only 14 of 40 uploads arrive on time. That’s 10 fewer than before. The first run stays available for comparison.",
   ],
 ];
-
-function Survey() {
-  return (
-    <svg viewBox="0 0 180 74" className="ridge" aria-hidden="true" shapeRendering="crispEdges">
-      <path fill="var(--s1)" opacity=".09" d="M0 0h180v74H0z" />
-      <path fill="var(--s2)" d="M143 10h12v3h3v12h-3v3h-12v-3h-3V13h3z" />
-      <path fill="var(--surface)" d="M12 20h6v-4h10v4h7v4H12zm89-8h6V8h11v4h7v4h-24z" />
-      <path
-        fill="var(--s1)"
-        opacity=".42"
-        d="M0 44h12v-6h8v-6h8v-5h9v5h6v6h9v6h15v-5h33v-5h12v-7h9v-6h10v6h5v7h6v6h10v5h28v29H0z"
-      />
-      <path fill="var(--accent)" opacity=".68" d="M0 45h14v5h18v5h25v6h34v-7h29v-5h25v-4h16v-4h19v33H0z" />
-      <path
-        fill="var(--ink)"
-        d="M0 67h35v-5h18v-6h48v5h32v5h25v-6h22v14H0zM76 35h3v21h-3zm-3 5h9v3h-9zm-3 7h15v3H70zm-2 3h3v6h-3zm16 0h3v6h-3zM47 48h19v12H47zm-3-3h25v3H44zm5-4h15v4H49z"
-      />
-      <path fill="var(--warn)" d="M51 50h4v4h-4zm8 0h4v4h-4z" />
-      <path
-        fill="var(--accent)"
-        d="M75 29h5v6h-5zm-6-5h3v4h-3zm-3 4h3v8h-3zm17-4h3v4h-3zm3 4h3v8h-3zm-22-9h3v4h-3zm-4 4h4v15h-4zm28-4h3v4h-3zm3 4h4v15h-4z"
-      />
-    </svg>
-  );
-}
 
 function Runs({ count, label }: { count: number; label: string }) {
   return (
@@ -99,10 +75,8 @@ export function Thinking() {
         </div>
         <div className="illustration">
           {step < 2 ? (
-            <>
-              <Survey />
-              <div className="relay-label">{step === 0 ? "6 h until shutdown" : "4 h estimated · 6 h available"}</div>
-            </>
+            <StoryScene field phase={step === 0 ? "idle" : "outbound"}
+              title={step === 0 ? "6 h until shutdown" : "4 h estimated · 6 h available"} />
           ) : step === 3 ? (
             <div className="relay-log">
               <span>Relay log · Cedar Ridge</span>

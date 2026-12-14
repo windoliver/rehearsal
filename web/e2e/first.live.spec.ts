@@ -36,7 +36,7 @@ const test = base.extend<{ up: Up; seen: Seen }>({
       await use({ link, origin: new URL(link).origin });
     } finally {
       await rehearsal("down").catch(() => undefined);
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
     }
   },
   baseURL: async ({ up }, use) => use(up.origin),
@@ -130,6 +130,14 @@ test("How Rehearsal thinks replays an estimate correction without writing to the
   for (const [i,text] of ["six hours","four hours","24 of 40","seven hours","14 of 40"].entries()) {
     if (i) await next.press("Enter");
     await expect(lesson).toContainText(text);
+    if (i < 2) {
+      await expect(lesson.locator('[data-place="field"]')).toHaveAttribute("data-phase", i ? "outbound" : "idle", {timeout: 2400});
+    }
+    if (i === 4) {
+      const replays = lesson.locator(".example-runs");
+      await expect(replays.first().locator("[data-hit=true]")).toHaveCount(24);
+      await expect(replays.last().locator("[data-hit=true]")).toHaveCount(14);
+    }
     await shot(i+1);
   }
   await page.setViewportSize({width:320,height:740});
@@ -1214,6 +1222,15 @@ test("slash commands navigate locally and never intercept a draft or run a shell
       await input.fill(text);
       await input.press("Enter");
     }
+    await expect(page.locator("html")).toHaveCSS("color-scheme","dark",{timeout:2500});
+    await command("/theme");
+    await expect(page.getByRole("button",{name:"Commands",exact:true})).toBeFocused();
+    await expect(page.locator("html")).toHaveCSS("color-scheme","light");
+    await page.reload();
+    await expect(page.locator("main[data-ready=true]")).toBeVisible();
+    await expect(page.locator("html")).toHaveCSS("color-scheme","light");
+    await command("/theme");
+    await expect(page.locator("html")).toHaveCSS("color-scheme","dark");
     await command("/context maya");
     await expect(page).toHaveURL(/world\?focus=maya/);
     await expect(page.locator(".km-open")).toContainText("Maya");
