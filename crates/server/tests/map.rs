@@ -1252,6 +1252,8 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         "received",
         "decisions",
         "held",
+        "change",
+        "merged",
     ];
     let packs = pack_words();
     for probe in [
