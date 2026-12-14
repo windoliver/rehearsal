@@ -23,13 +23,14 @@ use std::path::PathBuf;
 
 use kernel::api::{Cursor, LogId, Row, Store};
 use kernel::nouns::{Event, EventId, EventType, SourceId, Time, Value};
+use kernel::schema::records::EVENT;
 use privacy::{Book, Route, Verdict};
 use sha2::{Digest, Sha256};
 use sources::files::envelope::{hex, id_of};
 use store::rusqlite::{OptionalExtension, params};
 
 use crate::episodes::{self, EpisodeId};
-use crate::stage::{Part, Raw, Staged, place_based};
+use crate::stage::{Part, Raw, Staged, first_line, place_based};
 use crate::{Hooks, Ingest, IngestError, Line, Result};
 
 /// What became of one staged record.
@@ -209,7 +210,95 @@ struct Latest {
     id: EventId,
     version: f64,
     deleted: bool,
+    erased: bool,
     kind: EventType,
+    /// The route that brought this version in.
+    line: Option<Line>,
+    /// What it says, for a calendar event.
+    said: Option<Said>,
+}
+
+impl Latest {
+    fn of(e: &Event) -> Latest {
+        Latest {
+            id: e.id.clone(),
+            version: version_of(e),
+            deleted: e.deleted,
+            erased: e.erased,
+            kind: e.kind.clone(),
+            line: first_line(e),
+            said: Said::of(e),
+        }
+    }
+
+    /// Whether `now`, which came by `line`, is an edit of this version. The route that
+    /// brought this version in may change any of it. Another source words the same event
+    /// its own way, so from it only a cancellation is. Neither is when it was changed at
+    /// its source before this version was: an older export, added late.
+    fn edited_by(&self, line: &Line, now: &Said) -> bool {
+        let Some(was) = &self.said else {
+            return false;
+        };
+        now.changed >= was.changed
+            && (self.line.as_ref() == Some(line) || (now.cancelled && !was.cancelled))
+    }
+}
+
+/// What a calendar event says. Its content key is only its organiser, start and title, so
+/// a meeting cancelled, or its attendees changed, keeps the key it had; this tells the
+/// same event read again from one changed at its source.
+#[derive(Clone, Debug, PartialEq)]
+struct Said {
+    /// When it was last changed at its source.
+    changed: Time,
+    /// Cancelled, or deleted at its source.
+    cancelled: bool,
+    /// The hash of its fields, without the envelope's own.
+    hash: String,
+}
+
+/// The envelope's own fields: how a record arrived, not what it says.
+const ENVELOPE: [&str; 7] = [
+    "version",
+    "method",
+    "untrusted_content",
+    "seen_via",
+    "fetched_at",
+    "raw_ref",
+    "edited_at",
+];
+
+impl Said {
+    /// `None` for a record of another type: its content key holds what it says.
+    fn of(e: &Event) -> Option<Said> {
+        if e.kind.as_str() != EVENT {
+            return None;
+        }
+        let fields: BTreeMap<&String, &Value> = e
+            .fields
+            .iter()
+            .filter(|(name, _)| !ENVELOPE.contains(&name.as_str()))
+            .collect();
+        let edited = Time::parse(text(e, "edited_at")).unwrap_or(e.at);
+        Some(Said {
+            changed: edited.max(e.at),
+            cancelled: e.deleted
+                || ["cancelled", "canceled"].contains(&text(e, "status").to_lowercase().as_str()),
+            hash: sha256(&serde_json::to_vec(&fields).expect("fields are JSON")),
+        })
+    }
+
+    /// The key of the version that says this, when the record `held` has its content key:
+    /// the same event sent again finds the version it made.
+    fn version_key(&self, held: &EventId) -> String {
+        serde_json::json!([
+            "version",
+            held.as_str(),
+            self.changed.to_string(),
+            self.hash
+        ])
+        .to_string()
+    }
 }
 
 type LineKey = (String, String, String);
@@ -228,7 +317,9 @@ struct Known {
     keys: HashMap<String, EventId>,
     latest_by_id: HashMap<EventId, Latest>,
     lines: HashSet<(EventId, LineKey)>,
-    latest: HashMap<LineKey, Latest>,
+    latest: HashMap<LineKey, EventId>,
+    /// Each record a planned version replaces, and that version.
+    replaced: HashMap<EventId, EventId>,
     episodes: HashMap<EventId, EpisodeId>,
     files: HashSet<String>,
 }
@@ -238,7 +329,8 @@ enum Class {
     Added,
     Linked(EventId),
     Unchanged(EventId),
-    Version(Latest),
+    /// The next version, and the key it is stored under when its content key is held.
+    Version(Latest, Option<String>),
     Tombstone(Latest),
     Dropped,
 }
@@ -546,14 +638,21 @@ impl Ingest<'_> {
             keeps: Vec::new(),
             done: done(head, item, None, Outcome::Dropped),
         };
-        let class = self.classify(s, known)?;
+        let class = match self.said_again(s, known)? {
+            Some(class) => class,
+            None => self.classify(s, known)?,
+        };
         let (record, outcome) = match class {
             Class::Dropped => return Ok(planned),
             Class::Unchanged(id) => (self.held(&id, known)?, Outcome::Unchanged),
             Class::Linked(id) => (self.held(&id, known)?, Outcome::Linked),
             Class::Added => (s.record.clone(), Outcome::Added),
-            Class::Version(of) => {
+            Class::Version(of, key) => {
                 let mut e = s.record.clone();
+                if let Some(key) = key {
+                    e.id = EventId::new(id_of(&key));
+                    e.content_key = Some(key);
+                }
                 e.supersedes = Some(of.id.clone());
                 e.fields
                     .insert("version".into(), Value::Number(of.version + 1.0));
@@ -585,20 +684,15 @@ impl Ingest<'_> {
                     .push((id.clone(), ep.clone(), kind, record.at));
                 known.episodes.insert(id.clone(), ep.clone());
             }
-            let latest = Latest {
-                id: id.clone(),
-                version: version_of(&record),
-                deleted: record.deleted,
-                kind: record.kind.clone(),
-            };
             if let Some(key) = &record.content_key {
                 known.keys.insert(key.clone(), id.clone());
             }
-            known.latest_by_id.insert(id.clone(), latest.clone());
-            known.latest.insert(line_key(&s.line), latest);
-        } else if let Some(latest) = self.latest_by_id(&id, known)? {
-            known.latest.insert(line_key(&s.line), latest);
+            if let Some(of) = &record.supersedes {
+                known.replaced.insert(of.clone(), id.clone());
+            }
+            known.latest_by_id.insert(id.clone(), Latest::of(&record));
         }
+        known.latest.insert(line_key(&s.line), id.clone());
         if outcome != Outcome::Tombstone {
             self.plan_raw(head, s, &id, new, known, &mut planned)?;
         }
@@ -613,7 +707,7 @@ impl Ingest<'_> {
             for child in &s.children {
                 let class = self.classify(child, known)?;
                 let (child_id, child_new) = match class {
-                    Class::Added | Class::Version(_) | Class::Tombstone(_) => {
+                    Class::Added | Class::Version(..) | Class::Tombstone(_) => {
                         (child.record.id.clone(), true)
                     }
                     Class::Linked(id) => (id, false),
@@ -651,15 +745,9 @@ impl Ingest<'_> {
                 if let Some(key) = &child.record.content_key {
                     known.keys.insert(key.clone(), child_id.clone());
                 }
-                known.latest_by_id.insert(
-                    child_id.clone(),
-                    Latest {
-                        id: child_id.clone(),
-                        version: 1.0,
-                        deleted: false,
-                        kind: child.record.kind.clone(),
-                    },
-                );
+                known
+                    .latest_by_id
+                    .insert(child_id.clone(), Latest::of(&child.record));
                 self.plan_raw(head, child, &child_id, true, known, &mut planned)?;
                 planned.opens.push(child.record.clone());
                 planned.rows.push(child.record.clone());
@@ -717,33 +805,113 @@ impl Ingest<'_> {
         Ok(())
     }
 
+    /// What a calendar event is when the event is held and its content key alone does not
+    /// tell: the version that says the same, or an edit that kept its organiser, start and
+    /// title. `None` leaves it to [`Self::classify`]. An event you had erased is never an
+    /// edit: it would come back.
+    fn said_again(&self, s: &Staged, known: &Known) -> Result<Option<Class>> {
+        if s.delete || place_based(&s.line.native_id) {
+            return Ok(None);
+        }
+        let (Some(now), Some(key)) = (Said::of(&s.record), &s.record.content_key) else {
+            return Ok(None);
+        };
+        let held = self.held_key(key, known)?;
+        let latest = match (self.latest(&s.line, known)?, &held) {
+            (Some(latest), _) => Some(latest),
+            (None, Some(held)) => self.newest(held, known)?,
+            (None, None) => None,
+        };
+        let Some(latest) = latest.filter(|l| !l.erased) else {
+            return Ok(None);
+        };
+        if latest.said.as_ref().is_some_and(|l| l.hash == now.hash) {
+            return self.already(latest.id, s, known).map(Some);
+        }
+        let Some(held) = held else {
+            return Ok(None);
+        };
+        let version = now.version_key(&held);
+        if let Some(id) = self.held_key(&version, known)? {
+            return self.already(id, s, known).map(Some);
+        }
+        // Sent again as it first was: not a change back.
+        let first = self.latest_by_id(&held, known)?.and_then(|l| l.said);
+        if first.as_ref() == Some(&now)
+            || !latest.edited_by(&s.line, &now)
+            || self.names_another(&s.line, &latest, &held, known)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(Class::Version(latest, Some(version))))
+    }
+
+    /// Whether the line's account already names this event by another id of its own. Then
+    /// the line names a second event that only shares the key, as a repeating meeting and
+    /// its one changed sitting do.
+    fn names_another(
+        &self,
+        line: &Line,
+        latest: &Latest,
+        held: &EventId,
+        known: &Known,
+    ) -> Result<bool> {
+        if latest.line.as_ref() == Some(line) {
+            return Ok(false);
+        }
+        if known
+            .lines
+            .iter()
+            .any(|(record, (source, account, native))| {
+                (record == held || *record == latest.id)
+                    && (source, account) == (&line.source, &line.account_id)
+                    && *native != line.native_id
+            })
+        {
+            return Ok(true);
+        }
+        Ok(self.db.read_sql(|c| {
+            c.query_row(
+                "SELECT count(*) > 0 FROM ingest_lines
+                 WHERE record IN (?1, ?2) AND source = ?3 AND account = ?4 AND native <> ?5",
+                params![
+                    held.as_str(),
+                    latest.id.as_str(),
+                    line.source,
+                    line.account_id,
+                    line.native_id
+                ],
+                |r| r.get(0),
+            )
+        })?)
+    }
+
+    /// A record already held: by this route, or by another until now.
+    fn already(&self, id: EventId, s: &Staged, known: &Known) -> Result<Class> {
+        Ok(if self.has_line(&id, &s.line, known)? {
+            Class::Unchanged(id)
+        } else {
+            Class::Linked(id)
+        })
+    }
+
     fn classify(&self, s: &Staged, known: &Known) -> Result<Class> {
         if s.delete {
             return Ok(match self.latest(&s.line, known)? {
                 None => Class::Dropped,
-                Some(l) if l.deleted => {
-                    if self.has_line(&l.id, &s.line, known)? {
-                        Class::Unchanged(l.id)
-                    } else {
-                        Class::Linked(l.id)
-                    }
-                }
+                Some(l) if l.deleted => self.already(l.id, s, known)?,
                 Some(l) => Class::Tombstone(l),
             });
         }
         if let Some(key) = &s.record.content_key
             && let Some(id) = self.held_key(key, known)?
         {
-            return Ok(if self.has_line(&id, &s.line, known)? {
-                Class::Unchanged(id)
-            } else {
-                Class::Linked(id)
-            });
+            return self.already(id, s, known);
         }
         if !place_based(&s.line.native_id)
             && let Some(latest) = self.latest(&s.line, known)?
         {
-            return Ok(Class::Version(latest));
+            return Ok(Class::Version(latest, None));
         }
         Ok(Class::Added)
     }
@@ -830,66 +998,70 @@ impl Ingest<'_> {
         if let Some(l) = known.latest_by_id.get(id) {
             return Ok(Some(l.clone()));
         }
-        let found: Option<(String, String, bool)> = self.db.read_sql(|c| {
+        let found: Option<(String, i64, String, bool, bool)> = self.db.read_sql(|c| {
             c.query_row(
-                "SELECT type, fields, deleted FROM observed WHERE id = ?1",
+                "SELECT type, at, fields, deleted, erased FROM observed WHERE id = ?1",
                 [id.as_str()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()
         })?;
-        Ok(found.map(|(kind, fields, deleted)| {
-            let fields: BTreeMap<String, Value> = serde_json::from_str(&fields).unwrap_or_default();
-            Latest {
-                id: id.clone(),
-                version: fields
-                    .get("version")
-                    .and_then(Value::as_number)
-                    .unwrap_or(1.0),
-                deleted,
-                kind: EventType::new(kind),
-            }
+        Ok(found.map(|(kind, at, fields, deleted, erased)| {
+            let fields = serde_json::from_str(&fields).unwrap_or_default();
+            let mut e = Event::draft(&kind, Time(at), Vec::new(), fields);
+            e.id = id.clone();
+            e.deleted = deleted;
+            e.erased = erased;
+            Latest::of(&e)
         }))
     }
 
     /// The latest version of the item a line names: a record that came by it, followed
     /// through the versions that replace it.
     fn latest(&self, line: &Line, known: &Known) -> Result<Option<Latest>> {
-        if let Some(l) = known.latest.get(&line_key(line)) {
-            return Ok(Some(l.clone()));
-        }
-        let start: Option<String> = self.db.read_sql(|c| {
-            c.query_row(
-                "SELECT l.record FROM ingest_lines l JOIN observed o ON o.id = l.record
-                 WHERE l.source = ?1 AND l.account = ?2 AND l.native = ?3
-                 ORDER BY o.seq DESC LIMIT 1",
-                params![line.source, line.account_id, line.native_id],
-                |r| r.get(0),
-            )
-            .optional()
-        })?;
-        let Some(mut id) = start else {
-            return Ok(None);
-        };
-        loop {
-            let next: Option<String> = self.db.read_sql(|c| {
+        let start: Option<String> = match known.latest.get(&line_key(line)) {
+            Some(id) => Some(id.to_string()),
+            None => self.db.read_sql(|c| {
                 c.query_row(
-                    "SELECT id FROM observed WHERE supersedes = ?1 ORDER BY seq DESC LIMIT 1",
-                    [&id],
+                    "SELECT l.record FROM ingest_lines l JOIN observed o ON o.id = l.record
+                     WHERE l.source = ?1 AND l.account = ?2 AND l.native = ?3
+                     ORDER BY o.seq DESC LIMIT 1",
+                    params![line.source, line.account_id, line.native_id],
                     |r| r.get(0),
                 )
                 .optional()
-            })?;
+            })?,
+        };
+        match start {
+            Some(id) => self.newest(&EventId::new(id), known),
+            None => Ok(None),
+        }
+    }
+
+    /// The version that replaced record `id`, and the one that replaced that, to the last.
+    fn newest(&self, id: &EventId, known: &Known) -> Result<Option<Latest>> {
+        let mut id = id.clone();
+        loop {
+            let next: Option<EventId> = match known.replaced.get(&id) {
+                Some(by) => Some(by.clone()),
+                None => self
+                    .db
+                    .read_sql(|c| {
+                        c.query_row(
+                            "SELECT id FROM observed WHERE supersedes = ?1
+                             ORDER BY seq DESC LIMIT 1",
+                            [id.as_str()],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .optional()
+                    })?
+                    .map(EventId::new),
+            };
             match next {
                 Some(n) => id = n,
-                None => break,
+                None => return self.latest_by_id(&id, known),
             }
         }
-        let id = EventId::new(id);
-        if let Some(l) = known.latest_by_id.get(&id) {
-            return Ok(Some(l.clone()));
-        }
-        self.latest_by_id(&id, known)
     }
 
     fn episode_for(

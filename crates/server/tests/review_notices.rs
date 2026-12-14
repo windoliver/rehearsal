@@ -124,6 +124,7 @@ fn mbox_notice(date: &str, n: usize, body: &str) -> String {
          Date: {date}\n\
          From: Code host <{HOST}>\n\
          To: {MAYA}\n\
+         Auto-Submitted: auto-generated\n\
          Subject: [storage] notice {n}\n\
          Content-Type: text/plain; charset=utf-8\n\
          \n\
@@ -157,12 +158,13 @@ fn add(file: &ServerFile, path: &Path, source: &str) -> serde_json::Value {
     body
 }
 
-/// One notice from the host, as an agent hands it in.
+/// One notice from the host, as an agent hands it in, marked as a machine's.
 fn handed(native: &str, at: &str, body: &str) -> serde_json::Value {
     serde_json::json!({
         "type": "message", "native_id": native, "source_ts": at,
         "thread_id": native, "sender_id": HOST, "subject": "[storage] notice",
         "recipients": {"to": [MAYA], "cc": []}, "body_text": body,
+        "automated": true,
     })
 }
 
@@ -309,6 +311,10 @@ fn a_review_request_in_the_mail_opens_a_forecast_from_the_reviewers_record_and_t
     let month = add(&file, &mailbox(&mail, &notices), "mail");
     assert_eq!(month["counts"]["added"], 14, "{month}");
     let events = observed(&db);
+    // A machine sent every notice, which opens nothing itself (#128). The event read out
+    // of it is not the machine's message, and still opens its question below.
+    let mut messages = events.iter().filter(|e| e.kind.as_str() == "message");
+    assert!(messages.all(|e| e.fields.get("automated") == Some(&Value::Bool(true))));
     let work = |kind: &str| -> Vec<Vec<String>> {
         let mut found: Vec<Vec<String>> = events
             .iter()

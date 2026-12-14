@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::automated;
 use base64::{
     Engine,
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
@@ -126,6 +127,7 @@ impl Reader<'_> {
                 cc: addresses(m.cc()),
             };
             message.subject = m.subject().map(String::from);
+            message.automated = automated::by_headers(|name| m.header_raw(name).map(str::to_owned));
             message.is_from_self |= v["labelIds"]
                 .as_array()
                 .is_some_and(|ls| ls.iter().any(|l| l == "SENT"));

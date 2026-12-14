@@ -21,6 +21,9 @@
 //!   when no record can show a result, a daily limit of new situations, batches at set
 //!   times, nothing delivered after its date, and links between action items and
 //!   situations.
+//! - [`status_note`]: a draft status note of the week, for someone else (issue 137): what
+//!   landed, what waits and on whom, what you decided and what is next, grouped by
+//!   project, each line citing its record. You edit and copy it; nothing is sent.
 //!
 //! Results are worded as shares of runs, never as chances. Nothing here sends anything:
 //! a voice reply is text in a run, and a run is never a message.
@@ -31,4 +34,5 @@ pub mod delivery;
 pub mod rehearse;
 pub mod runs;
 pub mod situations;
+pub mod status_note;
 pub mod triggers;

@@ -2,6 +2,7 @@
 
 use mail_parser::{HeaderValue, MessageParser};
 
+use super::automated;
 use super::envelope::{Body, Message, Recipients, Record, handle};
 use super::time;
 use super::{Context, Parse, Parsed, Problem};
@@ -92,6 +93,7 @@ pub(crate) fn mbox(bytes: &[u8], cx: &Context, takeout: bool) -> Parse {
                 recipients,
                 subject: m.subject().map(str::to_owned),
                 body_text,
+                automated: automated::by_headers(|name| m.header_raw(name).map(str::to_owned)),
             }),
         });
     }

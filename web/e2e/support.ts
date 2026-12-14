@@ -15,7 +15,7 @@ export const PAGES = [
   { name: "world", path: "/world", heading: "World", panels: ["graph", "kinds", "found", "packs", "intake", "methods"] },
   { name: "entity", path: "/world/person/maya", heading: "Maya Okafor", panels: ["beliefs", "goals", "changes", "communicates", "between", "fidelity"] },
   { name: "ledger", path: "/ledger", heading: "Ledger", panels: ["tiles", "forecasts", "reliability", "detection", "judge"] },
-  { name: "sources", path: "/sources", heading: "Sources", panels: ["sources", "inbox", "home", "never"] },
+  { name: "sources", path: "/sources", heading: "Sources", panels: ["sources", "automated", "inbox", "home", "never"] },
 ] as const;
 
 type Guard = { offsite: string[]; errors: string[] };

@@ -12,12 +12,19 @@
 //! ```
 //!
 //! Record types and their fields are those of section 10: `message` (`thread_id`,
-//! `sender_id`, `recipients {to, cc}`, `subject`, `body_text`, `is_from_self`, and for a
-//! chat message `channel_id`, #130), `event` (`organiser`, `start`, `end`, `all_day`,
-//! `title`, `description`, `location`, `attendees`, `responses`, `recurrence`,
-//! `status`), `transaction` (`account`, `date`, `amount`, `currency`, `counterparty`,
-//! `memo`, `pending`) and `document` (`title`, `media_type`, `body_text`, `pages`). Every record has `native_id` and `source_ts`, and
+//! `sender_id`, `recipients {to, cc}`, `subject`, `body_text`, `is_from_self`,
+//! `automated` when a machine sent it, #128, and for a chat message `channel_id`, #130),
+//! `event` (`organiser`, `start`, `end`, `all_day`, `title`, `description`, `location`,
+//! `attendees`, `responses`, `recurrence`, `status`), `transaction` (`account`, `date`,
+//! `amount`, `currency`, `counterparty`, `memo`, `pending`) and `document` (`title`,
+//! `media_type`, `body_text`, `pages`). Every record has `native_id` and `source_ts`, and
 //! may have `edited_at`; `"deleted": true` with only those is a delete at the source.
+//! An `event` sent again under its `native_id` with other details, such as another
+//! `status`, is its next version.
+//!
+//! An agent marks a message `"automated": true` when its connector shows a machine sent
+//! it: an `Auto-Submitted`, `List-Id` or `Precedence: bulk` header, or a bot id. The
+//! server checks the sender's address again whatever the agent says.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -27,6 +34,7 @@ use kernel::nouns::{Event, EventId, EventType, SourceId, Time, Value};
 use privacy::{Book, Route};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sources::files::automated;
 use sources::files::envelope::{
     self, Body, CalendarEvent, Document, Message, Origin, Recipients, Record, Transaction, hex,
 };
@@ -220,6 +228,7 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
                 subject: optional(item, "subject")?,
                 body_text: string(item, "body_text")?,
                 is_from_self: flag(item, "is_from_self")?,
+                automated: flag(item, "automated")?.then(|| automated::AGENT.to_owned()),
                 channel_id: optional(item, "channel_id")?,
             })
         }
