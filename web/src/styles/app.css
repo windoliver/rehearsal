@@ -493,6 +493,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
   font: inherit;
 }
 .interview textarea { resize: vertical; }
+/* Today · Status note: the draft grows with its lines, up to a long week. */
+.status-note textarea { font-size: var(--t-sm); line-height: 1.5; field-sizing: content; min-height: 9lh; max-height: 32lh; }
 .decision-line, .method { padding: var(--sp-6) 0; border-top: 1px solid var(--rule); font-size: var(--t-sm); }
 .decision-line:first-child, .method:first-child { border-top: 0; padding-top: 0; }
 .decision-line { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: center; justify-content: space-between; }

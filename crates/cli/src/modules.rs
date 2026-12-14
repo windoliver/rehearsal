@@ -45,6 +45,8 @@ pub fn routes() -> Vec<RouteModule> {
         server::rehearse::routes::<server::live::Live, server::local_model::Local>(),
         // 4.6 · check-ins and delivery: /delivery, /checkins, answer a check-in.
         server::delivery::routes(),
+        // #137 · status note: /status-note, a draft of the week for someone else.
+        server::status_note::routes(),
         // 4.5 · decision screens and the method library.
         server::decision::routes_with::<server::local_model::Local, server::local_model::Local>(),
         // 5.2 · money pack: the money view on Compare, /view/compare/{situation}/money.
@@ -56,6 +58,8 @@ pub fn routes() -> Vec<RouteModule> {
         // 6.3 · privacy: forget, purge, export, snapshot and wipe, each erasure asked
         // twice, from the CLI and from Sources · Where data lives.
         server::privacy_routes::routes(),
+        // #133 · your own card: /voice, and edit or remove a line.
+        server::voice_routes::routes(),
     ]
 }
 
@@ -86,12 +90,16 @@ pub fn commands() -> Vec<CommandModule> {
         crate::rehearse::module(),
         // 4.6 · check-ins and delivery: answer.
         crate::answer::module(),
+        // #137 · status note: note.
+        crate::note::module(),
         // 6.2 · the inbox: audio install. `add` takes links and text through the inbox.
         crate::inbox::module(),
         // 6.3 · privacy and packaging: forget, purge, export, snapshot, wipe; service
         // install.
         crate::privacy::module(),
         crate::service::module(),
+        // #133 · your own card: voice, voice edit, voice remove.
+        crate::voice::module(),
     ]
 }
 

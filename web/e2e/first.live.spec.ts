@@ -362,7 +362,8 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     const personal = page.getByRole("region",{name:"For you"});
     await expect(personal).toContainText("1 choice");
     await expect(personal).toContainText("1 move");
-    // A request from the imported thread can now take priority in Auto.
+    // Maya's request is an open item you owe, so it comes before your latest choice.
+    await expect(personal).toContainText(/still meet this commitment\.\s*Please send the river survey/);
     await personal.getByLabel("My priority").selectOption("review");
     await expect(personal).toContainText("You chose");
     await capture("tour-personal", ".personal");
@@ -1008,7 +1009,9 @@ test("recorded choice stays marked when the user explores other rows",async({pag
     await expect(choices.nth(1)).toHaveAccessibleName(/Your choice/i);
     await expect(page.locator(".choice-picker").getByText("Your choice",{exact:true})).toBeVisible();
     await nav(page).filter({hasText:"Today"}).click();
-    await expect(page.getByRole("region",{name:"For you"}).getByText(/ask them what they think/i).first()).toBeVisible();
+    const personal=page.getByRole("region",{name:"For you"});
+    await personal.getByLabel("My priority").selectOption("review");
+    await expect(personal.getByText(/ask them what they think/i).first()).toBeVisible();
   });
 });
 

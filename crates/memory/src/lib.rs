@@ -29,6 +29,8 @@
 //! - [`job`]: the consolidate and rebuild jobs, for the scheduler.
 //! - [`persona`]: the persona builder and tie strength the people pack reads (package
 //!   3.3).
+//! - [`voice`]: your own card, read only from messages you sent, with lines you can edit
+//!   or remove, for first drafts (issue #133). It feeds no forecast.
 //!
 //! The library keeps its own tables beside the store's (`memory_*`), reached through
 //! [`store::Db::read_sql`] and [`store::Db::write_sql`]; belief versions go in the
@@ -58,6 +60,7 @@ pub mod retrieve;
 pub mod step;
 mod tables;
 mod text;
+pub mod voice;
 pub mod write;
 
 pub use belief::{BeliefOrigin, BeliefView, Claim};

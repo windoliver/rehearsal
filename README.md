@@ -2,11 +2,15 @@
 
 Compare your options before you act. Trace the evidence behind each choice, then check what actually happened.
 
-**The Birthday Kite** · A birthday is two weeks away. Order the kite today or wait a week?
+**Big decisions should happen twice. Once in Rehearsal. Once in real life.**
 
-[![The Birthday Kite. Rewind a late delivery and compare two order dates across 120 simulated deliveries each.](docs/media/birthday-kite/birthday-kite.webp)](docs/media/birthday-kite/film.mp4?raw=1)
+Last year, 12,000 people missed the trains. The trains left with 12,000 empty seats. In *Twice*, a station worker gets to try a different closing time before the flood returns.
 
-[Film with sound · 42s](docs/media/birthday-kite/film.mp4?raw=1) · [Compare deliveries · 28s](docs/media/demos/order.md) · [Practise a live chat · 20s](docs/media/demos/chat.md) · [Replay a field run · 20s](docs/media/demos/relay.md) · [All 16 demos](docs/media/demos/README.md)
+[![Twice. A station worker rehearses holding the gate, then holds it open for two children that night.](docs/media/twice/preview.gif)](docs/media/twice/film.mp4?raw=1)
+
+[Watch Twice with sound · 64s](docs/media/twice/film.mp4?raw=1) · [Try the fictional scenario offline](docs/media/twice/play.html?raw=1) · [How the timing model works](docs/media/twice/README.md)
+
+[The Birthday Kite · 42s](docs/media/birthday-kite/README.md) · [Watch the real app compare deliveries · 28s](docs/media/demos/order.md) · [All 14 demos](docs/media/demos/README.md)
 
 ## Quickstart
 
@@ -35,11 +39,10 @@ Use the same chat. The agent can turn your notes into a world file and preview i
 | Add an entity | `/rehearsal entity North Relay as Relay` | `$rehearsal entity North Relay as Relay` |
 | Connect two entities | `/rehearsal link North Relay to Cedar Ridge` | `$rehearsal link North Relay to Cedar Ridge` |
 | Inspect the evidence | `/rehearsal context Cedar Ridge` | `$rehearsal context Cedar Ridge` |
-| [Practise a conversation](integrations/README.md#practise-a-conversation) | `/rehearsal chat Maya` | `$rehearsal chat Maya` |
 | Test a [hypothesis](docs/media/demos/hypothesis.md) | `/rehearsal hypothesis Does a signal check help?` | `$rehearsal hypothesis Does a signal check help?` |
 | Review a [method](docs/media/demos/field.md) | `/rehearsal method guide.txt` | `$rehearsal method guide.txt` |
 | Run a comparison | `/rehearsal simulate Upload now or wait?` | `$rehearsal simulate Upload now or wait?` |
 
-**In the app**, press **/** or tap the **/** beside Rehearsal. Try `/world`, `/chat maya`, `/compare`, `/ledger` or `/agent`. [More commands and terminal examples](integrations/README.md#commands)
+**In the app**, press **/** or tap the **/** beside Rehearsal. Try `/world`, `/compare`, `/ledger` or `/agent`. [More commands and terminal examples](integrations/README.md#commands)
 
 [Walkthroughs](docs/getting-started.md) · [How to read results](docs/model-coverage.md) · [Setup help](docs/getting-started.md#build-tools) · [Apache 2.0](LICENSE)

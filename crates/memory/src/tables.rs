@@ -3,8 +3,9 @@
 //! a change) is written first and counts only once the version it names is in the log, so
 //! a crash between the two leaves nothing half done.
 //!
-//! These tables hold content (episode lines, claims, cards, goals, the search index and
-//! vectors); [`crate::forget`] erases a person's from each of them.
+//! These tables hold content (episode lines, claims, cards, goals, the search index,
+//! vectors, and your edits of your own card); [`crate::forget`] erases a person's from
+//! each of them.
 
 use store::Db;
 
@@ -177,20 +178,39 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5 (item UNINDEXED, tex
 INSERT INTO memory_search (memory_search, rank) VALUES ('secure-delete', 1);
 ";
 
+/// Your edits of your own card ([`crate::voice`]), made after the tables above: a folder
+/// made before it gains it on open. `text` is null for a line you removed.
+const VOICE: &str = "
+CREATE TABLE IF NOT EXISTS memory_voice_edits (
+    n INTEGER PRIMARY KEY,
+    line TEXT NOT NULL CHECK (line <> ''),
+    reader TEXT,
+    text TEXT,
+    recorded_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS memory_voice_edits_reader ON memory_voice_edits (reader);
+";
+
 /// The last table made, so its presence means all are.
 pub(crate) const LAST: &str = "memory_search";
 
+/// The table of your card's edits.
+pub(crate) const VOICE_EDITS: &str = "memory_voice_edits";
+
 /// Make the tables if this data folder lacks them.
 pub(crate) fn make(db: &Db) -> Result<()> {
-    let have: bool = db.read_sql(|c| {
+    let have: (bool, bool) = db.read_sql(|c| {
         c.query_row(
-            "SELECT count(*) = 1 FROM sqlite_schema WHERE name = ?1",
-            [LAST],
-            |r| r.get(0),
+            "SELECT count(*) FILTER (WHERE name = ?1) = 1, count(*) FILTER (WHERE name = ?2) = 1
+             FROM sqlite_schema WHERE name IN (?1, ?2)",
+            [LAST, VOICE_EDITS],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
     })?;
-    if !have {
-        db.write_sql(|tx| tx.execute_batch(SCHEMA))?;
+    match have {
+        (true, true) => {}
+        (true, false) => db.write_sql(|tx| tx.execute_batch(VOICE))?,
+        (false, _) => db.write_sql(|tx| tx.execute_batch(&format!("{SCHEMA}{VOICE}")))?,
     }
     Ok(())
 }
