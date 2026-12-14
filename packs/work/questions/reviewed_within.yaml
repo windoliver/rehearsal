@@ -1,0 +1,13 @@
+# Is the change reviewed within two days? Opened when a review is asked or a choice about
+# a waiting review is made. "Yes" on a review inside the window, "no" once every source
+# is read past it without one. Void if it is merged first, since then no review is owed.
+# Every choice about a review opens it, so a situation about a review has one outcome
+# to compare its choices on (#118).
+question: work/reviewed_within-v1
+about: work/change
+text: is it reviewed within two days?
+answer: {outcomes: ["yes", "no"]}
+horizon: 2d
+settle: {event_by: {event: work/reviewed}}
+void_if: [{event: work/merged}]
+controlled_by: both
