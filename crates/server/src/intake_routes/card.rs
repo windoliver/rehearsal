@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use store::rusqlite::params;
 
-fn resolve<'a>(i: &'a Intake, query: &str) -> Result<&'a Profile> {
+pub(super) fn resolve<'a>(i: &'a Intake, query: &str) -> Result<&'a Profile> {
     let mut found = i
         .profiles
         .iter()
@@ -192,20 +192,23 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
     let mut card = base(s, i, p, items, &records)?;
     // Keep message excerpts local. The agent context path uses base() behind
     // its own access checks and does not include the local relationship view.
-    let mut overview = super::connections::overview(i, &records, Some(p.entity.id.as_str()));
+    let (mut overview, named) =
+        super::connections::overview(i, &records, Some(p.entity.id.as_str()));
+    let mut questions = 0;
     if advisor::situations::present(s.db())? {
         let world = i.world();
         let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
         let situations = advisor.situations()?;
         let for_entity = || situations.iter().filter(|sit| sit.subject == p.entity.id);
-        if let Some(existing) = for_entity()
-            .filter(|sit| {
+        let open = || {
+            for_entity().filter(|sit| {
                 sit.state.pending()
                     && sit.state != advisor::situations::State::Dismissed
                     && sit.deadline >= s.now()
             })
-            .max_by_key(|sit| sit.raised_at)
-        {
+        };
+        questions = open().count();
+        if let Some(existing) = open().max_by_key(|sit| sit.raised_at) {
             overview["decision"] = json!({"id":existing.id,"text":existing.text,"at":existing.raised_at.to_string(),"simulated":existing.job.is_some()});
         }
         if let Some(past) = for_entity()
@@ -267,6 +270,8 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
     {
         overview["update"] = json!(note);
     }
+    overview["details"] =
+        super::details::of(s, i, &p.entity.id, &card, &overview, &named, questions)?;
     card["overview"] = overview;
     Ok(card)
 }
@@ -371,7 +376,8 @@ fn base(
         if untested.contains(&belief.id) {
             untested_count += 1;
         }
-        rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,
+        let grounding = if b.support > 0 { "observed" } else { "assumed" };
+        rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,"grounding":grounding,
             "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":day(b.last_seen.unwrap_or(belief.valid_from))}));
     }
     let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":format!("{} · {}",day(g.said_at),g.record)})).collect();

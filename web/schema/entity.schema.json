@@ -242,6 +242,9 @@
         "last": {
           "type": "string"
         },
+        "details": {
+          "$ref": "#/definitions/Details"
+        },
         "outgoing": {
           "type": "array",
           "items": {
@@ -535,6 +538,128 @@
       ],
       "additionalProperties": false
     },
+    "Details": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "active",
+            "quiet",
+            null
+          ],
+          "description": "Null when nothing is open and no record gives a date."
+        },
+        "last": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When its newest record is dated."
+        },
+        "why": {
+          "$ref": "#/definitions/Text",
+          "description": "Why it may need attention, in counts."
+        },
+        "totals": {
+          "type": "object",
+          "properties": {
+            "records": {
+              "type": "number"
+            },
+            "statements": {
+              "type": "number"
+            },
+            "links": {
+              "type": "number"
+            },
+            "questions": {
+              "type": "number"
+            },
+            "requests": {
+              "type": "number"
+            },
+            "promises": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "records",
+            "statements",
+            "links",
+            "questions",
+            "requests",
+            "promises"
+          ],
+          "additionalProperties": false
+        },
+        "statements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Statement"
+          }
+        },
+        "more": {
+          "type": "object",
+          "properties": {
+            "threads": {
+              "$ref": "#/definitions/Places"
+            },
+            "files": {
+              "$ref": "#/definitions/Places"
+            },
+            "links": {
+              "$ref": "#/definitions/Places"
+            }
+          },
+          "required": [
+            "threads",
+            "files",
+            "links"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "state",
+        "last",
+        "why",
+        "totals",
+        "statements",
+        "more"
+      ],
+      "additionalProperties": false,
+      "description": "The details beside the map: is it active, what is attached, where to read more."
+    },
+    "Statement": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/definitions/Text"
+        },
+        "then": {
+          "$ref": "#/definitions/Text"
+        },
+        "grounding": {
+          "$ref": "#/definitions/Grounding"
+        },
+        "basis": {
+          "$ref": "#/definitions/Text"
+        },
+        "at": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "then",
+        "grounding"
+      ],
+      "additionalProperties": false,
+      "description": "One statement about an entity, with how it is grounded. A modelled part has no date."
+    },
     "Grounding": {
       "type": "string",
       "enum": [
@@ -545,6 +670,48 @@
         "assumed"
       ],
       "description": "The closed list of groundings (design section 03)."
+    },
+    "Places": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              },
+              "records": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "at",
+              "source",
+              "records"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "total",
+        "items"
+      ],
+      "additionalProperties": false,
+      "description": "Threads, files or links the records name. Text from a record: the app never opens one."
     },
     "Panel<Beliefs>": {
       "anyOf": [
@@ -719,6 +886,10 @@
         },
         "lastSeen": {
           "$ref": "#/definitions/Text"
+        },
+        "grounding": {
+          "$ref": "#/definitions/Grounding",
+          "description": "Observed when a record supports it, else assumed."
         },
         "state": {
           "$ref": "#/definitions/StateBadge",

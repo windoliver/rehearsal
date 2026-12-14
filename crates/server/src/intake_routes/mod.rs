@@ -2,13 +2,14 @@
 //! an entire load / decision / write so two tabs cannot confirm one proposal.
 mod card;
 mod connections;
+mod details;
 mod world;
 
 use crate::{Route, RouteModule, Shared, context_items::ContextItems, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query as Params, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -36,6 +37,7 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
     };
     let world = base.clone();
     let card = base.clone();
+    let records = base.clone();
     let context = base.clone();
     RouteModule {
         name: "intake",
@@ -47,6 +49,12 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                 "/view/entity/{entity}",
                 move |State(s), Path(id): Path<String>| {
                     card.run(s, move |s, i| card::view(s, i, &id, items))
+                },
+            ),
+            Route::get(
+                "/view/entity/{entity}/records",
+                move |State(s), Path(id): Path<String>, Params(at): Params<details::At>| {
+                    records.run(s, move |_, i| details::records(i, &id, at))
                 },
             ),
             Route::post("/context", move |State(s), Json(q): Json<Query>| {

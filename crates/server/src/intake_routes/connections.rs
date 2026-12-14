@@ -6,14 +6,14 @@ use kernel::nouns::{Event, Value as Field};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn text<'a>(e: &'a Event, field: &str) -> &'a str {
+pub(super) fn text<'a>(e: &'a Event, field: &str) -> &'a str {
     e.fields
         .get(field)
         .and_then(Field::as_text)
         .unwrap_or_default()
 }
 
-fn excerpt(raw: &str, n: usize) -> String {
+pub(super) fn excerpt(raw: &str, n: usize) -> String {
     let mut chars = raw.trim().chars();
     let mut s: String = chars.by_ref().take(n).collect();
     if chars.next().is_some() {
@@ -75,7 +75,12 @@ fn response(sent: &Event, reply: &Event) -> Option<Value> {
 }
 
 /// Only match a unique observed identifier. Never use display names to join people.
-pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Value {
+/// Also hands back the records the focused entity takes part in, newest first.
+pub(super) fn overview<'a>(
+    i: &Intake,
+    records: &'a [Event],
+    focus: Option<&str>,
+) -> (Value, Vec<&'a Event>) {
     let mut owners = BTreeMap::new();
     for (id, p) in &i.profiles {
         if kind_name(p.entity.kind.as_str()) != "person" {
@@ -99,6 +104,7 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
     let lookup = |h: &str| owners.get(h).copied().flatten();
     let mut activity = BTreeMap::<&str, Activity>::new();
     let mut shared = BTreeMap::new();
+    let mut named = vec![];
     for e in records {
         if e.deleted || e.erased {
             continue;
@@ -127,6 +133,19 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
             participants.extend(privacy::others(e).iter().filter_map(|h| lookup(h)));
         }
         if let Some(about) = focus {
+            // A record of a pack's own type names its entities. An event the app wrote
+            // does too, but it was seen at no source, so it is not a record.
+            if participants.contains(about)
+                || e.fields.contains_key("seen_via")
+                    && e.entities.iter().any(|id| {
+                        i.merged
+                            .get(id.as_str())
+                            .map_or(id.as_str(), String::as_str)
+                            == about
+                    })
+            {
+                named.push(e);
+            }
             if participants.contains(about) {
                 for other in participants.into_iter().filter(|id| *id != about) {
                     *shared.entry(other).or_insert(0usize) += 1;
@@ -220,7 +239,10 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
     }
     let summary = |id: &str, a: &Activity| json!({"id":id,"sent":a.sent,"received":a.received,"meetings":a.meetings,"turns":a.turns,"shared":a.shared,"sources":a.sources,"last":a.last});
     let Some(id) = focus else {
-        return Value::Array(activity.iter().map(|(id, a)| summary(id, a)).collect());
+        return (
+            Value::Array(activity.iter().map(|(id, a)| summary(id, a)).collect()),
+            named,
+        );
     };
     let a = activity.remove(id).unwrap_or_default();
     let mut result = summary(id, &a);
@@ -267,5 +289,6 @@ pub(super) fn overview(i: &Intake, records: &[Event], focus: Option<&str>) -> Va
         }
     }
     result["links"] = json!(links);
-    result
+    named.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+    (result, named)
 }

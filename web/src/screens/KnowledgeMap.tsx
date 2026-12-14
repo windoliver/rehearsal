@@ -7,12 +7,13 @@ import { served, useView } from "../data/source";
 import { Pixel } from "../parts/Pixel";
 import type { EntityView, Graph, GraphNode, Overview } from "../view";
 import { shortLabel } from "./Connections";
+import { AttachedEntity, EntityDetails } from "./EntityDetails";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import "../styles/knowledge.css";
 
 const focusUrl = (id: string) => "/world?focus=" + encodeURIComponent(id);
-const cardUrl = (n: GraphNode) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
+const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
 const stamp = (at: string) => at.slice(0, 10) + " · " + at.slice(11, 16) + " UTC";
 
 export function KnowledgeMap({ graph }: { graph: Graph }) {
@@ -185,6 +186,7 @@ function MyConnections({ graph }: { graph: Graph }) {
           </div>
           <p>Includes only messages matched to this contact. Missing threads can change these counts.</p>
           <Link href={cardUrl(person)}>Open {name}’s card ↗</Link>
+          <AttachedEntity key={a.id} id={a.id} />
         </>
       ),
     });
@@ -297,9 +299,7 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
     y: 48,
     symbol: "◆",
     body: (
-      <>
-        <h3>{person}</h3>
-        {person !== focus.label && <small>{focus.label}</small>}
+      <EntityDetails id={focus.id} view={v}>
         {o.topics.map((t) => (
           <p key={t.name}>
             <b>{t.name}</b> · {t.count}
@@ -321,12 +321,7 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
           </blockquote>
         )}
         {!o.recent.length && <p>{v.summary}</p>}
-        {v.modelled.slice(0, 2).map((m, i) => (
-          <div className="km-meta" key={i}>
-            {m.part === "people/replied" ? "Reply model" : m.part} · {m.grounding}
-          </div>
-        ))}
-      </>
+      </EntityDetails>
     ),
   });
   if (beliefs.length) {
@@ -406,6 +401,10 @@ function Neighbourhood({ focus, visit, focusPin }: { focus: GraphNode; visit: (i
       body: (
         <>
           {linkBody(l)}
+          <AttachedEntity key={l.id} id={l.id} />
+          <p>
+            <Link href={cardUrl(l)}>Open {shortLabel(l.name)}’s card ↗</Link>
+          </p>
           {o.links.length > 1 && (
             <details>
               <summary>Other connections ({o.links.length - 1})</summary>

@@ -16,7 +16,7 @@ export function shortLabel(name: string) {
     .replace(/\b[a-z]/g, (x) => x.toUpperCase());
 }
 
-function date(at: string) {
+export function date(at: string) {
   return at
     ? new Date(at.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en", {
         day: "numeric",
