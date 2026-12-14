@@ -110,6 +110,7 @@ pub(super) fn records(
                 };
             }
         }
+        ingest.derive(&mut part, hooks, now);
         let batch = ingest.batch(vec![part])?;
         let committed = ingest.commit(&batch, hooks, now)?;
         Ok::<_, IngestError>((committed, first))

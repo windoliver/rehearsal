@@ -1,0 +1,12 @@
+# A merge: the host's notice that a change was merged, such as "maya merged
+# storage/atlas!42." A merged change owes no review.
+source: work/notice_merged
+about: a code host's notice that a change was merged
+event: work/merged
+mail:
+  From: '^notices@code\.example\.invalid$'
+  Body: '(?m)^\S+ merged (?P<change>[a-z0-9_.-]+/[a-z0-9_.-]+![0-9]+)\.$'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+key: [change, Date]

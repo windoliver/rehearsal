@@ -1,0 +1,13 @@
+# A review: the host's notice that someone approved a change or asked for changes on
+# it, such as "dan approved storage/atlas!42." or "You approved storage/fjord!20." It
+# names the change only: any review closes the wait.
+source: work/notice_reviewed
+about: a code host's notice that a change was approved, or that changes were asked for on it
+event: work/reviewed
+mail:
+  From: '^notices@code\.example\.invalid$'
+  Body: '(?m)^\S+ (?:approved|requested changes on) (?P<change>[a-z0-9_.-]+/[a-z0-9_.-]+![0-9]+)\.$'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+key: [change, Date]

@@ -36,11 +36,14 @@ fn packs() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs")
 }
 
-/// The work pack's invented world, with the people pack it uses, and its observed log.
+/// The work pack's invented world, with the people pack it uses, and its observed log as
+/// it stood before the week the note covers.
 fn work() -> (World, Vec<Event>) {
     let people = load_pack(&packs().join("people"), &[]).expect("the people pack loads");
     let work = load_pack(&packs().join("work"), &[&people]).expect("the work pack loads");
-    let fixtures = load_fixtures(&work).expect("its fixtures load");
+    let mut fixtures = load_fixtures(&work).expect("its fixtures load");
+    let monday = t("2026-03-16T00:00:00Z");
+    fixtures.events.retain(|e| e.recorded_at < monday);
     (fixtures.world, fixtures.events)
 }
 

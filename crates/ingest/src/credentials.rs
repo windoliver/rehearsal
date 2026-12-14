@@ -19,11 +19,23 @@
 //!
 //! Only the credential goes; the words around it stay. Masking is idempotent: masked text
 //! masks to itself, so a record keeps one identity however often it is masked.
+//!
+//! Records stored before ingest masked are masked once, in place (#147), by [`mask_stored`]: the
+//! server runs it at start ([`mask_stored_once`]). Each keeps its id, so whatever cites it
+//! still finds it, and takes the text and content key ingest gives the same item today,
+//! so adding the item again finds it. The copies other packages keep of its text are
+//! masked in the same pass, by each package. Its raw item stays in `blobs/`.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use kernel::nouns::{Event, Value};
+use kernel::nouns::{Event, EventId, Time, Value};
 use regex::Regex;
+use store::rusqlite::{OptionalExtension, params};
+use store::{Db, Masked};
+
+use crate::{IngestError, Result};
 
 /// What a credential is replaced by.
 pub const MARKER: &str = "[masked credential]";
@@ -182,4 +194,95 @@ fn mask_key(key: &str) -> String {
         }
         _ => mask_with(&FOLDED, key).0,
     }
+}
+
+/// Mask the credentials in records stored before ingest masked them. Each live record is
+/// masked as ingest masks a new one ([`mask_record`]), newest first, so of records that
+/// mask to the same content key the newest keeps it; [`FIELD`] adds what was found to
+/// what was counted before. The store rewrites each in place, in every copy of its text
+/// and in the `snapshots` given ([`Db::mask`]). A record with nothing to mask is left as
+/// it is, so running this again changes nothing.
+pub fn mask_stored(db: &Db, snapshots: &[PathBuf]) -> Result<Masked> {
+    // The fields as stored: a read through the store shows evidence retention
+    // redirected, which is not the record's own provenance.
+    let rows: Vec<(String, String, Option<String>)> = db.read_sql(|c| {
+        let mut q = c.prepare(
+            "SELECT id, fields, content_key FROM observed WHERE erased = 0 ORDER BY seq DESC",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    })?;
+    let mut masked = Vec::new();
+    for (id, fields, content_key) in rows {
+        let fields: BTreeMap<String, Value> = serde_json::from_str(&fields)
+            .map_err(|e| IngestError::Store(format!("record {id}: {e}")))?;
+        let mut e = Event::draft("", Time::EARLIEST, Vec::new(), fields);
+        e.id = EventId::new(id);
+        e.content_key = content_key;
+        let before = e.number(FIELD).unwrap_or(0.0);
+        let found = mask_record(&mut e);
+        if found > 0 {
+            e.fields
+                .insert(FIELD.into(), Value::Number(before + found as f64));
+            masked.push(e);
+        }
+    }
+    Ok(db.mask(&masked, snapshots)?)
+}
+
+/// The name [`mask_stored`] is kept under once it has run on a folder. A change to what
+/// is taken for a credential takes a new name, so folders are masked again with it.
+const PASS: &str = "credentials masked in stored records and their copies (#147)";
+
+/// What [`mask_stored_once`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pass {
+    pub records: Masked,
+    /// Snapshots left as they were, and why. Each may still hold a credential, until the
+    /// daily snapshot drops it as the oldest.
+    pub left: Vec<(PathBuf, String)>,
+}
+
+/// [`mask_stored`], then `copies`, once per data folder: the server runs it at start,
+/// before it serves. `copies` masks the text other packages copied from records, in the
+/// snapshots and with the masker it is given. What was done, or `None` when it had run
+/// already. One that stops part way runs again from the start. A snapshot that cannot be
+/// rewritten does not stop it: the server must start beside a damaged one.
+pub fn mask_stored_once(
+    db: &Db,
+    now: Time,
+    copies: impl FnOnce(&[PathBuf], &dyn Fn(&str) -> String) -> std::result::Result<(), String>,
+) -> Result<Option<Pass>> {
+    db.write_sql(|tx| {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ingest_passes (
+                name TEXT PRIMARY KEY,
+                done_at INTEGER NOT NULL
+            ) STRICT;",
+        )
+    })?;
+    let done: Option<i64> = db.read_sql(|c| {
+        c.query_row(
+            "SELECT done_at FROM ingest_passes WHERE name = ?1",
+            [PASS],
+            |r| r.get(0),
+        )
+        .optional()
+    })?;
+    if done.is_some() {
+        return Ok(None);
+    }
+    let snapshots = db.check_snapshots()?;
+    let records = mask_stored(db, &snapshots.sound)?;
+    copies(&snapshots.sound, &|text| mask(text).0).map_err(IngestError::Store)?;
+    db.write_sql(|tx| {
+        tx.execute(
+            "INSERT INTO ingest_passes (name, done_at) VALUES (?1, ?2)",
+            params![PASS, now.0],
+        )
+    })?;
+    Ok(Some(Pass {
+        records,
+        left: snapshots.unusable,
+    }))
 }

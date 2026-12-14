@@ -29,6 +29,9 @@ pub fn routes() -> Vec<RouteModule> {
         server::judge_routes::routes(),
         // 3.4 · World, Entity card and the shared context reply.
         server::intake_routes::routes_with::<server::local_model::Records>(CONTEXT_ITEMS),
+        // #173 · questions of the map: /map/{question} for the CLI and the agent tools,
+        // /view/map for the screen.
+        server::map_routes::routes(),
         server::pack_routes::routes(),
         // 3.5 · fidelity gate: /fidelity, /fidelity/{person}.
         server::fidelity_routes::routes::<server::local_model::Local>(),
@@ -78,6 +81,8 @@ pub fn commands() -> Vec<CommandModule> {
         crate::ledger::module(),
         // 3.4 · intake and context.
         crate::intake::module(),
+        // #173 · questions of the map: map.
+        crate::map::module(),
         crate::methods::module(),
         crate::packs::module(),
         // 4.1 · game master: simulate.

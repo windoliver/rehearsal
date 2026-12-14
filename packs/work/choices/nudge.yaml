@@ -1,0 +1,5 @@
+choice: work/nudge
+for: work/change
+about: nudge the reviewer it waits on
+change: {inject: [{event: work/question}]}
+opens: [work/reviewed_within-v1]

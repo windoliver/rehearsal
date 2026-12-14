@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use kernel::api::{Cursor, Source};
 use kernel::nouns::{Event, EventId, SourceId, Time, Value};
-use sources::files::envelope::id_of;
+use kernel::schema::records::is_record_type;
+use sources::files::envelope::{self, Body, Mapped, Origin, Record, id_of};
 
-use crate::{Ingest, IngestError, Line, Result, credentials};
+use crate::{Hooks, Ingest, IngestError, Line, Result, credentials};
 
 /// The raw item a record points at with `raw_ref`, to keep in `blobs/` under its hash.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,7 +34,8 @@ pub struct Staged {
     pub raw: Raw,
     /// A delete at the source. The record carries only the time and the line.
     pub delete: bool,
-    /// Attachments read into records of their own. They follow this record's scope.
+    /// Attachments read into records of their own, and the rows a pack's layouts read
+    /// out of it. They follow this record's scope.
     pub children: Vec<Staged>,
 }
 
@@ -121,6 +123,64 @@ impl Ingest<'_> {
         Ok(self.staged(e, line, Raw::None, delete))
     }
 
+    /// Stage beside each record of `part` the rows the hooks read out of it (#131): a
+    /// code host's notice in a mailbox or a hand-off page, read into a work event. Each
+    /// is a record of its own, at the record's time, by the record's route with the
+    /// layout's name after it, pointing at the record's raw item.
+    pub fn derive(&self, part: &mut Part, hooks: &dyn Hooks, now: Time) {
+        for s in part.staged.iter_mut().filter(|s| !s.delete) {
+            let rows = hooks.derive(&s.record);
+            for (layout, mapped) in rows {
+                let child = self.derived(s, &layout, mapped, now);
+                s.children.push(child);
+            }
+        }
+    }
+
+    fn derived(&self, parent: &Staged, layout: &str, mapped: Mapped, now: Time) -> Staged {
+        let line = Line {
+            source: parent.line.source.clone(),
+            account_id: parent.line.account_id.clone(),
+            native_id: format!("{}#{layout}", parent.line.native_id),
+        };
+        let text = |name: &str| {
+            parent
+                .record
+                .fields
+                .get(name)
+                .and_then(Value::as_text)
+                .map(str::to_owned)
+        };
+        let fetched_at = text("fetched_at")
+            .and_then(|t| Time::parse(&t).ok())
+            .unwrap_or(now);
+        let mut e = envelope::envelope(
+            Record {
+                source_ts: parent.record.at,
+                account_id: line.account_id.clone(),
+                native_id: line.native_id.clone(),
+                edited_at: None,
+                body: Body::Mapped(mapped),
+            },
+            0,
+            &Origin {
+                source: line.source.clone(),
+                fetched_at,
+                raw_ref: text("raw_ref").unwrap_or_default(),
+            },
+        );
+        if let Some(method) = parent.record.fields.get("method") {
+            e.fields.insert("method".into(), method.clone());
+        }
+        // The file it came from, so that a restricted one leaves it evidence of its own
+        // too. Any other raw item is kept with the record itself.
+        let raw = match &parent.raw {
+            file @ Raw::File { .. } => file.clone(),
+            _ => Raw::None,
+        };
+        self.staged(e, line, raw, false)
+    }
+
     /// A staged record with its credentials masked (#129) and its identity set as the
     /// wording says: the hash of its masked content key, or (as first worded) of the
     /// route it came by. Every route in stages here, so nothing is stored unmasked; the
@@ -149,6 +209,20 @@ pub(crate) fn first_line(e: &Event) -> Option<Line> {
     let text = e.fields.get("seen_via").and_then(Value::as_text)?;
     let lines: Vec<Line> = serde_json::from_str(text).ok()?;
     lines.into_iter().next()
+}
+
+/// The line of the message an event was read out of (#131, [`Ingest::derive`]), from the
+/// event's own. None for a message, or for an event that came by a line of its own.
+pub(crate) fn message_line(e: &Event) -> Option<Line> {
+    if is_record_type(&e.kind) {
+        return None;
+    }
+    let line = first_line(e)?;
+    let (native, _layout) = line.native_id.rsplit_once('#')?;
+    Some(Line {
+        native_id: native.to_owned(),
+        ..line
+    })
 }
 
 /// A place in a file rather than an id the source gives: a chat export's line, a mail

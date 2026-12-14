@@ -1,4 +1,5 @@
 import type { Figure, Grounding, Item, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
+import type { GraphEntity } from "./map";
 
 /** A belief, written as situation and behaviour. No type labels and no trait scores. */
 export interface Belief {
@@ -13,6 +14,8 @@ export interface Belief {
   confidence: number;
   evidence: Text;
   lastSeen: Text;
+  /** Observed when a record supports it, else assumed. */
+  grounding?: Grounding;
   /** Active, candidate, expiring, lowered. */
   state: StateBadge;
 }
@@ -66,18 +69,19 @@ export interface Fidelity {
   figures: Figure[];
 }
 
-export interface Activity {
-  id: string;
-  sent: number;
-  received: number;
-  meetings: number;
-  turns: number;
-  shared: Record<string, number>;
-  sources: string[];
-  last: string;
+/** One statement about an entity, and how it is known. */
+export interface Statement {
+  when?: Text;
+  then: Text;
+  grounding: Grounding;
+  basis: Text;
+  /** The day it was last seen or stated. Null if its kind models it. */
+  at: Text | null;
 }
 
-export interface Overview extends Activity {
+export interface Overview extends GraphEntity {
+  /** Every one its total counts: the most confident first, then what its kind models. */
+  statements: Statement[];
   outgoing?: { name: string; previous: { to: string; label: string; direction: string; strength: string; since: string } }[];
   estimate?: { param: string; low: number; best: number; high: number; sure: number };
   update?: {
@@ -91,10 +95,6 @@ export interface Overview extends Activity {
     source: string | null;
     sample: number | null;
   };
-  recent: { at: string; direction: string; source: string; title: string; body: string }[];
-  links: { id: string; name: string; kind: string; label: string; incoming: boolean; observed: boolean; since?: string | null }[];
-  topics: { name: string; count: number }[];
-  observation?: { when: string; then: string };
   decision?: { id: string; text: string; at: string; simulated: boolean };
   recorded?: { id: string; text: string; at: string; choice: string };
 }

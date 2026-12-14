@@ -351,6 +351,7 @@ fn sha256(bytes: &[u8]) -> String {
 /// In a restricted export, the evidence for an allowed record is just its
 /// own imported envelope. Do not link to the original, even if the importer
 /// skipped everything else or the other records were seen on an earlier page.
+/// An event read out of the record (#131) has its own evidence the same way.
 fn keep_record_only(staged: &mut Staged) -> Result<()> {
     let Raw::File { path, .. } = &staged.raw else {
         return Ok(());
@@ -412,6 +413,9 @@ impl Ingest<'_> {
                 };
                 if !keep_archive && verdict == Verdict::Read {
                     keep_record_only(&mut staged)?;
+                    for child in &mut staged.children {
+                        keep_record_only(child)?;
+                    }
                 }
                 items.push(Item {
                     part: p,

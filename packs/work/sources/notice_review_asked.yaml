@@ -1,0 +1,20 @@
+# A code host's notices, read from the messages in your mail or in a hand-off (#131).
+# These layouts are written for an invented host that sends from
+# notices@code.example.invalid, names a change as group/repo!number, and writes one
+# line a notice, such as "dan asked you to review storage/atlas!42." A real host words
+# its notices its own way: copy these layouts and change the patterns to match.
+#
+# A review asked of you: the notice is sent to you, so its first recipient is the
+# person the review is asked of.
+source: work/notice_review_asked
+about: a code host's notice that its author asked you to review a change; it names the change and you
+event: work/review_asked
+mail:
+  From: '^notices@code\.example\.invalid$'
+  To: '^(?P<you>[^,\s]+)'
+  Body: '(?m)^[a-z0-9_.-]+ asked you to review (?P<change>[a-z0-9_.-]+/[a-z0-9_.-]+![0-9]+)\.$'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+  - {column: you}
+key: [change, you, Date]

@@ -3,15 +3,24 @@
 //! time it was taken; erasure rewrites each without the erased content.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kernel::api::StoreError;
 use kernel::nouns::Time;
 
-use crate::{Db, Sql, folder, refuse};
+use crate::{Db, Sql, folder, migrate, refuse};
 
 /// How many snapshots are kept. An eighth removes the oldest.
 pub const SNAPSHOTS_KEPT: usize = 7;
+
+/// The snapshots kept, by whether they can be rewritten.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    /// Oldest first.
+    pub sound: Vec<PathBuf>,
+    /// Damaged, written by a newer version, or not ours to write, and why.
+    pub unusable: Vec<(PathBuf, String)>,
+}
 
 impl Db {
     /// Copy the database to `snapshots/`, named by `at`, and remove the oldest beyond
@@ -52,5 +61,33 @@ impl Db {
         }
         found.sort();
         Ok(found)
+    }
+
+    /// The snapshots kept, each opened and checked as the database is at start. For work
+    /// nobody asked for, which a file that a crash left half written must not stop.
+    pub fn check_snapshots(&self) -> Result<Checked, StoreError> {
+        let mut checked = Checked::default();
+        for path in self.snapshots()? {
+            match self.check_snapshot(&path) {
+                Ok(()) => checked.sound.push(path),
+                Err(e) => checked.unusable.push((path, e.0)),
+            }
+        }
+        Ok(checked)
+    }
+
+    fn check_snapshot(&self, path: &Path) -> Result<(), StoreError> {
+        let conn = self.open_copy(path)?;
+        let problems = migrate::integrity(&conn);
+        if !problems.is_empty() {
+            return refuse(problems.join("; "));
+        }
+        let version = migrate::version(&conn).sql()?;
+        if version > migrate::SCHEMA_VERSION {
+            return refuse("it was written by a newer version");
+        }
+        // A write of what is there, taken back: a file that may only be read refuses it.
+        conn.execute_batch(&format!("BEGIN; PRAGMA user_version = {version}; ROLLBACK"))
+            .sql()
     }
 }
