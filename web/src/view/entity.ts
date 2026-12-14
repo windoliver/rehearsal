@@ -1,4 +1,5 @@
 import type { Figure, Grounding, Item, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
+import type { GraphEntity } from "./map";
 
 /** A belief, written as situation and behaviour. No type labels and no trait scores. */
 export interface Belief {
@@ -66,18 +67,7 @@ export interface Fidelity {
   figures: Figure[];
 }
 
-export interface Activity {
-  id: string;
-  sent: number;
-  received: number;
-  meetings: number;
-  turns: number;
-  shared: Record<string, number>;
-  sources: string[];
-  last: string;
-}
-
-export interface Overview extends Activity {
+export interface Overview extends GraphEntity {
   outgoing?: { name: string; previous: { to: string; label: string; direction: string; strength: string; since: string } }[];
   estimate?: { param: string; low: number; best: number; high: number; sure: number };
   update?: {
@@ -91,10 +81,6 @@ export interface Overview extends Activity {
     source: string | null;
     sample: number | null;
   };
-  recent: { at: string; direction: string; source: string; title: string; body: string }[];
-  links: { id: string; name: string; kind: string; label: string; incoming: boolean; observed: boolean; since?: string | null }[];
-  topics: { name: string; count: number }[];
-  observation?: { when: string; then: string };
   decision?: { id: string; text: string; at: string; simulated: boolean };
   recorded?: { id: string; text: string; at: string; choice: string };
 }
