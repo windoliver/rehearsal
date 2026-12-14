@@ -787,3 +787,183 @@ fn a_weekly_meeting_on_a_synced_microsoft_calendar_is_prepared_until_it_is_delet
         "the series was deleted"
     );
 }
+
+/// #136, sentence 3, end to end. The weekly planning meeting's check-in has gone out when
+/// the calendar is added again with that meeting cancelled: the same event, organiser,
+/// start and title, now `STATUS:CANCELLED`. The next run closes the check-in, and
+/// `GET /delivery` no longer lists it.
+#[test]
+fn a_meeting_cancelled_in_a_calendar_added_again_closes_its_check_in() {
+    use ingest::{AddFile, NoHooks};
+    use sources::files::Format;
+
+    let imported = t("2026-03-13T10:00:00Z");
+    let root = people_folder("meeting-cancelled-again", t("2026-03-13T09:00:00Z"));
+    let db = Db::open(&root).unwrap();
+    // The invite names Tomas by an address; his ask of 3 March is open.
+    let mut tomas = wire::world(&db).unwrap().entities[&EntityId::new("tomas")].clone();
+    tomas
+        .keys
+        .insert("email".into(), "tomas@example.invalid".into());
+    db.put_entity(&tomas, imported).unwrap();
+    let add = |path: PathBuf, now: Time| {
+        ingest::add_file(
+            &db,
+            &AddFile {
+                path,
+                format: Format::Calendar,
+                options: Default::default(),
+                source: SourceId::new("calendar"),
+            },
+            &NoHooks,
+            now,
+        )
+        .expect("the invented calendar is added")
+        .counts
+    };
+    let calendar =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/calendar/meetings.ics");
+    assert_eq!(add(calendar.clone(), imported).added, 2);
+
+    let config = server::delivery::config(&wire::read_settings(&root));
+    let batch = dclock::last_slot(
+        &config.zone,
+        &config.batch_times,
+        Time(t("2026-03-16T15:00:00Z").0 - 1),
+    )
+    .unwrap();
+    deliver(&root, batch);
+    let clock: Arc<ManualClock> = Arc::new(ManualClock::new(batch));
+    let running = start(
+        options(&root, &clock).routes(vec![server::core_routes(), server::delivery::routes()]),
+    );
+    let file = running.info().clone();
+    let planning = || {
+        let all = read(&file, "/checkins").1;
+        let found: Vec<Value> = all["check_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["meeting"]["title"] == "Weekly planning")
+            .cloned()
+            .collect();
+        let [c] = found.as_slice() else {
+            panic!("one check-in for the meeting: {all:#}");
+        };
+        c.clone()
+    };
+    let listed = |id: &str| {
+        read(&file, "/delivery").1["check_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == id)
+    };
+    let before = planning();
+    assert_eq!(before["state"], "open", "{before:#}");
+    let id = before["id"].as_str().unwrap().to_owned();
+    assert!(listed(&id));
+
+    // Cancelled at the source ten minutes later, and the calendar added again.
+    let ics = fs::read_to_string(&calendar).unwrap();
+    let (planned, rest) = ics.split_once("END:VEVENT").unwrap();
+    assert!(planned.contains("SUMMARY:Weekly planning") && !planned.contains("STATUS:"));
+    let again = root.join("meetings-again.ics");
+    let cancelled_at = batch.plus(Span(600));
+    let stamp = cancelled_at.to_string().replace(['-', ':'], "");
+    fs::write(
+        &again,
+        format!(
+            "{}STATUS:CANCELLED\nEND:VEVENT{rest}",
+            planned.replace(
+                "LAST-MODIFIED:20260310T090000Z",
+                &format!("LAST-MODIFIED:{stamp}")
+            )
+        ),
+    )
+    .unwrap();
+    let counts = add(again, cancelled_at);
+    assert_eq!((counts.versions, counts.unchanged), (1, 1), "{counts:?}");
+
+    let later = batch.plus(Span(900));
+    clock.set(later);
+    deliver(&root, later);
+    let after = planning();
+    assert_eq!(after["id"], before["id"]);
+    assert_eq!(after["state"], "closed", "{after:#}");
+    assert_eq!(after["note"], "the meeting was cancelled or moved");
+    assert!(!listed(&id));
+    running.stop();
+}
+
+/// #136, sentence 3. An answer to the invite after the batch makes a new version of the
+/// meeting's record. The meeting is still on, so its check-in stays.
+#[test]
+fn an_answer_to_the_invite_leaves_the_meeting_check_in_open() {
+    use advisor::delivery::CheckInState;
+    use ingest::{AddFile, NoHooks};
+    use sources::files::Format;
+
+    let imported = t("2026-03-13T10:00:00Z");
+    let root = people_folder("meeting-answered", t("2026-03-13T09:00:00Z"));
+    let db = Db::open(&root).unwrap();
+    let mut tomas = wire::world(&db).unwrap().entities[&EntityId::new("tomas")].clone();
+    tomas
+        .keys
+        .insert("email".into(), "tomas@example.invalid".into());
+    db.put_entity(&tomas, imported).unwrap();
+    let add = |path: PathBuf, now: Time| {
+        ingest::add_file(
+            &db,
+            &AddFile {
+                path,
+                format: Format::Calendar,
+                options: Default::default(),
+                source: SourceId::new("calendar"),
+            },
+            &NoHooks,
+            now,
+        )
+        .expect("the invented calendar is added")
+        .counts
+    };
+    let calendar =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/calendar/meetings.ics");
+    add(calendar.clone(), imported);
+    let config = server::delivery::config(&wire::read_settings(&root));
+    let batch = dclock::last_slot(
+        &config.zone,
+        &config.batch_times,
+        Time(t("2026-03-16T15:00:00Z").0 - 1),
+    )
+    .unwrap();
+    deliver(&root, batch);
+
+    let answered = batch.plus(Span(600));
+    let stamp = answered.to_string().replace(['-', ':'], "");
+    let again = root.join("meetings-again.ics");
+    let ics = fs::read_to_string(&calendar).unwrap();
+    fs::write(
+        &again,
+        ics.replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED")
+            .replace(
+                "LAST-MODIFIED:20260310T090000Z",
+                &format!("LAST-MODIFIED:{stamp}"),
+            ),
+    )
+    .unwrap();
+    assert_eq!(add(again, answered).versions, 1);
+    deliver(&root, batch.plus(Span(900)));
+
+    let world = wire::world(&db).unwrap();
+    let d = Delivery::new(&db, &world, config).unwrap();
+    let all = d.check_ins().unwrap();
+    let [c] = all
+        .iter()
+        .filter(|c| c.kind == CheckInKind::BeforeMeeting)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one check-in for the meeting: {all:#?}");
+    };
+    assert_eq!(c.state, CheckInState::Open, "{c:#?}");
+}
