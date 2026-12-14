@@ -95,6 +95,8 @@ The first pairs show production screens captured with invented inputs. Mail sett
 | Empty Sources | [Light](shots/live/first-sources-light.png) | [Dark](shots/live/first-sources-dark.png) |
 | Mail and a sensitive work source | [Light](shots/live/connectors-light.png) | [Dark](shots/live/connectors-dark.png) |
 | Knowledge map and simulation results | [Light](shots/live/knowledge-map-light.png) | [Dark](shots/live/knowledge-map-dark.png) |
+| Details beside the map | [Light](shots/live/map-details-light.png) | [Dark](shots/live/map-details-dark.png) |
+| All details beside the map | [Light](shots/live/map-all-details-light.png) | [Dark](shots/live/map-all-details-dark.png) |
 | An entity expanded to everything attached to it | [Light](shots/live/map-expanded-light.png) | [Dark](shots/live/map-expanded-dark.png) |
 | World and a relationship | [Light](shots/live/tour-graph-light.png) | [Dark](shots/live/tour-graph-dark.png) |
 | A new supplier kind | [Light](shots/live/tour-kind-light.png) | [Dark](shots/live/tour-kind-dark.png) |

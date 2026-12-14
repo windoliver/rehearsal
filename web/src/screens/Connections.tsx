@@ -25,7 +25,7 @@ export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : 
 export const linkLabel = (l: Linked) =>
   l.known === "confirmed" && l.records ? `${l.label} · ${sharedRecords(l.records)}` : l.label;
 
-function date(at: string) {
+export function date(at: string) {
   return at
     ? new Date(at.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en", {
         day: "numeric",

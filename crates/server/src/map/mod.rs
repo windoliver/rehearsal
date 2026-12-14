@@ -13,6 +13,7 @@ mod detail;
 mod join;
 mod leads;
 pub mod rank;
+mod records;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -28,15 +29,16 @@ use kernel::schema::Grounding;
 use scoring::ledger::{Ledger, is_live};
 use serde::{Deserialize, Serialize};
 
-pub use attached::{Attached, Page};
+pub use attached::{Attached, Wanted};
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
 use join::{Join, Part, Parties};
+pub use records::{Page, Place, PlaceList, Places};
 
 use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -72,8 +74,12 @@ pub struct Caps {
     pub links: usize,
     /// Entities listed as seen with it.
     pub shared: usize,
-    /// Modelled parts of one entity.
-    pub parts: usize,
+    /// Statements about one entity, before the whole list.
+    pub statements: usize,
+    /// Threads, files or links its records name.
+    pub places: usize,
+    /// Rows on a page of anything attached to it.
+    pub page: usize,
     /// Its newest records.
     pub records: usize,
     /// Its most used subjects.
@@ -92,7 +98,9 @@ pub const CAPS: Caps = Caps {
     contacts: 8,
     links: 2,
     shared: 6,
-    parts: 2,
+    statements: 5,
+    places: 5,
+    page: 20,
     records: 4,
     topics: 4,
     attached: 3,

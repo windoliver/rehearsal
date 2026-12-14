@@ -4,7 +4,7 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
-    map::Page,
+    map::Wanted,
     views::{Figure, Panel},
 };
 use anyhow::{Context, Result, ensure};
@@ -21,7 +21,6 @@ use learn::{
 use memory::{BeliefOrigin, Memory};
 use scoring::ledger::Ledger;
 use serde_json::{Value, json};
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use store::rusqlite::params;
 
@@ -58,6 +57,20 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
         id
     );
     Ok(Access::LocalOnly(url.parse()?))
+}
+
+/// The page a query asks for: `page=N`, from 1.
+pub(super) fn page(query: Option<&str>) -> Result<usize> {
+    let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
+    page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))
+}
+
+/// One page of the records behind an entity, newest first. `query` is `page=N`, from 1.
+pub(super) fn records(s: &Shared, i: &Intake, of: &str, query: Option<&str>) -> Result<Value> {
+    let page = page(query)?;
+    let id = resolve(i, of)?.entity.id.as_str();
+    let records = i.records()?;
+    Ok(json!(crate::map::read(s, i, &records)?.page(i, id, page)?))
 }
 
 pub(super) fn context(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> Result<Value> {
@@ -136,8 +149,6 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
     // its own access checks and does not include the local relationship view.
     let model = crate::map::read(s, i, &records)?;
     let mut overview = json!(model.entity(s, i, p.entity.id.as_str())?);
-    overview["attached"] =
-        json!(model.attached(s, i, p.entity.id.as_str(), &statements(&card), None)?);
     if advisor::situations::present(s.db())? {
         let world = i.world();
         let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
@@ -164,6 +175,10 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
+    let statements = statements(&card, &stated_on(s, p)?);
+    let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
+    overview["attached"] = json!(attached);
+    overview["statements"] = json!(statements);
     if let Some(range) = &p.range {
         overview["estimate"] = json!(range);
     }
@@ -213,42 +228,94 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
 }
 
 /// One page of one type of what is attached to it, under the total the map shows.
-pub(super) fn page(
+pub(super) fn attached(
     s: &Shared,
     i: &Intake,
     query: &str,
     items: ContextItems,
-    page: &Page,
+    page: &Wanted,
 ) -> Result<Value> {
     let p = resolve(i, query)?;
     let records = i.records()?;
     let card = base(s, i, p, items, &records)?;
+    let statements = statements(&card, &stated_on(s, p)?);
     let model = crate::map::read(s, i, &records)?;
-    let mut found = model.attached(s, i, p.entity.id.as_str(), &statements(&card), Some(page))?;
+    let mut found = model.attached(s, i, p.entity.id.as_str(), &statements, Some(page))?;
     Ok(json!(found.remove(0)))
 }
 
-/// What the card says of an entity no part of which is modelled. It is not a statement.
-fn unmodelled() -> Value {
-    json!({"part":"Behaviour","grounding":"assumed"})
+/// The day you stated each part you did: that of the oldest version since which it has
+/// stood unchanged. The first version is from when the app first read the entity, which
+/// can be after it was added.
+fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
+    let parts = |p: &Profile| -> BTreeSet<String> {
+        let stated = stated(p).into_iter();
+        stated
+            .filter_map(|m| m["part"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (mut open, mut on) = (parts(p), BTreeMap::new());
+    if open.is_empty() {
+        return Ok(on);
+    }
+    let id = p.entity.id.as_str();
+    let (added, versions): (i64, Vec<(i64, String)>) = s.db().read_sql(|c| {
+        Ok((
+            c.query_row("SELECT recorded_at FROM entities WHERE id=?", [id], |r| r.get(0))?,
+            c.prepare("SELECT recorded_at,body FROM intake_versions WHERE object=? AND recorded_at<=? ORDER BY seq DESC")?
+                .query_map(params![format!("entity:{id}"), s.now().0], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?,
+        ))
+    })?;
+    let first = versions.len().saturating_sub(1);
+    for (n, (at, body)) in versions.into_iter().enumerate() {
+        let Ok(version) = serde_json::from_str::<Profile>(&body) else {
+            break;
+        };
+        let at = if n == first { at.min(added) } else { at };
+        let then = parts(&version);
+        open.retain(|part| then.contains(part));
+        on.extend(open.iter().map(|part| (part.clone(), day(Time(at)))));
+        if open.is_empty() {
+            break;
+        }
+    }
+    Ok(on)
 }
 
-/// What the card lists about it: the rows of memory, newest first, then its modelled
-/// parts, which carry no date.
-fn statements(card: &Value) -> Vec<Value> {
+/// Every statement the map counts for an entity: what memory holds about it, most
+/// confident first, then what you stated and what its kind models. A part its kind
+/// models is not from a day, so it has none.
+fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
-    let mut beliefs = list(&card["panels"]["beliefs"]["data"]["rows"]);
-    beliefs.sort_by_key(|b| Reverse(b["lastSeen"].as_str().unwrap_or_default().to_owned()));
-    let parts = list(&card["modelled"]).into_iter();
-    beliefs
-        .into_iter()
-        .map(|b| json!({"belief":b}))
-        .chain(
-            parts
-                .filter(|m| *m != unmodelled())
-                .map(|m| json!({"part":m["part"],"grounding":m["grounding"]})),
-        )
-        .collect()
+    let mut rows = list(&card["panels"]["beliefs"]["data"]["rows"]);
+    rows.sort_by(|a, b| {
+        let confidence = |v: &Value| v["confidence"].as_f64().unwrap_or_default();
+        confidence(b)
+            .total_cmp(&confidence(a))
+            .then_with(|| b["lastSeen"].as_str().cmp(&a["lastSeen"].as_str()))
+    });
+    let held = rows.iter().map(|r| {
+        json!({"when":r["when"],"then":r["then"],"grounding":r["grounding"],"at":r["lastSeen"],
+            "basis":format!("{} · {} · {:.0}% confidence",
+                r["evidence"].as_str().unwrap_or_default(),
+                r["state"]["text"].as_str().unwrap_or_default(),
+                100. * r["confidence"].as_f64().unwrap_or_default())})
+    });
+    let parts = list(&card["modelled"]);
+    let modelled = parts
+        .iter()
+        // What the card says when nothing is modelled.
+        .filter(|m| m["part"] != "Behaviour")
+        .map(|m| {
+            let at = m["part"].as_str().and_then(|part| stated_on.get(part));
+            let basis = match at {
+                Some(_) => "Your statement",
+                None => "From its kind",
+            };
+            json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
+        });
+    held.chain(modelled).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<String>) -> Figure {
@@ -351,7 +418,8 @@ fn base(
         if untested.contains(&belief.id) {
             untested_count += 1;
         }
-        rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,
+        let grounding = if b.support > 0 { "observed" } else { "assumed" };
+        rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,"grounding":grounding,
             "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":day(b.last_seen.unwrap_or(belief.valid_from))}));
     }
     let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":format!("{} · {}",day(g.said_at),g.record)})).collect();
@@ -359,7 +427,7 @@ fn base(
     let mut modelled = stated(p);
     behaviours(s, i, p, &mut figures, &mut modelled)?;
     if modelled.is_empty() {
-        modelled.push(unmodelled());
+        modelled.push(json!({"part":"Behaviour","grounding":"assumed"}));
     }
     let mut between = vec![];
     if kind == "person" {

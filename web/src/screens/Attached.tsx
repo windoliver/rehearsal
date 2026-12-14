@@ -1,12 +1,13 @@
 // What is attached to one entity, drawn around it by type (#165). The server counts and
 // orders every type and sends the first few. A number on this screen is always one of its
 // totals, never the length of a list that was cut.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "../app/Link";
-import { served, type ViewState } from "../data/source";
-import type { Attached, Belief, Linked, OpenQuestion } from "../view";
+import { served, useView, variant, type ViewState } from "../data/source";
+import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
-import { sentence, useRemote } from "./decision/shared";
+import { Pager, partName, Statements } from "./EntityDetails";
+import { sentence } from "./decision/shared";
 
 export type Kind = Attached["type"];
 export type Tone = "fact" | "model" | "run";
@@ -23,26 +24,6 @@ const NAMES: Record<Kind, { title: string; one: string }> = {
 const count = (n: number) => n.toLocaleString("en");
 const day = (at: string) => at.slice(0, 10);
 export const stamp = (at: string) => day(at) + " · " + at.slice(11, 16) + " UTC";
-/** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
-export const partName = (part: string) =>
-  part.replace(/^\w+\/(\w+)$/, (_, name: string) => sentence(name.replaceAll("_", " ")));
-
-export function Claim({ row }: { row: Belief }) {
-  return (
-    <div className="km-claim">
-      <small>
-        {row.lastSeen} · {row.evidence}
-      </small>
-      <p>
-        {row.when} → <b>{row.then}</b>
-      </p>
-      <span>
-        {row.state.text} · {Math.round(100 * row.confidence)}% confidence
-      </span>
-      {row.citations?.map((text, n) => <blockquote key={n}>{text}</blockquote>)}
-    </div>
-  );
-}
 
 /** The bodies that need the map around them: one leads to a neighbour, one to a comparison. */
 export interface Bodies {
@@ -82,30 +63,14 @@ function rows(g: Attached, bodies: Bodies): Row[] {
         ),
       }));
     case "statements":
-      return g.items.map((s) =>
-        "belief" in s
-          ? {
-              id: itemId(g.type, s.belief.id ?? s.belief.when + s.belief.then),
-              tone: "model",
-              symbol: "?",
-              label: s.belief.then,
-              note: day(s.belief.lastSeen),
-              body: <Claim row={s.belief} />,
-            }
-          : {
-              id: itemId(g.type, s.part),
-              tone: "model",
-              symbol: "∿",
-              label: partName(s.part),
-              note: s.grounding,
-              body: (
-                <>
-                  <h3>{partName(s.part)}</h3>
-                  <p>A modelled part · {s.grounding}</p>
-                </>
-              ),
-            },
-      );
+      return g.items.map((st) => ({
+        id: itemId(g.type, st.when, st.then, st.basis),
+        tone: "model",
+        symbol: "?",
+        label: partName(st.then),
+        note: st.at ?? st.grounding,
+        body: <Statements rows={[st]} />,
+      }));
     case "links":
       return g.items.map((l) => ({
         id: itemId(g.type, l.id, l.relation, l.incoming, l.since),
@@ -188,12 +153,12 @@ function rows(g: Attached, bodies: Bodies): Row[] {
 }
 
 /** What the panel beside the map shows for `selection`, when it is something attached. */
-export function attachment(groups: Attached[], selection: string, entity: string, bodies: Bodies) {
+export function attachment(groups: Attached[], selection: string, entity: string, per: number, bodies: Bodies) {
   for (const g of groups) {
     const { title, one } = NAMES[g.type];
     const items = rows(g, bodies);
     if (selection === allId(g.type))
-      return { tone: items[0]?.tone ?? "fact", title, body: <All key={entity + g.type + g.total} entity={entity} group={g} bodies={bodies} /> };
+      return { tone: items[0]?.tone ?? "fact", title, body: <All key={entity + g.type} entity={entity} group={g} per={per} bodies={bodies} /> };
     const row = items.find((r) => r.id === selection);
     if (row) return { tone: row.tone, title: one, body: row.body };
   }
@@ -308,9 +273,11 @@ export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear
   );
 }
 
-/** Everything of one type, read a page at a time from the same view as the card. */
-function All({ entity, group, bodies }: { entity: string; group: Attached; bodies: Bodies }) {
-  const [pages, show] = useState(1);
+/** Everything of one type, a page at a time, from the same view as the card. */
+function All({ entity, group, per, bodies }: { entity: string; group: Attached; per: number; bodies: Bodies }) {
+  const [page, go] = useState(1);
+  const query = useCallback(() => "?page=" + page, [page]);
+  const state = useView<Attached>(`entity/${encodeURIComponent(entity)}/attached/${group.type}`, undefined, variant(), query);
   const heading = useRef<HTMLHeadingElement>(null);
   // The list opens in the panel beside the map, or below it on a phone.
   useEffect(() => heading.current?.focus(), []);
@@ -329,46 +296,24 @@ function All({ entity, group, bodies }: { entity: string; group: Attached; bodie
       </>
     ),
   };
+  const { title } = NAMES[group.type];
   return (
     <>
       <h3 ref={heading} tabIndex={-1}>
-        {NAMES[group.type].title} · {count(group.total)}
+        {title} · {count(group.total)}
       </h3>
       <small>{sentence(group.sorted)}</small>
-      {Array.from({ length: pages }, (_, n) => (
-        <Page
-          key={n}
-          path={`/view/entity/${encodeURIComponent(entity)}/attached/${group.type}?page=${n}`}
-          bodies={brief}
-          more={n + 1 === pages ? () => show(pages + 1) : undefined}
-        />
-      ))}
-    </>
-  );
-}
-
-function Page({ path, bodies, more }: { path: string; bodies: Bodies; more?: () => void }) {
-  const { vs } = useRemote<Attached & { from: number }>(path);
-  if (vs.status === "loading") return <p role="status">Loading…</p>;
-  if (vs.status === "failed") return <p role="alert">{vs.error}</p>;
-  const g = vs.view;
-  const end = g.from + g.items.length;
-  return (
-    <>
-      {rows(g, bodies).map((r, i) => (
-        <div className="km-item" data-tone={r.tone} key={i}>
-          {r.body}
-        </div>
-      ))}
-      {more && (
-        <p className="km-more">
-          {count(end)} of {count(g.total)} shown{" "}
-          {end < g.total && (
-            <button type="button" className="btn" onClick={more}>
-              Show more
-            </button>
-          )}
-        </p>
+      {state.status === "loading" && <p role="status">Loading…</p>}
+      {state.status === "failed" && <p role="alert">{state.error}</p>}
+      {state.status === "ready" && (
+        <>
+          {rows(state.view, brief).map((r, i) => (
+            <div className="km-item" data-tone={r.tone} key={i}>
+              {r.body}
+            </div>
+          ))}
+          <Pager what={title.toLowerCase()} page={page} pages={Math.ceil(state.view.total / per)} go={go} />
+        </>
       )}
     </>
   );

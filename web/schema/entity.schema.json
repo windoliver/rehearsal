@@ -215,6 +215,10 @@
         "node": {
           "$ref": "#/definitions/GraphNode"
         },
+        "why": {
+          "$ref": "#/definitions/Text",
+          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 links point to it.\""
+        },
         "details": {
           "$ref": "#/definitions/Details"
         },
@@ -275,6 +279,10 @@
             "additionalProperties": false
           }
         },
+        "places": {
+          "$ref": "#/definitions/Places",
+          "description": "The threads, files and links its records name."
+        },
         "observation": {
           "type": "object",
           "properties": {
@@ -290,6 +298,13 @@
             "then"
           ],
           "additionalProperties": false
+        },
+        "statements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Statement"
+          },
+          "description": "Every one its total counts: the most confident first, then what its kind models."
         },
         "attached": {
           "type": "array",
@@ -474,8 +489,11 @@
         "details",
         "links",
         "node",
+        "places",
         "recent",
-        "topics"
+        "statements",
+        "topics",
+        "why"
       ],
       "additionalProperties": false
     },
@@ -807,6 +825,117 @@
       ],
       "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
     },
+    "Places": {
+      "type": "object",
+      "properties": {
+        "threads": {
+          "$ref": "#/definitions/PlaceList"
+        },
+        "files": {
+          "$ref": "#/definitions/PlaceList"
+        },
+        "links": {
+          "$ref": "#/definitions/PlaceList"
+        }
+      },
+      "required": [
+        "threads",
+        "files",
+        "links"
+      ],
+      "additionalProperties": false,
+      "description": "Where to read more about an entity."
+    },
+    "PlaceList": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              },
+              "records": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "name",
+              "at",
+              "source",
+              "records"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "total",
+        "items"
+      ],
+      "additionalProperties": false,
+      "description": "The newest few, and how many there are. Text from a record: the app opens none."
+    },
+    "Statement": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/definitions/Text"
+        },
+        "then": {
+          "$ref": "#/definitions/Text"
+        },
+        "grounding": {
+          "$ref": "#/definitions/Grounding"
+        },
+        "basis": {
+          "$ref": "#/definitions/Text"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The day it was last seen or stated. Null if its kind models it."
+        }
+      },
+      "required": [
+        "then",
+        "grounding",
+        "basis",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "One statement about an entity, and how it is known."
+    },
+    "Grounding": {
+      "type": "string",
+      "enum": [
+        "observed",
+        "rule",
+        "fitted",
+        "voice",
+        "assumed"
+      ],
+      "description": "The closed list of groundings (design section 03)."
+    },
     "Attached": {
       "anyOf": [
         {
@@ -876,36 +1005,7 @@
             "items": {
               "type": "array",
               "items": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "belief": {
-                        "$ref": "#/definitions/Belief"
-                      }
-                    },
-                    "required": [
-                      "belief"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "part": {
-                        "$ref": "#/definitions/Text"
-                      },
-                      "grounding": {
-                        "$ref": "#/definitions/Grounding"
-                      }
-                    },
-                    "required": [
-                      "part",
-                      "grounding"
-                    ],
-                    "additionalProperties": false
-                  }
-                ]
+                "$ref": "#/definitions/Statement"
               }
             },
             "sorted": {
@@ -1095,90 +1195,6 @@
         }
       ],
       "description": "One type of what is attached to an entity (issue 165): its total and its first few."
-    },
-    "Belief": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/Text"
-        },
-        "citations": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Text"
-          }
-        },
-        "when": {
-          "$ref": "#/definitions/Text"
-        },
-        "then": {
-          "$ref": "#/definitions/Text"
-        },
-        "confidence": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "evidence": {
-          "$ref": "#/definitions/Text"
-        },
-        "lastSeen": {
-          "$ref": "#/definitions/Text"
-        },
-        "state": {
-          "$ref": "#/definitions/StateBadge",
-          "description": "Active, candidate, expiring, lowered."
-        }
-      },
-      "required": [
-        "when",
-        "then",
-        "confidence",
-        "evidence",
-        "lastSeen",
-        "state"
-      ],
-      "additionalProperties": false,
-      "description": "A belief, written as situation and behaviour. No type labels and no trait scores."
-    },
-    "StateBadge": {
-      "type": "object",
-      "properties": {
-        "text": {
-          "$ref": "#/definitions/Text"
-        },
-        "tone": {
-          "$ref": "#/definitions/Tone"
-        }
-      },
-      "required": [
-        "text",
-        "tone"
-      ],
-      "additionalProperties": false,
-      "description": "A state badge: a word or two, with a tone."
-    },
-    "Tone": {
-      "type": "string",
-      "enum": [
-        "neutral",
-        "good",
-        "warn",
-        "serious",
-        "crit"
-      ],
-      "description": "The tone of a state badge. The badge always carries its words as well."
-    },
-    "Grounding": {
-      "type": "string",
-      "enum": [
-        "observed",
-        "rule",
-        "fitted",
-        "voice",
-        "assumed"
-      ],
-      "description": "The closed list of groundings (design section 03)."
     },
     "OpenQuestion": {
       "type": "object",
@@ -1497,6 +1513,83 @@
         "footnote"
       ],
       "additionalProperties": false
+    },
+    "Belief": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "citations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
+        "when": {
+          "$ref": "#/definitions/Text"
+        },
+        "then": {
+          "$ref": "#/definitions/Text"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "evidence": {
+          "$ref": "#/definitions/Text"
+        },
+        "lastSeen": {
+          "$ref": "#/definitions/Text"
+        },
+        "grounding": {
+          "$ref": "#/definitions/Grounding",
+          "description": "Observed when a record supports it, else assumed."
+        },
+        "state": {
+          "$ref": "#/definitions/StateBadge",
+          "description": "Active, candidate, expiring, lowered."
+        }
+      },
+      "required": [
+        "when",
+        "then",
+        "confidence",
+        "evidence",
+        "lastSeen",
+        "state"
+      ],
+      "additionalProperties": false,
+      "description": "A belief, written as situation and behaviour. No type labels and no trait scores."
+    },
+    "StateBadge": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "$ref": "#/definitions/Text"
+        },
+        "tone": {
+          "$ref": "#/definitions/Tone"
+        }
+      },
+      "required": [
+        "text",
+        "tone"
+      ],
+      "additionalProperties": false,
+      "description": "A state badge: a word or two, with a tone."
+    },
+    "Tone": {
+      "type": "string",
+      "enum": [
+        "neutral",
+        "good",
+        "warn",
+        "serious",
+        "crit"
+      ],
+      "description": "The tone of a state badge. The badge always carries its words as well."
     },
     "Panel<Goals>": {
       "anyOf": [

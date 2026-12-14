@@ -15,7 +15,12 @@ export interface MapCaps {
   contacts: Count;
   links: Count;
   shared: Count;
-  parts: Count;
+  /** Statements about one entity, before the whole list. */
+  statements: Count;
+  /** Threads, files or links its records name. */
+  places: Count;
+  /** Rows on a page of anything attached to it. */
+  page: Count;
   records: Count;
   topics: Count;
   /** Of each type of what is attached to an expanded entity. */
@@ -115,7 +120,7 @@ export interface GraphLink {
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 2;
+  version: 3;
   /** The graph in words, for a screen reader. */
   description: Text;
   /** Where the map opens: the last exchange, or with none the newest record. */
@@ -157,15 +162,41 @@ export interface Linked extends Omit<GraphLink, "from" | "to" | "kind"> {
   incoming: boolean;
 }
 
+/** The newest few, and how many there are. Text from a record: the app opens none. */
+export interface PlaceList {
+  total: Count;
+  items: { name: Text; at: Text; source: string; records: Count }[];
+}
+
+/** Where to read more about an entity. */
+export interface Places {
+  threads: PlaceList;
+  files: PlaceList;
+  links: PlaceList;
+}
+
 /** One entity's part of the map. */
 export interface GraphEntity {
   node: GraphNode;
+  /** Why it ranks where it does, in counts: "3 of 40. 2 links point to it." */
+  why: Text;
   details: Details;
   /** Seen together first, then the links you confirmed. */
   links: Linked[];
   recent: { at: string; direction: string; source: string; title: string; body: string }[];
   topics: { name: string; count: number }[];
+  /** The threads, files and links its records name. */
+  places: Places;
   observation?: { when: string; then: string };
+}
+
+/** One page of an entity's records, newest first. */
+export interface RecordPage {
+  total: Count;
+  /** From 1. */
+  page: Count;
+  pages: Count;
+  items: GraphEntity["recent"];
 }
 
 /** An entity by name, where an answer points to it. */
@@ -211,7 +242,7 @@ export interface Lead {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 2;
+  version: 3;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads";
   /** The question and its filters, in words. */
   asked: Text;

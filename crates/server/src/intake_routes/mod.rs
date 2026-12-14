@@ -4,7 +4,7 @@ pub(crate) mod access;
 pub(crate) mod card;
 mod world;
 
-use crate::{Route, RouteModule, Shared, context_items::ContextItems, map::Page, wire};
+use crate::{Route, RouteModule, Shared, context_items::ContextItems, map::Wanted, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -35,6 +35,7 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
     let world = base.clone();
     let card = base.clone();
     let attached = base.clone();
+    let records = base.clone();
     let context = base.clone();
     RouteModule {
         name: "intake",
@@ -50,15 +51,17 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
             ),
             Route::get(
                 "/view/entity/{entity}/attached/{kind}",
-                move |State(s), Path((id, kind)): Path<(String, String)>, RawQuery(q)| {
-                    let q = q.unwrap_or_default();
+                move |State(s), Path((id, kind)): Path<(String, String)>, RawQuery(query)| {
                     attached.run(s, move |s, i| {
-                        let number = match q.strip_prefix("page=") {
-                            Some(n) => n.parse().context("page takes a whole number")?,
-                            None => 0,
-                        };
-                        card::page(s, i, &id, items, &Page { kind, number })
+                        let page = card::page(query.as_deref())?;
+                        card::attached(s, i, &id, items, &Wanted { kind, page })
                     })
+                },
+            ),
+            Route::get(
+                "/view/entity/{entity}/records",
+                move |State(s), Path(id): Path<String>, RawQuery(query)| {
+                    records.run(s, move |s, i| card::records(s, i, &id, query.as_deref()))
                 },
             ),
             Route::post("/context", move |State(s), Json(q): Json<Query>| {

@@ -177,6 +177,13 @@ impl World {
         }
         card
     }
+
+    fn page(&self, id: &str, page: usize) -> Value {
+        let path = format!("/view/entity/{id}/records?page={page}");
+        let (code, v) = send_json(self.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{path} {v}");
+        v
+    }
 }
 
 fn validate(name: &str, view: &Value) {
@@ -633,6 +640,94 @@ fn a_receipt_a_balance_and_a_message_count_alike() {
     assert_eq!(
         map["start"], "maya",
         "the last exchange decides where the map opens, not the bank's daily line"
+    );
+    w.running.stop();
+}
+
+/// The records listed for an entity are the ones its node counts, and the places they
+/// name are read from any type of record (#166).
+#[test]
+fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
+    let w = World::new(
+        "map-records",
+        &["delivery", "money", "people"],
+        HARBOUR,
+        &[
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "S-17")],
+                &[],
+            ),
+            ("everyday", "money/account", &[("account", "00004217")], &[]),
+            ("berth-4", "harbour/berth", &[("berth_no", "B4")], &[]),
+            ("office", "harbour/office", &[], &[]),
+        ],
+    );
+    for n in 1..=21 {
+        let at = format!("2026-11-{n:02}T10:00:00Z");
+        w.saw("delivery/received", &at, &["S-17"], &[("quantity", "40")]);
+    }
+    w.saw("harbour/moored", LATELY, &["berth-4"], &[("length", "11")]);
+    w.saw(
+        "transaction",
+        LATELY,
+        &[],
+        &[
+            ("account", "00004217"),
+            ("counterparty", "Invented Press"),
+            ("memo", "Invoice at https://press.example.org/17."),
+            ("raw_ref", "https://bank.example.org/raw/1"),
+            ("source", "bank"),
+        ],
+    );
+    let map = w.map();
+    for (id, records) in [
+        ("kestrel", 21),
+        ("everyday", 1),
+        ("berth-4", 1),
+        ("office", 0),
+    ] {
+        let first = w.page(id, 1);
+        assert_eq!(node(&map, id)["totals"]["records"], records, "{id}");
+        assert_eq!(first["total"], records, "{id}");
+        let pages = first["pages"].as_u64().unwrap() as usize;
+        let days: Vec<String> = (1..=pages)
+            .flat_map(|n| w.page(id, n)["items"].as_array().unwrap().clone())
+            .map(|r| r["at"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(days.len(), records, "{id}");
+        assert!(days.windows(2).all(|d| d[0] > d[1]), "{id}: {days:?}");
+    }
+    let moored = &w.page("berth-4", 1)["items"][0];
+    assert_eq!(
+        (&moored["title"], &moored["body"], &moored["direction"]),
+        (
+            &json!("Moored"),
+            &json!("length 11 metres"),
+            &json!("Event")
+        )
+    );
+    let places = &w.card("everyday")["places"];
+    assert_eq!(
+        places["links"]["items"],
+        json!([{"name": "https://press.example.org/17", "at": LATELY, "source": "bank", "records": 1}])
+    );
+    assert_eq!(places["files"]["total"], 0);
+    assert_eq!(
+        w.card("office")["statements"],
+        json!([]),
+        "nothing is known of it, and nothing is modelled"
+    );
+    let why = ["kestrel", "berth-4", "everyday", "office"].map(|id| w.card(id)["why"].clone());
+    assert_eq!(
+        why,
+        [
+            "1 of 4. 21 records in 30 days.",
+            "2 of 4. 1 record in 30 days.",
+            "3 of 4. 1 record in 30 days.",
+            "4 of 4. Nothing open, no link points to it and no recent record.",
+        ]
     );
     w.running.stop();
 }
@@ -1283,6 +1378,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         assert!(packs.contains(probe), "{probe} is a pack's word");
     }
     let mut files = vec![
+        repo("web/src/screens/EntityDetails.tsx"),
         repo("web/src/screens/KnowledgeMap.tsx"),
         repo("web/src/screens/Attached.tsx"),
         repo("web/src/view/map.ts"),
@@ -1316,7 +1412,7 @@ fn fields(v: &Value) -> Vec<&str> {
 
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_two_of_the_model_has_this_shape() {
+fn version_three_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -1336,17 +1432,25 @@ fn version_two_of_the_model_has_this_shape() {
             ),
         ],
     );
-    w.message(
+    w.saw(
+        "message",
         LATELY,
-        "sam@example.invalid",
-        &["maya@example.invalid", "dan@example.invalid"],
-        "Plan",
+        &[],
+        &[
+            ("sender_id", "maya@example.invalid"),
+            (
+                "recipients",
+                r#"["sam@example.invalid", "dan@example.invalid"]"#,
+            ),
+            ("thread_id", "plan"),
+            ("subject", "Plan"),
+        ],
     );
     let map = w.map();
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        2,
+        3,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -1362,6 +1466,11 @@ fn version_two_of_the_model_has_this_shape() {
     shape.insert("attribute", fields(&card["details"]["attributes"][0]));
     shape.insert("event", fields(&card["details"]["events"][0]));
     shape.insert("attached", fields(&card["attached"][0]));
+    let page = w.page("maya", 1);
+    shape.insert("places", fields(&card["places"]));
+    shape.insert("place", fields(&card["places"]["threads"]["items"][0]));
+    shape.insert("page", fields(&page));
+    shape.insert("record", fields(&page["items"][0]));
     let written: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
         (
             "map",
@@ -1380,8 +1489,18 @@ fn version_two_of_the_model_has_this_shape() {
         (
             "caps",
             vec![
-                "attached", "contacts", "crowd", "links", "pairs", "parts", "records", "results",
-                "shared", "topics",
+                "attached",
+                "contacts",
+                "crowd",
+                "links",
+                "page",
+                "pairs",
+                "places",
+                "records",
+                "results",
+                "shared",
+                "statements",
+                "topics",
             ],
         ),
         (
@@ -1430,6 +1549,10 @@ fn version_two_of_the_model_has_this_shape() {
         ("attribute", vec!["about", "known", "name", "unit", "value"]),
         ("event", vec!["about", "count", "kind", "last", "name"]),
         ("attached", vec!["items", "sorted", "total", "type"]),
+        ("places", vec!["files", "links", "threads"]),
+        ("place", vec!["at", "name", "records", "source"]),
+        ("page", vec!["items", "page", "pages", "total"]),
+        ("record", vec!["at", "body", "direction", "source", "title"]),
     ]);
     assert_eq!(shape, written);
     w.running.stop();

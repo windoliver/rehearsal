@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 2,
+        "version": 3,
         "description": "Ten entities of six kinds. You report to Maya, own the Atlas project and are tenant of a lease. Priya is product manager of Atlas. Atlas depends on the Storage team, which Daniel leads. The vendor Northwind supplies Atlas and is paid from the Ops budget account. The Checking account pays the lease.",
         "start": "maya",
         "caps": {
@@ -20,7 +20,9 @@
           "contacts": 8,
           "links": 2,
           "shared": 6,
-          "parts": 2,
+          "statements": 5,
+          "places": 5,
+          "page": 20,
           "records": 4,
           "topics": 4,
           "attached": 3,

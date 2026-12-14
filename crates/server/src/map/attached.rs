@@ -7,13 +7,13 @@ use std::cmp::Reverse;
 
 use anyhow::{Result, ensure};
 use intake::Intake;
-use kernel::nouns::{Event, Time};
+use kernel::nouns::Time;
 use scoring::ledger::Ledger;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::detail::record;
-use super::join::{Join, Part};
+use super::detail::{recent, subject};
+use super::join::Join;
 use super::{CAPS, Linked, Model, decisions, forecasts, promises};
 use crate::Shared;
 use crate::views::ledger::{asked, said};
@@ -22,7 +22,7 @@ use crate::views::ledger::{asked, said};
 /// words are short, so a card has room for all of them beside "Show all".
 const TYPES: [(&str, &str); 7] = [
     ("records", "newest first"),
-    ("statements", "newest first"),
+    ("statements", "most confident first"),
     ("links", "strongest first"),
     ("topics", "most records first"),
     ("decisions", "newest first"),
@@ -30,13 +30,10 @@ const TYPES: [(&str, &str); 7] = [
     ("forecasts", "newest first"),
 ];
 
-/// The most items on one page of "show all".
-const PAGE: usize = 100;
-
-/// One page of one type, from 0.
-pub struct Page {
+/// One page of one type, from 1.
+pub struct Wanted {
     pub kind: String,
-    pub number: usize,
+    pub page: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -48,9 +45,6 @@ pub struct Attached {
     /// All there are, however many `items` has.
     pub total: usize,
     pub items: Vec<Value>,
-    /// How many come before these, on a page of "show all".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub from: Option<usize>,
 }
 
 /// The part of a list to send.
@@ -79,16 +73,17 @@ fn strongest_first(l: &Linked) -> (usize, Reverse<usize>) {
 }
 
 impl<'a> Model<'a> {
-    /// Every type with its first few items, or one page of one type. `statements` is what
-    /// the card lists, which reads memory and the packs' models.
+    /// Every type with its first few items, or one page of one type. `statements` is the
+    /// whole list the details beside the map show, which reads memory and the packs' models.
     pub fn attached(
         &self,
         s: &Shared,
         i: &'a Intake<'_>,
         id: &str,
         statements: &[Value],
-        page: Option<&Page>,
+        page: Option<&Wanted>,
     ) -> Result<Vec<Attached>> {
+        ensure!(page.is_none_or(|p| p.page > 0), "Pages start at 1");
         let (db, now) = (s.db(), s.now());
         let join = Join::new(i);
         let window = page.map_or(
@@ -97,8 +92,8 @@ impl<'a> Model<'a> {
                 most: CAPS.attached,
             },
             |p| Window {
-                from: p.number.saturating_mul(PAGE),
-                most: PAGE,
+                from: (p.page - 1).saturating_mul(CAPS.page),
+                most: CAPS.page,
             },
         );
         let mut out = vec![];
@@ -107,7 +102,10 @@ impl<'a> Model<'a> {
                 continue;
             }
             let (total, items) = match kind {
-                "records" => window.of(&self.records_of(id), |(e, part)| json!(record(i, e, part))),
+                "records" => window.of(&self.records_of(id), |(e, part)| {
+                    // The last thing said in it, when it has more than one line.
+                    json!(recent(i, e, part, subject(e)).first())
+                }),
                 "statements" => window.of(statements, Value::clone),
                 "links" => {
                     let mut links = self.links_of(i, id);
@@ -146,24 +144,10 @@ impl<'a> Model<'a> {
                 sorted,
                 total,
                 items,
-                from: page.map(|_| window.from),
             });
         }
         ensure!(!out.is_empty(), "Nothing of that type is attached");
         Ok(out)
-    }
-
-    /// The records its node counts, newest first.
-    fn records_of(&self, id: &str) -> Vec<(&'a Event, &Part<'a>)> {
-        let mut all: Vec<_> = self
-            .records
-            .iter()
-            .zip(&self.parties)
-            .filter(|(e, _)| self.source_of(e).is_none())
-            .filter_map(|(e, parties)| Some((e, parties.get(id)?)))
-            .collect();
-        all.sort_by_key(|(e, _)| Reverse(e.at));
-        all
     }
 }
 

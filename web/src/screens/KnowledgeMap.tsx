@@ -7,14 +7,15 @@ import { navigate, useLocation } from "../app/router";
 import { pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import type { Attached, EntityView, Graph, GraphNode, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
-import { attachment, Claim, partName, Ring, stamp, type Expanded } from "./Attached";
+import { attachment, Ring, stamp, type Expanded } from "./Attached";
 import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
+import { AttachedEntity, EntityDetails, ReadEntity } from "./EntityDetails";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import "../styles/knowledge.css";
 
 const focusUrl = (id: string) => "/world?focus=" + encodeURIComponent(id);
-const cardUrl = (n: GraphNode) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
+const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
 
 /**
  * The question in the page's address, such as `?ask=top&kind=…`, as the server reads it.
@@ -240,6 +241,7 @@ function MyConnections({ graph }: { graph: Graph }) {
           </div>
           <p>Includes only messages matched to this contact. Missing threads can change these counts.</p>
           <Link href={cardUrl(contact)}>Open {name}’s card ↗</Link>
+          <ReadEntity key={contact.id} id={contact.id} caps={graph.caps} />
         </>
       ),
     });
@@ -358,9 +360,7 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
     icon: kindIcon(focus.kind),
     entity: focus.id,
     body: (
-      <>
-        <h3>{name}</h3>
-        {name !== focus.name && <small>{focus.name}</small>}
+      <EntityDetails view={v} caps={caps}>
         {o.topics.map((t) => (
           <p key={t.name}>
             <b>{t.name}</b> · {t.count}
@@ -382,12 +382,7 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
           </blockquote>
         )}
         {!o.recent.length && <p>{v.summary}</p>}
-        {v.modelled.slice(0, caps.parts).map((m, i) => (
-          <div className="km-meta" key={i}>
-            {partName(m.part)} · {m.grounding}
-          </div>
-        ))}
-      </>
+      </EntityDetails>
     ),
   });
   if (beliefs.length) {
@@ -406,7 +401,18 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
         <>
           <h3>What the model believes</h3>
           {beliefs.map((row, i) => (
-            <Claim row={row} key={row.id ?? i} />
+            <div className="km-claim" key={row.id ?? i}>
+              <small>
+                {row.lastSeen} · {row.evidence}
+              </small>
+              <p>
+                {row.when} → <b>{row.then}</b>
+              </p>
+              <span>
+                {row.state.text} · {Math.round(100 * row.confidence)}% confidence
+              </span>
+              {row.citations?.map((text, n) => <blockquote key={n}>{text}</blockquote>)}
+            </div>
           ))}
           {v.panels.changes.status === "ready" && v.panels.changes.data.items.length > 0 && (
             <details>
@@ -457,6 +463,10 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
       body: (
         <>
           {linkBody(l)}
+          {open?.id === l.id ? <AttachedEntity key={l.id} state={linked} caps={caps} /> : <ReadEntity key={l.id} id={l.id} caps={caps} />}
+          <p>
+            <Link href={cardUrl(l)}>Open {shortLabel(l.name)}’s card ↗</Link>
+          </p>
           {o.links.length > 1 && (
             <details>
               <summary>Other connections ({o.links.length - 1})</summary>
@@ -553,9 +563,8 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
   const selected = pins.find((p) => p.id === selection) ?? around ?? pins.find((p) => p.id === "focus")!;
   const index = pins.indexOf(selected);
   const shared = o.links.filter((l) => l.records > 0);
-  const card = (around && its?.node) || focus;
   const bodies: Expanded["bodies"] = {
-    link: (l) => linkBody(l, shortLabel(card.name)),
+    link: (l) => linkBody(l, its && shortLabel(its.node.name)),
     question: (q) => (served("compare") ? <Decision decision={q} /> : <h3>{q.text}</h3>),
   };
   const groups: ViewState<Attached[]> = its
@@ -563,7 +572,7 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
     : linked.status === "failed"
       ? linked
       : { status: "loading" };
-  const shown = (around && its && attachment(its.attached, selection, its.node.id, bodies)) || selected;
+  const shown = (around && its && attachment(its.attached, selection, its.node.id, caps.page, bodies)) || selected;
   const choose = (id: string) => {
     select(id);
     walk(false);
@@ -638,8 +647,8 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
         <section className="km-detail" aria-label="Selected context" aria-live="polite" data-tone={shown.tone}>
           <small className="km-kicker">{shown.title}</small>
           {shown.body}
-          <Link className="km-open" data-scored={String(card.scored)} href={cardUrl(card)}>
-            Open {shortLabel(card.name)}’s card ↗ · <span>{card.scored ? "scored or exact" : "assumed"}</span>
+          <Link className="km-open" data-scored={String(focus.scored)} href={cardUrl(focus)}>
+            Open {name}’s card ↗ · <span>{focus.scored ? "scored or exact" : "assumed"}</span>
           </Link>
         </section>
       </div>

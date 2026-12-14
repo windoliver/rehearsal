@@ -13,13 +13,16 @@ use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE, is_record_type, record_t
 use serde::Serialize;
 
 use super::join::Part;
-use super::{CAPS, Known, Model, Node, day, plain, seen_together};
+use super::records::{self, Places};
+use super::{CAPS, Known, Model, Node, day, plain, rank, seen_together};
 use crate::Shared;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Entity {
     /// Its node, as the map has it.
     pub node: Node,
+    /// Why it ranks where it does, in counts.
+    pub why: String,
     pub details: Details,
     /// Seen together first, then the links you confirmed.
     pub links: Vec<Linked>,
@@ -27,6 +30,8 @@ pub struct Entity {
     pub recent: Vec<Recent>,
     /// The subjects of its records, most used first.
     pub topics: Vec<Topic>,
+    /// The threads, files and links its records name.
+    pub places: Places,
     /// A reply a person can keep as an observation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observation: Option<Observation>,
@@ -102,14 +107,14 @@ pub struct Observation {
     pub then: String,
 }
 
-fn text<'a>(e: &'a Event, field: &str) -> &'a str {
+pub(super) fn text<'a>(e: &'a Event, field: &str) -> &'a str {
     e.fields
         .get(field)
         .and_then(Value::as_text)
         .unwrap_or_default()
 }
 
-fn excerpt(raw: &str, n: usize) -> String {
+pub(super) fn excerpt(raw: &str, n: usize) -> String {
     let mut chars = raw.trim().chars();
     let mut s: String = chars.by_ref().take(n).collect();
     if chars.next().is_some() {
@@ -145,8 +150,13 @@ pub(super) fn subject(e: &Event) -> String {
     }
 }
 
+/// A field every record has. It says how the record arrived.
+pub(super) fn enveloped(name: &str) -> bool {
+    record_types().values().all(|d| d.fields.contains_key(name))
+}
+
 /// What a record without a text of its own says: the fields its type declares, with
-/// their units. The fields every record has say how it arrived, and are left out.
+/// their units.
 fn facts(i: &Intake<'_>, e: &Event) -> String {
     let Some(def) = i
         .schema
@@ -156,10 +166,9 @@ fn facts(i: &Intake<'_>, e: &Event) -> String {
     else {
         return String::new();
     };
-    let every = |name: &str| record_types().values().all(|d| d.fields.contains_key(name));
     def.fields
         .iter()
-        .filter(|(name, _)| !every(name))
+        .filter(|(name, _)| !enveloped(name))
         .filter_map(|(name, field)| {
             let value = e.fields.get(name).map(ToString::to_string)?;
             let words = plain(name);
@@ -240,7 +249,7 @@ impl<'a> Model<'a> {
             if self.source_of(e).is_some() || !part.exchange(e) {
                 continue;
             }
-            for item in recent(i, e, part) {
+            for item in recent(i, e, part, subject(e)) {
                 let at = newest.partition_point(|(prior, _)| prior.at >= e.at);
                 newest.insert(at, (e, item));
                 newest.truncate(CAPS.records);
@@ -252,9 +261,12 @@ impl<'a> Model<'a> {
         };
         let mut topics = self.topics_of(id);
         topics.truncate(CAPS.topics);
+        let (signals, place) = &self.standing[id];
         Ok(Entity {
+            why: rank::why(signals, *place, self.map.nodes.len()),
             details: details(i, &self.tuning, &node, &happened, &mine, s.now()),
             links: self.links_of(i, id),
+            places: records::places(&self.records_of(id)),
             node,
             recent: newest.into_iter().map(|(_, item)| item).collect(),
             topics,
@@ -265,12 +277,10 @@ impl<'a> Model<'a> {
     /// The subjects of its exchanges, most used first.
     pub(super) fn topics_of(&self, id: &str) -> Vec<Topic> {
         let mut topics: BTreeMap<String, usize> = BTreeMap::new();
-        for (e, parties) in self.records.iter().zip(&self.parties) {
-            if parties.get(id).is_some_and(|part| part.exchange(e)) && self.source_of(e).is_none() {
-                let title = subject(e);
-                if !title.is_empty() {
-                    *topics.entry(title).or_default() += 1;
-                }
+        for (e, part) in self.records_of(id) {
+            let title = subject(e);
+            if part.exchange(e) && !title.is_empty() {
+                *topics.entry(title).or_default() += 1;
             }
         }
         let mut topics: Vec<Topic> = topics
@@ -349,26 +359,7 @@ impl<'a> Model<'a> {
 }
 
 /// The lines a record adds to the newest ones: one, or the last turns they speak in it.
-fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>) -> Vec<Recent> {
-    let own = [text(e, "body_text")];
-    let lines: &[&str] = match part {
-        Part::Spoke(turns) => turns,
-        _ => &own,
-    };
-    let newest = lines.iter().rev().take(CAPS.records);
-    newest.map(|line| excerpt_of(i, e, part, line)).collect()
-}
-
-/// A record in one entry: its text, or the last turn they speak in it.
-pub(super) fn record(i: &Intake<'_>, e: &Event, part: &Part<'_>) -> Recent {
-    let line = match part {
-        Part::Spoke(turns) => turns.last().copied().unwrap_or_default(),
-        _ => text(e, "body_text"),
-    };
-    excerpt_of(i, e, part, line)
-}
-
-fn excerpt_of(i: &Intake<'_>, e: &Event, part: &Part<'_>, line: &str) -> Recent {
+pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) -> Vec<Recent> {
     let kind = e.kind.as_str();
     let direction = match part {
         Part::Spoke(_) => "Transcript",
@@ -381,21 +372,32 @@ fn excerpt_of(i: &Intake<'_>, e: &Event, part: &Part<'_>, line: &str) -> Recent 
         Part::Named if is_record_type(&e.kind) => "Transaction",
         Part::Named => "Event",
     };
-    let mut title = subject(e);
-    if title.is_empty() && !is_record_type(&e.kind) {
-        title = sentence(&plain(kind));
-    }
-    Recent {
-        at: e.at.to_string(),
-        source: intake::sources(e).into_iter().next().unwrap_or_default(),
-        direction: direction.into(),
-        title,
-        body: if line.is_empty() && *part == Part::Named {
-            excerpt(&facts(i, e), 230)
-        } else {
-            excerpt(line, 230)
-        },
-    }
+    let own = [text(e, "body_text")];
+    let lines: &[&str] = match part {
+        Part::Spoke(turns) => turns,
+        _ => &own,
+    };
+    let title = if title.is_empty() && !is_record_type(&e.kind) {
+        sentence(&plain(kind))
+    } else {
+        title
+    };
+    lines
+        .iter()
+        .rev()
+        .take(CAPS.records)
+        .map(|line| Recent {
+            at: e.at.to_string(),
+            source: intake::sources(e).into_iter().next().unwrap_or_default(),
+            direction: direction.into(),
+            title: title.clone(),
+            body: if line.is_empty() && *part == Part::Named {
+                excerpt(&facts(i, e), 230)
+            } else {
+                excerpt(line, 230)
+            },
+        })
+        .collect()
 }
 
 fn details(

@@ -373,7 +373,14 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
             "I'll book the venue."
         ]
     );
-    assert!(sorted("links").starts_with("strongest first"));
+    // The same list, in the same order, as the key statements beside the map.
+    assert_eq!(sorted("statements"), "most confident first");
+    let statements = card["overview"]["statements"].as_array().unwrap();
+    assert_eq!(
+        statements[..3],
+        group(&card, "statements")["items"].as_array().unwrap()[..]
+    );
+    assert_eq!(sorted("links"), "strongest first");
     assert_eq!(
         column(group(&card, "links"), "label"),
         ["Reviews · up strong"; 3]
@@ -407,17 +414,16 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
     // "Show all" reads on in pages to the last item, each item once, under one total.
     let page =
         |kind: &str, n: usize| read(file, &format!("/view/entity/maya/attached/{kind}?page={n}"));
-    for (kind, key) in [("records", "body"), ("links", "id")] {
+    let per = map["caps"]["page"].as_u64().unwrap() as usize;
+    for (kind, key) in [("topics", "name"), ("links", "id")] {
         let total = group(&card, kind)["total"].as_u64().unwrap() as usize;
-        let (mut seen, mut n) = (Vec::new(), 0);
+        let (mut seen, mut n) = (Vec::new(), 1);
         while seen.len() < total {
             let next = page(kind, n);
-            assert_eq!(
-                (&next["total"], &next["from"]),
-                (&json!(total), &json!(seen.len()))
-            );
+            assert_eq!(next["total"], total);
             let rows = next["items"].as_array().unwrap().clone();
-            assert!((1..=100).contains(&rows.len()), "page {n} of {kind}");
+            let left = total - seen.len();
+            assert_eq!(rows.len(), left.min(per), "page {n} of {kind}");
             n += 1;
             seen.extend(rows);
         }
@@ -427,8 +433,8 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
         );
         let once: BTreeSet<_> = seen.iter().map(|r| r[key].to_string()).collect();
         assert_eq!((seen.len(), once.len()), (total, total), "{kind}");
-        if kind == "records" {
-            assert!(seen.is_sorted_by(|a, b| a["at"].as_str() >= b["at"].as_str()));
+        if kind == "topics" {
+            assert!(seen.is_sorted_by(|a, b| a["count"].as_u64() >= b["count"].as_u64()));
         } else {
             // Every stated link by strength, then the colleagues by shared records.
             let strength = |r: &Value| match r["strength"].as_str() {
@@ -441,13 +447,20 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
         }
         assert_eq!(page(kind, n)["items"], json!([]));
     }
-    let (code, _) = send_json(
-        file,
-        "GET",
-        "/view/entity/maya/attached/other",
-        &Value::Null,
-    );
-    assert_eq!(code, 400);
+    // The last page of a thousand records ends with the oldest.
+    let total = RECORDS as usize + 5;
+    let last = page("records", total.div_ceil(per));
+    let rows = last["items"].as_array().unwrap();
+    assert_eq!((&last["total"], rows.len()), (&json!(total), total % per));
+    assert_eq!(rows.last().unwrap()["body"], "Note 0 on the draft.");
+    for wrong in ["other", "links?page=0", "links?page=two"] {
+        let path = format!("/view/entity/maya/attached/{wrong}");
+        assert_eq!(
+            send_json(file, "GET", &path, &Value::Null).0,
+            400,
+            "{wrong}"
+        );
+    }
 
     // An entity with nothing attached says so, and the empty model part is not counted.
     let quiet = read(file, "/view/entity/project-1");

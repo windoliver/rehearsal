@@ -129,10 +129,14 @@ test("an entity expands in place to everything attached to it, by type, and fold
     await expect(detail).toContainText("Field note " + RECORDS);
     await group("Records").getByRole("button", { name: `Show all ${RECORDS} records` }).click();
     await expect(detail.getByRole("heading", { name: "Records · " + RECORDS })).toBeFocused();
-    await expect(detail).toContainText(`100 of ${RECORDS} shown`);
-    await detail.getByRole("button", { name: "Show more" }).click();
-    await expect(detail).toContainText(`${RECORDS} of ${RECORDS} shown`);
-    await expect(detail.locator(".km-item")).toHaveCount(RECORDS);
+    const seen = new Set<string>();
+    for (let n = 1; n <= RECORDS / 20; n++) {
+      if (n > 1) await detail.getByRole("button", { name: "Next records" }).click();
+      await expect(detail).toContainText(`${n} / ${RECORDS / 20}`);
+      await expect(detail.locator(".km-item").first()).toContainText(`Field note ${RECORDS - 20 * (n - 1)}:`);
+      for (const text of await detail.locator(".km-item blockquote").allTextContents()) seen.add(text);
+    }
+    expect(seen.size).toBe(RECORDS);
 
     // Escape folds it, and the map is as it was.
     await page.keyboard.press("Escape");
