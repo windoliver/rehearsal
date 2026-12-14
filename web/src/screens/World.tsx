@@ -1,10 +1,10 @@
 import { KnowledgeMap } from "./KnowledgeMap";
-import { Discover } from "./Discover";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
 import type { Found, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
+import { Discover } from "./Discover";
 import { Interview, useIntake, type Start } from "./intake";
 import { Link } from "../app/Link";
 import { navigate } from "../app/router";
