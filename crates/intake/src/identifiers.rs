@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod index;
 use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
 use anyhow::{Context, Result, ensure};
+pub(crate) use index::routes;
 pub use index::{Index, addresses, files, links, supported};
 use ingest::Senders;
 use kernel::{
@@ -129,7 +130,7 @@ impl Intake<'_> {
                 continue;
             }
             let mut seen = BTreeSet::new();
-            let via = index::routes(e);
+            let via = routes(e);
             index.visit(
                 e,
                 |field| targets.contains_key(field),

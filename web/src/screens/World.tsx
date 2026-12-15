@@ -7,6 +7,7 @@ import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView 
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
 import { Interview, useIntake, type Start } from "./intake";
+import { DraftedThings, Statuses } from "./Drafted";
 import { Leads, useLook } from "./Leads";
 import { Link } from "../app/Link";
 import { navigate } from "../app/router";
@@ -208,7 +209,7 @@ function byKind(items: Proposal[]) {
 }
 
 const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
-const foundIn = (d: Found) => d.items.length + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + leadsOf(d);
+const foundIn = (d: Found) => d.items.length + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + (d.things?.length ?? 0) + (d.statuses?.length ?? 0) + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -281,10 +282,15 @@ export function World({ which }: { which: string }) {
           <ProposalGroup key={kind + items.map((item) => item.review).join()} kind={kind} items={items}
             decide={decide} act={act} busy={busy} />
         )) : d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
+        const things = d.things ?? [];
         return (
           <>
-            {leadsOf(d) === 0 ? names : <>
-              <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length} {...leading}>{names}</Leads>
+            {!!d.statuses?.length && <Statuses statuses={d.statuses} act={act} busy={busy} />}
+            {leadsOf(d) + things.length === 0 ? names : <>
+              <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length + things.length} {...leading}>
+                {things.length > 0 && <DraftedThings things={things} act={act} busy={busy} />}
+                {names}
+              </Leads>
               <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
             </>}

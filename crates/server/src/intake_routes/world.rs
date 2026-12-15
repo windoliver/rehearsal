@@ -1,4 +1,5 @@
 //! The World graph, the kind list, record counts and the intake panel.
+use super::access;
 use crate::remember::Door;
 use crate::{Shared, views::Panel};
 use anyhow::Result;
@@ -18,6 +19,40 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
             })
         }),
     }
+}
+
+/// What waits in World beside the proposals, as the CLI and an agent list it. What a
+/// record that stays on this machine says is left out.
+pub(super) fn offered(s: &Shared, i: &Intake) -> Result<Vec<Value>> {
+    let records = i.records()?;
+    let offered = i.offered(&records)?;
+    let stay = access::Stay::read(s)?;
+    let kept = |id: &str| {
+        let behind = offered.behind(id).unwrap_or_default();
+        let cited = records.iter().filter(|e| behind.contains(e.id.as_str()));
+        stay.here(&cited.collect::<Vec<_>>())
+    };
+    let row = |id: String, kind: &str, name: String, sentence: &str| {
+        let (name, sentence) = if kept(&id) {
+            let name = format!("A drafted {kind}");
+            (
+                name,
+                "Its records stay on this machine. Review it in World.",
+            )
+        } else {
+            (name, sentence)
+        };
+        json!({"id":id,"input":{"kind":kind,"name":name,"sentence":sentence}})
+    };
+    let things = offered.things.iter().map(|t| {
+        let kind = super::kind_name(t.kind.as_str());
+        row(t.id(), kind, t.name.clone(), &t.summary)
+    });
+    let statuses = offered.statuses.iter().map(|w| {
+        let name = format!("{} · {}", i.profiles[&w.about].name, w.said.status);
+        row(w.id(), "statement", name, &w.quote)
+    });
+    Ok(things.chain(statuses).collect())
 }
 
 pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
@@ -102,6 +137,20 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     }
     let targets = i.identifier_targets()?;
     let identifiers = i.identifier_suggestions(&records, &targets)?;
+    let offered = i.offered(&records)?;
+    let things: Vec<_> = offered.things.iter().map(|t| {
+        json!({"id":t.id(),"name":t.name,"kind":super::kind_name(t.kind.as_str()),"summary":t.summary,
+            "count":t.records.len(),"identifiers":t.identifiers})
+    }).collect();
+    let statuses: Vec<_> = offered
+        .statuses
+        .iter()
+        .map(|w| {
+            let card = i.merged.get(&w.about).unwrap_or(&w.about);
+            json!({"id":w.id(),"entity":card,"name":i.profiles[card].name,"status":w.said.status,
+            "at":w.said.at.to_string()[..10],"quote":w.quote,"source":w.said.source})
+        })
+        .collect();
     let mut merges = vec![];
     for m in i.merges()? {
         let (Some(a), Some(b)) = (i.profiles.get(&m.from), i.profiles.get(&m.into)) else {
@@ -147,7 +196,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
-            "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets})),
+            "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets,"things":things,"statuses":statuses})),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),

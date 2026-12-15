@@ -119,6 +119,8 @@ pub fn jobs() -> Vec<JobModule> {
         // #127 · asks: a model reads for an ask the messages the rule found none in, when
         // local-model.json allows records; before the pass, which writes the people events.
         server::asks::jobs::<server::local_model::Records>(),
+        // #184 · drafts of the things your records name, when local-model.json allows records.
+        server::drafting::jobs::<server::local_model::Records>(),
         // 4.2 · situations: the triggers run right after every sync, before settle.
         server::situations::jobs(),
         // 2.4 · scoring: settle every 30 minutes.

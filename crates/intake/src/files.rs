@@ -69,6 +69,9 @@ pub struct Profile {
     pub prediction: Option<String>,
     #[serde(default)]
     pub statements: Vec<Statement>,
+    /// What records said of it, on the day they said it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<crate::things::Status>,
     /// Inferred rows closed on screen, kept by immutable belief id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<kernel::nouns::BeliefId>,
@@ -131,6 +134,15 @@ pub(crate) fn validate_kind(d: &KindDef) -> Result<()> {
 }
 
 impl Profile {
+    /// What you confirmed from records: what it says, its day and its source. The newest
+    /// status comes first.
+    pub fn confirmed(&self) -> impl Iterator<Item = (String, Time, &str)> {
+        let statuses = self.statuses.iter().rev();
+        let statuses = statuses.map(|s| (s.text(), s.at, s.source.as_str()));
+        let identifiers = self.identifiers.iter();
+        statuses.chain(identifiers.map(|i| (i.text(), i.since, i.key.source.as_str())))
+    }
+
     pub(crate) fn validate(&self, schema: &Schema, ids: &BTreeSet<String>) -> Result<()> {
         let e = &self.entity;
         ensure!(
@@ -227,6 +239,7 @@ impl<'a> Intake<'a> {
     pub fn open(db: &'a Db, mut schema: Schema, now: Time) -> Result<Self> {
         Identities::open(db)?;
         db.write_sql(|tx| tx.execute_batch(TABLES))?;
+        db.write_sql(|tx| tx.execute_batch(crate::things::TABLES))?;
         let kinds: Vec<String> = db.read_sql(|c| {
             c.prepare(
                 "SELECT definition FROM kinds k

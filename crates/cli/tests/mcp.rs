@@ -291,6 +291,7 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
             "chat_turn",
             "confirm_item",
             "dismiss",
+            "draft_things",
             "first_draft",
             "get_context",
             "get_run",
@@ -342,6 +343,18 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
     );
     p["records"][0]["sender_id"] = json!(123);
     assert_eq!(call(&root, "ingest_records", p.clone())["isError"], true);
+    // #184: the tool says what a draft is, and the server's reason comes back to the agent.
+    let tools = tools["tools"].as_array().unwrap();
+    let tool = tools.iter().find(|t| t["name"] == "draft_things").unwrap();
+    let thing = &tool["inputSchema"]["properties"]["things"]["items"]["properties"];
+    assert!(thing["records"]["items"]["properties"]["excerpt"].is_object());
+    let draft = json!({"things":[{"kind":"voyage","name":"a","summary":"b","records":[]}]});
+    let refused = call(&root, "draft_things", draft);
+    assert_eq!(refused["isError"], true);
+    assert!(
+        refused.to_string().contains("No one kind is voyage"),
+        "{refused}"
+    );
     run(&["scope", "mark", "letters", "--sensitive"]);
     p["records"][0]["sender_id"] = json!("cal");
     assert_eq!(call(&root, "ingest_records", p)["isError"], true);

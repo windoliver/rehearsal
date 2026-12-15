@@ -141,6 +141,8 @@ export type Attached =
 export interface Overview extends GraphEntity {
   identifierFields?: Text[];
   identifiers?: { key: Identifier; since: Text }[];
+  /** What records said of it that you confirmed, the newest first (issue 184). */
+  statuses?: { status: Text; at: Text; source: string }[];
   /** Every one its total counts: the most confident first, then what its kind models. */
   statements: Statement[];
   /** Every type, also those with nothing attached. */

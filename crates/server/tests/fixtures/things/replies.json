@@ -1,0 +1,45 @@
+{
+  "mail": {
+    "things": [
+      {"kind": "work/project", "name": "Harbor billing migration", "summary": "Harbor moves every invoice to the new ledger.",
+       "records": [{"record": "rec-mail-1", "excerpt": "Harbor billing migration"}],
+       "identifiers": [{"field": "thread_id", "value": "thread-harbor"}]},
+      {"kind": "people/team", "name": "Quay platform team", "summary": "Quay platform team owns the cutover.",
+       "records": [{"record": "rec-mail-1", "excerpt": "Quay platform team owns the cutover."}]},
+      {"kind": "work/project", "name": "Lighthouse rota", "summary": "The Lighthouse rota covers weekend watch for the winter.",
+       "records": [{"record": "rec-mail-2", "excerpt": "Lighthouse rota"}]},
+      {"kind": "work/project", "name": "Crane deploy", "summary": "Crane deploy is blocked.",
+       "records": [{"record": "rec-build-1", "excerpt": "Crane deploy"}, {"record": "rec-build-2", "excerpt": "Crane deploy"}]}
+    ],
+    "statuses": [
+      {"about": "Crane deploy", "status": "blocked", "record": "rec-build-1", "excerpt": "Crane deploy is blocked."}
+    ]
+  },
+  "chat": {
+    "things": [
+      {"kind": "work/project", "name": "Harbor billing migration", "summary": "Harbor billing migration is blocked on the key rotation.",
+       "records": [{"record": "rec-chat-1", "excerpt": "Harbor billing migration is blocked"}],
+       "identifiers": [{"field": "channel_id", "value": "C-harbor"}]},
+      {"kind": "people/team", "name": "Quay platform team", "summary": "Can the Quay platform team look at it before Friday?",
+       "records": [{"record": "rec-chat-2", "excerpt": "Quay platform team"}]},
+      {"kind": "work/project", "name": "Lighthouse rota", "summary": "Lighthouse rota is paused until the new year.",
+       "records": [{"record": "rec-chat-3", "excerpt": "Lighthouse rota is paused"}],
+       "identifiers": [{"field": "channel_id", "value": "C-watch"}]}
+    ],
+    "statuses": [
+      {"about": "Harbor billing migration", "status": "blocked", "record": "rec-chat-1", "excerpt": "Harbor billing migration is blocked on the key rotation."},
+      {"about": "Lighthouse rota", "status": "paused", "record": "rec-chat-3", "excerpt": "Lighthouse rota is paused until the new year."},
+      {"about": "Harbor billing migration", "status": "shipped", "record": "rec-chat-1", "excerpt": "Harbor billing migration is blocked on the key rotation."}
+    ]
+  },
+  "calendar": {
+    "things": [
+      {"kind": "work/project", "name": "Harbor billing migration", "summary": "Harbor billing migration sync",
+       "records": [{"record": "rec-meet-1", "excerpt": "Harbor billing migration sync"}],
+       "identifiers": [{"field": "series", "value": "harbor-sync"}]},
+      {"kind": "people/team", "name": "Quay platform team", "summary": "Quay platform team planning",
+       "records": [{"record": "rec-meet-2", "excerpt": "Quay platform team planning"}]}
+    ],
+    "statuses": []
+  }
+}

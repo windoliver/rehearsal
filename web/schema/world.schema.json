@@ -803,6 +803,18 @@
     "Found": {
       "type": "object",
       "properties": {
+        "things": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DraftedThing"
+          }
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SaidStatus"
+          }
+        },
         "identifiers": {
           "type": "array",
           "items": {
@@ -874,6 +886,106 @@
         "leads"
       ],
       "additionalProperties": false
+    },
+    "DraftedThing": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        },
+        "summary": {
+          "$ref": "#/definitions/Text",
+          "description": "In the words of one of its records."
+        },
+        "count": {
+          "type": "number",
+          "description": "The records behind it.",
+          "minimum": 2
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Identifier"
+          },
+          "description": "Adding it ties these to it."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "summary",
+        "count",
+        "identifiers"
+      ],
+      "additionalProperties": false,
+      "description": "A thing that two or more records name, drafted by an agent or a model (issue 184)."
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "SaidStatus": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "entity": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "status": {
+          "$ref": "#/definitions/Text"
+        },
+        "at": {
+          "$ref": "#/definitions/Text"
+        },
+        "quote": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "entity",
+        "name",
+        "status",
+        "at",
+        "quote",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "What a record said of an entity on its day, for you to confirm (issue 184)."
     },
     "IdentifierSuggestion": {
       "type": "object",
@@ -1361,29 +1473,6 @@
         "person",
         "link"
       ]
-    },
-    "Identifier": {
-      "type": "object",
-      "properties": {
-        "field": {
-          "$ref": "#/definitions/Text"
-        },
-        "value": {
-          "$ref": "#/definitions/Text"
-        },
-        "source": {
-          "$ref": "#/definitions/Text"
-        },
-        "account_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "field",
-        "value",
-        "source"
-      ],
-      "additionalProperties": false
     },
     "IntakeMessage": {
       "type": "object",

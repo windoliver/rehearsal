@@ -66,7 +66,34 @@ In **World → Found in your records**, choose **Look** to review the records be
 
 You can search for a confirmed value with `rehearsal map find C-harbor`. Use `rehearsal map about <entity> --json` to see the confirmation dates on the identifiers listed among the key statements.
 
-If a folder still uses work pack 0.1.0, upgrade it from the repository root with `rehearsal --data "$folder" pack add packs/work` before using the new project fields.
+Work pack 0.1.1 added these project fields and 0.1.2 adds `work/document`. Upgrade an older folder from the repository root with `rehearsal --data "$folder" pack add packs/work`.
+
+### Draft what stored records name
+
+An agent can draft the projects, teams, meetings and documents that records already in the folder name, and a status a record states. Take the record IDs from the import receipt or from `map … --json`.
+
+```json
+{
+  "things": [{
+    "kind": "project",
+    "name": "Harbor billing migration",
+    "summary": "Harbor billing migration moves every invoice to the new ledger.",
+    "records": [
+      {"record": "<record-id>", "excerpt": "Harbor billing migration moves every invoice"},
+      {"record": "<record-id>", "excerpt": "Harbor billing migration is blocked"}
+    ],
+    "identifiers": [{"field": "channel_id", "value": "C-harbor"}]
+  }],
+  "statuses": [{
+    "about": "Harbor billing migration", "status": "blocked",
+    "record": "<record-id>", "excerpt": "Harbor billing migration is blocked on the key rotation."
+  }]
+}
+```
+
+Run `rehearsal --data "$folder" intake draft drafts.json`, or use the MCP tool `draft_things`. Copy the name, summary and every excerpt exactly. Each thing needs two records. One draft that does not match its records refuses the file. A hand-in takes up to ten things and ten statuses. People are proposed from their addresses, so they are not drafted here.
+
+Review the drafts in **World → Found in your records**. **Look** opens the records, **Add** puts the thing in World with its identifiers, and **Ignore** stops it from being drafted again. A status waits under **Statements to confirm** once its thing is in World. Confirming it adds a dated line to the card and changes no forecast.
 
 Set `folder` to the user's data folder and `world` to the proposed JSON path. Preview without links first if you need the new IDs. Reuse confirmed IDs for existing cards. A conflicting name or handle needs review.
 

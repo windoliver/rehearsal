@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
-use intake::{Intake, Mode};
+use intake::{Intake, Mode, things::holds};
 use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
 use serde::{Deserialize, Serialize};
@@ -126,15 +126,6 @@ impl Found<'_> {
     }
 }
 
-/// Whether `text` holds `name` as whole words: "delivery" does not hold "eli".
-fn holds(text: &str, name: &str) -> bool {
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
-    text.match_indices(name).any(|(at, _)| {
-        let (before, after) = (&text[..at], &text[at + name.len()..]);
-        !word(before.chars().next_back()) && !word(after.chars().next())
-    })
-}
-
 /// What a record may name someone by: a speaker, who it was with, or a short field.
 fn names(e: &Event) -> BTreeSet<String> {
     let fields = e.fields.values().filter_map(Value::as_text);
@@ -194,22 +185,26 @@ impl<'a> Model<'a> {
         Ok(self.leads(s, i)?.iter().any(|l| l.id == id))
     }
 
-    /// One page of the records behind a lead or a pending identifier, from 1.
+    /// One page of the records behind a lead, a draft or a pending identifier, from 1.
     pub fn behind(&self, s: &Shared, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
+        let newest = |mut records: Vec<&'a Event>| {
+            records.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            records
+        };
         let records = if let Some(lead) = self.leads(s, i)?.into_iter().find(|l| l.id == id) {
             lead.records
+        } else if let Some(ids) = i.offered(self.records)?.behind(id) {
+            let cited = self.records.iter();
+            newest(cited.filter(|e| ids.contains(e.id.as_str())).collect())
         } else {
             // Recount as at confirmation. A stale review ID must not show a different
             // account's records, even when the field and value are identical.
-            let mut suggestion = i
+            let suggestion = i
                 .identifier_suggestions(self.records, &i.identifier_targets()?)?
                 .into_iter()
                 .find(|item| item.id == id)
                 .context("This lead is no longer there")?;
-            suggestion
-                .records
-                .sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
-            suggestion.records
+            newest(suggestion.records)
         };
         Page::of(&records, page, |e| {
             recent(i, e, &Part::Named, subject(e)).into_iter().next()
@@ -253,7 +248,9 @@ impl<'a> Model<'a> {
         let links = links.iter().map(|d| (root(&d.from), root(&d.to))).collect();
         let things = things.iter().filter(|d| d.mode != Mode::Kind);
         let known = i.profiles.values().map(|p| &p.name);
+        let offered = i.offered(self.records)?.things;
         let known = known.chain(things.map(|d| &d.name));
+        let known = known.chain(offered.iter().map(|t| &t.name));
         let known = known.map(|name| name.trim().to_lowercase());
         let known: Vec<String> = known.filter(|name| !name.is_empty()).collect();
         let mut out = self.missing_links(own, &links);

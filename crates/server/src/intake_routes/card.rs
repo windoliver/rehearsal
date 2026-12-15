@@ -184,6 +184,7 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
     overview["attached"] = json!(attached);
     overview["statements"] = json!(statements);
     overview["identifiers"] = json!(p.identifiers);
+    overview["statuses"] = json!(p.statuses.iter().rev().collect::<Vec<_>>());
     if let Some(kind) = i.schema.kinds.get(&p.entity.kind) {
         overview["identifierFields"] = json!(intake::identifiers::fields(kind).collect::<Vec<_>>());
     }
@@ -329,11 +330,11 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, String>, p: &Profile) -
             };
             json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
         });
-    let identifiers = p.identifiers.iter().map(|entry| {
-        json!({"then":entry.text(), "grounding":"assumed",
-            "at":day(entry.since), "basis":format!("Your statement · {}", entry.key.source)})
+    let confirmed = p.confirmed().map(|(text, at, source)| {
+        json!({"then":text, "grounding":"assumed",
+            "at":day(at), "basis":format!("Your statement · {source}")})
     });
-    held.chain(identifiers).chain(modelled).collect()
+    held.chain(confirmed).chain(modelled).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<String>) -> Figure {

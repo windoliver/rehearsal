@@ -18,6 +18,9 @@ Its events name the people pack's person: you, for a review asked of you, and th
 reviewer, for your change waiting on one, each known by the email or handle the
 host's notice gives.
 
+A document (`work/document`), keyed by its link address and its file name. Nothing about it
+is forecast: it ties the records that share it or send it to one card (#184).
+
 **State.** One stated attribute: `planned_days`, the working days its plan gives it from
 its start to its date. Everything else is counted from records: when it started, when
 its date passed without it, when its date was moved, when it landed.

@@ -108,7 +108,7 @@ fn scope<'a>(source: &'a str, account: &'a str) -> (&'a str, &'a str) {
 }
 
 /// Each route on the record is a separate namespace for identifiers.
-pub(super) fn routes(e: &Event) -> BTreeSet<(String, String)> {
+pub(crate) fn routes(e: &Event) -> BTreeSet<(String, String)> {
     if let Some(via) = text(e, "seen_via") {
         let Ok(lines) = serde_json::from_str::<Vec<ingest::Line>>(via) else {
             return BTreeSet::new();
@@ -231,7 +231,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    pub(super) fn claimed(&self, k: &RecordIdentifier) -> bool {
+    pub(crate) fn claimed(&self, k: &RecordIdentifier) -> bool {
         self.owners
             .get(k.field.as_str())
             .and_then(|values| values.get(k.value.as_str()))
