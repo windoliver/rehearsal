@@ -430,6 +430,13 @@ fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
     for _ in 0..30 {
         w.saw("harbour/moored", LATELY, &["B2"], &[]);
     }
+    // Too long ago to count for either. It puts berth 3 and office A on a record together.
+    w.saw(
+        "harbour/moored",
+        "2026-09-01T10:00:00Z",
+        &["B3", "office-a"],
+        &[],
+    );
     let map = w.map();
     let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
     assert_eq!(
@@ -453,7 +460,8 @@ fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
         ids(&top.as_array().unwrap().iter().collect::<Vec<_>>()),
         order
     );
-    // Both links are as strong. The one to the office that matters more is first.
+    // Both links are as strong. The one to the office that matters more is first, though
+    // only the other is on a record with the berth.
     let card = w.card("berth-3");
     let links = card["attached"]
         .as_array()
@@ -473,8 +481,8 @@ fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
 /// By name they come the other way round.
 #[test]
 fn links_seen_in_records_lead_with_what_matters_most() {
-    let berth = |n: usize| ["B1", "B2", "B3", "B4"][n - 1];
-    let keys: Vec<[(&str, &str); 1]> = (1..=4).map(|n| [("berth_no", berth(n))]).collect();
+    let berth = |n: usize| ["B1", "B2", "B3", "B4", "B5", "B6"][n - 1];
+    let keys: Vec<[(&str, &str); 1]> = (1..=6).map(|n| [("berth_no", berth(n))]).collect();
     let w = World::new(
         "map-seen-order",
         &[],
@@ -484,6 +492,8 @@ fn links_seen_in_records_lead_with_what_matters_most() {
             ("berth-2", "harbour/berth", &keys[1], &[]),
             ("berth-3", "harbour/berth", &keys[2], &[]),
             ("berth-4", "harbour/berth", &keys[3], &[]),
+            ("berth-5", "harbour/berth", &keys[4], &[]),
+            ("berth-6", "harbour/berth", &keys[5], &[]),
         ],
     );
     // One record each with berth 1. Alone, berth 3 has ten more and berth 4 thirty.
@@ -493,6 +503,14 @@ fn links_seen_in_records_lead_with_what_matters_most() {
             w.saw("harbour/moored", LATELY, &[berth(n)], &[]);
         }
     }
+    // Berths 5 and 6 are on no record with it. Their records hold the same address.
+    let plan = [("url", "https://docs.example.invalid/d/harbour-plan")];
+    for n in [1, 5, 6] {
+        w.saw("harbour/moored", LATELY, &[berth(n)], &plan);
+    }
+    for _ in 0..20 {
+        w.saw("harbour/moored", LATELY, &[berth(6)], &[]);
+    }
     let card = w.card("berth-1");
     let links: Vec<_> = card["links"]
         .as_array()
@@ -500,7 +518,16 @@ fn links_seen_in_records_lead_with_what_matters_most() {
         .iter()
         .map(|l| (l["id"].as_str().unwrap(), l["records"].as_u64().unwrap()))
         .collect();
-    assert_eq!(links, [("berth-4", 1), ("berth-3", 1), ("berth-2", 1)]);
+    assert_eq!(
+        links,
+        [
+            ("berth-4", 1),
+            ("berth-3", 1),
+            ("berth-2", 1),
+            ("berth-6", 0),
+            ("berth-5", 0)
+        ]
+    );
     w.running.stop();
 }
 
