@@ -704,6 +704,7 @@ test("a profile labels suggestions separately from evidence and explains the mod
     await insights.getByText("How this is modeled").click();
     await expect(insights).toContainText("people/reply_assumed");
     await expect(insights).toContainText("50%");
+    await expect(insights).toContainText("Time to reply 0.25–24 hours");
     await expect(insights).toContainText("Voice");
     expect(writes).toEqual([]);
     await page.getByRole("link", { name: "Open map" }).click();
@@ -1283,6 +1284,8 @@ test("thin reply evidence offers one scoped conversation without leaking the sub
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     const why=page.getByRole("region",{name:"Behind this comparison"});
     await expect(why).toContainText("Gmail, Outlook or Slack",{timeout:30000});
+    await expect(why).toContainText("Time to reply · 1 hour.");
+    await expect(page.locator("main")).not.toContainText(/starting delay|delay of/i);
     const writes:string[]=[];
     page.on("request",request=>{if(request.method()==="POST") writes.push(new URL(request.url()).pathname);});
     await why.getByRole("link",{name:"Check one conversation"}).click();
@@ -1298,6 +1301,9 @@ test("an assumed duration asks for a dated measurement", async ({page}) => {
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     const why=page.getByRole("region",{name:"Behind this comparison"});
     await expect(why).toContainText("dated log",{timeout:120000});
+    // #202: one estimate has one name here, in the ranking note and on the card.
+    await expect(why).toContainText("Hours per upload · 4 hours");
+    await expect(page.locator("main")).not.toContainText(/starting delay|delay of/i);
     await expect(why).not.toContainText("Gmail");
     await why.getByRole("link",{name:"Check a measurement"}).click();
     await checkAgentLinks(page,/measurement.*units.*before reading/i);

@@ -54,7 +54,8 @@ impl StatedRange {
 /// Stated range: the event it governs follows its trigger with probability `chance`
 /// (1 unless given), after `delay` (0 unless given), carrying `value` as `field` if
 /// given. The parameter its `assumed` range is for is drawn from that range each time,
-/// around its current value; the others are used as they are.
+/// around its current value; the others are used as they are. `measure` names that
+/// parameter for the reader ([`measure`]) and changes no run.
 pub static STATED_RANGE: Spec = Spec {
     form: "stated_range",
     version: "1",
@@ -66,10 +67,31 @@ pub static STATED_RANGE: Spec = Spec {
         Param::new("value", Kind::Operand).settable(),
         Param::new("field", Kind::Field),
         Param::new("unit", Kind::Word(UNITS)),
+        Param::new("measure", Kind::Label),
     ],
     per_attribute: None,
     reads_governed: false,
 };
+
+/// What an assumed parameter is called when neither you nor its pack named it.
+pub const UNNAMED: &str = "Stated estimate";
+
+/// The one name a reader sees for a behaviour's assumed parameter, on every screen: the
+/// description given at intake (`stated`) when the parameter reads that estimate,
+/// otherwise the pack's `measure`. Never the parameter's or the behaviour's id.
+pub fn measure<'a>(def: &'a BehaviourDef, stated: Option<&'a AssumedRange>) -> &'a str {
+    let text = |name: &str| def.params.get(name).and_then(Value::as_text);
+    let reads_estimate = def
+        .assumed
+        .as_ref()
+        .is_some_and(|a| text(&a.param) == Some("estimate"));
+    stated
+        .filter(|_| reads_estimate)
+        .map(|range| range.param.as_str())
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| text("measure"))
+        .unwrap_or(UNNAMED)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Uncertain {

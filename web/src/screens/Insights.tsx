@@ -151,7 +151,7 @@ function Modeling({ v }: { v: Card }) {
                   {m.range && (
                     <>
                       {" "}
-                      · {pretty(m.range.param)} {m.range.low}–{m.range.high} {m.unit} · best {m.range.best} ·{" "}
+                      · {m.measure} {m.range.low}–{m.range.high} {m.unit} · best {m.range.best} ·{" "}
                       {Math.round(m.range.sure * 100)}% stated confidence
                     </>
                   )}

@@ -10,5 +10,5 @@ grounding: assumed
 on: [people/proposal]
 emits: [people/decided]
 settable: [chance, delay]
-params: {chance: 0.5, delay: 7, unit: days}
+params: {chance: 0.5, delay: 7, unit: days, measure: Chance the team decides}
 assumed: {param: chance, low: 0.2, best: 0.5, high: 0.8, sure: 0.6}

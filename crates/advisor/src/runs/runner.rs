@@ -171,7 +171,7 @@ impl<'a> Runner<'a> {
             .get(&ask.subject)
             .is_some_and(|e| e.stated.contains_key("estimate"))
         {
-            tables::estimate(self.db, ask.subject.as_str())?
+            tables::estimate(self.db, ask.subject.as_str(), Time::LATEST)?
         } else {
             None
         };
@@ -539,7 +539,7 @@ impl<'a> Runner<'a> {
         if table.report(job, now)?.is_none() {
             return Ok(Step::Waiting);
         }
-        let shown = self.shown(job, now)?;
+        let shown = self.result(job, now)?;
         tables::store_result(self.db, job, &shown)?;
         Ok(Step::Settled)
     }
@@ -600,7 +600,21 @@ impl<'a> Runner<'a> {
     }
 
     /// What the job shows now: the kept result once it is done, partial shares before.
+    /// The weakest input carries the name its card had when the runs were planned.
     pub fn shown(&self, job: &str, now: Time) -> Result<Shown, Error> {
+        let mut shown = self.result(job, now)?;
+        if let Some(w) = &mut shown.sensitivity.weakest
+            && let Some(def) = self.world.schema.behaviours.get(&w.behaviour)
+        {
+            let plan = tables::plan(self.db, job)?;
+            let subject = plan.ask.subject.as_str();
+            let stated = tables::estimate(self.db, subject, plan.frame.recorded_at)?;
+            w.measure = Some(forms::assumed::measure(def, stated.as_ref()).to_owned());
+        }
+        Ok(shown)
+    }
+
+    fn result(&self, job: &str, now: Time) -> Result<Shown, Error> {
         let state = self
             .table()
             .job_state(job)?

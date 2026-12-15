@@ -8,5 +8,5 @@ grounding: assumed
 on: [fieldsite/started]
 reads: [estimate]
 emits: [fieldsite/received]
-params: {delay: estimate, unit: hours}
+params: {delay: estimate, unit: hours, measure: Upload time}
 assumed: {param: delay, low: 2, best: 4, high: 8, sure: 0.8}

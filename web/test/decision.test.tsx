@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Pick, date, fidelityReason, pretty } from "../src/screens/decision/shared";
+import { Pick, date, fidelityReason, pretty, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -19,6 +19,15 @@ test("a missing track record and a close result give different explanations", ()
 test("a choice that asks one candidate reads as its choice, without the person's id", () => {
   expect(pretty("people/person_ask_them@tomas")).toBe("person ask them");
   expect(pretty("people/person_ask_them")).toBe("person ask them");
+});
+
+// #202. An estimate keeps the name you gave it, even one shaped like an id.
+test("a note puts words in place of ids and leaves an estimate's name alone", () => {
+  const name = (id: string) => (id === "fx/go" ? "Go now" : pretty(id));
+  expect(worded("if Speed (km/h) were 2 instead of 4, fx/go would lead", name, "Speed (km/h)")).toBe(
+    "if Speed (km/h) were 2 instead of 4, Go now would lead",
+  );
+  expect(worded("untested: doubling the weight on fx/done-v1", name)).toBe("doubling the weight on done");
 });
 
 // #116. "Decide by Dec 13, 2:27 PM" was a deadline a year away.

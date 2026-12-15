@@ -179,6 +179,8 @@ export interface EntityView extends ScreenBase {
       chance: number | null;
       unit: string | null;
       range: { param: string; low: number; high: number; best: number; sure: number } | null;
+      /** The name of the estimate `range` is for. */
+      measure: string | null;
     };
   }>;
   panels: {

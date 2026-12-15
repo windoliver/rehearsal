@@ -302,6 +302,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 // Withheld runs must not reveal their inputs.
                 data["basis"] = json!({
                     "classes": plan.frame.setup.behaviours.iter().map(|b| &b.class).collect::<Vec<_>>(),
+                    "measure": shown.sensitivity.weakest.as_ref().map(|w| w.name()),
                     "timing": plan.timing,
                     "sharedReply": plan.frame.setup.behaviours.iter()
                         .any(|b| b.behaviour.as_str() == "people/reply_assumed-v1"),

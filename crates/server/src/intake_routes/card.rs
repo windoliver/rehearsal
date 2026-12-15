@@ -582,7 +582,8 @@ fn behaviours(
             "method": {
                 "id":id, "form":b.form, "about":b.about, "reads":b.reads, "on":b.on,
                 "chance":b.params.get("chance").and_then(|v|v.as_number()),
-                "unit":b.params.get("unit").and_then(|v|v.as_text()), "range":b.assumed
+                "unit":b.params.get("unit").and_then(|v|v.as_text()), "range":b.assumed,
+                "measure":b.assumed.as_ref().map(|_|forms::assumed::measure(b,p.range.as_ref()))
             }
         }));
         let beside = learn.beside(&i.schema, entity, kind, target, s.now())?;
