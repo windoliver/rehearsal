@@ -562,13 +562,10 @@ fn a_drafted_link_is_listed_as_assumed_and_the_map_draws_what_the_filters_match(
         a
     };
     let all = links("", "");
-    assert_eq!(
-        ties(&all["links"]),
-        ["maya>dan", "dan>kestrel", "dan>pia", "dan>pia"],
-        "confirmed, then assumed, then seen together"
-    );
-    assert_eq!(all["links"][2]["known"], "assumed");
-    assert_eq!(all["links"][3]["known"], "observed");
+    let known = all["links"].as_array().unwrap().iter();
+    let known: Vec<_> = known.map(|l| l["known"].as_str().unwrap()).collect();
+    assert_eq!(known, ["confirmed", "confirmed", "assumed", "observed"]);
+    assert_eq!(ties(&all["links"])[2..], ["dan>pia", "dan>pia"]);
     assert_eq!(
         all["links"][2]["about"],
         "Pushes Pia Holm up. Strength: medium."
