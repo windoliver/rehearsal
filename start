@@ -21,10 +21,18 @@ if [[ ${1:-} == replay ]]; then
       policy) replay="tour replay connects the policy" ;;
       evidence) replay="an earlier reply updates the same forecast" ;;
       money) replay="a money situation opens Compare" ;;
+      levels) replay="walkthrough: the whole map opens on its groups" ;;
+      maya) replay="details say what is active and attached" ;;
+      leads) replay="walkthrough: leads say who should talk" ;;
+      drafts) replay="walkthrough: drafted things wait for a yes" ;;
+      today) replay="walkthrough: a day in your own words becomes" ;;
+      note) replay="walkthrough: Today drafts a status note" ;;
+      guides) replay="walkthrough: a guide is drafted by chapter" ;;
+      asks) replay="walkthrough: asks you owe are listed" ;;
     esac
   fi
   if [[ -z $replay ]]; then
-    echo 'Usage: ./start replay order|personal|watch|chat|policy|evidence|money' >&2
+    echo 'Usage: ./start replay order|personal|watch|chat|policy|evidence|money|levels|maya|leads|drafts|today|note|guides|asks' >&2
     exit 2
   fi
   # The examples need the matching local build, including test fixtures.
