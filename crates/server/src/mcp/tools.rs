@@ -14,7 +14,9 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "turn" | "seed" | "from" => json!({"type":"integer","minimum":0}),
                 "days" | "limit" => json!({"type":"integer","minimum":1}),
                 "state" => json!({"type":"string","enum":["active","quiet"]}),
-                "known" => json!({"type":"string","enum":["confirmed","observed"]}),
+                "known" => {
+                    json!({"type":"string","description":"confirmed, observed or assumed, or more than one with commas between"})
+                }
                 "strength" => json!({"type":"string","enum":["weak","medium","strong"]}),
                 "direction" => json!({"type":"string","enum":["in","out","up","down"]}),
                 "lead" => {

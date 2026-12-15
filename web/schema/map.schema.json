@@ -101,7 +101,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 4,
+          "const": 5,
           "description": "The version of the model it was read from."
         },
         "ask": {
@@ -536,6 +536,10 @@
           "$ref": "#/definitions/Text",
           "description": "The link in words."
         },
+        "about": {
+          "type": "string",
+          "description": "What a link of this kind means."
+        },
         "known": {
           "$ref": "#/definitions/Known"
         },
@@ -551,20 +555,18 @@
           ]
         },
         "strength": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "weak",
-            "medium",
-            "strong",
-            null
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Strength"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "since": {
           "$ref": "#/definitions/Text",
-          "description": "When it began: the time you gave, or the first record with both."
+          "description": "When it began: the time you gave, the first record with both, or when you drafted it."
         },
         "records": {
           "type": "number",
@@ -582,6 +584,7 @@
         }
       },
       "required": [
+        "about",
         "direction",
         "from",
         "known",
@@ -599,9 +602,19 @@
       "type": "string",
       "enum": [
         "confirmed",
-        "observed"
+        "observed",
+        "assumed"
       ],
-      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
+      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed, or it is a draft you have neither confirmed nor ignored. Only confirmed links reach a simulation."
+    },
+    "Strength": {
+      "type": "string",
+      "enum": [
+        "weak",
+        "medium",
+        "strong"
+      ],
+      "description": "How strong you said a link is."
     },
     "Named": {
       "type": "object",

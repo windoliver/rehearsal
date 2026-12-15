@@ -76,6 +76,12 @@ impl Intake<'_> {
     // A decision appends a tombstone. Its key stays in the map so an ignored
     // observation cannot come back under a different count.
     fn log(&self) -> Result<BTreeMap<String, Option<Draft>>> {
+        let entries = self.entries()?.into_iter();
+        Ok(entries.map(|(id, (draft, _))| (id, draft)).collect())
+    }
+
+    /// Each proposal's latest entry, and when it was made.
+    fn entries(&self) -> Result<BTreeMap<String, (Option<Draft>, Time)>> {
         let mut state = BTreeMap::new();
         for row in self
             .db
@@ -93,7 +99,7 @@ impl Intake<'_> {
                 && let Some(s) = e.fields.get("entry").and_then(Value::as_text)
             {
                 let entry: Entry = serde_json::from_str(s)?;
-                state.insert(entry.id, entry.draft);
+                state.insert(entry.id, (entry.draft, e.recorded_at));
             }
         }
         Ok(state)
@@ -121,6 +127,12 @@ impl Intake<'_> {
 
     pub fn drafts(&self) -> Result<Vec<Draft>> {
         Ok(self.log()?.into_values().flatten().collect())
+    }
+
+    /// The drafts waiting for you, each with when it was drafted.
+    pub fn drafted(&self) -> Result<Vec<(Draft, Time)>> {
+        let entries = self.entries()?.into_values();
+        Ok(entries.filter_map(|(d, at)| Some((d?, at))).collect())
     }
 
     pub fn propose(&self, input: Interview) -> Result<Draft> {

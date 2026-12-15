@@ -14,6 +14,7 @@ import { Compare } from "../screens/Compare";
 import { Runs } from "../screens/Runs";
 import { Rehearse } from "../screens/Rehearse";
 import { World } from "../screens/World";
+import { FILTERS } from "../screens/links";
 import { Entity } from "../screens/Entity";
 import { Ledger } from "../screens/Ledger";
 import { Sources } from "../screens/Sources";
@@ -196,13 +197,9 @@ export function App() {
   const route = match(loc.pathname);
   const shell = useView<ShellView>("shell", undefined, "filled", undefined, served("shell"));
   const which = variant(loc.search);
-  // The map owns its selection. Other route changes still reset the screen.
+  // The map owns its selection and its filters. Other route changes still reset the screen.
   const params = new URLSearchParams(loc.search);
-  if (route.screen === "world") {
-    params.delete("focus");
-    params.delete("me");
-    params.delete("quiet");
-  }
+  if (route.screen === "world") for (const name of ["focus", "me", "quiet", ...FILTERS]) params.delete(name);
   return (
     <TipProvider>
       <div className="app" data-screen={route.screen}>

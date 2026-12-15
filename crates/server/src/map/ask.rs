@@ -15,6 +15,7 @@ use memory::{BeliefOrigin, BeliefView, Memory};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::filter::{Filter, Knowns, Strength, same};
 use super::leads::{self, Lead};
 use super::{
     CAPS, Details, Known, Link, Linked, Model, Node, State, Totals, VERSION, is_quiet,
@@ -68,7 +69,7 @@ pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Links,
         name: "links",
-        about: "What an entity is linked to. `known` is confirmed or observed, `direction` is in, out, up or down, `strength` is the least of weak, medium or strong.",
+        about: "What an entity is linked to. `known` is confirmed, observed or assumed, or more than one with commas between. An assumed link is a draft nobody has confirmed. `direction` is in, out, up or down, `strength` is the least of weak, medium or strong.",
         needs: &["entity"],
         takes: &[
             "relation",
@@ -137,15 +138,6 @@ impl Question {
     }
 }
 
-/// The least strength a link may have.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Strength {
-    Weak,
-    Medium,
-    Strong,
-}
-
 /// Which end a link points to, or which way it moves what it points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -178,8 +170,7 @@ pub struct Ask {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub known: Option<Known>,
-    /// A confirmed link with no stated strength counts as strong, as it does in the score.
+    pub known: Option<Knowns>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strength: Option<Strength>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -329,6 +320,8 @@ pub struct Tie {
     /// What kind of link it is.
     pub relation: String,
     pub label: String,
+    /// What a link of this kind means.
+    pub about: String,
     pub known: Known,
     pub direction: Option<String>,
     pub strength: Option<String>,
@@ -920,36 +913,37 @@ impl<'m> Asked<'m, '_> {
         let name = &self.nodes[id].name;
         let mut out = self.blank(format!("Links of {name}"), Some(id), None);
         out.entity = Some(self.found(self.nodes[id], vec![]));
-        self.ties(id, |l| self.wanted(l), &mut out);
+        let filter = Filter {
+            known: self.ask.known.clone(),
+            strength: self.ask.strength,
+            relation: self.ask.relation.clone(),
+            touches: None,
+        };
+        let kept = |l: &Linked| {
+            let strength = l.strength.as_deref();
+            filter.keeps([id, &l.id], l.known, &l.relation, strength)
+        };
+        self.ties(id, |l| kept(l) && self.wanted(l), &mut out);
         out
     }
 
     fn wanted(&self, l: &Linked) -> bool {
         let a = self.ask;
         let other = self.nodes[&*l.id];
-        let confirmed = l.known == Known::Confirmed;
+        let stated = l.known != Known::Observed;
         self.in_kind(other)
             && self.in_group(other)
-            && a.relation.as_ref().is_none_or(|r| same(r, &l.relation))
-            && a.known.is_none_or(|known| known == l.known)
             && a.since.as_ref().is_none_or(|since| l.since >= *since)
-            && a.strength.is_none_or(|least| {
-                let least = match least {
-                    Strength::Weak => "weak",
-                    Strength::Medium => "medium",
-                    Strength::Strong => "strong",
-                };
-                confirmed && rank::weight(l.strength.as_deref()) >= rank::weight(Some(least))
-            })
             && a.direction.is_none_or(|d| match d {
-                Direction::In => confirmed && l.incoming,
-                Direction::Out => confirmed && !l.incoming,
+                Direction::In => stated && l.incoming,
+                Direction::Out => stated && !l.incoming,
                 Direction::Up => l.direction.as_deref() == Some("up"),
                 Direction::Down => l.direction.as_deref() == Some("down"),
             })
     }
 
-    /// The links of one entity: those you confirmed, then those with the most records.
+    /// The links of one entity: those you confirmed, those waiting for you, then those with
+    /// the most records.
     fn ties(&self, id: &str, wanted: impl Fn(&Linked) -> bool, out: &mut Answer) {
         let mut links = self.model.links_of(self.i, id);
         links.retain(wanted);
@@ -957,7 +951,11 @@ impl<'m> Asked<'m, '_> {
         links.retain(|l| !self.kept(&l.id));
         out.withheld = out.matched - links.len();
         links.sort_by(|a, b| {
-            let first = |l: &Linked| (l.known == Known::Confirmed, l.records);
+            let first = |l: &Linked| match l.known {
+                Known::Confirmed => (2, l.records),
+                Known::Assumed => (1, l.records),
+                Known::Observed => (0, l.records),
+            };
             first(b)
                 .cmp(&first(a))
                 .then_with(|| most_important(self.nodes[&*a.id], self.nodes[&*b.id]))
@@ -974,6 +972,7 @@ impl<'m> Asked<'m, '_> {
                 to: self.named(to),
                 relation: l.relation,
                 label: l.label,
+                about: l.about,
                 known: l.known,
                 direction: l.direction,
                 strength: l.strength,
@@ -1004,6 +1003,7 @@ impl<'m> Asked<'m, '_> {
             to: self.named(&l.to),
             relation: l.kind.clone(),
             label: l.label.clone(),
+            about: l.about.clone(),
             known: l.known,
             direction: l.direction.clone(),
             strength: l.strength.clone(),
@@ -1062,10 +1062,6 @@ impl<'m> Asked<'m, '_> {
         }
         chains.into_iter().map(|(_, chain)| chain).collect()
     }
-}
-
-fn same(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.to_lowercase()
 }
 
 /// Whether a lower-case name is close to what was asked: one holds the other, or they, or
