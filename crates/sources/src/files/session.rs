@@ -11,10 +11,11 @@
 //! notices, reminders and commands the agent's program adds are not imported. Ingest
 //! masks credentials in the text kept, as in every record's (#129).
 //!
-//! A question is kept as soon as it is asked: the agent waits on it. One you turned away,
-//! and one marked secret, is not kept. Neither program writes a line when it asks for
-//! permission to run a tool, so a permission prompt looks like a tool still running, and
-//! nothing here can tell that one is waiting.
+//! A question is kept as soon as it is asked: the agent waits on it. One you turned away
+//! is withdrawn: its record is handed over as deleted, with no words, since an earlier
+//! read may have stored it. One marked secret is never kept. Neither program writes a
+//! line when it asks for permission to run a tool, so a permission prompt looks like a
+//! tool still running, and nothing here can tell that one is waiting.
 //!
 //! Each is a `message` in the thread `<agent>:<session id>`, from you to the agent or
 //! from the agent to you, with the session's title as its subject when the log has one.
@@ -198,7 +199,8 @@ impl Turn {
     }
 
     /// The call is over: your answer to it, or none when you turned it away or its words
-    /// are not in the log. Then the question is no longer asked, and is left out.
+    /// are not in the log. Then the question is no longer asked: it loses its words, and
+    /// [`annotate`] marks it deleted.
     fn answered(&mut self, line: usize, call: &str, at: Time, answer: Option<String>) {
         match answer {
             Some(text) => self.asked.push(Said {
@@ -210,7 +212,9 @@ impl Turn {
             }),
             None => {
                 let native = format!("{QUESTION}{call}");
-                self.asked.retain(|s| s.native != native);
+                for s in self.asked.iter_mut().filter(|s| s.native == native) {
+                    s.text.clear();
+                }
             }
         }
     }
@@ -665,7 +669,8 @@ fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
 
 /// Add `agent`, `project`, `asks` and `decision` to a transcript's records, in the order
 /// they were read from it. A question asked through the tool and not answered is what the
-/// session still waits on when its turn closes with no other.
+/// session still waits on when its turn closes with no other. One with no words was
+/// turned away: it is marked deleted, and asks nothing.
 pub fn annotate(events: &mut [Event]) {
     // Of each session: whether it asked you something, and the tool's question if so.
     let mut asked: HashMap<String, (bool, Option<String>)> = HashMap::new();
@@ -685,6 +690,10 @@ pub fn annotate(events: &mut [Event]) {
         e.fields.insert("agent".into(), Value::Text(agent));
         if !project.is_empty() {
             e.fields.insert("project".into(), Value::Text(project));
+        }
+        if by_tool && body.is_empty() {
+            e.deleted = true;
+            continue;
         }
         let (waiting, open) = asked.entry(thread).or_default();
         if e.fields.get("is_from_self") == Some(&Value::Bool(true)) {

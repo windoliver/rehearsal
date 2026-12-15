@@ -407,7 +407,8 @@ fn your_answers_to_several_questions_are_one_decision() {
     }
 }
 
-/// A question you turned away without an answer is not one it still asks.
+/// A question you turned away without an answer is not one it still asks. An earlier read
+/// may have stored it, so it is handed over as deleted, with no words.
 #[test]
 fn a_question_turned_away_is_no_longer_asked() {
     let away = "The user doesn't want to proceed with this tool use.";
@@ -415,8 +416,13 @@ fn a_question_turned_away_is_no_longer_asked() {
         "claude-code-question",
         &[claude_result(serde_json::json!(away), away)],
     );
-    assert_eq!(es.len(), 5, "{:?}", said(&es));
-    assert_eq!(text(&es[4], "body_text"), Some("Now the sign-up page."));
+    let (withdrawn, kept) = es.split_last().unwrap();
+    assert_eq!(kept.len(), 5, "{:?}", said(&es));
+    assert!(kept.iter().all(|e| !e.deleted));
+    assert_eq!(text(&kept[4], "body_text"), Some("Now the sign-up page."));
+    assert!(withdrawn.deleted);
+    assert_eq!(text(withdrawn, "body_text"), Some(""));
+    assert_eq!(text(withdrawn, "asks"), None);
 }
 
 /// Sentence 4: Codex's two question tools. One goes on working: your answer comes as a
