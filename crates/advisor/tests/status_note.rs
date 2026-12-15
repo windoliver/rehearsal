@@ -618,6 +618,62 @@ fn a_line_goes_with_its_deleted_record_and_follows_an_edited_one() {
     assert_eq!(next.3, ["m-notes-edited"]);
 }
 
+/// Acceptance 3: a choice taken in the second its situation was raised is stamped a
+/// second later, inside the nudge's window, though it is already recorded. A note
+/// drafted in that second lists the decision and cites the record of the choice it can
+/// read, not a record it cannot.
+#[test]
+fn a_choice_taken_in_the_second_it_was_raised_cites_its_record_at_once() {
+    let db = Db::create(&scratch("same-second")).expect("a new data folder");
+    let (world, events) = work();
+    observe(&db, &events);
+    let advisor = Advisor::new(&db, &world, Vec::new()).unwrap();
+    let s = advisor
+        .describe(
+            "Atlas's date moved again",
+            Some(&EntityId::new("atlas")),
+            now(),
+        )
+        .unwrap();
+    let choice = s
+        .choices
+        .first()
+        .map_or("other", |c| c.choice.as_str())
+        .to_owned();
+    advisor.take(&s.id, &choice, now()).unwrap();
+    let took = observed(&db)
+        .into_iter()
+        .find(|e| e.kind.as_str() == advisor::situations::TOOK)
+        .expect("the choice is recorded");
+    assert!(took.at > now() && took.recorded_at <= now(), "{took:?}");
+
+    let mut read = Vec::new();
+    let note = status_note::draft_with_citations(
+        &db,
+        &world,
+        &TimeZone::UTC,
+        status_note::LINES,
+        now(),
+        |_| Vec::new(),
+        |id, record| {
+            read.push((id.as_str().to_owned(), record.map(|e| e.id.clone())));
+            id.to_string()
+        },
+    )
+    .unwrap();
+    let decided: Vec<_> = lines(&note)
+        .into_iter()
+        .filter(|l| l.1 == Part::Decided)
+        .collect();
+    assert_eq!(decided.len(), 1, "{}", note.text);
+    assert_eq!(decided[0].3, [took.id.as_str()]);
+    assert_eq!(
+        read,
+        [(took.id.as_str().to_owned(), Some(took.id.clone()))],
+        "the decided line cites a record it cannot read"
+    );
+}
+
 /// An ask made of you (issue 127) is what you answer next, in the asker's words and not
 /// as if you had promised it; once you answer, it landed.
 #[test]

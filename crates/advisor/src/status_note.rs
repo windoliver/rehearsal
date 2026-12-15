@@ -28,14 +28,14 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use kernel::engine::World;
+use kernel::api::{Cut, LogId, Row, Rows, Store};
+use kernel::engine::{World, history};
 use kernel::nouns::{EntityId, Event, EventId, Span, Time};
 use serde::Serialize;
 use store::Db;
 
 use crate::situations::asks::ASKED_YOU;
-use crate::situations::{Advisor, BY_MESSAGE, Result, display_name};
-use crate::triggers;
+use crate::situations::{Advisor, BY_MESSAGE, Result, TOOK, display_name};
 use commitments::{Commitments, Item, Party, State};
 
 /// The lines a note has unless you set another number.
@@ -173,8 +173,27 @@ pub fn draft_with_citations(
     let limit = lines.clamp(1, MAX_LINES);
     let from = Time(now.0 - WEEK.0);
     let in_week = |t: Time| t > from && t <= now;
-    let (events, _) = triggers::observed(db, now)?;
-    let by_id: BTreeMap<&str, &Event> = events.iter().map(|e| (e.id.as_str(), e)).collect();
+    // The log as of now, as `triggers::observed` reads it. A choice taken in the second
+    // its situation was raised is dated a second later, inside its nudge's window
+    // (`nudge::stamp`), though it is already stored and listed: its line cites it too.
+    let Rows { rows, .. } = db.read(LogId::Observed, &Cut { recorded_at: now })?;
+    let stored = || {
+        rows.iter().filter_map(|r| match r {
+            Row::Event(e) => Some(e),
+            _ => None,
+        })
+    };
+    let events = history(stored(), now.plus(Span(1)), now);
+    let taken = history(
+        stored().filter(|e| e.kind.as_str() == TOOK && e.at > now),
+        Time::LATEST,
+        now,
+    );
+    let by_id: BTreeMap<&str, &Event> = events
+        .iter()
+        .chain(&taken)
+        .map(|e| (e.id.as_str(), e))
+        .collect();
     let year = date(zone, now).year();
     let day = |t: Time| day(zone, t, year);
     let name = |id: &EntityId| display_name(db, world, id);
