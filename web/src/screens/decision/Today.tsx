@@ -201,6 +201,7 @@ export function LiveToday() {
   const missed = board?.missed ?? [];
   const held = v?.cards.filter((c) => c.verdict?.shown === "held_back") ?? [];
   const cards = v?.cards.filter((c) => !held.includes(c) && ![...later, ...missed, ...grouped].some((n) => n.of === c.id)) ?? [];
+  const items = v ? v.items.you_owe.length + v.items.owed_to_you.length : 0;
   const capture = v && {
     box,
     set: setBox,
@@ -342,7 +343,7 @@ export function LiveToday() {
           <>
             {cards.length === 0 && held.length > 0
               ? "You can compare choices even when a recommendation is held back."
-              : `${cards.length} to decide · ${held.length} held back · ${v.items.you_owe.length + v.items.owed_to_you.length} open action items.`}{" "}
+              : `${cards.length} to decide · ${held.length} held back · ${items} open action ${items === 1 ? "item" : "items"}.`}{" "}
             {v.sync && "Last sync " + v.sync + ". "}
             {(!v.sync || !v.people.length) && <Link href="/sources">Add a source</Link>}
           </>
