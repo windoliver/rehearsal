@@ -57,6 +57,8 @@ pub struct Map {
     /// If all are quiet this gives the starting point when they are shown.
     pub start: Option<String>,
     pub caps: Caps,
+    /// How the score works, in words.
+    pub importance: rank::Importance,
     /// Each kind with an entity, or the group a pack puts it in. The one that had an entity
     /// first comes first, so a new group takes the next place.
     pub groups: Vec<Group>,
@@ -172,6 +174,8 @@ pub struct Node {
     pub state: State,
     /// From 0 to 100, by [`rank::score`].
     pub score: u8,
+    /// Its place among them all by [`most_important`], from 1.
+    pub place: usize,
     pub totals: Totals,
     /// When its last record as of the app's clock happened ([`when`]). Empty if it has none yet.
     pub last: String,
@@ -456,6 +460,7 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
             description: String::new(),
             start: None,
             caps: CAPS,
+            importance: rank::importance(),
             groups: vec![],
             nodes: vec![],
             links: vec![],
@@ -767,30 +772,44 @@ impl<'a> Model<'a> {
         local: &BTreeSet<String>,
         now: Time,
     ) {
-        let mut credited: BTreeMap<&str, rank::Signals> = BTreeMap::new();
+        let mut signals: BTreeMap<&str, rank::Signals> = BTreeMap::new();
+        for (id, t) in &tallies {
+            let s = signals.entry(id).or_default();
+            s.decisions = t.totals.decisions;
+            s.promises = t.totals.promises;
+            s.forecasts = t.totals.forecasts;
+            s.records = t.recent;
+        }
+        let mut pointers = vec![];
         let confirmed = |l: &&Link| l.known == Known::Confirmed;
         for l in self.map.links.iter().filter(confirmed) {
             let weight = rank::weight(l.strength.as_deref());
             match l.credit {
                 Credit::Dependency => {
-                    let s = credited.entry(&l.to).or_default();
+                    let s = signals.entry(&l.to).or_default();
                     s.pointing += 1;
                     s.links += weight;
+                    pointers.push(rank::Pointer {
+                        from: &l.from,
+                        to: &l.to,
+                        weight,
+                    });
                     // Both endpoints get attention, but only the target bears the dependency.
                     if l.from != l.to {
-                        let source = credited.entry(&l.from).or_default();
+                        let source = signals.entry(&l.from).or_default();
                         source.outgoing += 1;
                         source.links += weight;
                     }
                 }
                 Credit::Evidence => {
-                    let s = credited.entry(&l.from).or_default();
+                    let s = signals.entry(&l.from).or_default();
                     s.evidence += 1;
                     s.links += weight;
                 }
                 Credit::None => {}
             }
         }
+        rank::pass_on(&mut signals, &pointers);
         let cutoff = quiet_before(now, rank::QUIET_AFTER);
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
         let mut standing = BTreeMap::new();
@@ -852,13 +871,7 @@ impl<'a> Model<'a> {
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }
-            let signals = rank::Signals {
-                decisions: t.totals.decisions,
-                promises: t.totals.promises,
-                forecasts: t.totals.forecasts,
-                records: t.recent,
-                ..credited.remove(id.as_str()).unwrap_or_default()
-            };
+            let signals = signals.remove(id.as_str()).unwrap_or_default();
             nodes.push(Node {
                 id: id.clone(),
                 name: p.name.clone(),
@@ -877,6 +890,7 @@ impl<'a> Model<'a> {
                 local: local.contains(id),
                 state,
                 score: rank::score(&signals),
+                place: 0,
                 totals: t.totals,
                 last: t.last,
                 sources: t.sources,
@@ -887,9 +901,10 @@ impl<'a> Model<'a> {
             });
             standing.insert(id.clone(), (signals, 0));
         }
-        let mut ranked: Vec<&Node> = nodes.iter().collect();
+        let mut ranked: Vec<&mut Node> = nodes.iter_mut().collect();
         ranked.sort_by(|a, b| most_important(a, b));
-        for (n, node) in ranked.iter().enumerate() {
+        for (n, node) in ranked.into_iter().enumerate() {
+            node.place = n + 1;
             if let Some((_, place)) = standing.get_mut(&node.id) {
                 *place = n + 1;
             }

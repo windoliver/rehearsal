@@ -36,6 +36,17 @@
   .km-quiet input::before { display: none; }
 }
 .km-quiet span:last-child { margin-left: auto; }
+.km-importance { max-width: 760px; margin-bottom: 14px; color: var(--ink-2); font: 400 var(--t-sm)/1.5 var(--f-body); }
+.km-importance summary { width: fit-content; cursor: pointer; color: var(--accent); }
+.km-importance p { margin-block: 8px; }
+.km-importance table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.km-importance :is(th, td) { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.km-importance tbody { color: var(--ink); }
+.km-importance tbody th { font-weight: 400; }
+.km-importance ul { margin-top: 12px; padding-left: 20px; }
+@container map (min-width: 521px) {
+  .km-importance :is(th, td):not(:first-child) { white-space: nowrap; }
+}
 .km-quiet-list { max-height: 145px; overflow: auto; padding: 6px; }
 .km-quiet-list button {
   border: 1px dashed var(--rule-2); border-radius: var(--r); background: var(--paper);
@@ -95,6 +106,9 @@
   box-shadow: 0 0 0 5px color-mix(in srgb,var(--tone) 11%,var(--surface));
 }
 .km-pin[data-tone="entity"], .km-pin[data-tone="entity"] .km-dot { width: 68px; height: 68px; }
+/* An entity with a score is as large as the score says: `markSize` in Importance.tsx. */
+.km-pin[data-score], .km-pin[data-score] .km-dot { width: var(--size); height: var(--size); }
+.km-pin[data-score] .pixel { width: 26px; height: 26px; }
 .km-pin:is(:hover,:focus-visible,[aria-pressed=true]) .km-dot {
   background: color-mix(in srgb,var(--tone) 9%,var(--surface)); border-width: 3px;
   box-shadow: 0 0 0 5px color-mix(in srgb,var(--tone) 16%,var(--surface)), 0 0 0 10px color-mix(in srgb,var(--tone) 7%,var(--surface));
@@ -157,6 +171,7 @@
   .km-edge { display: none; }
   .km-pin[data-tone="entity"], .km-pin[data-tone="entity"] .km-dot { width: 54px; height: 54px; }
   .km-pin, .km-dot { width: 37px; height: 37px; }
+  .km-pin[data-score], .km-pin[data-score] .km-dot { width: calc(var(--size) * .8); height: calc(var(--size) * .8); }
   .km-label { max-width: 23cqw; font-size: var(--t-sm); padding: 3px; }
   .km-guide { gap: 5px; padding: 9px; }
   .km-search input { width: 100%; }

@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const HOUR = 3_600_000;
@@ -129,7 +130,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
     if (process.env.AGENT_SHOTS) {
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["dark", "light"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await shotTheme(page, theme);
         // The colours change over a moment.
         await page.waitForTimeout(400);
         const [all, board] = [(await map.boundingBox())!, (await map.locator(".km-workspace").boundingBox())!];

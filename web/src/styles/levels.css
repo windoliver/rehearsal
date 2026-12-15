@@ -1,5 +1,5 @@
 /* The first two levels of the map (issue 164). MapLevels.tsx sets the place of each group
-   and entity, and the size of a group. */
+   and entity, and the size of both. */
 .ml-crumbs ol { display: flex; flex-wrap: wrap; margin: 0 0 12px; padding: 0; list-style: none; font: 500 var(--t-md)/1.4 var(--f-body); }
 .ml-crumbs li { min-width: 0; overflow-wrap: anywhere; }
 .ml-crumbs i { font-style: normal; color: var(--ink-2); white-space: pre; }
@@ -22,8 +22,10 @@
 .ml-name small, .ml-label small { display: block; font: 400 var(--t-xs)/1.3 var(--f-body); color: var(--ink-2); }
 .ml-group[data-quiet] .ml-size { border-style: dashed; border-color: var(--ink-2); }
 
-.ml-node { width: 43px; height: 43px; border-radius: 50%; }
-.ml-dot { width: 43px; height: 43px; font: 600 18px/1 var(--f-mono); }
+/* As large as its score says: `markSize` in Importance.tsx. */
+.ml-node, .ml-dot { width: var(--size); height: var(--size); }
+.ml-node { border-radius: 50%; }
+.ml-dot { font: 600 18px/1 var(--f-mono); }
 .ml-dot .pixel { width: 26px; height: 26px; }
 .ml-node[data-scored="false"] .ml-dot { border-style: dashed; }
 /* The labels stay at full contrast. Only the mark fades. The paper under it hides the links. */
@@ -50,6 +52,7 @@
 }
 @container map (max-width: 520px) {
   .ml-group { width: calc(var(--size) * .72); height: calc(var(--size) * .72); }
+  .ml-node, .ml-dot { width: calc(var(--size) * .8); height: calc(var(--size) * .8); }
   .ml-name { max-width: 44cqw; }
   .ml-label { max-width: 24cqw; }
   .ml-node[data-outside] .ml-label { max-width: 22cqw; }

@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const DAY = 86_400_000;
@@ -99,7 +100,7 @@ test("an entity's details say if it is active, what is attached and where to rea
       if (!process.env.AGENT_SHOTS && !(name === "quiet" && process.env.QUIET_SHOTS)) return;
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["dark", "light"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await shotTheme(page, theme);
         await map.screenshot({ path: join(ROOT, "web/shots/live/map-" + name + "-" + theme + ".png") });
       }
     };

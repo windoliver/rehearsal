@@ -10,6 +10,7 @@ import { kindIcon, Pixel } from "../parts/Pixel";
 import type { FoundTopics, Graph, GraphGroup, GraphNode, Panel } from "../view";
 import { shortLabel } from "./Connections";
 import { quietLabel } from "./EntityDetails";
+import { markSize } from "./Importance";
 import { mapUrl, useLegend, type Drawn } from "./links";
 import "../styles/levels.css";
 
@@ -65,9 +66,10 @@ export const SHAPES = {
   mapWide: { columns: 4, from: 0, to: 100, stagger: 0, edges: [], row: 216, top: 92 },
   mapMedium: { columns: 3, from: 0, to: 100, stagger: 0, edges: [], row: 216, top: 92 },
   mapNarrow: { columns: 2, from: 0, to: 100, stagger: 0, edges: [], row: 172, top: 72 },
-  wide: { columns: 6, from: 15, to: 85, stagger: 0.5, edges: [7, 93], row: 112, top: 40 },
-  medium: { columns: 4, from: 17, to: 83, stagger: 0.5, edges: [8, 92], row: 112, top: 40 },
-  narrow: { columns: 3, from: 0, to: 76, stagger: 0, edges: [88], row: 112, top: 34 },
+  // A row has room for the largest mark (`markSize`), so a score moves no entity.
+  wide: { columns: 6, from: 15, to: 85, stagger: 0.5, edges: [7, 93], row: 128, top: 48 },
+  medium: { columns: 4, from: 17, to: 83, stagger: 0.5, edges: [8, 92], row: 128, top: 48 },
+  narrow: { columns: 3, from: 0, to: 76, stagger: 0, edges: [88], row: 112, top: 40 },
 } satisfies Record<string, Shape>;
 
 /** Where place `n` is, from 0. A row fills from the middle out, so a few stand together. */
@@ -302,7 +304,7 @@ export function OneGroup({ graph, group, visible, all, at, quiet, came, address,
         aria-description={known || undefined}
         aria-current={at === n.id || undefined}
         title={[n.name, n.kind, known].filter(Boolean).join(" · ")}
-        style={{ left: x + "%", top: y }}
+        style={{ left: x + "%", top: y, "--size": markSize(n.score) + "px" } as CSSProperties}
       >
         <span className="ml-dot" aria-hidden="true">{icon ? <Pixel icon={icon} /> : "◆"}</span>
         <span className="ml-label">

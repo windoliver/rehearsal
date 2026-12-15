@@ -66,5 +66,7 @@ spec = { path = "../../spec" }
 jsonschema = { version = "0.65.0", default-features = false }
 # The inbox panel test keeps a data folder of its own (package 6.2).
 tempfile = "3"
+# How important an entity is keeps its rules for any counts (issue 167).
+proptest = "1.12.0"
 # The spot-check route's test settles a judged question first, on stored replies.
 gateway = { path = "../gateway" }

@@ -577,6 +577,11 @@
           "minimum": 0,
           "maximum": 100
         },
+        "place": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Its place among them all by that score, from 1."
+        },
         "totals": {
           "$ref": "#/definitions/Totals"
         },
@@ -608,6 +613,7 @@
         "local",
         "state",
         "score",
+        "place",
         "totals",
         "last",
         "since",

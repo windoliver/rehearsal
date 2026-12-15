@@ -46,6 +46,13 @@ const places = (nodes: Locator): Promise<Record<string, number[]>> => nodes.eval
   return [el.getAttribute("data-node") ?? el.getAttribute("data-group"), [box.x + box.width / 2 - plane.x, box.y + box.height / 2 - plane.y].map(Math.round)];
 })));
 
+/** Marks and names on the board that cover one another. */
+const overlaps = (page: Page) => map(page).locator(".km-plane").evaluate((plane) => {
+  const boxes = [...plane.querySelectorAll(".ml-dot, .ml-label b, .ml-size, .ml-name b")].map((el) => [el.textContent + " " + el.className, el.getBoundingClientRect()] as const);
+  return boxes.flatMap(([a, p], i) => boxes.slice(i + 1).flatMap(([b, q]) =>
+    p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1 ? [a + " / " + b] : []));
+});
+
 /** A click, until `count` of `what` are drawn and the browser has painted them. */
 const timed = (target: Locator, what: string, count: number) => target.evaluate((el, [what, count]) => new Promise<number>((done) => {
   const start = performance.now();
@@ -307,18 +314,13 @@ test("the map fits a phone and both themes, and quiet entities come and go witho
   await expect(inside(page, "person")).toHaveCount(24, { timeout: 60_000 });
 
   // Every label is readable: none covers another's, on a wide board or on a phone.
-  const overlaps = () => map(page).locator(".km-plane").evaluate((plane) => {
-    const boxes = [...plane.querySelectorAll(".ml-dot, .ml-label b, .ml-size, .ml-name b")].map((el) => [el.textContent + " " + el.className, el.getBoundingClientRect()] as const);
-    return boxes.flatMap(([a, p], i) => boxes.slice(i + 1).flatMap(([b, q]) =>
-      p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1 ? [a + " / " + b] : []));
-  });
   const levels = ["/world", "/world?group=people%2Fperson", "/world?focus=person-000&open=1"];
   for (const width of [1280, 800, 360, 320]) {
     await page.setViewportSize({ width, height: 900 });
     for (const address of levels.slice(0, 2)) {
       await page.goto(new URL(address, page.url()).href);
       await expect(map(page).locator(".ml-board")).toBeVisible({ timeout: 60_000 });
-      expect(await overlaps(), `${address} at ${width}`).toEqual([]);
+      expect(await overlaps(page), `${address} at ${width}`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth), `${address} at ${width}`).toBeLessThanOrEqual(width);
     }
   }
@@ -356,6 +358,58 @@ test("the map fits a phone and both themes, and quiet entities come and go witho
         const [all, plane] = [(await map(page).boundingBox())!, (await map(page).locator(".km-board").boundingBox())!];
         await page.screenshot({ path: join(ROOT, `web/shots/live/${name}-${theme}.png`), clip: { ...all, height: plane.y + plane.height + 14 - all.y }, fullPage: true });
       }
+    }
+  }
+});
+
+// The importance of an entity (#167) is its size here too.
+test("an entity in a group is as large as its score, and the largest moves and covers nothing", async ({ page }) => {
+  test.setTimeout(180_000);
+  await open(page, "/world?group=people%2Fperson");
+  await expect(inside(page, "person")).toHaveCount(24, { timeout: 60_000 });
+  type Node = { id: string; score: number };
+  const view = await page.evaluate(() => fetch("/view/world").then((reply) => reply.json()));
+  const nodes: Node[] = view.panels.graph.data.nodes;
+  const score = Object.fromEntries(nodes.map((n) => [n.id, n.score]));
+  const sizes = () => map(page).locator("[data-node]").evaluateAll((all) =>
+    all.map((el) => [el.getAttribute("data-node")!, el.querySelector<HTMLElement>(".ml-dot")!.offsetWidth] as const));
+  const drawn = (await sizes()).sort(([a], [b]) => score[a] - score[b]);
+  expect(drawn.length).toBe(32);
+  expect(score[drawn.at(-1)![0]]).toBeGreaterThan(score[drawn[0][0]]);
+  for (const [n, [id, size]] of drawn.entries()) {
+    if (!n) continue;
+    const [before, smaller] = drawn[n - 1];
+    if (score[id] === score[before]) expect(size, id).toBe(smaller);
+    else expect(size, id).toBeGreaterThanOrEqual(smaller);
+  }
+  expect(drawn.at(-1)![1]).toBeGreaterThan(drawn[0][1]);
+
+  // Every third gets the highest score there is, then every one, and the rest have none.
+  for (const width of [1280, 800, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.unroute(/\/view\/world(\?|$)/);
+    await page.reload();
+    await expect(inside(page, "person")).toHaveCount(24, { timeout: 60_000 });
+    const before = await places(map(page).locator("[data-node]"));
+    for (const each of [3, 1]) {
+      nodes.forEach((n, i) => (n.score = i % each ? 0 : 100));
+      await page.unroute(/\/view\/world(\?|$)/);
+      await page.route(/\/view\/world(\?|$)/, (route) => route.fulfill({ json: view }));
+      await page.reload();
+      await expect(inside(page, "person")).toHaveCount(24, { timeout: 60_000 });
+      const scale = width === 360 ? 0.8 : 1;
+      expect(new Set((await sizes()).map(([, size]) => size))).toEqual(new Set((each === 1 ? [72] : [36, 72]).map((size) => Math.round(size * scale))));
+      expect(await places(map(page).locator("[data-node]")), `at ${width}`).toEqual(before);
+      expect(await overlaps(page), `at ${width}`).toEqual([]);
+      // The ring around the mark is on the board too.
+      const cut = await map(page).locator(".km-plane").evaluate((plane) => {
+        const board = plane.getBoundingClientRect();
+        return [...plane.querySelectorAll(".ml-dot, .ml-label")].filter((el) => {
+          const [box, ring] = [el.getBoundingClientRect(), el.className === "ml-dot" ? 5 : 0];
+          return box.left - ring < board.left || box.right + ring > board.right || box.top - ring < board.top || box.bottom + ring > board.bottom;
+        }).map((el) => el.textContent);
+      });
+      expect(cut, `at ${width}`).toEqual([]);
     }
   }
 });

@@ -4480,6 +4480,7 @@ dependencies = [
  "learn",
  "memory",
  "privacy",
+ "proptest",
  "reqwest",
  "schedule",
  "scoring",

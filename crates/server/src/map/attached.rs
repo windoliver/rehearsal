@@ -72,8 +72,10 @@ impl Window {
 }
 
 /// The links you gave a strength, by it. Then those you gave none, then those only seen:
-/// the ones with the most records together, then those with the most in common.
-fn strongest_first(l: &Linked) -> (usize, Reverse<(usize, usize)>) {
+/// the ones with the most records together, then those with the most in common. Of two as
+/// strong, the one to what matters more: `place` is its rank.
+fn strongest_first(l: &Linked, place: usize) -> (usize, Reverse<(usize, usize)>, usize) {
+    let seen = l.known == super::Known::Observed;
     let known = match (l.known, l.strength.as_deref()) {
         (super::Known::Observed, _) => 4,
         (_, Some("strong")) => 0,
@@ -81,7 +83,11 @@ fn strongest_first(l: &Linked) -> (usize, Reverse<(usize, usize)>) {
         (_, Some("weak")) => 2,
         _ => 3,
     };
-    (known, Reverse(l.weight()))
+    (
+        known,
+        Reverse(if seen { l.weight() } else { (0, 0) }),
+        place,
+    )
 }
 
 impl<'a> Model<'a> {
@@ -124,7 +130,7 @@ impl<'a> Model<'a> {
                     let mut links = self.links_of(i, id);
                     // A list read in pages is filtered before it is cut.
                     links.retain(|l| l.drawn);
-                    links.sort_by_key(strongest_first);
+                    links.sort_by_key(|l| strongest_first(l, self.standing[&l.id].1));
                     let all = window.of(&links, |l| json!(l));
                     let quiet: HashSet<_> = self
                         .map

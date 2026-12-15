@@ -396,6 +396,141 @@ fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
     assert_eq!(first, "arrivals");
 }
 
+/// Issue 167, points 2 and 9: a link counts for more when what it comes from matters more,
+/// and one order serves the map, a list and what is attached. Both offices run two berths.
+#[test]
+fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
+    let w = World::new(
+        "map-importance",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-1", "harbour/berth", &[("berth_no", "B1")], &[]),
+            ("berth-2", "harbour/berth", &[("berth_no", "B2")], &[]),
+            ("berth-3", "harbour/berth", &[("berth_no", "B3")], &[]),
+            ("office-a", "harbour/office", &[], &[]),
+            ("office-b", "harbour/office", &[], &[]),
+        ],
+    );
+    for (from, to) in [
+        ("berth-1", "office-a"),
+        ("berth-2", "office-b"),
+        ("berth-3", "office-a"),
+        ("berth-3", "office-b"),
+    ] {
+        let r = Relation {
+            kind: "harbour/run_by".into(),
+            from: from.into(),
+            to: to.into(),
+            since: t("2026-10-01T00:00:00Z"),
+            until: None,
+        };
+        w.running.shared().db().put_relation(&r, t(ADDED)).unwrap();
+    }
+    for _ in 0..30 {
+        w.saw("harbour/moored", LATELY, &["B2"], &[]);
+    }
+    // Too long ago to count for either. It puts berth 3 and office A on a record together.
+    w.saw(
+        "harbour/moored",
+        "2026-09-01T10:00:00Z",
+        &["B3", "office-a"],
+        &[],
+    );
+    let map = w.map();
+    let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
+    assert_eq!(
+        ["berth-1", "berth-2", "berth-3", "office-a", "office-b"].map(score),
+        // Berth 2 scores 18, so the link from it counts 1.18 times.
+        [3, 18, 6, 6, 7]
+    );
+    let mut nodes: Vec<&Value> = map["nodes"].as_array().unwrap().iter().collect();
+    nodes.sort_by_key(|n| n["place"].as_u64());
+    let ids = |rows: &[&Value]| -> Vec<String> {
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let order = ["berth-2", "office-b", "berth-3", "office-a", "berth-1"];
+    assert_eq!(ids(&nodes), order);
+    let (code, top) = send_json(w.running.info(), "GET", "/view/map?ask=top", &Value::Null);
+    assert_eq!(code, 200, "{top}");
+    let top = &top["data"]["entities"];
+    assert_eq!(
+        ids(&top.as_array().unwrap().iter().collect::<Vec<_>>()),
+        order
+    );
+    // Both links are as strong. The one to the office that matters more is first, though
+    // only the other is on a record with the berth.
+    let card = w.card("berth-3");
+    let links = card["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["type"] == "links")
+        .unwrap()["items"]
+        .clone();
+    assert_eq!(
+        ids(&links.as_array().unwrap().iter().collect::<Vec<_>>()),
+        ["office-b", "office-a"]
+    );
+    w.running.stop();
+}
+
+/// Issue 167, point 9: the screen draws the first few of these, so what matters most leads.
+/// By name they come the other way round.
+#[test]
+fn links_seen_in_records_lead_with_what_matters_most() {
+    let berth = |n: usize| ["B1", "B2", "B3", "B4", "B5", "B6"][n - 1];
+    let keys: Vec<[(&str, &str); 1]> = (1..=6).map(|n| [("berth_no", berth(n))]).collect();
+    let w = World::new(
+        "map-seen-order",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-1", "harbour/berth", &keys[0], &[]),
+            ("berth-2", "harbour/berth", &keys[1], &[]),
+            ("berth-3", "harbour/berth", &keys[2], &[]),
+            ("berth-4", "harbour/berth", &keys[3], &[]),
+            ("berth-5", "harbour/berth", &keys[4], &[]),
+            ("berth-6", "harbour/berth", &keys[5], &[]),
+        ],
+    );
+    // One record each with berth 1. Alone, berth 3 has ten more and berth 4 thirty.
+    for (n, more) in [(2, 0), (3, 10), (4, 30)] {
+        w.saw("harbour/moored", LATELY, &[berth(1), berth(n)], &[]);
+        for _ in 0..more {
+            w.saw("harbour/moored", LATELY, &[berth(n)], &[]);
+        }
+    }
+    // Berths 5 and 6 are on no record with it. Their records hold the same address.
+    let plan = [("url", "https://docs.example.invalid/d/harbour-plan")];
+    for n in [1, 5, 6] {
+        w.saw("harbour/moored", LATELY, &[berth(n)], &plan);
+    }
+    for _ in 0..20 {
+        w.saw("harbour/moored", LATELY, &[berth(6)], &[]);
+    }
+    let card = w.card("berth-1");
+    let links: Vec<_> = card["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["id"].as_str().unwrap(), l["records"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("berth-4", 1),
+            ("berth-3", 1),
+            ("berth-2", 1),
+            ("berth-6", 0),
+            ("berth-5", 0)
+        ]
+    );
+    w.running.stop();
+}
+
 /// A file that names what its pack does not declare is refused when the pack is added.
 #[test]
 fn a_pack_whose_map_file_is_wrong_is_not_installed() {
@@ -2123,6 +2258,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         repo("web/src/screens/MapLevels.tsx"),
         repo("web/src/screens/Attached.tsx"),
         repo("web/src/screens/links.tsx"),
+        repo("web/src/screens/Importance.tsx"),
         repo("web/src/view/map.ts"),
     ];
     files.extend(
@@ -2479,6 +2615,8 @@ fn version_seven_of_the_model_has_this_shape() {
         ("caps", fields(&map["caps"])),
         ("group", fields(&map["groups"][0])),
         ("node", fields(&map["nodes"][0])),
+        ("importance", fields(&map["importance"])),
+        ("signal", fields(&map["importance"]["signals"][0])),
         ("totals", fields(&map["nodes"][0]["totals"])),
         ("link", fields(&map["links"][0])),
     ]);
@@ -2501,6 +2639,7 @@ fn version_seven_of_the_model_has_this_shape() {
                 "description",
                 "groups",
                 "hidden",
+                "importance",
                 "links",
                 "nodes",
                 "relations",
@@ -2537,10 +2676,12 @@ fn version_seven_of_the_model_has_this_shape() {
         (
             "node",
             vec![
-                "group", "id", "kind", "last", "local", "name", "score", "scored", "since",
-                "sources", "state", "totals",
+                "group", "id", "kind", "last", "local", "name", "place", "score", "scored",
+                "since", "sources", "state", "totals",
             ],
         ),
+        ("importance", vec!["about", "limits", "signals"]),
+        ("signal", vec!["counts", "full", "worth"]),
         (
             "totals",
             vec![
