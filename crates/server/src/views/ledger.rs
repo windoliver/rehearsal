@@ -21,6 +21,7 @@ pub(crate) use history::Cache;
 use history::History;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
+use advisor::rehearse::amount_words;
 use advisor::situations::display_name;
 use kernel::engine::World;
 use kernel::ledger::{Loss, Resolved};
@@ -205,6 +206,8 @@ pub struct Line {
     pub due: Time,
     pub score: Option<Loss>,
     pub best: Option<(String, Loss)>,
+    /// What was found, unrounded. The row's `outcome` writes a time in words.
+    pub found: Option<String>,
     /// `open`, `void`, `resolved`, `correction` or `superseded`.
     pub kind: &'static str,
 }
@@ -396,6 +399,15 @@ fn found(
     }
 }
 
+/// A time found, in words: `65 minutes`. `None` for any other value: the row's outcome is
+/// then what the export writes.
+fn time_found(question: &Question, v: &Value) -> Option<String> {
+    let (AnswerShape::Number { unit }, Value::Number(n)) = (&question.answer, v) else {
+        return None;
+    };
+    amount_words(*n, unit)
+}
+
 fn shown_loss(loss: &Loss, places: usize) -> String {
     match loss {
         Loss::Number(n) => format::score(*n, places),
@@ -501,6 +513,7 @@ fn lines(
             due: question.due,
             score,
             best,
+            found: None,
             kind,
         };
         match ledger.current(&f.id).map(|s| &s.found) {
@@ -521,11 +534,11 @@ fn lines(
                         (true, true) => "correction",
                         (true, false) => "resolved",
                     };
-                    let mut row = match &s.found {
+                    let (mut row, exact) = match &s.found {
                         Resolved::Value(v) => {
                             let (result, outcome) = found(question, v, s, &times);
                             let mut row = base(result, i);
-                            row.outcome = Some(outcome);
+                            row.outcome = Some(time_found(question, v).unwrap_or(outcome.clone()));
                             row.score = Some(
                                 score
                                     .map(|s| shown_loss(&s.value, 2))
@@ -533,7 +546,7 @@ fn lines(
                             );
                             row.baseline = best_note(&best);
                             row.money = money(v, score.map(|s| &s.value), &best);
-                            row
+                            (row, outcome)
                         }
                         Resolved::Void(reason) => {
                             let mut row = base("void", i);
@@ -572,7 +585,10 @@ fn lines(
                             Some(note) => format!("{note} · {change}"),
                         });
                     }
-                    out.push(line(row, kind, score.map(|s| s.value.clone()), best));
+                    out.push(Line {
+                        found: Some(exact),
+                        ..line(row, kind, score.map(|s| s.value.clone()), best)
+                    });
                 }
             }
         }
@@ -866,7 +882,7 @@ fn csv_lines(lines: Vec<Line>) -> String {
         };
         let outcome = match l.kind {
             "void" => l.row.reason.clone().unwrap_or_default(),
-            _ => l.row.outcome.clone().unwrap_or_default(),
+            _ => l.found.clone().unwrap_or_default(),
         };
         let fields = [
             l.forecast.clone(),
