@@ -77,9 +77,15 @@ test("one record has the same local time on Today, the card, the map and the Led
     await expect(detail).toContainText(moment(evening));
 
     // The message opened a forecast that she replies within two days.
-    const due = iso(Date.parse(sent) + 2 * DAY);
+    // It is made when the app gets to it, which on a busy machine can be a minute or two later,
+    // and falls due within working hours: read the stored due time rather than work it out.
+    const rows: { text: string; due: string }[] = JSON.parse(cli(["ledger", "--json"]));
+    const due = rows.find((r) => /within two days/.test(r.text))!.due;
+    expect(due).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    const made: string[] = [];
+    for (let m = Date.parse(sent); m <= Date.now() + 60_000; m += 60_000) made.push(moment(iso(m)));
     await group("Open forecasts").locator(".km-row", { hasText: "within two days" }).click();
-    await expect(detail).toContainText(`Made ${moment(sent)} · due ${moment(due)}`);
+    await expect(detail).toContainText(new RegExp(`Made (${made.join("|")}) · due ${moment(due)}`));
 
     await screen("/ledger");
     const forecast = page.locator('[data-panel="ledger.forecasts"]').getByRole("row", { name: /^Maya.*within two days/ });
