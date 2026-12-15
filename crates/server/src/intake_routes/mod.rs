@@ -119,6 +119,7 @@ enum Action {
     Draft {
         input: Interview,
         replace: Option<String>,
+        lead: Option<String>,
     },
     List,
     Confirm {
@@ -178,8 +179,18 @@ fn change<D: crate::remember::Door>(
                 return Ok(out);
             }
         }
-        Action::Draft { input, replace } => {
-            out = json!(i.revise(input, replace.as_deref())?);
+        Action::Draft {
+            input,
+            replace,
+            lead,
+        } => {
+            let sources = if let Some(id) = lead {
+                let records = i.records()?;
+                crate::map::read(s, i, &records)?.lead_sources(s, i, &id)?
+            } else {
+                Default::default()
+            };
+            out = json!(i.revise_with_sources(input, replace.as_deref(), sources)?);
         }
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;

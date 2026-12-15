@@ -111,7 +111,11 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     await expect(form.getByLabel("Name", { exact: true })).toHaveValue("");
     await form.getByLabel("Describe it in one sentence").fill("Dan checks what Maya measures.");
     await form.getByLabel("Name", { exact: true }).fill("checks for");
+    const saved = page.waitForResponse((response) =>
+      response.url().endsWith("/intake") && response.request().method() === "POST");
     await form.getByRole("button", { name: "Save draft" }).click();
+    const draft = await (await saved).json();
+    expect(draft.sources).toContain("demo-mail");
     await expect(pair).toHaveCount(0);
     await expect(page.locator('[data-panel="world.intake"]')).toContainText("Dan → Maya");
     await expect(map).not.toContainText("checks for");

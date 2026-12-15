@@ -104,7 +104,17 @@ impl Intake<'_> {
 
     /// Carry the source restrictions across edits. A source tag supplied by
     /// the client can add restrictions but cannot drop one from a record.
-    pub fn revise(&self, mut input: Interview, replace: Option<&str>) -> Result<Draft> {
+    pub fn revise(&self, input: Interview, replace: Option<&str>) -> Result<Draft> {
+        self.revise_with_sources(input, replace, BTreeSet::new())
+    }
+
+    /// A Discover draft inherits every source of the underlying records.
+    pub fn revise_with_sources(
+        &self,
+        mut input: Interview,
+        replace: Option<&str>,
+        mut sources: BTreeSet<String>,
+    ) -> Result<Draft> {
         ensure!(
             input.mode != Mode::Record,
             "Only observed records can be counted"
@@ -125,12 +135,15 @@ impl Intake<'_> {
         }
         input.check(self)?;
         let id = digest(&("interview", &input, self.now, log.len()));
+        if let Some(previous) = prior {
+            sources.extend(previous.sources.iter().cloned());
+        }
         let d = Draft {
             id,
             input,
             count: 0,
             unclassified: false,
-            sources: prior.map(|d| d.sources.clone()).unwrap_or_default(),
+            sources: sources.into_iter().collect(),
         };
         self.append(&d.id, Some(d.clone()), "propose")?;
         if let Some(prev) = prior {

@@ -98,7 +98,7 @@ export function Interview({
       to: field("to"),
       answers: prompts[mode].map((_, i) => field("answer" + i)),
     };
-    if (await act("draft", { input: entry, replace: start?.draft?.id ?? start?.id })) open();
+    if (await act("draft", { input: entry, replace: start?.draft?.id ?? start?.id, lead: start?.lead })) open();
   }
   if (start)
     return (

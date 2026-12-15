@@ -73,7 +73,19 @@ pub fn correspondent(e: &Event) -> Option<String> {
     (recipients.len() == 1).then(|| recipients.pop_first().unwrap())
 }
 
+fn recurring(category: &str, key: &str) -> String {
+    digest(&("recurring", category, key))
+}
+
 impl Intake<'_> {
+    /// A subject or file can repeat an identifier already proposed under another category.
+    pub fn recurring_in(name: &str, proposals: &BTreeSet<String>) -> bool {
+        let key = handle(name);
+        ["person", "name", "merchant"]
+            .iter()
+            .any(|category| proposals.contains(&recurring(category, &key)))
+    }
+
     pub fn records(&self) -> Result<Vec<Event>> {
         let log = self.db.read(
             LogId::Observed,
@@ -200,7 +212,7 @@ impl Intake<'_> {
         let log = self.log()?;
         let mut out = vec![];
         for ((category, key), c) in counts {
-            let id = digest(&("recurring", category, &key));
+            let id = recurring(category, &key);
             if (c.n < 2 && c.turns < 2) || matches!(log.get(&id), Some(None)) {
                 continue;
             }

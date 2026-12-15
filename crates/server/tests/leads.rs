@@ -296,6 +296,55 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
 }
 
+/// Points 3 and 6. The same identifier can be a contact and a subject.
+#[test]
+fn an_ignored_contact_does_not_return_as_a_subject() {
+    let w = World::new("leads-contact", &[]);
+    let add = || w.message("cedar", &["sam"], &address("cedar"), &[]);
+    for _ in 0..3 {
+        add();
+    }
+    let view = w.view();
+    let found = &view["found"]["data"];
+    let contact = &found["items"][0];
+    assert_eq!(contact["identifier"], address("cedar"));
+    w.act(json!({"action":"ignore","id":contact["id"]}));
+    add();
+    assert_eq!(w.totals(), [0, 0, 0], "Ignore survives a new count");
+    assert_eq!(
+        found["leads"]["not_in_world"]["total"], 0,
+        "one row per name"
+    );
+}
+
+/// Points 3 and 5. Even a source outside the newest four records restricts the draft.
+#[test]
+fn a_subject_keeps_all_its_sources_through_review() {
+    let w = World::new("leads-sources", &["maya"]);
+    for source in ["private", "mail", "mail", "mail", "mail"] {
+        w.message(
+            "maya",
+            &["sam"],
+            "Harbour plans",
+            &[("source", Field::Text(source.into()))],
+        );
+    }
+    let leads = w.leads();
+    let lead = &rows(&leads["not_in_world"])[0];
+    let input = json!({"mode":"thing","name":"Harbour plans","kind":"topic",
+        "sentence":"A survey.","answers":["Review","Weather","When will it finish?","mail"]});
+    let draft = w.act(json!({"action":"draft","input":input,"lead":lead["id"]}));
+    assert_eq!(draft["sources"], json!(["mail", "private"]));
+    let revised = w.act(json!({"action":"draft","input":input,"replace":draft["id"]}));
+    assert_eq!(revised["sources"], draft["sources"]);
+    let (code, _) = w.send(
+        "POST",
+        "/intake",
+        &json!({"action":"draft","input":input,"lead":lead["id"]}),
+    );
+    assert_eq!(code, 400, "a stale lead cannot start another draft");
+}
+
 /// Point 4.
 #[test]
 fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {

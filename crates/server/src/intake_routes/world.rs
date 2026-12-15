@@ -24,7 +24,8 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     let db = s.db();
     let records = i.records()?;
     let model = crate::map::read(s, i, &records)?;
-    let leads = model.discover(s, i)?;
+    let proposals = proposals::<D>(s, i)?;
+    let leads = model.discover(s, i, &proposals)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
     let mut kinds = vec![];
@@ -78,7 +79,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     }
     let mut items = vec![];
     let mut unclassified = vec![];
-    for d in proposals::<D>(s, i)? {
+    for d in proposals {
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
         if d.unclassified {
             item["actions"] = json!(["Define a kind", "Ignore"]);
