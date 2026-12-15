@@ -17,6 +17,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use intake::alike::Choice;
 use intake::{Intake, Interview, Statement};
 use kernel::nouns::{BeliefId, BeliefState};
 use memory::Memory;
@@ -165,6 +166,10 @@ enum Action {
     Undo {
         id: String,
     },
+    Settle {
+        id: String,
+        choice: Choice,
+    },
     Connection {
         entity: String,
         previous: intake::Link,
@@ -212,17 +217,17 @@ fn change<D: crate::remember::Door>(
         }
         Action::Draft { input, replace } => {
             let draft = i.revise(input, replace.as_deref())?;
-            out = json!(draft);
+            out = world::reviewed(i, vec![json!(draft)])?.remove(0);
             out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }
         Action::Things(drafting) => out = json!(i.hand_in(drafting)?),
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
-            let mut pending = json!(pending);
-            let rows = pending.as_array_mut().context("Drafts are a list")?;
+            let rows = pending.iter().map(|d| json!(d)).collect();
+            let mut rows = world::reviewed(i, rows)?;
             rows.extend(world::offered(s, i)?);
-            return Ok(pending);
+            return Ok(json!(rows));
         }
         Action::Confirm { id } => {
             if let Some(entity) = i.confirm_with_entity(&id)? {
@@ -257,6 +262,14 @@ fn change<D: crate::remember::Door>(
             i.merge(&id)?;
         }
         Action::Undo { id } => i.undo(&id)?,
+        Action::Settle { id, choice } => {
+            i.settle(&id, choice)?;
+            out["message"] = json!(match choice {
+                Choice::Same => "Merged. You can undo it in Found in your records.",
+                Choice::PartOf => "Linked as part of.",
+                Choice::Different => "Kept as two.",
+            });
+        }
         Action::Connection {
             entity,
             previous,

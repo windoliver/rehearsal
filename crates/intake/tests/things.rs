@@ -3,6 +3,7 @@
 //! model's reply is stored here.
 use gateway::{Answer, Failure, Label, Outcome, Refusal, Request};
 use intake::Intake;
+use intake::alike::Choice;
 use intake::things::{Drafting, PER_RUN, Receipt, WAITING};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::nouns::{Event, Time, Value};
@@ -74,7 +75,7 @@ const RECORDS: &[(&str, &str, &[(&str, &str)])] = &[
 
 struct Folder {
     db: Db,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Folder {
@@ -92,7 +93,7 @@ impl Folder {
         {
             db.put_kind(kind, Time(1)).unwrap();
         }
-        let folder = Self { db, _dir: dir };
+        let folder = Self { db, dir };
         for (n, (id, kind, fields)) in RECORDS.iter().enumerate() {
             folder.record(id, kind, (n as i64 + 1) * DAY, fields);
         }
@@ -379,6 +380,74 @@ fn a_status_waits_for_its_thing_and_for_you_and_is_kept_as_what_a_record_said() 
     f.open().confirm(&f.status()).unwrap();
     let last = f.open().profiles[&id].statuses[1].at;
     assert_eq!(last, Time(21 * DAY - 1));
+}
+
+/// Issue #186, acceptance 4: a draft is checked as any other new entity is.
+#[test]
+fn a_draft_named_like_an_entity_waits_for_the_choice_and_each_choice_settles_it() {
+    let (short, long) = ("harbor-billing", "harbor-billing-migration");
+    for choice in Choice::ALL {
+        let f = Folder::new();
+        let there =
+            json!({"name": "Harbor billing", "entity": {"id": short, "kind": "work/project"}});
+        let there = serde_json::from_value(there).unwrap();
+        f.open().save_profile(there).unwrap();
+        f.hand_in(json!({"things": [harbor()], "statuses": [blocked()]}))
+            .unwrap();
+        let mut i = f.open();
+        let pairs = i.alike(&i.waiting().unwrap()).unwrap();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].draft, Some(f.thing()));
+        let refused = i.confirm(&f.thing()).unwrap_err().to_string();
+        assert!(refused.contains("may be Harbor billing"), "{refused}");
+        assert!(!i.profiles.contains_key(long));
+
+        i.settle(&pairs[0].id, choice).unwrap();
+        let mut i = f.open();
+        let added = i.profiles.contains_key(long);
+        let merged = i.merged.get(long).map(String::as_str);
+        let links = i.profiles.get(long).map_or(0, |p| p.links.len());
+        match choice {
+            Choice::Same => {
+                assert_eq!((added, merged, links), (true, Some(short), 0));
+                // What a record said of it under its other name is on the one card.
+                i.confirm(&f.status()).unwrap();
+                let i = f.open();
+                let said = i.confirmed_of(short);
+                let said: Vec<&str> = said.iter().map(|(text, ..)| &**text).collect();
+                assert_eq!(said[0], "Status · blocked");
+                assert!(
+                    said.iter().any(|text| text.contains("C-harbor")),
+                    "{said:?}"
+                );
+                assert_eq!(i.statuses_of(short).len(), 1);
+            }
+            Choice::PartOf => assert_eq!((added, merged, links), (true, None, 1)),
+            Choice::Different => {
+                assert!(!added, "it is an ordinary draft again");
+                i.confirm(&f.thing()).unwrap();
+            }
+        }
+        assert_eq!(f.waiting().0, []);
+        assert!(f.open().profiles.contains_key(long));
+    }
+}
+
+#[test]
+fn a_status_stays_on_the_card_when_its_thing_is_merged_into_another() {
+    let f = Folder::new();
+    f.hand_in(json!({"things": [harbor()], "statuses": [blocked()]}))
+        .unwrap();
+    f.open().confirm(&f.thing()).unwrap();
+    f.open().confirm(&f.status()).unwrap();
+    let file = "name: Harbor billing\nentity:\n  id: harbor-billing\n  kind: work/project\n  keys: {}\n  stated: {}\n";
+    std::fs::write(f.dir.path().join("kinds/harbor-billing.yaml"), file).unwrap();
+    let mut i = f.open();
+    let pairs = i.alike(&[]).unwrap();
+    assert_eq!(pairs[0].entity, "harbor-billing-migration");
+    i.settle(&pairs[0].id, Choice::Same).unwrap();
+    let said = f.open().statuses_of("harbor-billing");
+    assert_eq!(said.len(), 1, "it is on the card that is left");
 }
 
 #[test]

@@ -91,6 +91,19 @@ test("Harbor, its team and its status are added only after review", async ({ pag
     await page.goto(about);
     await expect(confirmed).toContainText("Status · blocked");
 
+    // A name like one in World is asked about in place of Add (issue 186).
+    const short = { ...drafts.things[0], name: "Harbor billing", identifiers: [] };
+    writeFileSync(join(data, "short.json"), JSON.stringify({ things: [short] }));
+    cli(["intake", "draft", join(data, "short.json")]);
+    await page.goto(new URL("/world", page.url()).href);
+    const pair = found.locator(".prop > div").filter({ hasText: "Harbor billing and Harbor billing migration" });
+    await expect(pair.getByRole("button")).toHaveText(["Same thing", "Part of", "Different"]);
+    await expect(fresh.getByText("Harbor billing", { exact: true })).toHaveCount(0);
+    await pair.getByRole("button", { name: "Same thing" }).click();
+    await expect(found.getByRole("button", { name: "Undo merge" })).toBeVisible();
+    await page.goto(about);
+    await expect(confirmed).toContainText("Status · blocked");
+
     // Neither what was added nor what was ignored is drafted again.
     const again = JSON.parse(cli(["intake", "draft", file, "--json"]));
     expect([again.drafted, again.statuses, again.skipped.length]).toEqual([[], [], 4]);

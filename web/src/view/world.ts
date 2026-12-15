@@ -109,7 +109,7 @@ export interface Found {
   items: Proposal[];
   /** One-way addresses are decided on individually. */
   held?: Proposal[];
-  /** Merge proposals: the same thing twice. */
+  /** The same thing twice: merge proposals, and names that are alike. */
   merges: Proposal[];
   /** Things that fit no kind. */
   unclassified: Proposal[];
@@ -146,8 +146,23 @@ export interface DraftRow {
 
 export type InterviewMode = "thing" | "kind" | "number" | "person" | "link";
 
+/** Two names that may be one thing, with the choices you have. */
+export interface Alike {
+  id: Text;
+  draft?: Text;
+  entity: Text;
+  name: Text;
+  other: Text;
+  other_name: Text;
+  why: Text;
+  detail: Text;
+  actions: Text[];
+}
+
 export interface PendingDraft {
   id: Text;
+  /** The entities this draft may already be. It waits for a choice on each. */
+  alike?: Alike[];
   input: {
     name: Text;
     sentence: Text;

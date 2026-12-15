@@ -6,6 +6,7 @@
 //! Drafts quote records, so they have a table of their own. Erasing a record sweeps every
 //! row that holds its ID, and the Proposed log cannot be swept. That log keeps only the
 //! key of what you added or ignored.
+use crate::alike::New;
 use crate::identifiers::{Index, fields, files, routes};
 use crate::interview::slug;
 use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
@@ -120,6 +121,16 @@ impl Thing {
     /// Its entity ID once you add it.
     fn entity(&self) -> String {
         slug(&self.name)
+    }
+
+    /// What adding it would add, for the names it is compared with (#186).
+    pub fn adds(&self) -> New {
+        New {
+            draft: self.id(),
+            entity: self.entity(),
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+        }
     }
 }
 
@@ -424,6 +435,27 @@ impl Intake<'_> {
                 show.then_some(Entry::Status(s))
             }
         })
+    }
+
+    /// What records said of an entity and of each one merged into it, as you confirmed it.
+    /// The newest comes first.
+    pub fn statuses_of(&self, id: &str) -> Vec<Status> {
+        let merged = self.merged.iter().filter(|(_, into)| *into == id);
+        let all = std::iter::once(id).chain(merged.map(|(alias, _)| alias.as_str()));
+        let all = all.filter_map(|id| self.profiles.get(id));
+        let mut out: Vec<_> = all.flat_map(|p| p.statuses.iter().cloned()).collect();
+        out.sort_by_key(|s| std::cmp::Reverse(s.at));
+        out
+    }
+
+    /// The statements on its card that you confirmed from records: what each says, when
+    /// and its source.
+    pub fn confirmed_of(&self, id: &str) -> Vec<(String, Time, String)> {
+        let statuses = self.statuses_of(id).into_iter();
+        let statuses = statuses.map(|s| (s.text(), s.at, s.source));
+        let identifiers = self.identifiers_of(id).into_iter();
+        let identifiers = identifiers.map(|i| (i.text(), i.since, i.key.source));
+        statuses.chain(identifiers).collect()
     }
 
     /// The drafts that wait for you. A status waits until its thing is in World.

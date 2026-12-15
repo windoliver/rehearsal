@@ -678,7 +678,7 @@ impl<'m> Asked<'m, '_> {
                 continue;
             }
             let mut on = vec![];
-            if holds(&n.name) {
+            if holds(&n.name) || n.also.iter().any(|name| holds(name)) {
                 on.push("name");
             }
             if holds(&n.kind) {
@@ -695,9 +695,7 @@ impl<'m> Asked<'m, '_> {
                 let stated = card::stated(&self.i.profiles[*id]);
                 if said.get(*id) == Some(&true)
                     || stated.iter().filter_map(|p| p["part"].as_str()).any(&holds)
-                    || self.i.profiles[*id]
-                        .confirmed()
-                        .any(|(text, ..)| holds(&text))
+                    || self.i.confirmed_of(id).iter().any(|(text, ..)| holds(text))
                 {
                     on.push("statement");
                 }
@@ -885,7 +883,8 @@ impl<'m> Asked<'m, '_> {
         let stated = card::stated(p);
         let stated = stated.iter().filter_map(|part| part["part"].as_str());
         out.extend(stated.map(|text| plainly(text.to_owned(), "stated")));
-        out.extend(p.confirmed().map(|(text, at, _)| Statement {
+        let confirmed = self.i.confirmed_of(p.entity.id.as_str());
+        out.extend(confirmed.into_iter().map(|(text, at, _)| Statement {
             last: at.to_string(),
             ..plainly(text, "stated")
         }));

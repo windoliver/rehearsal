@@ -367,3 +367,50 @@ fn an_agent_hands_in_drafts_that_are_checked_and_listed_without_local_text() {
     let listed = w.act(json!({"action":"list"})).to_string();
     assert!(listed.contains("owns the cutover"), "{listed}");
 }
+
+/// Issue #186, acceptance 4: World asks about a look-alike in place of Add, and a list
+/// for a terminal or an agent has the pair only where it may have the name.
+#[test]
+fn a_draft_that_may_be_an_entity_is_asked_about_and_its_pair_is_withheld_with_its_name() {
+    let w = World::new("things-alike");
+    let team = json!({"things":[{"kind":"team","name":"Quay platform","summary":"Quay platform team owns the cutover.",
+        "records":[{"record":"rec-mail-1","excerpt":"Quay platform"},{"record":"rec-chat-2","excerpt":"Quay platform"}]}]});
+    let hand_in = |mut drafts: Value| {
+        drafts["action"] = json!("things");
+        w.act(drafts)
+    };
+    hand_in(team.clone());
+    w.act(json!({"action":"confirm","id":w.found()["things"][0]["id"]}));
+    let mut longer = team;
+    longer["things"][0]["name"] = json!("Quay platform team");
+    hand_in(longer);
+
+    let found = w.found();
+    assert_eq!(found["things"], json!([]), "Add would only fail");
+    let pair = &rows(&found["merges"])[0];
+    assert_eq!(pair["name"], "Quay platform team and Quay platform");
+    assert_eq!(
+        pair["actions"],
+        json!(["Same thing", "Part of", "Different"])
+    );
+
+    let listed = || rows(&w.act(json!({"action":"list"})))[0].clone();
+    let row = listed();
+    assert_eq!(row["input"]["name"], "A drafted team");
+    assert!(!row.to_string().contains("Quay"), "{row}");
+    fs::write(
+        w.running.shared().root().join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\n",
+    )
+    .unwrap();
+    assert_eq!(listed()["alike"][0]["id"], pair["id"]);
+
+    w.act(json!({"action":"settle","id":pair["id"],"choice":"different"}));
+    let found = w.found();
+    assert_eq!(
+        (rows(&found["things"]).len(), &found["merges"]),
+        (1, &json!([]))
+    );
+    w.act(json!({"action":"confirm","id":found["things"][0]["id"]}));
+    assert_eq!(w.entities(), 2);
+}
