@@ -742,3 +742,141 @@ key: [ACCTID, DTASOF]
     .unwrap();
     assert!(Mapping::load(&path).is_err());
 }
+
+/// A calendar file of `events`, each the lines of one VEVENT, read in Berlin.
+fn calendar(name: &str, events: &[&str]) -> Vec<Event> {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("calendar");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}-{}.ics", std::process::id()));
+    let mut text = "BEGIN:VCALENDAR\n".to_owned();
+    for e in events {
+        text.push_str(&format!("BEGIN:VEVENT\n{e}\nEND:VEVENT\n"));
+    }
+    text.push_str("END:VCALENDAR\n");
+    fs::write(&path, text).unwrap();
+    FileSource::new(
+        SourceId::new("calendar"),
+        &path,
+        Format::Calendar,
+        fetched(),
+    )
+    .with_options(sam())
+    .import()
+    .unwrap()
+    .events
+}
+
+/// #136: a repeating event keeps the sittings taken out of it and the zone its rule
+/// repeats in; a changed or cancelled sitting keeps its series and the start it had.
+#[test]
+fn a_calendar_file_keeps_the_exceptions_to_a_repeating_event() {
+    let es = FileSource::new(
+        SourceId::new("calendar"),
+        fixture("calendar/series.ics"),
+        Format::Calendar,
+        fetched(),
+    )
+    .with_options(sam())
+    .import()
+    .unwrap()
+    .events;
+    assert_eq!(es.len(), 3);
+    let series = with(&es, "recurrence", "FREQ=WEEKLY;BYDAY=MO");
+    assert_eq!(
+        json(series, "exdates"),
+        json!(["2026-02-16T15:00:00Z", "2026-03-23T15:00:00Z", "2026-04-20"]),
+        "every EXDATE line, each time and each date"
+    );
+    assert_eq!(text(series, "time_zone"), "Europe/London");
+    assert!(!series.fields.contains_key("series_id"));
+    assert_eq!(
+        keys(std::slice::from_ref(series))[0],
+        json!([
+            "event",
+            "maya@example.invalid",
+            "2026-02-02T15:00Z",
+            "weekly planning"
+        ]),
+        "its content key is as section 10 words it"
+    );
+
+    let cancelled = with(&es, "status", "cancelled");
+    assert_eq!(
+        text(cancelled, "series_id"),
+        "weekly-planning@example.invalid"
+    );
+    assert_eq!(
+        text(cancelled, "original_start"),
+        "2026-03-30T14:00:00Z",
+        "15:00 in London, in summer time"
+    );
+    let moved = with(&es, "start", "2026-04-07T10:00:00Z");
+    assert_eq!(text(moved, "series_id"), "weekly-planning@example.invalid");
+    assert_eq!(text(moved, "original_start"), "2026-04-06T14:00:00Z");
+    for sitting in [cancelled, moved] {
+        assert!(!sitting.fields.contains_key("exdates"));
+    }
+}
+
+/// #136: `exdates` says the exceptions are known. It is there, empty, on a repeating
+/// event with none, and left out when they cannot all be read: a rule that takes
+/// sittings out, a date that is not one, or a change to every later sitting.
+#[test]
+fn a_repeating_event_whose_exceptions_cannot_be_read_says_so() {
+    let event =
+        |uid: &str, more: &str| format!("UID:{uid}\nDTSTART:20260302T100000\nSUMMARY:{uid}{more}");
+    let weekly = "\nRRULE:FREQ=WEEKLY";
+    let es = calendar(
+        "exceptions",
+        &[
+            &event("plain", weekly),
+            &event("once", ""),
+            &event(
+                "taken by rule",
+                &format!("{weekly}\nEXRULE:FREQ=WEEKLY;INTERVAL=2"),
+            ),
+            &event("bad date", &format!("{weekly}\nEXDATE:2026-03-09")),
+            &event("later ones", weekly),
+            &event(
+                "later ones",
+                "\nRECURRENCE-ID;RANGE=THISANDFUTURE:20260309T100000",
+            ),
+        ],
+    );
+    let exdates = |title: &str| {
+        with(&es, "title", title)
+            .fields
+            .get("exdates")
+            .and_then(Value::as_text)
+    };
+    assert_eq!(exdates("plain"), Some("[]"));
+    assert_eq!(
+        text(with(&es, "title", "plain"), "time_zone"),
+        "Europe/Berlin",
+        "a time with no zone repeats in the zone given"
+    );
+    assert_eq!(exdates("once"), None, "it does not repeat");
+    for unknown in ["taken by rule", "bad date", "later ones"] {
+        assert_eq!(exdates(unknown), None, "{unknown}");
+    }
+}
+
+/// #136: the first sitting, changed but not moved, has its series' organiser, start and
+/// title. Whichever comes first in the file, the series keeps its own content key, so an
+/// export read before and read again finds it.
+#[test]
+fn a_first_sitting_changed_in_place_does_not_take_its_series_key() {
+    let series = "UID:w\nDTSTART:20260302T100000Z\nSUMMARY:Weekly\nRRULE:FREQ=WEEKLY";
+    let first = "UID:w\nRECURRENCE-ID:20260302T100000Z\nDTSTART:20260302T100000Z\n\
+                 SUMMARY:Weekly\nSTATUS:CANCELLED";
+    let alone = calendar("series-alone", &[series]);
+    for (name, order) in [("after", [series, first]), ("before", [first, series])] {
+        let es = calendar(name, &order);
+        assert_eq!(es.len(), 2);
+        let held = es
+            .iter()
+            .find(|e| e.fields.contains_key("exdates"))
+            .unwrap();
+        assert_eq!(held.id, alone[0].id, "{name}");
+    }
+}

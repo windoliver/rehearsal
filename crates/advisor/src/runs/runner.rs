@@ -75,8 +75,8 @@ struct Prepared {
     plan: Plan,
     history: Vec<Event>,
     worlds: BTreeMap<Variant, World>,
-    /// For a choice whose runs play a party's own record (#131): the world it plays, by
-    /// variant and choice.
+    /// For a choice whose runs play someone's own record, a reviewer's (#131) or a
+    /// candidate's (#134): the world it plays, by variant and choice.
     owned: BTreeMap<(Variant, usize), World>,
     forms: Forms,
     channel: Option<Arc<Channel>>,
@@ -247,7 +247,13 @@ impl<'a> Runner<'a> {
         for v in plan.variants() {
             let world = plan.world(self.world, v);
             for (i, choice) in plan.choices.iter().enumerate() {
-                if let Some(w) = own.world_for(&world, &choice.change) {
+                // A choice that asks one candidate plays that candidate's own (#134).
+                let played = if plan.ask.candidates.is_empty() {
+                    own.world_for(&world, &choice.change)
+                } else {
+                    Some(plan.world_for(self.world, v, i))
+                };
+                if let Some(w) = played {
                     owned.insert((v, i), w);
                 }
             }

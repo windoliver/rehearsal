@@ -94,6 +94,51 @@ fn card_and_context_share_content_and_restrict_it_before_reading() {
 }
 
 #[test]
+fn an_edit_of_only_capitals_or_punctuation_keeps_the_row_in_its_new_wording() {
+    let root = folder("intake-wording");
+    let running = start_with(
+        &root,
+        vec![server::intake_routes::routes(ContextItems::Absent)],
+        vec![],
+    );
+    let call = |method, path, body: Value| {
+        let (code, v) = send_json(running.info(), method, path, &body);
+        assert_eq!(code, 200, "{path} {v}");
+        v
+    };
+    let input = json!({"mode":"person","name":"Opal","kind":"person","sentence":"The reviewer on Aurora.",
+        "answers":["We discussed the release yesterday.","the schedule slips","asks for a written plan","opal@example.test","work"]});
+    let d = call("POST", "/intake", json!({"action":"draft","input":input}));
+    call("POST", "/intake", json!({"action":"confirm","id":d["id"]}));
+    let rows = || {
+        call("GET", "/view/entity/opal", Value::Null)["panels"]["beliefs"]["data"]["rows"].clone()
+    };
+    for (when, then) in [
+        ("the schedule slips", "Asks for a written plan"),
+        ("the schedule slips", "Asks for a written plan."),
+        ("The schedule slips", "Asks for a written plan."),
+        // Back to the first wording, whose row is closed by now.
+        ("the schedule slips", "asks for a written plan"),
+    ] {
+        let id = rows()[0]["id"].clone();
+        call(
+            "POST",
+            "/intake",
+            json!({"action":"edit","entity":"opal","id":id,"when":when,"then":then}),
+        );
+        let rows = rows();
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{when}, {then}: {rows}");
+        assert_eq!(
+            (&rows[0]["when"], &rows[0]["then"]),
+            (&json!(when), &json!(then))
+        );
+        // The screen waits for the edited row to leave the card, so the new one has its own id.
+        assert_ne!(rows[0]["id"], id);
+    }
+    running.stop();
+}
+
+#[test]
 fn hygiene_is_per_attribute_and_opening_world_is_not_a_model_read() {
     let root = folder("intake-hygiene");
     let clock = clock();
@@ -364,14 +409,16 @@ fn world_reroutes_links_from_the_merged_entity_until_undo() {
     let pair = |v: &Value| v["found"]["data"]["merges"][0]["id"].clone();
     post(json!({"action":"merge","id":pair(&before)}));
     let merged = world();
+    let links = merged["graph"]["data"]["links"].as_array().unwrap();
+    assert_eq!(links.len(), 1);
     assert_eq!(
-        merged["graph"]["data"]["edges"],
-        json!([{"from":"a","to":"c","label":"Supports · up strong"}])
+        [&links[0]["from"], &links[0]["to"], &links[0]["label"]],
+        ["a", "c", "Supports · up strong"]
     );
     post(json!({"action":"undo","id":pair(&merged)}));
     assert_eq!(
-        world()["graph"]["data"]["edges"],
-        before["graph"]["data"]["edges"]
+        world()["graph"]["data"]["links"],
+        before["graph"]["data"]["links"]
     );
     running.stop();
 }

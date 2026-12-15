@@ -31,7 +31,14 @@ fn json<T: serde::Serialize>(value: &T) -> Result<String, StoreError> {
 
 /// The latest time anything was appended to a log.
 fn last_append(tx: &Transaction, log: LogId) -> Result<Option<i64>, StoreError> {
-    let sql = match log {
+    tx.query_row(last_append_sql(log), [], |r| r.get(0)).sql()
+}
+
+/// A ledger row is recorded at its append's time and no append is before the last, so the
+/// last row of each table is its latest. Every forecast asks this: an import that opens
+/// thousands must not read the ledger through for each.
+fn last_append_sql(log: LogId) -> &'static str {
+    match log {
         LogId::Observed => {
             "SELECT max(t) FROM (SELECT max(recorded_at) t FROM observed
              UNION ALL SELECT max(recorded_at) FROM cursors)"
@@ -39,15 +46,23 @@ fn last_append(tx: &Transaction, log: LogId) -> Result<Option<i64>, StoreError> 
         LogId::Proposed => "SELECT max(recorded_at) FROM proposed",
         LogId::Simulated => "SELECT max(recorded_at) FROM simulated",
         LogId::Ledger => {
-            "SELECT max(t) FROM (SELECT max(committed_at) t FROM forecasts
-             UNION ALL SELECT max(recorded_at) FROM resolutions
-             UNION ALL SELECT max(recorded_at) FROM corrections
-             UNION ALL SELECT max(recorded_at) FROM scores)"
+            "SELECT max(t) FROM (
+             SELECT * FROM (SELECT committed_at t FROM forecasts ORDER BY seq DESC LIMIT 1)
+             UNION ALL
+             SELECT * FROM (SELECT recorded_at FROM resolutions ORDER BY seq DESC LIMIT 1)
+             UNION ALL
+             SELECT * FROM (SELECT recorded_at FROM corrections ORDER BY seq DESC LIMIT 1)
+             UNION ALL
+             SELECT * FROM (SELECT recorded_at FROM scores ORDER BY seq DESC LIMIT 1))"
         }
         LogId::Beliefs => "SELECT max(recorded_at) FROM beliefs",
-    };
-    tx.query_row(sql, [], |r| r.get(0)).sql()
+    }
 }
+
+/// How far each source had been read by a time: its last cursor then. An import writes a
+/// cursor with each record, and every settle asks this, so it passes over them once.
+const MARKS: &str = "SELECT source, watermark FROM cursors WHERE seq IN
+    (SELECT max(seq) FROM cursors WHERE recorded_at <= ?1 GROUP BY source)";
 
 fn next_ledger_seq(tx: &Transaction) -> Result<i64, StoreError> {
     tx.query_row(
@@ -353,13 +368,7 @@ impl Store for Db {
             LogId::Beliefs => out.rows = read_beliefs(&conn, cut)?,
         }
         if log == LogId::Observed {
-            let mut q = conn
-                .prepare(
-                    "SELECT source, watermark FROM cursors c WHERE recorded_at <= ?1
-                     AND seq = (SELECT max(seq) FROM cursors d
-                                WHERE d.source = c.source AND d.recorded_at <= ?1)",
-                )
-                .sql()?;
+            let mut q = conn.prepare(MARKS).sql()?;
             let marks = q
                 .query_map([cut], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
                 .sql()?;
@@ -647,4 +656,97 @@ fn read_beliefs(conn: &rusqlite::Connection, cut: i64) -> Result<Vec<Row>, Store
         }));
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::{Connection, StatementStatus};
+
+    #[test]
+    fn the_marks_of_a_long_import_are_read_in_one_pass_over_its_cursors() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(include_str!("sql/0001.sql")).unwrap();
+        let cursors = 400;
+        for n in 1..=cursors {
+            let source = if n % 2 == 0 { "mail" } else { "chat" };
+            c.execute(
+                "INSERT INTO cursors (source, position, watermark, recorded_at)
+                 VALUES (?1, ?2, ?2, ?2)",
+                params![source, n],
+            )
+            .unwrap();
+        }
+        let mut q = c.prepare(MARKS).unwrap();
+        let mut marks = |by: i64| -> Vec<(String, i64)> {
+            let rows = q.query_map([by], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            let mut marks: Vec<_> = rows.map(Result::unwrap).collect();
+            marks.sort();
+            marks
+        };
+        assert_eq!(marks(101), [("chat".into(), 101), ("mail".into(), 100)]);
+        assert_eq!(marks(400), [("chat".into(), 399), ("mail".into(), 400)]);
+        let steps = q.get_status(StatementStatus::VmStep);
+        assert!(steps < 100 * cursors, "{steps} steps for {cursors} cursors");
+    }
+
+    /// Issue #151: one sync can open and settle thousands of forecasts, and each append
+    /// asks for the time of the last one.
+    #[test]
+    fn the_last_ledger_append_is_found_without_reading_the_ledger() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(include_str!("sql/0001.sql")).unwrap();
+        c.execute_batch(include_str!("sql/0003.sql")).unwrap();
+        let tx = c.transaction().unwrap();
+        assert_eq!(last_append(&tx, LogId::Ledger).unwrap(), None);
+
+        for n in 0..24_i64 {
+            tx.execute(
+                "INSERT INTO forecasts (seq, id, setup, template, origin, committed_at,
+                                        question, frame, distribution)
+                 VALUES (?1, ?1, 's', 't', 'shadow', ?1, '{}', '{}', '{}')",
+                [n + 1],
+            )
+            .unwrap();
+        }
+        let found = |last: i64| {
+            assert_eq!(last_append(&tx, LogId::Ledger).unwrap(), Some(last));
+            let mut q = tx.prepare(last_append_sql(LogId::Ledger)).unwrap();
+            let t: i64 = q.query_row([], |r| r.get(0)).unwrap();
+            assert_eq!(t, last);
+            let read = q.get_status(StatementStatus::FullscanStep);
+            assert!(read < 8, "{read} rows read for the last of 24 forecasts");
+        };
+        found(24);
+        // Whichever table the last append went to.
+        let settled = "'{}', '{}', '[]', 0";
+        for (seq, sql) in [
+            (
+                30,
+                format!(
+                    "INSERT INTO resolutions (seq, id, forecast, setup, found, settled_by,
+                                              cites, as_of, recorded_at)
+                     VALUES (?1, ?1, '1', 's', {settled}, ?1)"
+                ),
+            ),
+            (
+                40,
+                format!(
+                    "INSERT INTO corrections (seq, id, forecast, setup, replaces, found,
+                                              settled_by, cites, as_of, recorded_at)
+                     VALUES (?1, ?1, '1', 's', '30', {settled}, ?1)"
+                ),
+            ),
+            (
+                50,
+                "INSERT INTO scores (seq, id, forecast, of_row, rule, value, baselines,
+                                     setup, recorded_at)
+                 VALUES (?1, ?1, '1', '30', 'brier', 0.5, '{}', 's', ?1)"
+                    .to_owned(),
+            ),
+        ] {
+            tx.execute(&sql, [seq]).unwrap();
+            found(seq);
+        }
+    }
 }

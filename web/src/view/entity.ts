@@ -1,4 +1,5 @@
 import type { Figure, Grounding, Item, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
+import type { GraphEntity, Linked } from "./map";
 
 /** A belief, written as situation and behaviour. No type labels and no trait scores. */
 export interface Belief {
@@ -13,6 +14,8 @@ export interface Belief {
   confidence: number;
   evidence: Text;
   lastSeen: Text;
+  /** Observed when a record supports it, else assumed. */
+  grounding?: Grounding;
   /** Active, candidate, expiring, lowered. */
   state: StateBadge;
 }
@@ -66,18 +69,79 @@ export interface Fidelity {
   figures: Figure[];
 }
 
-export interface Activity {
-  id: string;
-  sent: number;
-  received: number;
-  meetings: number;
-  turns: number;
-  shared: Record<string, number>;
-  sources: string[];
-  last: string;
+/** One statement about an entity, and how it is known. */
+export interface Statement {
+  when?: Text;
+  then: Text;
+  grounding: Grounding;
+  basis: Text;
+  /** The day it was last seen or stated. Null if its kind models it. */
+  at: Text | null;
 }
 
-export interface Overview extends Activity {
+/** A question you have not answered yet. */
+export interface OpenQuestion {
+  id: string;
+  text: string;
+  at: string;
+  simulated: boolean;
+}
+
+/** An open request or promise between you and the entity. */
+export interface Promised {
+  id: string;
+  way: "you_owe" | "owed_to_you";
+  what: string;
+  /** The sentence it came from. */
+  sentence: string;
+  due: string | null;
+  source: string;
+  at: string;
+}
+
+/** A forecast about the entity that has no answer yet. */
+export interface Forecasted {
+  id: string;
+  text: string;
+  said:
+    | { shape: "outcomes"; p: Percent }
+    | { shape: "decimal"; lo: string; hi: string; unit: string }
+    | { shape: "number"; lo: number; hi: number; unit: string };
+  at: string;
+  due: string;
+}
+
+interface Counted {
+  /** The order the list is in, in words to show beside it. */
+  sorted: Text;
+  /**
+   * All there are, however many `items` has.
+   * @minimum 0
+   * @TJS-type integer
+   */
+  total: number;
+}
+
+/** One type of what is attached to an entity (issue 165): its total and its first few. */
+export type Attached =
+  | (Counted & { type: "records"; items: GraphEntity["recent"] })
+  | (Counted & { type: "statements"; items: Statement[] })
+  | (Counted & {
+      type: "links";
+      items: Linked[];
+      /** The same window after hiding quiet neighbours. Absent when the lists agree. */
+      active?: { total: Counted["total"]; items: Linked[] };
+    })
+  | (Counted & { type: "topics"; items: GraphEntity["topics"] })
+  | (Counted & { type: "decisions"; items: OpenQuestion[] })
+  | (Counted & { type: "promises"; items: Promised[] })
+  | (Counted & { type: "forecasts"; items: Forecasted[] });
+
+export interface Overview extends GraphEntity {
+  /** Every one its total counts: the most confident first, then what its kind models. */
+  statements: Statement[];
+  /** Every type, also those with nothing attached. */
+  attached: Attached[];
   outgoing?: { name: string; previous: { to: string; label: string; direction: string; strength: string; since: string } }[];
   estimate?: { param: string; low: number; best: number; high: number; sure: number };
   update?: {
@@ -91,10 +155,6 @@ export interface Overview extends Activity {
     source: string | null;
     sample: number | null;
   };
-  recent: { at: string; direction: string; source: string; title: string; body: string }[];
-  links: { id: string; name: string; kind: string; label: string; incoming: boolean; observed: boolean; since?: string | null }[];
-  topics: { name: string; count: number }[];
-  observation?: { when: string; then: string };
   decision?: { id: string; text: string; at: string; simulated: boolean };
   recorded?: { id: string; text: string; at: string; choice: string };
 }

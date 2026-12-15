@@ -1,0 +1,575 @@
+//! The details beside the map (issue #166) over real HTTP, on a server started in this
+//! process with a clock that moves only when told: the statements about an entity with
+//! their dates, the places its records point to, and its records in pages. The state and
+//! the totals are the map's, and `map.rs` tests them for every kind. The world is the
+//! people pack and its invented people. No run calls a model.
+
+mod support;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use commitments::extract::{Extraction, FoundKind, NoPeople};
+use commitments::records::Record;
+use commitments::{Commitments, Found};
+use ingest::Unwired;
+use kernel::api::{Cut, LogId, Row, Store};
+use kernel::nouns::Time;
+use kernel::schema::fixtures::load_fixtures;
+use kernel::schema::load_pack;
+use schedule::{JobContext, ManualClock};
+use serde_json::{Value, json};
+use server::context_items::ContextItems;
+use server::{ServerFile, wire};
+use store::Db;
+use support::*;
+
+const MAYA: &str = "maya@example.invalid";
+const SAM: &str = "sam@example.invalid";
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            copy_dir(&path, &to.join(entry.file_name()));
+        } else {
+            fs::copy(&path, to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// A data folder with the people pack and its invented people, and no records.
+fn people(name: &str) -> PathBuf {
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people");
+    let root = folder(name);
+    copy_dir(&pack, &root.join("packs/people"));
+    let db = Db::open(&root).unwrap();
+    let at = t("2026-03-01T00:00:00Z");
+    for kind in wire::packs(&root).unwrap()[0].schema.kinds.values() {
+        db.put_kind(kind, at).unwrap();
+    }
+    let fixtures = load_fixtures(&load_pack(&pack, &[]).unwrap()).unwrap();
+    for entity in fixtures.world.entities.values() {
+        db.put_entity(entity, at).unwrap();
+    }
+    root
+}
+
+fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {
+    start(options(root, clock).routes(vec![
+        server::core_routes(),
+        server::ingest_routes::routes::<Unwired>(),
+        server::situations::routes::<Unwired>(),
+        server::commitments_routes::routes(),
+        server::intake_routes::routes(ContextItems::Absent),
+        server::map_routes::routes(),
+    ]))
+}
+
+fn ask(file: &ServerFile, method: &str, path: &str, body: Value) -> Value {
+    let (code, reply) = send_json(file, method, path, &body);
+    assert_eq!(code, 200, "{method} {path} {body} → {reply}");
+    reply
+}
+
+fn read(file: &ServerFile, path: &str) -> Value {
+    ask(file, "GET", path, Value::Null)
+}
+
+/// One invented message. `more` adds to it or replaces its fields.
+fn message(id: &str, at: &str, from: &str, to: &[&str], text: &str, more: Value) -> Value {
+    let mut m = json!({"type": "message", "native_id": id, "source_ts": at, "thread_id": id,
+        "sender_id": from, "is_from_self": from == SAM,
+        "recipients": {"to": to, "cc": []}, "body_text": text});
+    for (k, v) in more.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    m
+}
+
+fn hand_in(file: &ServerFile, records: Value) {
+    for change in [
+        json!({"action": "add", "source": "mail"}),
+        json!({"action": "allow", "source": "mail", "on": "all", "value": ""}),
+    ] {
+        ask(file, "POST", "/scope", change);
+    }
+    let page = json!({"source": "mail", "account_id": SAM, "records": records});
+    let n = page["records"].as_array().unwrap().len();
+    let done = ask(file, "POST", "/ingest", page);
+    assert_eq!(done["counts"]["added"], n, "{done}");
+}
+
+/// The scheduled situations pass, once, as the scheduler runs it.
+fn pass(root: &Path, now: Time) {
+    let db = Db::open(root).unwrap();
+    let job = server::situations::jobs().jobs.remove(0);
+    (job.run)(&JobContext::new(&db, now)).unwrap();
+}
+
+/// Lists a promise found in the stored record whose text is `sentence`, and confirms it.
+fn promise(file: &ServerFile, root: &Path, sentence: &str, at: Time) {
+    let db = Db::open(root).unwrap();
+    let log = db
+        .read(LogId::Observed, &Cut { recorded_at: at })
+        .unwrap()
+        .rows;
+    let event = log
+        .iter()
+        .find_map(|r| match r {
+            Row::Event(e)
+                if e.fields.get("body_text").and_then(|v| v.as_text()) == Some(sentence) =>
+            {
+                Some(e.clone())
+            }
+            _ => None,
+        })
+        .expect("the record is stored");
+    let seq: i64 = db
+        .read_sql(|c| {
+            c.query_row(
+                "SELECT seq FROM observed WHERE id = ?1",
+                [event.id.as_str()],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    let extraction = Extraction {
+        found: vec![Found {
+            sentence: sentence.into(),
+            what: "send the tide table".into(),
+            owner: "author".into(),
+            to: "recipient".into(),
+            due: None,
+            kind: FoundKind::Other,
+            confidence: 0.9,
+            same_as: None,
+        }],
+        label: String::new(),
+    };
+    let items = Commitments::open(&db)
+        .unwrap()
+        .apply(&Record::of(seq, event), &extraction, &NoPeople, at)
+        .unwrap()
+        .items;
+    ask(
+        file,
+        "POST",
+        &format!("/items/{}/confirm", items[0]),
+        json!({}),
+    );
+}
+
+/// The view of one entity, checked against the screen's schema.
+fn entity(file: &ServerFile, id: &str) -> Value {
+    let view = read(file, &format!("/view/entity/{id}"));
+    let schema: Value =
+        serde_json::from_str(&fs::read_to_string("../../web/schema/entity.schema.json").unwrap())
+            .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    if let Some(e) = validator.iter_errors(&view).next() {
+        panic!("{e} at {} in {view}", e.instance_path())
+    }
+    view
+}
+
+fn names(places: &Value) -> Vec<&str> {
+    places["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_details_count_what_is_attached_and_name_where_to_read_more() {
+    let root = people("details-attached");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let csv = "c2l0ZSxkZXB0aApDZWRhciwzCg=="; // "site,depth\nCedar,3\n"
+    hand_in(
+        &file,
+        json!([
+            message(
+                "survey-1",
+                "2026-11-20T09:00:00Z",
+                SAM,
+                &[MAYA],
+                "The first section is at https://docs.example.org/survey/1.",
+                json!({"thread_id": "survey", "subject": "River survey"})
+            ),
+            message(
+                "survey-2",
+                "2026-11-21T09:00:00Z",
+                MAYA,
+                &[SAM],
+                "Notes are in (https://docs.example.org/survey/1) and <https://maps.example.org/cedar?layer=depth|the map>。",
+                json!({"thread_id": "survey", "subject": "Re: River survey",
+                    "attachments": [{"name": "depths.csv", "media_type": "text/csv", "data": csv}]})
+            ),
+            message(
+                "boat",
+                "2026-11-29T09:00:00Z",
+                MAYA,
+                &[SAM],
+                "Could you send me the boat key?",
+                json!({"subject": "Boat"})
+            ),
+            message(
+                "tide",
+                "2026-11-28T09:00:00Z",
+                MAYA,
+                &[SAM],
+                "I'll send the tide table.",
+                // A thread's id can be an address. Nobody wrote it to be read.
+                json!({"subject": "Tides", "thread_id": "https://mail.example.org/t/9"})
+            ),
+            // Maya is copied in, so it is one of her records, though not an exchange with her.
+            message(
+                "group",
+                "2026-11-27T09:00:00Z",
+                "tomas",
+                &[SAM, MAYA],
+                "The trailer is ready.",
+                json!({"subject": "Trailer"})
+            ),
+            // A name in the text matches nobody.
+            message(
+                "other",
+                "2026-11-30T09:00:00Z",
+                "tomas",
+                &[SAM],
+                "Maya has the plan: https://other.example.org/plan",
+                json!({"subject": "Plan"})
+            ),
+        ]),
+    );
+    let now = t("2026-11-30T12:00:00Z");
+    // Reads the ask as an item, and writes people events that name Maya.
+    pass(&root, now);
+    promise(&file, &root, "I'll send the tide table.", now);
+    ask(
+        &file,
+        "POST",
+        "/recommend",
+        json!({"text": "Should I ask Maya for section two?", "about": "maya", "wait_ms": 0}),
+    );
+    ask(
+        &file,
+        "POST",
+        "/intake",
+        json!({"action": "observe", "entity": "maya", "when": "a draft is long",
+            "then": "asks for one section at a time"}),
+    );
+    for (name, from, to) in [
+        ("Reviews", "maya", "storage"),
+        ("Covers for", "tomas", "maya"),
+    ] {
+        let draft = ask(
+            &file,
+            "POST",
+            "/intake",
+            json!({"action": "draft", "input": {"mode": "link", "name": name, "kind": "",
+                "sentence": "Invented link.", "answers": ["up", "medium"], "from": from, "to": to}}),
+        );
+        ask(
+            &file,
+            "POST",
+            "/intake",
+            json!({"action": "confirm", "id": draft["id"]}),
+        );
+    }
+
+    let view = entity(&file, "maya");
+    let o = &view["overview"];
+    let total = |name: &str| o["node"]["totals"][name].clone();
+    assert_eq!(o["node"]["state"], "active");
+    assert_eq!(o["node"]["last"], "2026-11-29");
+    assert_eq!((total("records"), total("decisions")), (json!(5), json!(1)));
+    assert_eq!(total("promises"), 2, "the boat key and the tide table");
+    // Two confirmed links. Tomas's also counts the record they are both on.
+    assert_eq!(total("links"), 2);
+    assert_eq!(o["links"].as_array().unwrap().len(), 2);
+
+    let places = &o["places"];
+    assert_eq!(
+        names(&places["threads"]),
+        ["Boat", "Tides", "Trailer", "River survey"]
+    );
+    assert_eq!(
+        places["threads"]["items"][3],
+        json!({"name": "River survey", "at": "2026-11-21T09:00:00Z", "source": "mail", "records": 2})
+    );
+    assert_eq!(names(&places["files"]), ["depths.csv"]);
+    // As the records have them: no bracket, label or full stop, and each address once.
+    assert_eq!(
+        names(&places["links"]),
+        [
+            "https://docs.example.org/survey/1",
+            "https://maps.example.org/cedar?layer=depth"
+        ]
+    );
+    assert_eq!(places["links"]["items"][0]["records"], 2);
+    assert_eq!(places["links"]["total"], 2);
+
+    // The count on the panel and the list behind it are one set. Events the app wrote
+    // about Maya are not records, and the record that only names her in its text is not hers.
+    let list = read(&file, "/view/entity/maya/records");
+    assert_eq!(list["total"], 5, "{list}");
+    let rows: Vec<_> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["title"].as_str().unwrap(),
+                r["direction"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Boat", "Received"),
+            ("Tides", "Received"),
+            ("Trailer", "Message"),
+            ("River survey", "Received"),
+            ("River survey", "Sent"),
+        ]
+    );
+    assert_eq!(list["items"][0]["source"], "mail");
+
+    // With nothing attached there is no date and no place, and none is made up.
+    let empty = entity(&file, "planning");
+    let o = &empty["overview"];
+    assert_eq!(
+        (&o["node"]["state"], &o["node"]["last"]),
+        (&json!("quiet"), &json!(""))
+    );
+    for group in ["threads", "files", "links"] {
+        assert_eq!(
+            o["places"][group],
+            json!({"total": 0, "items": []}),
+            "{group}"
+        );
+    }
+    assert_eq!(read(&file, "/view/entity/planning/records")["total"], 0);
+    running.stop();
+}
+
+/// The statements about an entity, as `(then, grounding, at, basis)`.
+fn statements(view: &Value) -> Vec<[String; 4]> {
+    let rows = view["overview"]["statements"].as_array().unwrap();
+    rows.iter()
+        .map(|r| {
+            ["then", "grounding", "at", "basis"]
+                .map(|k| r[k].as_str().unwrap_or_default().to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
+    let root = people("details-statements");
+    let clock = Arc::new(ManualClock::new(t("2026-11-01T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let intake = |body: Value| ask(&file, "POST", "/intake", body);
+
+    // One a record supports, seen before the one you state about her.
+    let db = Db::open(&root).unwrap();
+    let memory = memory::Memory::open(&db).unwrap();
+    let at = t("2026-10-20T09:00:00Z");
+    let line = memory::Line {
+        record: "note-1".into(),
+        source: "mail".into(),
+        at,
+        from: MAYA.into(),
+        text: "Send me one section at a time.".into(),
+    };
+    memory
+        .store_episode(
+            &memory::Episode {
+                id: "ep-1".into(),
+                thread: "drafts".into(),
+                about: vec!["maya".into()],
+                lines: vec![line],
+                importance: 0.3,
+            },
+            at,
+        )
+        .unwrap();
+    let claim = memory::Claim {
+        about: "maya".into(),
+        situation: "a draft is long".into(),
+        behaviour: "asks for one section at a time".into(),
+    };
+    memory.propose(&claim, &["note-1".into()], at).unwrap();
+    intake(
+        json!({"action": "observe", "entity": "maya", "when": "a date is at risk",
+        "then": "asks for the date in writing"}),
+    );
+
+    let view = entity(&file, "maya");
+    let rows = statements(&view);
+    let parts = view["modelled"].as_array().unwrap();
+    assert_eq!(rows.len(), 2 + parts.len());
+    assert_eq!(
+        view["overview"]["node"]["totals"]["statements"],
+        rows.len(),
+        "the total and the list are one count"
+    );
+    let held: BTreeSet<_> = rows[..2]
+        .iter()
+        .map(|r| (r[0].as_str(), r[1].as_str(), r[2].as_str()))
+        .collect();
+    assert_eq!(
+        held,
+        BTreeSet::from([
+            ("asks for one section at a time", "observed", "2026-10-20"),
+            ("asks for the date in writing", "assumed", "2026-11-01"),
+        ])
+    );
+    let confidence = |i: usize| -> u32 {
+        let basis = &rows[i][3];
+        let (_, n) = basis
+            .strip_suffix("% confidence")
+            .unwrap()
+            .rsplit_once(' ')
+            .unwrap();
+        n.parse().unwrap()
+    };
+    assert!(
+        confidence(0) > confidence(1),
+        "the most confident first: {rows:?}"
+    );
+    let about = read(&file, "/view/map?ask=about&entity=maya");
+    let said = about["data"]["about"]["statements"].as_array().unwrap();
+    for (row, said) in rows[..2].iter().zip(said) {
+        let text = said["text"].as_str().unwrap();
+        assert!(
+            text.ends_with(&row[0]),
+            "the panel and `map about` differ: {said} {rows:?}"
+        );
+    }
+    // What her entity states follows, from the day she was added. How the pack models her
+    // comes last. It is not from a day, and says where it is from.
+    let (stated, modelled): (Vec<_>, Vec<_>) =
+        rows[2..].iter().partition(|r| r[3] == "Your statement");
+    assert!(!stated.is_empty() && !modelled.is_empty());
+    assert!(stated.iter().all(|r| r[2] == "2026-03-01"), "{stated:?}");
+    assert!(
+        modelled
+            .iter()
+            .all(|r| r[2].is_empty() && r[3] == "From its kind" && r[0].starts_with("people/")),
+        "{modelled:?}"
+    );
+    for (row, part) in rows[2..].iter().zip(parts) {
+        assert_eq!(
+            (&json!(row[0]), &json!(row[1])),
+            (&part["part"], &part["grounding"])
+        );
+    }
+
+    // What you stated about a thing keeps the day you last changed it.
+    let draft = intake(
+        json!({"action": "draft", "input": {"mode": "number", "name": "Aurora",
+        "kind": "vendor", "sentence": "A vendor that quotes a renewal.",
+        "answers": ["annual increase", "3", "15", "8", "80"]}}),
+    );
+    intake(json!({"action": "confirm", "id": draft["id"]}));
+    let stated = || {
+        let view = entity(&file, "aurora");
+        let rows = statements(&view);
+        assert_eq!(view["overview"]["node"]["totals"]["statements"], rows.len());
+        let row = rows
+            .iter()
+            .find(|r| r[0].starts_with("annual increase"))
+            .unwrap();
+        assert_eq!(
+            (row[1].as_str(), row[3].as_str()),
+            ("assumed", "Your statement")
+        );
+        row[2].clone()
+    };
+    assert_eq!(stated(), "2026-11-01");
+    clock.set(t("2026-11-05T12:00:00Z"));
+    intake(
+        json!({"action": "observe", "entity": "aurora", "when": "the quote is late",
+        "then": "sends it within one week"}),
+    );
+    assert_eq!(
+        stated(),
+        "2026-11-01",
+        "another change to the card is not this one"
+    );
+    clock.set(t("2026-11-09T12:00:00Z"));
+    let was = entity(&file, "aurora")["overview"]["estimate"].clone();
+    let mut now = was.clone();
+    now["best"] = json!(9);
+    intake(json!({"action": "estimate", "entity": "aurora", "previous": was, "range": now}));
+    assert_eq!(stated(), "2026-11-09");
+    running.stop();
+}
+
+#[test]
+fn every_record_is_on_one_page_newest_first() {
+    let root = people("details-pages");
+    let clock = Arc::new(ManualClock::new(t("2026-06-01T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let records: Vec<Value> = (0..45)
+        .map(|n| {
+            message(
+                &format!("n{n}"),
+                &format!("2026-05-{:02}T{:02}:00:00Z", 1 + n % 28, n % 24),
+                MAYA,
+                &[SAM],
+                &format!("Reading {n}: https://example.org/{n}"),
+                json!({"subject": format!("Reading {n}")}),
+            )
+        })
+        .collect();
+    hand_in(&file, json!(records));
+    let mut seen = Vec::new();
+    for page in 1..=3 {
+        let list = read(&file, &format!("/view/entity/maya/records?page={page}"));
+        assert_eq!((&list["total"], &list["pages"]), (&json!(45), &json!(3)));
+        for r in list["items"].as_array().unwrap() {
+            seen.push((
+                r["at"].as_str().unwrap().to_owned(),
+                r["title"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+    assert_eq!(seen.len(), 45);
+    assert!(seen.windows(2).all(|w| w[0].0 >= w[1].0), "{seen:?}");
+    assert_eq!(seen.iter().map(|r| &r.1).collect::<BTreeSet<_>>().len(), 45);
+    // Past the end there is nothing, rather than the last page again.
+    let past = read(&file, "/view/entity/maya/records?page=4");
+    assert_eq!(past["items"], json!([]));
+
+    // The short lists are cut, and say out of how many.
+    let places = &entity(&file, "maya")["overview"]["places"];
+    for group in ["threads", "links"] {
+        assert_eq!(places[group]["total"], 45, "{group}");
+        assert_eq!(
+            places[group]["items"].as_array().unwrap().len(),
+            5,
+            "{group}"
+        );
+    }
+    let (code, why) = send_json(
+        &file,
+        "GET",
+        "/view/entity/maya/records?page=two",
+        &Value::Null,
+    );
+    assert_eq!(code, 400, "{why}");
+    running.stop();
+}

@@ -81,7 +81,7 @@ export function Interview({
   const [account, setAccount] = useState(input?.mode === "person" ? input.answers[0] : "");
   const [from, setFrom] = useState(input?.from ?? "");
   const [to, setTo] = useState(input?.to ?? "");
-  const entityName = (id: string) => nodes.find((node) => node.id === id)?.label ?? id;
+  const entityName = (id: string) => nodes.find((node) => node.id === id)?.name ?? id;
   const prompts = intake.prompts!;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -142,7 +142,7 @@ export function Interview({
                   <option value="">Choose an entity</option>
                   {nodes.map((n) => (
                     <option key={n.id} value={n.id} disabled={n.id === (key === "from" ? to : from)}>
-                      {n.label}
+                      {n.name}
                     </option>
                   ))}
                 </select>

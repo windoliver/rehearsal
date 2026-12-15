@@ -1,0 +1,821 @@
+//! The map: one model of every entity, what links them and the groups they fall in,
+//! whatever pack they come from (issue 172). World draws it, and the card takes its part
+//! of it. Every count, cap, order, state and score on the map is worked out here.
+//!
+//! It is a projection. Each read works it out again from the stores on this machine, so
+//! an edit, a merge, its undoing and a deletion all show at once, and nothing is kept.
+//!
+//! Its written shape is `web/src/view/map.ts` and the JSON Schemas made from it.
+
+pub mod ask;
+mod attached;
+mod detail;
+mod join;
+mod leads;
+pub mod rank;
+mod records;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use advisor::situations::Situation;
+use anyhow::Result;
+use commitments::{Commitments, Item, Party};
+use intake::Intake;
+use intake::packs::map::Tuning;
+use kernel::api::{Cut, LogId, Row, Store};
+use kernel::ledger::Forecast;
+use kernel::nouns::{Belief, BeliefState, Event, Span, Time};
+use kernel::schema::Grounding;
+use scoring::ledger::{Ledger, is_live};
+use serde::{Deserialize, Serialize};
+
+pub use attached::{Attached, Wanted};
+pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
+use join::{Join, Part, Parties};
+pub use records::{Page, Place, PlaceList, Places};
+
+use crate::Shared;
+use crate::intake_routes::{access, card, kind_name};
+
+/// Goes up when a name or a meaning below changes. Readers check it.
+pub const VERSION: u32 = 3;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Map {
+    pub version: u32,
+    /// The entities and their confirmed links in words, for a screen reader.
+    pub description: String,
+    /// Prefer an active entity, then the last exchange, then the newest record.
+    /// If all are quiet this gives the starting point when they are shown.
+    pub start: Option<String>,
+    pub caps: Caps,
+    /// Each kind with an entity, or the group a pack puts it in, by its id.
+    pub groups: Vec<Group>,
+    /// Every entity, by its id.
+    pub nodes: Vec<Node>,
+    /// Every confirmed link, then the `caps.pairs` pairs with the most records together.
+    pub links: Vec<Link>,
+    /// The other pairs seen together: those with fewer records, and those only on records
+    /// that name more than `caps.crowd` entities. Each entity still lists its own.
+    pub unlisted: usize,
+    /// Those you exchange messages with, most messages first.
+    pub contacts: Vec<String>,
+}
+
+/// How many of each thing a reader shows before it says how many more there are.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Caps {
+    /// Matches of a search.
+    pub results: usize,
+    /// Contacts around you.
+    pub contacts: usize,
+    /// Links drawn at one entity.
+    pub links: usize,
+    /// Entities listed as seen with it.
+    pub shared: usize,
+    /// Statements about one entity, before the whole list.
+    pub statements: usize,
+    /// Threads, files or links its records name.
+    pub places: usize,
+    /// Rows on a page of anything attached to it.
+    pub page: usize,
+    /// Its newest records.
+    pub records: usize,
+    /// Its most used subjects.
+    pub topics: usize,
+    /// What is drawn around an expanded entity, of each type.
+    pub attached: usize,
+    /// The most entities on one record that links each pair of them.
+    pub crowd: usize,
+    /// Pairs seen together in `links`. A busy world has tens of thousands, and each read
+    /// of the map would carry them all.
+    pub pairs: usize,
+}
+
+pub const CAPS: Caps = Caps {
+    results: 25,
+    contacts: 8,
+    links: 2,
+    shared: 6,
+    statements: 5,
+    places: 5,
+    page: 20,
+    records: 4,
+    topics: 4,
+    attached: 3,
+    crowd: 12,
+    pairs: 500,
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Group {
+    /// The kind, such as `pack/kind`, or the name a pack gives the group in its `map.yaml`.
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    /// The kinds inside, as a filter names them.
+    pub kinds: BTreeSet<String>,
+    pub entities: usize,
+    pub active: usize,
+    pub quiet: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// A record in the last [`rank::QUIET_AFTER`] days, or something open.
+    Active,
+    Quiet,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Node {
+    pub id: String,
+    pub name: String,
+    /// The kind without its pack's prefix, as the address of a card has it.
+    pub kind: String,
+    /// The id of its group.
+    pub group: String,
+    /// Its cell on the grid.
+    pub col: usize,
+    pub row: usize,
+    /// A forecast about it has a score, or a rule gives its values exactly.
+    pub scored: bool,
+    /// It stays on this machine: the rule the card applies before an agent reads it.
+    pub local: bool,
+    pub state: State,
+    /// From 0 to 100, by [`rank::score`].
+    pub score: u8,
+    pub totals: Totals,
+    /// The day of its last record as of the app's clock. Empty if it has none yet.
+    pub last: String,
+    pub sources: BTreeSet<String>,
+    /// The part of the open total you owe, and the day you last exchanged something.
+    /// Both ways reads these without adding fields to every map response.
+    #[serde(skip)]
+    you_owe: usize,
+    #[serde(skip)]
+    exchanged: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Totals {
+    /// Records that name it. What the app reads off a record is not another one.
+    pub records: usize,
+    /// Messages from you to it alone, and from it.
+    pub sent: usize,
+    pub received: usize,
+    /// Calendar events.
+    pub meetings: usize,
+    /// Turns it speaks in transcripts.
+    pub turns: usize,
+    pub links: usize,
+    /// Statements on its card: what memory holds about it and has not closed, what you
+    /// stated, and what its kind models.
+    pub statements: usize,
+    /// Open decisions about it.
+    pub decisions: usize,
+    /// Open requests and promises between you and it.
+    pub promises: usize,
+    /// Open forecasts about it.
+    pub forecasts: usize,
+}
+
+/// How a link is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Known {
+    /// You confirmed it. Only these reach a simulation.
+    Confirmed,
+    /// Both ends are on the same records, and nothing more is claimed.
+    Observed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Link {
+    pub from: String,
+    pub to: String,
+    pub kind: String,
+    /// The link in words.
+    pub label: String,
+    pub known: Known,
+    /// `up` or `down`, where you said which.
+    pub direction: Option<String>,
+    /// `weak`, `medium` or `strong`, where you said which.
+    pub strength: Option<String>,
+    /// When it began: the date you gave, or the first record with both.
+    pub since: String,
+    /// Records that name both ends.
+    pub records: usize,
+    /// Which end counts toward rank. The stored arrow stays the same.
+    #[serde(skip)]
+    credit: Credit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Credit {
+    /// A dependency counts toward what the link points to.
+    Dependency,
+    /// Support and challenge both count toward the claim that cites the evidence.
+    Evidence,
+    /// Observed pairs and relations excluded by the pack.
+    None,
+}
+
+impl Credit {
+    fn for_label(label: &str) -> Self {
+        let label = label.trim();
+        if label.eq_ignore_ascii_case("Supported by") || label.eq_ignore_ascii_case("Challenged by")
+        {
+            Self::Evidence
+        } else {
+            Self::Dependency
+        }
+    }
+}
+
+/// What the records say of one entity.
+#[derive(Default)]
+struct Tally {
+    totals: Totals,
+    you_owe: usize,
+    recent: usize,
+    last: String,
+    /// The day of the last record in which it and you, or others, speak or meet.
+    exchanged: String,
+    sources: BTreeSet<String>,
+}
+
+/// What the records say of two entities named together.
+#[derive(Clone, Copy)]
+struct Pair {
+    records: usize,
+    since: Time,
+    /// On a record small enough to link each pair on it.
+    listed: bool,
+}
+
+/// The model, and the index it was made from, which [`Model::entity`] reads again.
+pub struct Model<'a> {
+    pub map: Map,
+    /// Entities with a score on the ledger.
+    pub scored: BTreeSet<String>,
+    records: &'a [Event],
+    parties: Vec<Parties<'a, 'a>>,
+    ids: HashSet<&'a str>,
+    pairs: BTreeMap<(&'a str, &'a str), Pair>,
+    /// The pairs seen together that the map counts and does not list.
+    unlisted: Vec<(&'a str, &'a str)>,
+    /// What the packs say about the map.
+    tuning: Tuning,
+    /// What each score counts, and its place among them all, from 1.
+    standing: BTreeMap<String, (rank::Signals, usize)>,
+}
+
+/// An open decision still waits for an answer, has not been put aside and has time left.
+pub(crate) fn waiting(s: &Situation, now: Time) -> bool {
+    s.state.pending() && s.state != advisor::situations::State::Dismissed && s.deadline >= now
+}
+
+/// The kind of a link seen only in records.
+const SEEN: &str = "Seen together";
+
+pub(crate) fn seen_together(records: usize) -> String {
+    let s = if records == 1 { "" } else { "s" };
+    format!("{records} shared record{s}")
+}
+
+fn day(t: Time) -> String {
+    t.to_string()[..10].to_owned()
+}
+
+/// An entity whose last record is on this day or before it has had nothing for `days`.
+fn quiet_before(now: Time, days: i64) -> String {
+    day(now.plus(Span(-days * 86_400)))
+}
+
+/// Nothing open, and no record since the cutoff.
+fn is_quiet(t: &Totals, last: &str, cutoff: &str) -> bool {
+    t.decisions + t.promises + t.forecasts == 0 && last <= cutoff
+}
+
+/// The order of every list of entities: by score, then the newest record, then the id.
+fn most_important(a: &Node, b: &Node) -> std::cmp::Ordering {
+    (b.score, &b.last)
+        .cmp(&(a.score, &a.last))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+/// The last part of a pack's name, in words: `pack/fed_by` is "fed by".
+fn plain(id: &str) -> String {
+    kind_name(id).replace('_', " ")
+}
+
+pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<Model<'a>> {
+    let now = s.now();
+    let join = Join::new(i);
+    let mut model = Model {
+        map: Map {
+            version: VERSION,
+            description: String::new(),
+            start: None,
+            caps: CAPS,
+            groups: vec![],
+            nodes: vec![],
+            links: vec![],
+            unlisted: 0,
+            contacts: vec![],
+        },
+        scored: scored(s)?,
+        records,
+        parties: records.iter().map(|e| join.parties(e)).collect(),
+        ids: records.iter().map(|e| e.id.as_str()).collect(),
+        pairs: BTreeMap::new(),
+        unlisted: vec![],
+        tuning: Tuning::read(s.root(), &i.schema)?,
+        standing: BTreeMap::new(),
+    };
+    model.fold_readings();
+    let mut tallies = model.tally(now);
+    model.confirmed(s, i, &join, now)?;
+    model.observed();
+    for l in &model.map.links {
+        for end in [&l.from, &l.to] {
+            if let Some(id) = join.entity(end) {
+                tallies.entry(id).or_default().totals.links += 1;
+            }
+        }
+    }
+    model.map.unlisted = model.unlisted.len();
+    for (a, b) in &model.unlisted {
+        for id in [a, b] {
+            tallies.entry(id).or_default().totals.links += 1;
+        }
+    }
+    count_statements(s, i, &mut tallies, now)?;
+    count_open(s, i, &join, &mut tallies, now)?;
+    let local = access::local(s, i, records, |n| model.names(n).collect())?;
+    model.nodes(i, tallies, &local, now);
+    Ok(model)
+}
+
+/// The subjects with a score on the ledger, outside backtests.
+fn scored(s: &Shared) -> Result<BTreeSet<String>> {
+    Ok(s.db().read_sql(|c| {
+        c.prepare(
+            "SELECT DISTINCT f.subject FROM forecasts f JOIN scores s ON f.id=s.forecast
+             WHERE f.erased=0 AND f.origin!='backtest' AND f.subject IS NOT NULL",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect()
+    })?)
+}
+
+impl<'a> Model<'a> {
+    /// The record an event was read off, if the log still holds it.
+    fn source_of(&self, e: &'a Event) -> Option<&'a str> {
+        join::read_off(e).and_then(|id| self.ids.get(id).copied())
+    }
+
+    /// A reading names whom its record is about. Give the record those names.
+    fn fold_readings(&mut self) {
+        let mut read: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for (n, e) in self.records.iter().enumerate() {
+            if let Some(record) = self.source_of(e) {
+                let named = self.parties[n].keys().copied();
+                read.entry(record).or_default().extend(named);
+            }
+        }
+        for (n, e) in self.records.iter().enumerate() {
+            for id in read.get(e.id.as_str()).into_iter().flatten() {
+                self.parties[n].entry(id).or_insert(Part::Named);
+            }
+        }
+    }
+
+    /// Every entity on record `n`.
+    fn names(&self, n: usize) -> impl Iterator<Item = &'a str> + '_ {
+        self.parties[n].keys().copied()
+    }
+
+    fn tally(&mut self, now: Time) -> BTreeMap<&'a str, Tally> {
+        let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
+        let lately = now.plus(Span(-rank::RECENT * 86_400));
+        for (e, parties) in self.records.iter().zip(&self.parties) {
+            if parties.is_empty() || self.source_of(e).is_some() {
+                continue;
+            }
+            let (on, sources) = (day(e.at), intake::sources(e));
+            for (id, part) in parties {
+                let t = tallies.entry(id).or_default();
+                t.totals.records += 1;
+                match part {
+                    Part::Sent => t.totals.sent += 1,
+                    Part::Received => t.totals.received += 1,
+                    Part::Invited => t.totals.meetings += 1,
+                    Part::Spoke(turns) => t.totals.turns += turns.len(),
+                    Part::Named => {}
+                }
+                t.recent += usize::from(e.at > lately && e.at <= now);
+                // A future event stays on file but does not count as past activity.
+                if e.at <= now && on > t.last {
+                    t.last.clone_from(&on);
+                }
+                if e.at <= now && *part != Part::Named && on > t.exchanged {
+                    t.exchanged.clone_from(&on);
+                }
+                t.sources.extend(sources.iter().cloned());
+            }
+            let listed = parties.len() <= CAPS.crowd;
+            let ids: Vec<&str> = parties.keys().copied().collect();
+            for (n, a) in ids.iter().enumerate() {
+                for b in &ids[n + 1..] {
+                    let pair = self.pairs.entry((a, b)).or_insert(Pair {
+                        records: 0,
+                        since: e.at,
+                        listed,
+                    });
+                    pair.records += 1;
+                    pair.since = pair.since.min(e.at);
+                    pair.listed |= listed;
+                }
+            }
+        }
+        tallies
+    }
+
+    fn together(&self, a: &str, b: &str) -> Option<Pair> {
+        let ends = if a < b { (a, b) } else { (b, a) };
+        self.pairs.get(&ends).copied()
+    }
+
+    /// The links you confirmed, with the ends the simulator plays: a merged entity's
+    /// links are those of the one it was merged into.
+    fn confirmed(&mut self, s: &Shared, i: &Intake, join: &Join, now: Time) -> Result<()> {
+        let mut links = vec![];
+        let mut add = |from: &str, to: &str, link: Link| {
+            if let (Some(from), Some(to)) = (join.entity(from), join.entity(to))
+                && from != to
+            {
+                links.push(Link {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    records: self.together(from, to).map_or(0, |p| p.records),
+                    ..link
+                });
+            }
+        };
+        let blank = Link {
+            from: String::new(),
+            to: String::new(),
+            kind: String::new(),
+            label: String::new(),
+            known: Known::Confirmed,
+            direction: None,
+            strength: None,
+            since: String::new(),
+            records: 0,
+            credit: Credit::None,
+        };
+        for (from, p) in &i.profiles {
+            for l in &p.links {
+                let link = Link {
+                    credit: Credit::for_label(&l.label),
+                    kind: l.label.clone(),
+                    label: format!("{} · {} {}", l.label, l.direction, l.strength),
+                    direction: Some(l.direction.clone()),
+                    strength: Some(l.strength.clone()),
+                    since: l.since.to_string(),
+                    ..blank.clone()
+                };
+                add(from, &l.to, link);
+            }
+        }
+        for r in s.db().relations()?.iter().filter(|r| r.holds_at(now)) {
+            let Some(def) = i.schema.relation_types.get(&r.kind) else {
+                continue;
+            };
+            let kind = plain(r.kind.as_str());
+            let link = Link {
+                label: if def.about.is_empty() {
+                    kind.clone()
+                } else {
+                    def.about.clone()
+                },
+                kind,
+                since: r.since.to_string(),
+                credit: if self.tuning.depends(&r.kind) {
+                    Credit::Dependency
+                } else {
+                    Credit::None
+                },
+                ..blank.clone()
+            };
+            add(r.from.as_str(), r.to.as_str(), link);
+        }
+        self.map.links = links;
+        Ok(())
+    }
+
+    /// The pairs on the same records. A confirmed link between the two counts those
+    /// records itself, so the pair is there once.
+    fn observed(&mut self) {
+        let joined: HashSet<(&str, &str)> = self
+            .map
+            .links
+            .iter()
+            .flat_map(|l| {
+                let (a, b) = (l.from.as_str(), l.to.as_str());
+                [(a, b), (b, a)]
+            })
+            .collect();
+        let alone = self
+            .pairs
+            .iter()
+            .filter(|(ends, _)| !joined.contains(*ends));
+        let (mut listed, mut rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.listed);
+        listed.sort_by_key(|(_, p)| std::cmp::Reverse(p.records));
+        rest.extend(listed.split_off(listed.len().min(CAPS.pairs)));
+        let seen: Vec<Link> = listed
+            .into_iter()
+            .map(|((a, b), p)| Link {
+                from: (*a).to_owned(),
+                to: (*b).to_owned(),
+                kind: SEEN.into(),
+                label: seen_together(p.records),
+                known: Known::Observed,
+                direction: None,
+                strength: None,
+                since: p.since.to_string(),
+                records: p.records,
+                credit: Credit::None,
+            })
+            .collect();
+        self.unlisted = rest.into_iter().map(|(ends, _)| *ends).collect();
+        self.map.links.extend(seen);
+    }
+
+    fn nodes(
+        &mut self,
+        i: &Intake,
+        mut tallies: BTreeMap<&str, Tally>,
+        local: &BTreeSet<String>,
+        now: Time,
+    ) {
+        let mut credited: BTreeMap<&str, rank::Signals> = BTreeMap::new();
+        let mut words = vec![];
+        let confirmed = |l: &&Link| l.known == Known::Confirmed;
+        for l in self.map.links.iter().filter(confirmed) {
+            let weight = rank::weight(l.strength.as_deref());
+            match l.credit {
+                Credit::Dependency => {
+                    let s = credited.entry(&l.to).or_default();
+                    s.pointing += 1;
+                    s.links += weight;
+                }
+                Credit::Evidence => {
+                    let s = credited.entry(&l.from).or_default();
+                    s.evidence += 1;
+                    s.links += weight;
+                }
+                Credit::None => {}
+            }
+            let name = |id: &str| i.profiles[id].name.as_str();
+            words.push(format!("{} → {} ({})", name(&l.from), name(&l.to), l.label));
+        }
+        let cutoff = quiet_before(now, rank::QUIET_AFTER);
+        let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        let mut standing = BTreeMap::new();
+        let mut nodes = vec![];
+        let mut start = None;
+        let entities = i
+            .profiles
+            .iter()
+            .filter(|(id, _)| !i.merged.contains_key(*id));
+        for (n, (id, p)) in entities.enumerate() {
+            let t = tallies.remove(id.as_str()).unwrap_or_default();
+            let id_of_kind = p.entity.kind.as_str();
+            let kind = kind_name(id_of_kind).to_owned();
+            let tuned = self.tuning.group(&p.entity.kind);
+            let group = tuned.unwrap_or(id_of_kind).to_owned();
+            let state = if is_quiet(&t.totals, &t.last, &cutoff) {
+                State::Quiet
+            } else {
+                State::Active
+            };
+            let g = groups.entry(group.clone()).or_insert_with(|| Group {
+                id: group.clone(),
+                name: tuned.unwrap_or(&kind).to_owned(),
+                about: String::new(),
+                kinds: BTreeSet::new(),
+                entities: 0,
+                active: 0,
+                quiet: 0,
+            });
+            if g.kinds.insert(kind.clone())
+                && let Some(def) = i.schema.kinds.get(&p.entity.kind)
+                && !def.about.is_empty()
+            {
+                let more = if g.about.is_empty() { "" } else { " · " };
+                g.about.push_str(&format!("{more}{}", def.about));
+            }
+            g.entities += 1;
+            match state {
+                State::Active => g.active += 1,
+                State::Quiet => g.quiet += 1,
+            }
+            // The first by id among those with the newest day.
+            let newest = (state == State::Active, t.exchanged.clone(), t.last.clone());
+            if start.as_ref().is_none_or(|(day, _)| newest > *day) {
+                start = Some((newest, id.clone()));
+            }
+            let signals = rank::Signals {
+                decisions: t.totals.decisions,
+                promises: t.totals.promises,
+                forecasts: t.totals.forecasts,
+                records: t.recent,
+                ..credited.remove(id.as_str()).unwrap_or_default()
+            };
+            nodes.push(Node {
+                id: id.clone(),
+                name: p.name.clone(),
+                kind,
+                group,
+                col: n % 4,
+                row: n / 4,
+                scored: self.scored.contains(id)
+                    || i.schema
+                        .behaviours_of(&p.entity.kind)
+                        .any(|b| b.grounding == Grounding::Rule),
+                local: local.contains(id),
+                state,
+                score: rank::score(&signals),
+                totals: t.totals,
+                last: t.last,
+                sources: t.sources,
+                you_owe: t.you_owe,
+                exchanged: t.exchanged,
+            });
+            standing.insert(id.clone(), (signals, 0));
+        }
+        let mut ranked: Vec<&Node> = nodes.iter().collect();
+        ranked.sort_by(|a, b| most_important(a, b));
+        for (n, node) in ranked.iter().enumerate() {
+            if let Some((_, place)) = standing.get_mut(&node.id) {
+                *place = n + 1;
+            }
+        }
+        self.standing = standing;
+        let named = nodes.iter().map(|n| {
+            let how = if n.scored {
+                "scored or exact"
+            } else {
+                "assumed"
+            };
+            format!("{} ({}, {how})", n.name, n.kind)
+        });
+        let words: Vec<String> = named.chain(words).collect();
+        self.map.description = if words.is_empty() {
+            "No entities".into()
+        } else {
+            words.join(". ")
+        };
+        self.map.start = start.map(|(_, id)| id);
+        let messages = |n: &&Node| n.totals.sent + n.totals.received;
+        let mut contacts: Vec<&Node> = nodes.iter().filter(|n| messages(n) > 0).collect();
+        contacts.sort_by_key(|n| std::cmp::Reverse(messages(n)));
+        self.map.contacts = contacts.iter().map(|n| n.id.clone()).collect();
+        self.map.groups = groups.into_values().collect();
+        self.map.nodes = nodes;
+    }
+}
+
+/// The latest version of every belief memory has not closed, about any entity.
+fn open_beliefs(s: &Shared, now: Time) -> Result<Vec<Belief>> {
+    let mut latest: HashMap<String, Belief> = HashMap::new();
+    for row in s.db().read(LogId::Beliefs, &Cut { recorded_at: now })?.rows {
+        if let Row::Belief(b) = row
+            && latest
+                .get(b.id.as_str())
+                .is_none_or(|have| have.version < b.version)
+        {
+            latest.insert(b.id.to_string(), b);
+        }
+    }
+    latest.retain(|_, b| b.state != BeliefState::Closed);
+    Ok(latest.into_values().collect())
+}
+
+/// What the card lists, over every entity in one pass.
+fn count_statements<'a>(
+    s: &Shared,
+    i: &'a Intake<'_>,
+    tallies: &mut BTreeMap<&'a str, Tally>,
+    now: Time,
+) -> Result<()> {
+    for b in open_beliefs(s, now)? {
+        // As on the card, what was said of an entity merged into another stays with it.
+        if let Some((id, _)) = i.profiles.get_key_value(b.about.as_str()) {
+            tallies.entry(id).or_default().totals.statements += 1;
+        }
+    }
+    let mut kinds = BTreeMap::new();
+    for (id, p) in &i.profiles {
+        let kind = &p.entity.kind;
+        let parts = *kinds
+            .entry(kind)
+            .or_insert_with(|| card::targets(i, kind).len());
+        tallies.entry(id).or_default().totals.statements += card::stated(p).len() + parts;
+    }
+    Ok(())
+}
+
+/// Open decisions, requests and promises, and forecasts. Each rule is the one the card
+/// uses, over every entity in one pass.
+fn count_open<'a>(
+    s: &Shared,
+    i: &Intake<'_>,
+    join: &Join<'a>,
+    tallies: &mut BTreeMap<&'a str, Tally>,
+    now: Time,
+) -> Result<()> {
+    for (id, _) in decisions(s, i, join, now)? {
+        tallies.entry(id).or_default().totals.decisions += 1;
+    }
+    for (id, item) in promises(s, join)? {
+        let tally = tallies.entry(id).or_default();
+        tally.totals.promises += 1;
+        tally.you_owe += usize::from(item.owner.is_you());
+    }
+    for (id, _) in forecasts(&Ledger::read(s.db(), now)?, join) {
+        tallies.entry(id).or_default().totals.forecasts += 1;
+    }
+    Ok(())
+}
+
+/// A comparison can name several candidates. Its subject is the first one.
+/// Count each decision once per entity, even after a merge.
+fn decisions<'a>(
+    s: &Shared,
+    i: &Intake<'_>,
+    join: &Join<'a>,
+    now: Time,
+) -> Result<Vec<(&'a str, Situation)>> {
+    if !advisor::situations::present(s.db())? {
+        return Ok(vec![]);
+    }
+    let world = i.world();
+    let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
+    let mut open = vec![];
+    for decision in advisor
+        .situations()?
+        .into_iter()
+        .filter(|x| waiting(x, now))
+    {
+        let choices = decision
+            .choices
+            .iter()
+            .map(|c| c.subject(&decision.subject));
+        let ids: BTreeSet<_> = std::iter::once(&decision.subject)
+            .chain(choices)
+            .filter_map(|id| join.entity(id.as_str()))
+            .collect();
+        open.extend(ids.into_iter().map(|id| (id, decision.clone())));
+    }
+    Ok(open)
+}
+
+/// Every open request and promise between you and an entity, with that entity.
+fn promises<'a>(s: &Shared, join: &Join<'a>) -> Result<Vec<(&'a str, Item)>> {
+    if !commitments::present(s.db())? {
+        return Ok(vec![]);
+    }
+    let who = |p: &Party| match p {
+        Party::Person { handle, entity } => entity
+            .as_ref()
+            .and_then(|e| join.entity(e.as_str()))
+            .or_else(|| join.owner(handle))
+            .or_else(|| join.entity(handle)),
+        _ => None,
+    };
+    let all = Commitments::open(s.db())?.all()?.into_iter();
+    Ok(all
+        .filter(|item| item.state == commitments::State::Open)
+        .filter_map(|item| {
+            let other = match (item.owner.is_you(), item.to.is_you()) {
+                (true, false) => who(&item.to),
+                (false, true) => who(&item.owner),
+                _ => None,
+            };
+            Some((other?, item))
+        })
+        .collect())
+}
+
+/// Every open forecast, with the entity it is about.
+fn forecasts<'a, 'l>(ledger: &'l Ledger, join: &Join<'a>) -> Vec<(&'a str, &'l Forecast)> {
+    let all = ledger.forecasts().iter();
+    all.filter(|f| is_live(f) && ledger.current(&f.id).is_none())
+        .filter_map(|f| Some((join.entity(f.question.subject.as_str())?, f)))
+        .collect()
+}

@@ -1,7 +1,7 @@
 //! Masking (#147): a credential in a stored observed record is replaced by a fixed
 //! marker in place, with every copy the store keeps of its text. It is erasure of part
 //! of a record, the one update besides erasure the observed log allows
-//! (`src/sql/0007.sql`). Ingest masks a record before it is stored; this is for records
+//! (`src/sql/0008.sql`). Ingest masks a record before it is stored; this is for records
 //! stored before it did.
 //!
 //! The record keeps its row and its id, so everything that cites it still finds it. Its

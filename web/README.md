@@ -9,12 +9,13 @@
 
 Vite bundles scripts, styles and fonts into `dist/`. [The server build](../crates/server/build.rs) embeds the result, excluding fixtures. After changing a screen, build the web files first and then rebuild and restart the binary. All live page requests use the local server. Enabled connectors can read external services.
 
-On a new folder, **Today → Add a person** opens a person interview in **World**. Save and confirm the draft to return to the situation form. Choose a subject, try an editable example and select **Add situation** to submit it. A held-back recommendation still lets you compare and practise. In **Sources**, the export picker uses the sender addresses you enter. Dropping or pasting into the Inbox shows a receipt. **Ledger → Export CSV** covers Ledger rows. [Full export and erasure](https://github.com/windoliver/rehearsal/issues/34) are separate.
+On a new folder, **Today** opens with **What happened today?** Describe a conversation, an event or a decision in your own words and choose **Sort it**. [Rules in the browser](src/capture/sort.ts) sort it into people, projects and organizations, links and decisions, with no model and nothing sent. A pop-up asks only for what the words do not say. Review the four columns, then choose **Confirm and save** or **Save as drafts**. Later, **Describe a situation** opens the same box, with editable examples for a subject you choose. **Add a person** still opens the full interview in **World**. A held-back recommendation still lets you compare and practise. In **Sources**, the export picker uses the sender addresses you enter. Dropping or pasting into the Inbox shows a receipt. **Ledger → Export CSV** covers Ledger rows. [Full export and erasure](https://github.com/windoliver/rehearsal/issues/34) are separate.
 
 ### First-use design and checks
 
 | Design decision | Reason | Check |
 |---|---|---|
+| Let the first step be a story, sorted for review. Ask only for what is missing, and save nothing until you choose how. | People describe a day as one story, not as separate records ([issue 156](https://github.com/windoliver/rehearsal/issues/156)). | [A first day, drafts, corrections and left-out names](e2e/capture.live.spec.ts), [the rules](test/capture.test.ts) |
 | Show a single primary action on an empty Today. Keep settings under a disclosure. | [Carbon’s empty states](https://carbondesignsystem.com/patterns/empty-states-pattern/) and [NN/g on progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/) guide the first step and placement of optional controls. | [First launch, keyboard, phone and reload](e2e/first.live.spec.ts) |
 | Start from a conversation, check the evidence and explore one choice at a time. | A shared transcript shows participation. A typed link or claim needs review. The person’s card keeps the supporting excerpts and editable statements together. | [Mail import, transcript speakers, corrections and choice controls](e2e/discover.live.spec.ts) |
 | Show the actual names of both ends of a relationship before confirming it. Keep a saved draft available after refresh. | People need to recognise and correct what they entered. See [GOV.UK on reviewing answers](https://design-system.service.gov.uk/patterns/check-answers/). | [Supplier, numeric estimate and link](e2e/world.live.spec.ts) |
@@ -95,6 +96,9 @@ The first pairs show production screens captured with invented inputs. Mail sett
 | Empty Sources | [Light](shots/live/first-sources-light.png) | [Dark](shots/live/first-sources-dark.png) |
 | Mail and a sensitive work source | [Light](shots/live/connectors-light.png) | [Dark](shots/live/connectors-dark.png) |
 | Knowledge map and simulation results | [Light](shots/live/knowledge-map-light.png) | [Dark](shots/live/knowledge-map-dark.png) |
+| Details beside the map | [Light](shots/live/map-details-light.png) | [Dark](shots/live/map-details-dark.png) |
+| All details beside the map | [Light](shots/live/map-all-details-light.png) | [Dark](shots/live/map-all-details-dark.png) |
+| An entity expanded to everything attached to it | [Light](shots/live/map-expanded-light.png) | [Dark](shots/live/map-expanded-dark.png) |
 | World and a relationship | [Light](shots/live/tour-graph-light.png) | [Dark](shots/live/tour-graph-dark.png) |
 | A new supplier kind | [Light](shots/live/tour-kind-light.png) | [Dark](shots/live/tour-kind-dark.png) |
 | Relationship on a phone | [Light](shots/live/vendor-graph-light.png) | [Dark](shots/live/vendor-graph-dark.png) |

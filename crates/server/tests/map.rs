@@ -1,0 +1,1752 @@
+//! Issue 172: one map model for every kind. The server runs as it does in the app, over
+//! invented worlds: the `_toy` pack, the shipped delivery, money and people packs, and a
+//! pack this file writes for itself.
+
+#[path = "fixtures/history.rs"]
+#[allow(dead_code)]
+mod history;
+mod support;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use kernel::api::{LogId, Row, Store};
+use kernel::nouns::{Entity, Event, Relation, Value as Field};
+use serde_json::{Value, json};
+use server::context_items::ContextItems;
+use server::{Running, wire};
+use store::Db;
+use support::*;
+
+const ADDED: &str = "2026-11-01T09:00:00Z";
+const LATELY: &str = "2026-11-28T10:00:00Z";
+
+fn repo(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let (path, to) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copy_dir(&path, &to);
+        } else {
+            fs::copy(&path, to).unwrap();
+        }
+    }
+}
+
+/// One entity: its id, its kind, its keys and what you stated about it.
+type Thing<'a> = (
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str)],
+    &'a [(&'a str, f64)],
+);
+
+struct World {
+    running: Running,
+    next: std::cell::Cell<usize>,
+}
+
+impl World {
+    /// A data folder holding these packs and these things, and the app running on it.
+    fn new(name: &str, packs: &[&str], own: &[(&str, &str)], things: &[Thing]) -> World {
+        let root = folder(name);
+        for pack in packs {
+            copy_dir(&repo("packs").join(pack), &root.join("packs").join(pack));
+        }
+        for (file, text) in own {
+            let path = root.join("packs").join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let db = Db::open(&root).unwrap();
+        for pack in wire::packs(&root).expect("the packs load") {
+            for kind in pack.schema.kinds.values() {
+                db.put_kind(kind, t(ADDED)).unwrap();
+            }
+        }
+        for (id, kind, keys, stated) in things {
+            let text = |(k, v): &(&str, &str)| ((*k).to_owned(), (*v).to_owned());
+            db.put_entity(
+                &Entity {
+                    id: (*id).into(),
+                    kind: (*kind).into(),
+                    keys: keys.iter().map(text).collect(),
+                    stated: stated
+                        .iter()
+                        .map(|(k, v)| ((*k).to_owned(), Field::Number(*v)))
+                        .collect(),
+                },
+                t(ADDED),
+            )
+            .unwrap();
+        }
+        drop(db);
+        let routes = vec![server::intake_routes::routes(ContextItems::Absent)];
+        World {
+            running: start_with(&root, routes, vec![]),
+            next: 0.into(),
+        }
+    }
+
+    /// Put one record in the observed log, as an import leaves it.
+    fn saw(&self, kind: &str, at: &str, names: &[&str], fields: &[(&str, &str)]) -> String {
+        let n = self.next.get();
+        self.next.set(n + 1);
+        let db = self.running.shared().db();
+        let now = self.running.shared().now();
+        let mut e = Event::draft(
+            kind,
+            t(at),
+            names.iter().map(|id| (*id).into()).collect(),
+            fields
+                .iter()
+                .map(|(k, v)| {
+                    let v = match *v {
+                        "true" => Field::Bool(true),
+                        "false" => Field::Bool(false),
+                        // An account's number is text: its leading zeros are part of it.
+                        v if v.starts_with('0') => Field::Text(v.into()),
+                        v => v.parse().map_or(Field::Text(v.into()), Field::Number),
+                    };
+                    ((*k).to_owned(), v)
+                })
+                .collect(),
+        );
+        e.id = format!("rec-{n:03}").as_str().into();
+        e.recorded_at = now;
+        e.content_key = Some(e.id.to_string());
+        let id = e.id.to_string();
+        db.append(LogId::Observed, now, &[Row::Event(e)], None)
+            .unwrap();
+        id
+    }
+
+    fn message(&self, at: &str, from: &str, to: &[&str], subject: &str) -> String {
+        let mine = (from == "sam@example.invalid").to_string();
+        let to = serde_json::to_string(to).unwrap();
+        self.saw(
+            "message",
+            at,
+            &[],
+            &[
+                ("sender_id", from),
+                ("recipients", &to),
+                ("is_from_self", &mine),
+                ("subject", subject),
+                ("body_text", "An invented line."),
+                ("source", "mail"),
+            ],
+        )
+    }
+
+    fn get(&self, path: &str) -> Value {
+        let (code, v) = send_json(self.running.info(), "GET", path, &Value::Null);
+        assert_eq!(code, 200, "{path} {v}");
+        let screen = path.split('/').nth(2).unwrap();
+        validate(screen, &v);
+        v
+    }
+
+    fn post(&self, body: Value) -> Value {
+        let (code, v) = send_json(self.running.info(), "POST", "/intake", &body);
+        assert_eq!(code, 200, "{body} {v}");
+        v
+    }
+
+    fn map(&self) -> Value {
+        self.get("/view/world")["panels"]["graph"]["data"].clone()
+    }
+
+    /// An entity's part of the map. Whatever its kind, what is attached to it adds up to
+    /// the totals on its node.
+    fn card(&self, id: &str) -> Value {
+        let card = self.get(&format!("/view/entity/{id}"))["overview"].clone();
+        for g in card["attached"].as_array().unwrap() {
+            let kind = g["type"].as_str().unwrap();
+            let total = match kind {
+                "topics" => continue,
+                _ => &card["node"]["totals"][kind],
+            };
+            assert_eq!(g["total"], *total, "{kind} of {id}");
+            let shown = total.as_u64().unwrap().min(3);
+            assert_eq!(g["items"].as_array().unwrap().len() as u64, shown);
+        }
+        card
+    }
+
+    fn page(&self, id: &str, page: usize) -> Value {
+        let path = format!("/view/entity/{id}/records?page={page}");
+        let (code, v) = send_json(self.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{path} {v}");
+        v
+    }
+}
+
+fn validate(name: &str, view: &Value) {
+    let text = fs::read_to_string(repo("web/schema").join(format!("{name}.schema.json"))).unwrap();
+    let schema: Value = serde_json::from_str(&text).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    if let Some(e) = validator.iter_errors(view).next() {
+        panic!("{e} at {} in {view}", e.instance_path())
+    }
+}
+
+fn node<'m>(map: &'m Value, id: &str) -> &'m Value {
+    let nodes = map["nodes"].as_array().unwrap();
+    nodes
+        .iter()
+        .find(|n| n["id"] == id)
+        .unwrap_or_else(|| panic!("{id} is not on the map: {map}"))
+}
+
+fn links<'m>(map: &'m Value, from: &str, to: &str) -> Vec<&'m Value> {
+    let ends = |l: &&Value| {
+        (l["from"] == from && l["to"] == to)
+            || (l["known"] == "observed" && l["from"] == to && l["to"] == from)
+    };
+    map["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(ends)
+        .collect()
+}
+
+const HARBOUR: &[(&str, &str)] = &[
+    (
+        "harbour/pack.yaml",
+        "pack: harbour\nversion: 0.1.0\nkernel: '>=1.0 <2.0'\npurpose: an invented harbour\n",
+    ),
+    (
+        "harbour/kinds/berth.yaml",
+        "kind: harbour/berth
+version: 1
+about: a place where one boat ties up, such as berth 4
+keys: [berth_no]
+attributes:
+  arrivals:
+    type: number
+    unit: boats
+    about: boats that tied up, counted from your records
+    observer: {count: {event: harbour/moored}}
+  stay: {type: number, unit: hours, about: how long you expect a boat to stay}
+events:
+  harbour/moored:
+    version: 1
+    about: a boat tied up at the berth
+    fields:
+      length: {type: number, unit: metres}
+  harbour/left:
+    version: 1
+    about: the boat left the berth
+relations:
+  harbour/run_by:
+    version: 1
+    about: the office that assigns the berth
+    to: harbour/office
+",
+    ),
+    (
+        "harbour/kinds/office.yaml",
+        "kind: harbour/office\nversion: 1\n",
+    ),
+    (
+        "harbour/behaviours/stay.yaml",
+        "behaviour: harbour/stay-v1
+kind: harbour/berth
+about: a boat leaves after the stay you expect
+governs: {event: harbour/left}
+form: stated_range
+form_version: '1'
+grounding: assumed
+on: [harbour/moored]
+reads: [stay]
+emits: [harbour/left]
+params: {delay: stay, unit: hours}
+assumed: {param: delay, low: 2, best: 4, high: 8, sure: 0.8}
+",
+    ),
+];
+
+/// What the harbour pack says about the map.
+const TUNED: (&str, &str) = (
+    "harbour/map.yaml",
+    "groups: {The waterfront: [harbour/berth, harbour/office]}
+depends_on: [harbour/run_by]
+lead: {harbour/berth: [arrivals]}
+",
+);
+
+/// Point 7: a pack tunes its part of the map with data alone.
+#[test]
+fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
+    let things: &[Thing] = &[
+        ("berth-4", "harbour/berth", &[("berth_no", "B4")], &[]),
+        ("north-office", "harbour/office", &[], &[]),
+        ("south-office", "harbour/office", &[], &[]),
+        ("tank-a", "_toy/tank", &[("tag", "A")], &[]),
+        ("pump-1", "_toy/pump", &[("serial", "P-001")], &[]),
+    ];
+    // Beside `run_by`, a relation that is not a dependency.
+    let mut berth = HARBOUR[1].1.to_owned();
+    berth.push_str(
+        "  harbour/near:
+    version: 1
+    about: the office next to the berth
+    to: harbour/office
+",
+    );
+    let plain = [HARBOUR[0], (HARBOUR[1].0, &*berth), HARBOUR[2], HARBOUR[3]];
+    let read = |name: &str, own: &[(&str, &str)]| {
+        let w = World::new(name, &["_toy"], own, things);
+        for (kind, from, to) in [
+            ("harbour/run_by", "berth-4", "north-office"),
+            ("harbour/near", "berth-4", "south-office"),
+            ("_toy/fed_by", "tank-a", "pump-1"),
+        ] {
+            let r = Relation {
+                kind: kind.into(),
+                from: from.into(),
+                to: to.into(),
+                since: t("2026-10-01T00:00:00Z"),
+                until: None,
+            };
+            let db = w.running.shared().db();
+            db.put_relation(&r, t(ADDED)).unwrap();
+        }
+        let map = w.map();
+        let first = w.card("berth-4")["details"]["attributes"][0]["name"].clone();
+        let groups: Vec<Value> = map["groups"].as_array().unwrap().clone();
+        let names = groups
+            .iter()
+            .map(|g| g["name"].as_str().unwrap().to_owned());
+        let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
+        let scores = ["north-office", "south-office", "pump-1"].map(score);
+        w.running.stop();
+        (names.collect::<Vec<_>>(), groups, scores, first)
+    };
+    let (names, _, [north, south, pump], first) = read("map-untuned", &plain);
+    assert_eq!(names, ["pump", "tank", "berth", "office"]);
+    assert!(
+        north > 0 && north == south && south == pump,
+        "every link counts"
+    );
+    assert_eq!(first, "stay", "the one a behaviour reads");
+
+    let tuned = [&plain[..], &[TUNED]].concat();
+    let (names, groups, [north, south, pump], first) = read("map-tuned", &tuned);
+    assert_eq!(names, ["The waterfront", "pump", "tank"]);
+    assert_eq!(groups[0]["kinds"], json!(["berth", "office"]));
+    assert_eq!(groups[0]["entities"], 3);
+    assert!(
+        north > 0 && south == 0,
+        "only what it lists: {north} {south}"
+    );
+    assert_eq!(pump, north, "another pack's links are not touched");
+    assert_eq!(first, "arrivals");
+}
+
+/// A file that names what its pack does not declare is refused when the pack is added.
+#[test]
+fn a_pack_whose_map_file_is_wrong_is_not_installed() {
+    for (text, says) in [
+        (
+            "groups: {Docks: [harbour/pier]}",
+            "harbour/pier is not a kind",
+        ),
+        (
+            "groups: {Docks: [people/person]}",
+            "people/person is not a kind",
+        ),
+        (
+            "groups: {A: [harbour/berth], B: [harbour/berth]}",
+            "two groups",
+        ),
+        (
+            "depends_on: [harbour/owned_by]",
+            "not a relation of this pack",
+        ),
+        ("lead: {harbour/berth: [depth]}", "has no attribute depth"),
+        ("colour: blue", "`groups`, `depends_on` and `lead`"),
+    ] {
+        let root = folder("map-file");
+        let db = Db::open(&root).unwrap();
+        let add = |text: &str| {
+            let mut pack = intake::packs::Folder::new(&db).unwrap();
+            for (path, text) in HARBOUR.iter().copied().chain([(TUNED.0, text)]) {
+                let path = path.strip_prefix("harbour/").unwrap();
+                pack.put(path, text.as_bytes()).unwrap();
+            }
+            intake::packs::add(&db, pack, &[]).map_err(|e| format!("{e:#}"))
+        };
+        let why = add(text).unwrap_err();
+        assert!(why.contains(says) && why.contains("map.yaml"), "{why}");
+        assert!(!root.join("packs/harbour").exists());
+        add(TUNED.1).unwrap();
+    }
+}
+
+/// Points 1, 5 and 6: nothing in the app's code changes for a pack to be on the map.
+#[test]
+fn every_kind_of_an_installed_pack_is_on_the_map() {
+    let w = World::new(
+        "map-packs",
+        &["_toy"],
+        HARBOUR,
+        &[
+            (
+                "tank-a",
+                "_toy/tank",
+                &[("tag", "A")],
+                &[("capacity", 100.)],
+            ),
+            ("pump-1", "_toy/pump", &[("serial", "P-001")], &[]),
+            (
+                "berth-4",
+                "harbour/berth",
+                &[("berth_no", "B4")],
+                &[("stay", 5.)],
+            ),
+            ("south-office", "harbour/office", &[], &[]),
+        ],
+    );
+    w.saw("_toy/level", LATELY, &["tank-a"], &[("litres", "66")]);
+    w.saw(
+        "_toy/level",
+        "2026-11-20T10:00:00Z",
+        &["tank-a"],
+        &[("litres", "30")],
+    );
+    w.saw("_toy/filled", LATELY, &["pump-1"], &[("litres", "36")]);
+    w.saw("harbour/moored", LATELY, &["berth-4"], &[("length", "11")]);
+    let map = w.map();
+
+    let groups: BTreeMap<&str, &Value> = map["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (g["id"].as_str().unwrap(), g))
+        .collect();
+    assert_eq!(
+        groups.keys().copied().collect::<Vec<_>>(),
+        ["_toy/pump", "_toy/tank", "harbour/berth", "harbour/office"]
+    );
+    assert_eq!(map["start"], "berth-4", "no exchange: the newest record");
+    assert_eq!(groups["harbour/berth"]["name"], "berth");
+    assert_eq!(groups["harbour/berth"]["entities"], 1);
+    assert_eq!(groups["harbour/berth"]["active"], 1);
+    assert_eq!(groups["harbour/office"]["quiet"], 1);
+
+    for (id, kind, records) in [
+        ("tank-a", "_toy/tank", 2),
+        ("pump-1", "_toy/pump", 1),
+        ("berth-4", "harbour/berth", 1),
+    ] {
+        let n = node(&map, id);
+        assert_eq!(n["group"], kind);
+        assert_eq!(n["state"], "active", "{n}");
+        assert_eq!(n["last"], "2026-11-28", "{n}");
+        assert_eq!(n["totals"]["records"], records, "{n}");
+        assert!(n["score"].as_u64().unwrap() > 0, "{n}");
+        let card = w.card(id);
+        assert_eq!(&card["node"], n, "the card and the map hold one answer");
+        assert_eq!(card["recent"].as_array().unwrap().len(), records);
+        assert_eq!(card["details"]["about"], i_about(&w, kind));
+    }
+
+    let tank = w.card("tank-a");
+    let said = |name: &str| {
+        let all = tank["details"]["attributes"].as_array().unwrap();
+        all.iter().find(|a| a["name"] == name).unwrap().clone()
+    };
+    let level = said("level");
+    assert_eq!(
+        (&level["value"], &level["unit"], &level["known"]),
+        (&json!("66"), &json!("litres"), &json!("observed"))
+    );
+    let capacity = said("capacity");
+    assert_eq!(
+        (&capacity["value"], &capacity["known"]),
+        (&json!("100"), &json!("stated"))
+    );
+    assert_eq!(
+        tank["details"]["events"][0],
+        json!({"kind":"_toy/level","name":"level","about":"a reading of the water in one tank","count":2,"last":"2026-11-28"})
+    );
+    assert_eq!(tank["recent"][0]["title"], "Level");
+    assert_eq!(tank["recent"][0]["body"], "66 litres");
+
+    let berth = w.card("berth-4");
+    assert_eq!(
+        berth["details"]["attributes"],
+        json!([
+            {"name":"stay","about":"how long you expect a boat to stay","unit":"hours","value":"5","known":"stated"},
+            {"name":"arrivals","about":"boats that tied up, counted from your records","unit":"boats","value":"1","known":"observed"},
+        ])
+    );
+
+    // A kind that declares nothing but its name.
+    let bare = node(&map, "south-office");
+    assert_eq!(
+        (&bare["name"], &bare["kind"], &bare["state"]),
+        (&json!("south-office"), &json!("office"), &json!("quiet"))
+    );
+    assert_eq!(
+        (&bare["score"], &bare["totals"]["records"]),
+        (&json!(0), &json!(0))
+    );
+    let bare = w.card("south-office");
+    assert_eq!(
+        bare["details"],
+        json!({"about":"","attributes":[],"events":[]})
+    );
+    w.running.stop();
+}
+
+fn i_about(w: &World, kind: &str) -> Value {
+    let world = w.get("/view/world");
+    let kinds = world["panels"]["kinds"]["data"]["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    kinds.iter().find(|k| k["name"] == kind).unwrap()["about"].clone()
+}
+
+/// Point 4: a pack's keys and events join a record, for any kind.
+#[test]
+fn a_receipt_a_balance_and_a_message_count_alike() {
+    let w = World::new(
+        "map-join",
+        &["delivery", "money", "people"],
+        &[],
+        &[
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "S-17"), ("name", "Kestrel Paper")],
+                &[],
+            ),
+            (
+                "everyday",
+                "money/account",
+                &[("account", "00004217"), ("name", "Everyday")],
+                &[],
+            ),
+            (
+                "power",
+                "money/contract",
+                &[("payee", "INVENTED POWER CO")],
+                &[],
+            ),
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+        ],
+    );
+    let records = |id: &str| node(&w.map(), id)["totals"]["records"].as_u64().unwrap();
+    for id in ["kestrel", "everyday", "power", "maya"] {
+        assert_eq!(records(id), 0, "{id}");
+    }
+    // Named by the entity's id, as a pack's own layouts name it.
+    w.saw(
+        "delivery/received",
+        LATELY,
+        &["kestrel"],
+        &[("quantity", "40")],
+    );
+    // Named by the key its kind declares, where an export writes no id of the app.
+    w.saw(
+        "delivery/received",
+        LATELY,
+        &["S-17"],
+        &[("quantity", "12")],
+    );
+    // A declared key that a record holds in a field of the same name.
+    w.saw(
+        "delivery/ordered",
+        LATELY,
+        &["po-9"],
+        &[("supplier_id", "s-17")],
+    );
+    assert_eq!(records("kestrel"), 3);
+    let kestrel = w.card("kestrel");
+    let receipts = kestrel["details"]["attributes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "receipts")
+        .unwrap()
+        .clone();
+    assert_eq!(receipts["value"], "2", "{receipts}");
+
+    w.saw(
+        "money/balance",
+        LATELY,
+        &["everyday"],
+        &[("amount", "6535.15"), ("currency", "USD")],
+    );
+    w.saw(
+        "transaction",
+        LATELY,
+        &[],
+        &[
+            ("account", "00004217"),
+            ("amount", "-52.85 USD"),
+            ("counterparty", "Invented  Power Co"),
+            ("source", "bank"),
+        ],
+    );
+    assert_eq!(
+        records("everyday"),
+        2,
+        "its balance, and the line its number is on"
+    );
+    assert_eq!(records("power"), 1, "the payee of that line");
+    assert_eq!(w.card("power")["recent"][0]["direction"], "Transaction");
+
+    w.message(
+        LATELY,
+        "maya@example.invalid",
+        &["sam@example.invalid"],
+        "Draft",
+    );
+    w.message(
+        "2026-11-29T10:00:00Z",
+        "sam@example.invalid",
+        &["maya@example.invalid"],
+        "Draft",
+    );
+    let map = w.map();
+    let maya = &node(&map, "maya")["totals"];
+    assert_eq!(
+        (&maya["records"], &maya["sent"], &maya["received"]),
+        (&json!(2), &json!(1), &json!(1))
+    );
+    w.saw(
+        "money/balance",
+        "2026-11-30T10:00:00Z",
+        &["everyday"],
+        &[("amount", "6000.10"), ("currency", "USD")],
+    );
+    let map = w.map();
+    assert_eq!(node(&map, "everyday")["last"], "2026-11-30");
+    assert_eq!(
+        map["start"], "maya",
+        "the last exchange decides where the map opens, not the bank's daily line"
+    );
+    w.running.stop();
+}
+
+/// #169: the test server's clock reads 1 December, independent of the machine's date.
+#[test]
+fn quiet_after_sixty_days_and_the_map_opens_on_an_active_entity() {
+    let w = World::new(
+        "map-quiet",
+        &["people", "_toy"],
+        &[],
+        &[
+            (
+                "lee",
+                "people/person",
+                &[("email", "lee@example.invalid")],
+                &[],
+            ),
+            ("tank", "_toy/tank", &[("tag", "A")], &[]),
+            ("empty", "_toy/tank", &[("tag", "B")], &[]),
+        ],
+    );
+    w.message(
+        "2026-10-02T09:00:00Z",
+        "lee@example.invalid",
+        &["sam@example.invalid"],
+        "Plans",
+    );
+    w.saw(
+        "_toy/level",
+        "2026-10-03T09:00:00Z",
+        &["tank"],
+        &[("litres", "1")],
+    );
+    // A future reading is already on file. It has not happened yet.
+    w.saw(
+        "_toy/level",
+        "2026-12-02T09:00:00Z",
+        &["empty"],
+        &[("litres", "2")],
+    );
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "quiet");
+    assert_eq!(node(&map, "tank")["state"], "active");
+    assert_eq!(
+        map["start"], "tank",
+        "a quiet exchange cannot take first place"
+    );
+    assert_eq!(node(&map, "empty")["state"], "quiet");
+    assert_eq!(node(&map, "empty")["last"], "");
+    assert_eq!(node(&map, "empty")["totals"]["records"], 1);
+    w.message(
+        LATELY,
+        "lee@example.invalid",
+        &["sam@example.invalid"],
+        "New plans",
+    );
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "active");
+    assert_eq!(map["start"], "lee");
+    w.running.stop();
+}
+
+#[test]
+fn open_decisions_requests_and_forecasts_keep_otherwise_quiet_entities_active() {
+    let w = World::new(
+        "map-open",
+        &["people"],
+        &[],
+        &[
+            (
+                "kim",
+                "people/person",
+                &[("email", "kim@example.invalid")],
+                &[],
+            ),
+            (
+                "lee",
+                "people/person",
+                &[("email", "lee@example.invalid")],
+                &[],
+            ),
+            (
+                "jo",
+                "people/person",
+                &[("email", "jo@example.invalid")],
+                &[],
+            ),
+            (
+                "reader99999",
+                "people/person",
+                &[("email", "reader@example.invalid")],
+                &[],
+            ),
+        ],
+    );
+    let s = w.running.shared();
+    let now = s.now();
+    let world = wire::world(s.db()).unwrap();
+    let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![]).unwrap();
+    let decision = advisor
+        .describe_candidates("Who can review?", &["lee".into(), "kim".into()], now)
+        .unwrap();
+    history::newest(s.db(), now);
+    let mut event = Event::draft(
+        "message",
+        now,
+        vec![],
+        BTreeMap::from([("sender_id".into(), Field::Text("jo@example.invalid".into()))]),
+    );
+    event.id = "ask".into();
+    let record = commitments::records::Record::of(1, event);
+    let items = commitments::Commitments::open(s.db()).unwrap();
+    let ask = items
+        .asked(
+            &record,
+            "Please reply.",
+            "Reply",
+            1.,
+            "local",
+            &commitments::NoPeople,
+            now,
+        )
+        .unwrap();
+    let map = w.map();
+    for (id, signal) in [
+        ("lee", "decisions"),
+        ("kim", "decisions"),
+        ("jo", "promises"),
+        ("reader99999", "forecasts"),
+    ] {
+        let n = node(&map, id);
+        assert_eq!(n["totals"]["records"], 0, "{id}");
+        assert_eq!(n["totals"][signal], 1, "{id}");
+        assert_eq!(n["state"], "active", "{id}");
+    }
+    advisor.dismiss(&decision.id, now).unwrap();
+    drop(advisor);
+    items.dismiss(&ask, &commitments::NoPeople, now).unwrap();
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "quiet");
+    assert_eq!(node(&map, "kim")["state"], "quiet");
+    assert_eq!(node(&map, "jo")["state"], "quiet");
+    assert_eq!(map["start"], "reader99999");
+    w.running.stop();
+}
+
+/// The records listed for an entity are the ones its node counts, and the places they
+/// name are read from any type of record (#166).
+#[test]
+fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
+    let w = World::new(
+        "map-records",
+        &["delivery", "money", "people"],
+        HARBOUR,
+        &[
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "S-17")],
+                &[],
+            ),
+            ("everyday", "money/account", &[("account", "00004217")], &[]),
+            ("berth-4", "harbour/berth", &[("berth_no", "B4")], &[]),
+            ("office", "harbour/office", &[], &[]),
+        ],
+    );
+    for n in 1..=21 {
+        let at = format!("2026-11-{n:02}T10:00:00Z");
+        w.saw("delivery/received", &at, &["S-17"], &[("quantity", "40")]);
+    }
+    w.saw("harbour/moored", LATELY, &["berth-4"], &[("length", "11")]);
+    w.saw(
+        "transaction",
+        LATELY,
+        &[],
+        &[
+            ("account", "00004217"),
+            ("counterparty", "Invented Press"),
+            ("memo", "Invoice at https://press.example.org/17."),
+            ("raw_ref", "https://bank.example.org/raw/1"),
+            ("source", "bank"),
+        ],
+    );
+    let map = w.map();
+    for (id, records) in [
+        ("kestrel", 21),
+        ("everyday", 1),
+        ("berth-4", 1),
+        ("office", 0),
+    ] {
+        let first = w.page(id, 1);
+        assert_eq!(node(&map, id)["totals"]["records"], records, "{id}");
+        assert_eq!(first["total"], records, "{id}");
+        let pages = first["pages"].as_u64().unwrap() as usize;
+        let days: Vec<String> = (1..=pages)
+            .flat_map(|n| w.page(id, n)["items"].as_array().unwrap().clone())
+            .map(|r| r["at"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(days.len(), records, "{id}");
+        assert!(days.windows(2).all(|d| d[0] > d[1]), "{id}: {days:?}");
+    }
+    let moored = &w.page("berth-4", 1)["items"][0];
+    assert_eq!(
+        (&moored["title"], &moored["body"], &moored["direction"]),
+        (
+            &json!("Moored"),
+            &json!("length 11 metres"),
+            &json!("Event")
+        )
+    );
+    let places = &w.card("everyday")["places"];
+    assert_eq!(
+        places["links"]["items"],
+        json!([{"name": "https://press.example.org/17", "at": LATELY, "source": "bank", "records": 1}])
+    );
+    assert_eq!(places["files"]["total"], 0);
+    assert_eq!(
+        w.card("office")["statements"],
+        json!([]),
+        "nothing is known of it, and nothing is modelled"
+    );
+    let why = ["kestrel", "berth-4", "everyday", "office"].map(|id| w.card(id)["why"].clone());
+    assert_eq!(
+        why,
+        [
+            "1 of 4. 21 records in 30 days.",
+            "2 of 4. 1 record in 30 days.",
+            "3 of 4. 1 record in 30 days.",
+            "4 of 4. No open items, counted links or recent records.",
+        ]
+    );
+    w.running.stop();
+}
+
+/// The rule the map had for people holds for every kind: an identifier two entities
+/// claim joins neither.
+#[test]
+fn an_identifier_two_entities_share_joins_neither() {
+    let w = World::new(
+        "map-shared-key",
+        &["delivery"],
+        &[],
+        &[
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "S-17")],
+                &[],
+            ),
+            (
+                "heron",
+                "delivery/supplier",
+                &[("supplier_id", "s-17")],
+                &[],
+            ),
+        ],
+    );
+    w.saw(
+        "delivery/received",
+        LATELY,
+        &["S-17"],
+        &[("supplier_id", "S-17")],
+    );
+    let map = w.map();
+    for id in ["kestrel", "heron"] {
+        assert_eq!(node(&map, id)["totals"]["records"], 0, "{id}");
+    }
+    w.running.stop();
+}
+
+/// Two people can be shown as Maya. A name is for reading, also where a kind lists it
+/// among its keys, so it joins nothing. The pack's other keys still do.
+#[test]
+fn a_display_name_joins_nothing() {
+    let w = World::new(
+        "map-names",
+        &["delivery", "people"],
+        &[],
+        &[
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid"), ("name", "Maya")],
+                &[],
+            ),
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "S-17"), ("name", "Kestrel Paper")],
+                &[],
+            ),
+        ],
+    );
+    w.message(LATELY, "Maya", &["sam@example.invalid"], "Hello");
+    w.message(LATELY, "sam@example.invalid", &["kestrel paper"], "Hello");
+    w.saw("delivery/ordered", LATELY, &["po-9"], &[("name", "Maya")]);
+    let map = w.map();
+    for id in ["maya", "kestrel"] {
+        assert_eq!(node(&map, id)["totals"]["records"], 0, "{id}");
+    }
+    w.saw("delivery/received", LATELY, &["S-17"], &[]);
+    assert_eq!(node(&w.map(), "kestrel")["totals"]["records"], 1);
+    w.running.stop();
+}
+
+/// What the app reads off a message is about that message, not a second record.
+#[test]
+fn a_reading_of_a_record_is_not_counted_as_another_record() {
+    let w = World::new(
+        "map-readings",
+        &["people"],
+        &[],
+        &[(
+            "maya",
+            "people/person",
+            &[("email", "maya@example.invalid")],
+            &[],
+        )],
+    );
+    let id = w.message(
+        LATELY,
+        "sam@example.invalid",
+        &["maya@example.invalid"],
+        "Draft",
+    );
+    w.saw("people/message", LATELY, &["maya"], &[("record", &id)]);
+    let maya = w.card("maya");
+    assert_eq!(maya["node"]["totals"]["records"], 1, "{maya}");
+    assert_eq!(maya["recent"].as_array().unwrap().len(), 1);
+    let events = maya["details"]["events"].as_array().unwrap();
+    let sent = events
+        .iter()
+        .find(|e| e["kind"] == "people/message")
+        .unwrap();
+    assert_eq!(
+        sent["count"], 1,
+        "the event its kind declares is still counted"
+    );
+    w.running.stop();
+}
+
+fn hypothesis_case() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../integrations/examples/hypothesis-world.json"
+    ))
+    .unwrap()
+}
+
+/// Issue 199: both sides of the case bear on the hypothesis, even though its
+/// arrows point out to the sources.
+#[test]
+fn a_hypothesis_ranks_above_its_supporting_and_challenging_sources() {
+    let w = World::new("map-evidence", &[], &[], &[]);
+    w.post(json!({"action":"import", "world":hypothesis_case(), "apply":true}));
+
+    let hypothesis = w.card("one-device");
+    assert_eq!(hypothesis["why"], "1 of 3. 2 links to evidence.");
+    // Medium support and strong challenge both add weight.
+    assert_eq!(hypothesis["node"]["score"], 5);
+    for id in ["design-talk", "pilot-report"] {
+        let source = w.card(id);
+        assert_eq!(source["node"]["totals"]["links"], 1);
+        assert_eq!(source["node"]["score"], 0);
+        assert!(!source["why"].as_str().unwrap().contains("points to it"));
+    }
+    w.running.stop();
+}
+
+#[test]
+fn a_dependency_and_a_link_to_evidence_count_at_opposite_ends() {
+    let w = World::new("map-mixed-links", &[], &[], &[]);
+    let mut case = hypothesis_case();
+    case["links"] = json!([
+        {"from":"one-device","to":"pilot-report","label":"Depends on",
+         "sentence":"The pilot tested the battery.","direction":"down","strength":"weak"},
+        {"from":"pilot-report","to":"design-talk","label":" supported by ",
+         "sentence":"The talk described the same design.","direction":"up","strength":"weak"}
+    ]);
+    w.post(json!({"action":"import", "world":case, "apply":true}));
+    let report = w.card("pilot-report");
+    assert_eq!(report["node"]["score"], 2);
+    assert_eq!(
+        report["why"],
+        "1 of 3. 1 link points to it. 1 link to evidence."
+    );
+    w.running.stop();
+}
+
+/// Point 1: a link carries fields, and says how it is known.
+#[test]
+fn a_link_says_how_it_is_known_and_what_is_behind_it() {
+    let w = World::new(
+        "map-links",
+        &["_toy", "people"],
+        &[],
+        &[
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+            (
+                "dan",
+                "people/person",
+                &[("email", "dan@example.invalid")],
+                &[],
+            ),
+            (
+                "eli",
+                "people/person",
+                &[("email", "eli@example.invalid")],
+                &[],
+            ),
+            ("tank-a", "_toy/tank", &[], &[]),
+            ("pump-1", "_toy/pump", &[], &[]),
+        ],
+    );
+    let db = w.running.shared().db();
+    let fed = |from: &str, to: &str, until: Option<&str>| {
+        let r = Relation {
+            kind: "_toy/fed_by".into(),
+            from: from.into(),
+            to: to.into(),
+            since: t("2026-10-01T00:00:00Z"),
+            until: until.map(t),
+        };
+        db.put_relation(&r, t(ADDED)).unwrap();
+    };
+    fed("tank-a", "pump-1", None);
+    let me = "sam@example.invalid";
+    w.message(
+        "2026-11-10T10:00:00Z",
+        me,
+        &["maya@example.invalid", "dan@example.invalid"],
+        "Plan",
+    );
+    w.message(
+        LATELY,
+        me,
+        &[
+            "maya@example.invalid",
+            "dan@example.invalid",
+            "eli@example.invalid",
+        ],
+        "Plan",
+    );
+    let draft = w.post(
+        json!({"action":"draft","input":{"mode":"link","name":"Supports","from":"maya","to":"dan",
+        "sentence":"Helps out.","answers":["up","strong"]}}),
+    );
+    w.post(json!({"action":"confirm","id":draft["id"]}));
+
+    let map = w.map();
+    let confirmed = links(&map, "maya", "dan");
+    assert_eq!(confirmed.len(), 1, "one link for the pair: {confirmed:?}");
+    let l = confirmed[0];
+    assert_eq!(
+        (&l["kind"], &l["known"], &l["strength"], &l["direction"]),
+        (
+            &json!("Supports"),
+            &json!("confirmed"),
+            &json!("strong"),
+            &json!("up")
+        )
+    );
+    assert_eq!(
+        (&l["records"], &l["since"]),
+        (&json!(2), &json!("2026-12-01T09:00:00Z"))
+    );
+    let seen = links(&map, "maya", "eli");
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        (&seen[0]["known"], &seen[0]["records"], &seen[0]["strength"]),
+        (&json!("observed"), &json!(1), &Value::Null)
+    );
+    assert_eq!(seen[0]["since"], "2026-11-28T10:00:00Z");
+    // A typed relation the store holds is the one the simulator plays.
+    let typed = links(&map, "tank-a", "pump-1");
+    assert_eq!(
+        (&typed[0]["kind"], &typed[0]["known"]),
+        (&json!("fed by"), &json!("confirmed"))
+    );
+    assert_eq!(node(&map, "maya")["totals"]["links"], 2);
+    assert_eq!(w.card("maya")["links"].as_array().unwrap().len(), 2);
+    assert_eq!(map["unlisted"], 0);
+
+    // A relation that has ended is not on the map.
+    fed("tank-a", "pump-1", Some("2026-11-02T00:00:00Z"));
+    assert!(links(&w.map(), "tank-a", "pump-1").is_empty());
+    w.running.stop();
+}
+
+/// `n` invented people: each one's id and address.
+fn people(n: usize) -> Vec<(String, String)> {
+    (0..n)
+        .map(|n| (format!("p{n:03}"), format!("p{n:03}@example.invalid")))
+        .collect()
+}
+
+fn world_of(name: &str, ids: &[(String, String)]) -> World {
+    let keys: Vec<[(&str, &str); 1]> = ids.iter().map(|(_, a)| [("email", a.as_str())]).collect();
+    let things: Vec<Thing> = ids
+        .iter()
+        .zip(&keys)
+        .map(|((id, _), k)| (id.as_str(), "people/person", &k[..], &[][..]))
+        .collect();
+    World::new(name, &["people"], &[], &things)
+}
+
+/// The total of statements is the length of the list on the card: what stands in memory,
+/// what you stated, and what the packs model for its kind. A kind with no model has none.
+#[test]
+fn the_statements_counted_are_the_ones_on_the_card() {
+    let supplier = |id: &'static str, stated: &'static [(&'static str, f64)]| -> Thing<'static> {
+        (
+            id,
+            "delivery/supplier",
+            &[("supplier_id", "S-17"), ("phone", "invented")],
+            stated,
+        )
+    };
+    let w = World::new(
+        "map-statements",
+        &["delivery", "people"],
+        HARBOUR,
+        &[
+            supplier("kestrel", &[("lead_days", 4.)]),
+            supplier("kestrel-ltd", &[]),
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+            (
+                "dan",
+                "people/person",
+                &[("email", "dan@example.invalid")],
+                &[],
+            ),
+            ("office", "harbour/office", &[], &[]),
+            ("berth-4", "harbour/berth", &[], &[]),
+        ],
+    );
+    let state = |about: &str, behaviour: &str| {
+        let claim = memory::Claim {
+            about: about.into(),
+            situation: "the draft is late".into(),
+            behaviour: behaviour.into(),
+        };
+        let s = w.running.shared();
+        memory::Memory::open(s.db())
+            .unwrap()
+            .state(&claim, s.now())
+            .unwrap();
+    };
+    state("maya", "asks for the date in writing");
+    state("maya", "replies within one day");
+    for id in ["kestrel", "kestrel-ltd"] {
+        state(id, "replies within one day");
+    }
+    let listed = |id: &str| {
+        let card = w.get(&format!("/view/entity/{id}"));
+        let beliefs = card["panels"]["beliefs"]["data"]["rows"].as_array();
+        let parts = card["modelled"].as_array().unwrap().iter();
+        beliefs.map_or(0, Vec::len) + parts.filter(|m| m["part"] != "Behaviour").count()
+    };
+    let counted = |map: &Value, id: &str| node(map, id)["totals"]["statements"].as_u64().unwrap();
+    let map = w.map();
+    for n in map["nodes"].as_array().unwrap() {
+        let id = n["id"].as_str().unwrap();
+        assert_eq!(counted(&map, id), listed(id) as u64, "{id}");
+    }
+    assert_eq!(counted(&map, "maya"), counted(&map, "dan") + 2);
+    assert_eq!(counted(&map, "kestrel"), counted(&map, "kestrel-ltd") + 1);
+    assert_eq!(counted(&map, "office"), 0);
+    assert!(counted(&map, "berth-4") > 0);
+    let merges = w.get("/view/world")["panels"]["found"]["data"]["merges"].clone();
+    w.post(json!({"action":"merge","id":merges[0]["id"]}));
+    let map = w.map();
+    let root = ["kestrel", "kestrel-ltd"]
+        .into_iter()
+        .find(|id| {
+            map["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["id"] == *id)
+        })
+        .unwrap();
+    assert_eq!(counted(&map, root), listed(root) as u64, "merged");
+    w.running.stop();
+}
+
+/// A record with everyone on it counts for each of them. It does not draw a line between
+/// every two.
+#[test]
+fn a_record_naming_a_crowd_is_counted_but_not_drawn() {
+    let ids = people(13);
+    let w = world_of("map-crowd", &ids);
+    let all: Vec<&str> = ids.iter().map(|(_, a)| a.as_str()).collect();
+    w.message(LATELY, "sam@example.invalid", &all, "All hands");
+    let map = w.map();
+    assert_eq!(map["links"], json!([]));
+    assert_eq!(
+        map["unlisted"],
+        13 * 12 / 2,
+        "nothing is left out without a count"
+    );
+    assert_eq!(node(&map, "p000")["totals"]["links"], 12);
+    assert_eq!(w.card("p000")["links"].as_array().unwrap().len(), 12);
+    w.running.stop();
+}
+
+/// A busy world has tens of thousands of pairs. The map lists the strongest, says how many
+/// more there are, and leaves none out of the cards.
+#[test]
+fn the_map_lists_the_pairs_with_the_most_records_and_counts_the_rest() {
+    let ids = people(120);
+    let w = world_of("map-pairs", &ids);
+    let me = "sam@example.invalid";
+    // Ten threads of twelve people, with 66 pairs in each.
+    let threads: Vec<Vec<&str>> = ids
+        .chunks(12)
+        .map(|c| c.iter().map(|(_, a)| a.as_str()).collect())
+        .collect();
+    for thread in &threads {
+        w.message(LATELY, me, thread, "Plan");
+    }
+    // The last thread has a second record, so its pairs come first.
+    w.message(LATELY, me, &threads[9], "Plan");
+    let map = w.map();
+    let links = map["links"].as_array().unwrap();
+    assert_eq!(links.len(), 500);
+    assert_eq!(map["caps"]["pairs"], 500);
+    assert_eq!(map["unlisted"], 10 * 66 - 500);
+    let records: Vec<u64> = links
+        .iter()
+        .map(|l| l["records"].as_u64().unwrap())
+        .collect();
+    assert_eq!(records[..66], [2; 66]);
+    assert!(records[66..].iter().all(|n| *n == 1));
+    for id in ["p000", "p107", "p119"] {
+        assert_eq!(node(&map, id)["totals"]["links"], 11, "{id}");
+        assert_eq!(w.card(id)["links"].as_array().unwrap().len(), 11, "{id}");
+    }
+    w.running.stop();
+}
+
+/// Point 10: whoever you exchange messages with, most first, whatever their kind.
+#[test]
+fn the_contacts_are_the_entities_with_messages_of_any_kind() {
+    let w = World::new(
+        "map-contacts",
+        &["delivery", "people"],
+        &[],
+        &[
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "orders@kestrel.invalid")],
+                &[],
+            ),
+            ("storage", "people/team", &[("name", "Storage")], &[]),
+        ],
+    );
+    let me = "sam@example.invalid";
+    w.message(
+        "2026-11-10T10:00:00Z",
+        me,
+        &["orders@kestrel.invalid"],
+        "Order",
+    );
+    w.message(LATELY, "orders@kestrel.invalid", &[me], "Order");
+    w.message(LATELY, me, &["maya@example.invalid"], "Draft");
+    assert_eq!(w.map()["contacts"], json!(["kestrel", "maya"]));
+    w.running.stop();
+}
+
+/// Point 7, with what a pack declares today: the attributes its behaviours read lead.
+#[test]
+fn the_attributes_a_packs_behaviours_read_lead_the_details() {
+    let order = |own: &[(&str, &str)]| {
+        let w = World::new(
+            "map-lead",
+            &[],
+            own,
+            &[("berth-4", "harbour/berth", &[], &[])],
+        );
+        let names: Vec<String> = w.card("berth-4")["details"]["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap().to_owned())
+            .collect();
+        w.running.stop();
+        names
+    };
+    assert_eq!(order(HARBOUR), ["stay", "arrivals"]);
+    let reads = HARBOUR[3].1.replace("[stay]", "[stay, arrivals]");
+    let tuned = [HARBOUR[0], HARBOUR[1], HARBOUR[2], (HARBOUR[3].0, &reads)];
+    assert_eq!(order(&tuned), ["arrivals", "stay"]);
+}
+
+/// Point 9: an entity the card keeps on this machine is marked so on the map, by the
+/// same rule, and so is one whose only tie to a restricted source is a pack's record.
+#[test]
+fn the_map_marks_what_the_card_keeps_on_this_machine() {
+    let w = World::new(
+        "map-access",
+        &["delivery", "people"],
+        &[],
+        &[
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+            (
+                "dan",
+                "people/person",
+                &[("email", "dan@example.invalid")],
+                &[],
+            ),
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "S-17")],
+                &[],
+            ),
+        ],
+    );
+    let root = w.running.shared().root().to_owned();
+    for source in ["default", "mail"] {
+        server::settings::set(&root, &format!("endpoints.{source}"), "hosted").unwrap();
+    }
+    server::settings::set(&root, "endpoints.private", "local").unwrap();
+    w.message(
+        LATELY,
+        "maya@example.invalid",
+        &["sam@example.invalid"],
+        "Draft",
+    );
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("sender_id", "dan@example.invalid"),
+            ("recipients", "[\"sam@example.invalid\"]"),
+            ("is_from_self", "false"),
+            ("source", "private"),
+        ],
+    );
+    w.saw(
+        "delivery/received",
+        LATELY,
+        &["kestrel"],
+        &[("source", "private")],
+    );
+    let sent_out = |id: &str| {
+        let (code, v) = send_json(w.running.info(), "POST", "/context", &json!({"entity":id}));
+        assert_eq!(code, 200, "{v}");
+        !v.as_str().unwrap().starts_with("http://127.0.0.1")
+    };
+    let marks = |map: &Value| {
+        ["maya", "dan", "kestrel"].map(|id| node(map, id)["local"].as_bool().unwrap())
+    };
+    assert_eq!(marks(&w.map()), [false, true, true]);
+    assert_eq!(
+        ["maya", "dan", "kestrel"].map(sent_out),
+        [true, false, false]
+    );
+    server::settings::set(&root, "endpoints.private", "hosted").unwrap();
+    assert_eq!(marks(&w.map()), [false; 3]);
+    assert!(["maya", "dan", "kestrel"].map(sent_out).iter().all(|x| *x));
+    w.running.stop();
+}
+
+/// Points 1 and 9: merged entities are one, and the model is worked out again each time.
+#[test]
+fn a_merged_entity_takes_both_halves_records_until_it_is_undone() {
+    let w = World::new(
+        "map-merge",
+        &["delivery"],
+        &[],
+        &[
+            (
+                "kestrel",
+                "delivery/supplier",
+                &[("supplier_id", "S-17"), ("phone", "invented")],
+                &[],
+            ),
+            (
+                "kestrel-ltd",
+                "delivery/supplier",
+                &[("supplier_id", "S-17"), ("phone", "invented")],
+                &[],
+            ),
+        ],
+    );
+    w.saw("delivery/received", LATELY, &["kestrel"], &[]);
+    w.saw("delivery/received", LATELY, &["kestrel-ltd"], &[]);
+    let merges = w.get("/view/world")["panels"]["found"]["data"]["merges"].clone();
+    let id = &merges[0]["id"];
+    w.post(json!({"action":"merge","id":id}));
+    let map = w.map();
+    assert_eq!(map["nodes"].as_array().unwrap().len(), 1);
+    let root = map["nodes"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(node(&map, &root)["totals"]["records"], 2);
+    let card = w.card(&root);
+    let receipts = card["details"]["attributes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "receipts")
+        .unwrap()
+        .clone();
+    assert_eq!(receipts["value"], "2");
+    let id = w.get("/view/world")["panels"]["found"]["data"]["merges"][0]["id"].clone();
+    w.post(json!({"action":"undo","id":id}));
+    let map = w.map();
+    for id in ["kestrel", "kestrel-ltd"] {
+        assert_eq!(node(&map, id)["totals"]["records"], 1, "{id}");
+    }
+    w.running.stop();
+}
+
+// ---------------------------------------------------------------------------
+// Point 3: no word of a pack in the map
+
+/// The code of a source file, without its comments.
+fn code(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap();
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("/*") {
+        out.push_str(&rest[..at]);
+        rest = rest[at..].split_once("*/").map_or("", |(_, r)| r);
+    }
+    out.push_str(rest);
+    out.lines()
+        .map(|l| match l.find("//") {
+            // Keep an address such as http://, which is not a comment.
+            Some(at) if at == 0 || !l[..at].ends_with(':') => &l[..at],
+            _ => l,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The words of a text: a pack's names are made of letters, digits, `_` and `/`.
+fn words(text: &str) -> BTreeSet<String> {
+    let part = |c: char| c.is_alphanumeric() || "_/".contains(c);
+    text.split(|c| !part(c))
+        .flat_map(|w| w.split('/').chain([w]))
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every name the shipped packs declare: kinds, keys, attributes, events and relations,
+/// whole and without the pack's own prefix.
+fn pack_words() -> BTreeSet<String> {
+    let root = folder("map-words");
+    copy_dir(&repo("packs"), &root.join("packs"));
+    let schema = wire::schema(&wire::packs(&root).unwrap()).unwrap();
+    let mut out = BTreeSet::new();
+    let mut name = |id: &str| {
+        out.insert(id.to_owned());
+        out.insert(id.rsplit('/').next().unwrap().to_owned());
+    };
+    for (id, kind) in &schema.kinds {
+        name(id.as_str());
+        kind.keys.iter().for_each(|k| name(k));
+        kind.attributes.keys().for_each(|a| name(a));
+        kind.events.keys().for_each(|e| name(e.as_str()));
+        kind.relations.keys().for_each(|r| name(r.as_str()));
+    }
+    out
+}
+
+#[test]
+fn no_word_of_a_pack_is_in_the_maps_code() {
+    // The kernel's own record types and fields are every pack's, such as `message`.
+    let kernel: BTreeSet<String> = kernel::schema::records::record_types()
+        .iter()
+        .flat_map(|(id, def)| {
+            [id.to_string()]
+                .into_iter()
+                .chain(def.fields.keys().cloned())
+        })
+        .collect();
+    // Ordinary words of the model and the screen that a pack also has as a name.
+    let shared = [
+        "name",
+        "handle",
+        "question",
+        "received",
+        "decisions",
+        "due",
+        "held",
+        "change",
+        "merged",
+    ];
+    let packs = pack_words();
+    for probe in [
+        "person",
+        "people/person",
+        "people/replied",
+        "replied",
+        "email",
+        "tank",
+        "supplier_id",
+        "people/reports_to",
+    ] {
+        assert!(packs.contains(probe), "{probe} is a pack's word");
+    }
+    let mut files = vec![
+        repo("web/src/screens/EntityDetails.tsx"),
+        repo("web/src/screens/KnowledgeMap.tsx"),
+        repo("web/src/screens/Attached.tsx"),
+        repo("web/src/view/map.ts"),
+    ];
+    files.extend(
+        fs::read_dir(repo("crates/server/src/map"))
+            .unwrap()
+            .map(|f| f.unwrap().path()),
+    );
+    assert!(files.len() > 4, "{files:?}");
+    let mut named = BTreeMap::new();
+    for file in files {
+        let found: Vec<String> = words(&code(&file))
+            .intersection(&packs)
+            .filter(|w| !kernel.contains(*w) && !shared.contains(&w.as_str()))
+            .cloned()
+            .collect();
+        if !found.is_empty() {
+            named.insert(file, found);
+        }
+    }
+    assert!(named.is_empty(), "a pack's words: {named:#?}");
+}
+
+// ---------------------------------------------------------------------------
+// Point 8: the model has a version and a written shape
+
+fn fields(v: &Value) -> Vec<&str> {
+    v.as_object().unwrap().keys().map(String::as_str).collect()
+}
+
+/// Readers rely on these names. Change one, and the version goes up with it.
+#[test]
+fn version_three_of_the_model_has_this_shape() {
+    let w = World::new(
+        "map-shape",
+        &["people"],
+        &[],
+        &[
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+            (
+                "dan",
+                "people/person",
+                &[("email", "dan@example.invalid")],
+                &[],
+            ),
+        ],
+    );
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("sender_id", "maya@example.invalid"),
+            (
+                "recipients",
+                r#"["sam@example.invalid", "dan@example.invalid"]"#,
+            ),
+            ("thread_id", "plan"),
+            ("subject", "Plan"),
+        ],
+    );
+    let map = w.map();
+    assert_eq!(map["version"], server::map::VERSION);
+    assert_eq!(
+        server::map::VERSION,
+        3,
+        "write down the shape of the new version below"
+    );
+    let mut shape = BTreeMap::from([
+        ("map", fields(&map)),
+        ("caps", fields(&map["caps"])),
+        ("group", fields(&map["groups"][0])),
+        ("node", fields(&map["nodes"][0])),
+        ("totals", fields(&map["nodes"][0]["totals"])),
+        ("link", fields(&map["links"][0])),
+    ]);
+    let card = w.card("maya");
+    shape.insert("details", fields(&card["details"]));
+    shape.insert("attribute", fields(&card["details"]["attributes"][0]));
+    shape.insert("event", fields(&card["details"]["events"][0]));
+    shape.insert("attached", fields(&card["attached"][0]));
+    let page = w.page("maya", 1);
+    shape.insert("places", fields(&card["places"]));
+    shape.insert("place", fields(&card["places"]["threads"]["items"][0]));
+    shape.insert("page", fields(&page));
+    shape.insert("record", fields(&page["items"][0]));
+    let written: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
+        (
+            "map",
+            vec![
+                "caps",
+                "contacts",
+                "description",
+                "groups",
+                "links",
+                "nodes",
+                "start",
+                "unlisted",
+                "version",
+            ],
+        ),
+        (
+            "caps",
+            vec![
+                "attached",
+                "contacts",
+                "crowd",
+                "links",
+                "page",
+                "pairs",
+                "places",
+                "records",
+                "results",
+                "shared",
+                "statements",
+                "topics",
+            ],
+        ),
+        (
+            "group",
+            vec![
+                "about", "active", "entities", "id", "kinds", "name", "quiet",
+            ],
+        ),
+        (
+            "node",
+            vec![
+                "col", "group", "id", "kind", "last", "local", "name", "row", "score", "scored",
+                "sources", "state", "totals",
+            ],
+        ),
+        (
+            "totals",
+            vec![
+                "decisions",
+                "forecasts",
+                "links",
+                "meetings",
+                "promises",
+                "received",
+                "records",
+                "sent",
+                "statements",
+                "turns",
+            ],
+        ),
+        (
+            "link",
+            vec![
+                "direction",
+                "from",
+                "kind",
+                "known",
+                "label",
+                "records",
+                "since",
+                "strength",
+                "to",
+            ],
+        ),
+        ("details", vec!["about", "attributes", "events"]),
+        ("attribute", vec!["about", "known", "name", "unit", "value"]),
+        ("event", vec!["about", "count", "kind", "last", "name"]),
+        ("attached", vec!["items", "sorted", "total", "type"]),
+        ("places", vec!["files", "links", "threads"]),
+        ("place", vec!["at", "name", "records", "source"]),
+        ("page", vec!["items", "page", "pages", "total"]),
+        ("record", vec!["at", "body", "direction", "source", "title"]),
+    ]);
+    assert_eq!(shape, written);
+    w.running.stop();
+}

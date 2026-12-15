@@ -4,8 +4,8 @@
 //! An event already has the envelope's `id`, `content_key`, `supersedes`, `type`,
 //! `source_ts` (as `at`), `recorded_at` and `deleted`. Every other envelope field goes in
 //! the event's `fields` under its envelope name. A field that holds a list or a map
-//! (`seen_via`, `recipients`, `attendees`, `responses`) is stored as JSON text, so the
-//! kernel's three value types carry it without loss.
+//! (`seen_via`, `recipients`, `attendees`, `responses`, `exdates`) is stored as JSON text,
+//! so the kernel's three value types carry it without loss.
 //!
 //! A message a machine sent carries `automated: true` and `automated_by`, the reason in
 //! words ([`automated`](super::automated), issue #128). The mark is not part of the content
@@ -90,7 +90,35 @@ pub struct CalendarEvent {
     /// Each attendee's answer, as the file states it.
     pub responses: BTreeMap<String, String>,
     pub recurrence: Option<String>,
+    /// The sittings taken out of a repeating event, each a time, or a date alone. None
+    /// when the source does not say which are off, or what it says cannot be read: an
+    /// empty list says that none is.
+    pub exdates: Option<Vec<String>>,
+    /// The time zone (IANA) a repeating event repeats in.
+    pub time_zone: Option<String>,
+    /// Set when this is one sitting of a repeating event, changed or cancelled.
+    pub sitting: Option<Sitting>,
     pub status: Option<String>,
+}
+
+/// Which sitting of a repeating event a record is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sitting {
+    /// The source's own id for the repeating event.
+    pub series_id: String,
+    /// When it would start by the event's rule: a time, or a date alone.
+    pub original_start: String,
+}
+
+impl Sitting {
+    pub(crate) fn put(&self, fields: &mut BTreeMap<String, Value>) {
+        for (name, value) in [
+            ("series_id", &self.series_id),
+            ("original_start", &self.original_start),
+        ] {
+            fields.insert(name.into(), Value::Text(value.clone()));
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -354,11 +382,18 @@ pub fn envelope(record: Record, occurrence: usize, origin: &Origin) -> Event {
                 ("body_text", &e.description),
                 ("location", &e.location),
                 ("recurrence", &e.recurrence),
+                ("time_zone", &e.time_zone),
                 ("status", &e.status),
             ] {
                 if let Some(v) = value {
                     fields.insert(name.into(), text(v));
                 }
+            }
+            if let Some(off) = &e.exdates {
+                fields.insert("exdates".into(), json(serde_json::json!(off)));
+            }
+            if let Some(sitting) = &e.sitting {
+                sitting.put(&mut fields);
             }
         }
         Body::Transaction(t) => {

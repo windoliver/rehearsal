@@ -167,7 +167,7 @@ fn extend_the_field_demo_with_a_second_station_on_the_same_relay() {
     let before = demo.view("world");
     let graph = &before["panels"]["graph"]["data"];
     assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
-    assert_eq!(graph["edges"].as_array().unwrap().len(), 1);
+    assert_eq!(graph["links"].as_array().unwrap().len(), 1);
     assert_eq!(import(extension, true)["applied"], true);
 
     // Reopen the map as a user returning to the same folder.
@@ -176,12 +176,12 @@ fn extend_the_field_demo_with_a_second_station_on_the_same_relay() {
     let world = demo.view("world");
     let graph = &world["panels"]["graph"]["data"];
     assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
-    let edges = graph["edges"].as_array().unwrap();
-    assert_eq!(edges.len(), 2);
+    let links = graph["links"].as_array().unwrap();
+    assert_eq!(links.len(), 2);
     for id in ["cedar-ridge", "harbor-point"] {
-        assert!(
-            edges.contains(&json!({"from":"north-relay","to":id,"label":"Adds delay · up medium"}))
-        );
+        let to = |l: &&Value| l["from"] == "north-relay" && l["to"] == id;
+        let link = links.iter().find(to).unwrap();
+        assert_eq!(link["label"], "Adds delay · up medium");
     }
 
     let original = simulate(&demo, "cedar-ridge");

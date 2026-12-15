@@ -4,14 +4,15 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 fn catalog(s: &Shared) -> Result<Catalog> {
-    Ok(Catalog::from_packs(
-        &wire::packs(s.root()).map_err(|e| anyhow!(e))?,
-    ))
+    Catalog::installed(s.db(), wire::packs(s.root()).map_err(anyhow::Error::msg)?)
 }
 
 fn title(row: &Statement) -> String {
     match &row.compiled {
         Some(Compiled::Claim(_)) => "Assumed belief".into(),
+        Some(Compiled::Move(c)) if c.opens.is_empty() => {
+            format!("Choice · {} · Not forecast", c.choice)
+        }
         Some(Compiled::Move(c)) => format!("Choice · {}", c.choice),
         Some(Compiled::Cue(c)) => format!("Trigger · {}", c.trigger),
         Some(Compiled::Measure(q)) => format!("Question · {}", q.question),
@@ -24,11 +25,12 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
     read(s, |s| {
         let cat = catalog(s)?;
         let statements = Library::new(s.db(), s.now())
+            .with_catalog(&cat)
             .statements()?
             .into_iter()
             .filter(|r| r.state != Standing::Rejected)
             .map(|r| {
-                json!({"id":r.id,"name":r.name,"text":r.text,"kind":r.kind,
+                json!({"id":r.id,"name":r.name,"chapter":r.chapter,"section":r.section,"text":r.text,"kind":r.kind,
                 "label":r.source_label(),"passage":r.passage,"state":r.state,"title":title(&r),
                 "helped":r.helped,"harmed":r.harmed})
             })
@@ -42,9 +44,28 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
                 })
             })
             .collect::<Vec<_>>();
-        Ok(json!({"statements":statements,"lessons":lessons,"templates":{
+        Ok(json!({"statements":statements,"lessons":lessons,"kinds":cat.kinds,"templates":{
             "move":cat.moves.keys().collect::<Vec<_>>(),"cue":cat.cues.keys().collect::<Vec<_>>(),
             "measure":cat.measures.keys().collect::<Vec<_>>()}}))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PackDraft {
+    ids: Vec<String>,
+    kind: String,
+}
+
+pub(super) async fn pack(State(s): State<Shared>, Json(b): Json<PackDraft>) -> Response {
+    read(s, move |s| {
+        let lock = crate::situations::writing(s.root());
+        let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let folder = Library::new(s.db(), s.now())
+            .with_catalog(&catalog(s)?)
+            .draft_pack(&b.ids, &b.kind)?;
+        Ok(json!({"folder":folder, "data":s.root()}))
     })
     .await
 }
@@ -82,7 +103,12 @@ pub(super) async fn draft<D: crate::remember::Door>(
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let rows = Library::new(s.db(), s.now()).draft_points(source, points)?;
         let mut reply = updated(s);
-        reply["first"] = json!(rows[0].id);
+        reply["first"] = json!(
+            rows.iter()
+                .find(|r| r.state == Standing::Draft)
+                .unwrap_or(&rows[0])
+                .id
+        );
         Ok(reply)
     })
     .await
@@ -131,7 +157,9 @@ fn matches(row: &Statement, sit: &situations::Situation, c: &situations::Drafted
         }
 }
 pub(super) fn applicable(s: &Shared, sit: &situations::Situation) -> Result<Vec<Value>> {
-    let rows = Library::new(s.db(), s.now()).statements()?;
+    let rows = Library::new(s.db(), s.now())
+        .with_catalog(&catalog(s)?)
+        .statements()?;
     Ok(rows
         .iter()
         .filter(|r| r.state == Standing::InUse)
@@ -164,7 +192,8 @@ pub(super) async fn take(
         let sit = a.situation(&id)?;
         let choice = sit.choices.iter().find(|c| c.choice.as_str() == b.choice).context("Unknown choice")?;
         let now = s.now();
-        let lib = Library::new(s.db(), now);
+        let cat = catalog(s)?;
+        let lib = Library::new(s.db(), now).with_catalog(&cat);
         let rows = lib.statements()?.into_iter().filter(|r| b.methods.contains(&r.id) && matches(r, &sit, choice)).collect::<Vec<_>>();
         ensure!(rows.len() == b.methods.len(), "This guidance no longer applies");
         let taken = a.take(&id, &b.choice, now)?;

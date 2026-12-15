@@ -9,10 +9,12 @@ mod mcp;
 mod other;
 mod sessions;
 mod transport;
+mod zones;
 pub use transport::{Http, Request, Response, Transport};
 
+use crate::files::calendar::exclusions_in;
 use crate::files::envelope::{
-    self, Body, CalendarEvent, Message, Origin, Recipients, Record, handle,
+    self, Body, CalendarEvent, Message, Origin, Recipients, Record, Sitting, handle,
 };
 use kernel::{
     api::{Cursor, Page, Source, SourceError},
@@ -20,7 +22,7 @@ use kernel::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
-use std::cell::Cell;
+use std::{cell::Cell, collections::BTreeSet};
 use url::Url;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -187,22 +189,41 @@ impl<'a> Reader<'a> {
         }
     }
     fn event(&self, from: &Cursor, id: &str, at: Time, edit: Option<Time>, body: Body) -> Event {
+        self.enveloped(from, self.record(id, at, edit, body), 0)
+    }
+    fn record(&self, id: &str, at: Time, edit: Option<Time>, body: Body) -> Record {
+        Record {
+            account_id: self.config.account.clone(),
+            native_id: id.into(),
+            source_ts: at,
+            edited_at: edit,
+            body,
+        }
+    }
+    /// The events of one read of a calendar. A sitting changed but not moved has its
+    /// series' content key. It is the second of the two, as it is in a file.
+    fn meetings(&self, from: &Cursor, records: Vec<Record>) -> Vec<Event> {
+        let sitting = |r: &Record| matches!(&r.body, Body::Event(e) if e.sitting.is_some());
+        let others: BTreeSet<String> = records
+            .iter()
+            .filter(|r| !sitting(r))
+            .map(Record::content_key)
+            .collect();
+        records
+            .into_iter()
+            .map(|r| {
+                let second = sitting(&r) && others.contains(&r.content_key());
+                self.enveloped(from, r, usize::from(second))
+            })
+            .collect()
+    }
+    fn enveloped(&self, from: &Cursor, record: Record, occurrence: usize) -> Event {
         let origin = Origin {
             source: from.source.to_string(),
             fetched_at: self.now,
             raw_ref: String::new(),
         };
-        let mut e = envelope::envelope(
-            Record {
-                account_id: self.config.account.clone(),
-                native_id: id.into(),
-                source_ts: at,
-                edited_at: edit,
-                body,
-            },
-            0,
-            &origin,
-        );
+        let mut e = envelope::envelope(record, occurrence, &origin);
         let method = match self.config.kind {
             Kind::Imessage => "local_db",
             Kind::Mcp => "mcp",
@@ -299,6 +320,21 @@ fn segment(s: &str) -> String {
         .collect::<String>()
         .replace('+', "%20")
 }
+/// Which sitting of a repeating event a Google item is, if it is one.
+fn sitting(item: &Json) -> Result<Option<Sitting>, String> {
+    let Some(series) = item["recurringEventId"].as_str() else {
+        return Ok(None);
+    };
+    let original = &item["originalStartTime"];
+    let original_start = match original["date"].as_str() {
+        Some(day) => day.to_owned(),
+        None => instant(field(original, "dateTime")?)?.to_string(),
+    };
+    Ok(Some(Sitting {
+        series_id: series.to_owned(),
+        original_start,
+    }))
+}
 fn calendar_event(item: &Json, graph: bool) -> Result<CalendarEvent, String> {
     let date = |v: &Json| {
         if let Some(d) = v["date"].as_str() {
@@ -331,6 +367,11 @@ fn calendar_event(item: &Json, graph: bool) -> Result<CalendarEvent, String> {
             attendees.push(name);
         }
     }
+    // Google gives a repeating event's rule as lines, the sittings taken out among them,
+    // and each changed or cancelled sitting as an item. Microsoft gives a pattern, and what
+    // became of its sittings only when asked for one series (`graph`).
+    let zone = item["start"]["timeZone"].as_str();
+    let lines: Option<Vec<String>> = serde_json::from_value(item["recurrence"].clone()).ok();
     Ok(CalendarEvent {
         organiser: address(&item["organizer"]).unwrap_or_default(),
         start: date(&item["start"])?,
@@ -353,6 +394,9 @@ fn calendar_event(item: &Json, graph: bool) -> Result<CalendarEvent, String> {
         attendees,
         responses,
         recurrence: (!item["recurrence"].is_null()).then(|| item["recurrence"].to_string()),
+        exdates: lines.as_ref().and_then(|l| exclusions_in(l, zone)),
+        time_zone: lines.and(zone).map(String::from),
+        sitting: sitting(item)?,
         // Graph gives no status; it marks a cancelled meeting and keeps it.
         status: if graph {
             (item["isCancelled"] == true).then(|| "cancelled".into())

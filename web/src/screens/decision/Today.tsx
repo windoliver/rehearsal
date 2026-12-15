@@ -1,6 +1,7 @@
 import { ForYou, type Personal } from "./ForYou";
 import { StatusNote } from "./StatusNote";
 import { Thinking } from "./Thinking";
+import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
 import { useRef, useState } from "react";
@@ -87,6 +88,7 @@ export type TodayData = Base & {
     questions?: Record<string, string>;
   };
   sync?: string;
+  pendingRecords: number;
   board: {
     daily_limit: number;
     today: Nudge[];
@@ -167,64 +169,6 @@ function Review({ review: r }: { review: NonNullable<Check["review"]> }) {
   );
 }
 
-function SituationFields({ people, starters }: Pick<TodayData, "people" | "starters">) {
-  const [about, select] = useState(people.length === 1 ? people[0] : "");
-  const [text, edit] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
-  const subject = starters.subjects[about];
-  const examples = subject ? starters.examples[subject.kind] : [];
-  return (
-    <>
-      <label>
-        About whom or what?
-        <select name="about" value={about} onChange={(e) => select(e.target.value)}>
-          <option value="">Find a name in my description</option>
-          {people.map((id) => {
-            const { name, kind } = starters.subjects[id];
-            return <option key={id} value={id}>{name || sentence(id)} · {pretty(kind)}</option>;
-          })}
-        </select>
-      </label>
-      <label>
-        Situation in your words
-        <textarea
-          ref={field}
-          name="text"
-          required
-          rows={2}
-          autoFocus
-          placeholder="What are you trying to decide?"
-          value={text}
-          onChange={(e) => edit(e.target.value)}
-        />
-      </label>
-      {!text.trim() && examples.length > 0 && (
-        <div>
-          <h3 className="ai-h">Or start with an example</h3>
-          <div className="chips">
-            {examples.map((move) => {
-              const question = "Should I " + move.replace(/[.?!]+$/, "") + "?";
-              return (
-                <button
-                  type="button"
-                  key={move}
-                  className="chip"
-                  onClick={() => {
-                    edit(question);
-                    field.current?.focus();
-                  }}
-                >
-                  {question}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
 type Update = {token:string;entity:string;kind:string;name:string;reason:string;detail:string;at:string};
 function Changes({updates,busy,mark}:{updates:Update[];busy:boolean;mark:(ids:string[])=>void}) {
   const [all,showAll] = useState(false);
@@ -244,9 +188,9 @@ function Changes({updates,busy,mark}:{updates:Update[];busy:boolean;mark:(ids:st
 }
 
 export function LiveToday() {
-  const { vs, data: v, busy, post, notice } = useRemote<TodayData>("/view/today");
+  const { vs, data: v, busy, post, notice, refresh } = useRemote<TodayData>("/view/today");
   const [describe, open] = useState(() => new URLSearchParams(location.search).has("describe"));
-  const [newId, added] = useState("");
+  const [box, setBox] = useState(emptyBox);
   const [sample, trySample] = useState(false);
   const handoff = useRef<HTMLDetailsElement>(null);
   const board = v?.board;
@@ -258,6 +202,15 @@ export function LiveToday() {
   const missed = board?.missed ?? [];
   const held = v?.cards.filter((c) => c.verdict?.shown === "held_back") ?? [];
   const cards = v?.cards.filter((c) => !held.includes(c) && ![...later, ...missed, ...grouped].some((n) => n.of === c.id)) ?? [];
+  const capture = v && {
+    box,
+    set: setBox,
+    known: v.people.map((id) => ({ id, name: v.starters.subjects[id].name || sentence(id), kind: v.starters.subjects[id].kind })),
+    examples: v.starters.examples,
+    // The first person saved ends the first run. The box stays open with the rest.
+    onSave: () => open(true),
+    onSaved: () => refresh(),
+  };
   // An empty weekly review can already exist on first launch. Never cover a
   // decision, commitment or check-in that needs an answer.
   if (
@@ -268,6 +221,7 @@ export function LiveToday() {
     return (
       <Frame vs={vs} title="Today">
         <Head title="Today" summary="Compare your options and practise a message before you decide." />
+        <Capture {...capture!} primary={!v.hasRecords} />
         <Section id="today.situations" title="Your first decision" note="You choose what to share">
           <ol className="first-steps">
             <li><Pixel icon="mail" /><b>Bring one conversation</b>Tell your agent “use this chat”, share a file or pick a thread in <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link> or <Link href="/sources?connect=slack">Slack</Link>.</li>
@@ -276,7 +230,7 @@ export function LiveToday() {
           </ol>
           <div className="actions">
             {v.hasRecords ? <Link className="btn btn-p" href="/world">Review in World</Link> :
-              <Link className="btn btn-p" href="/sources">Add a source</Link>}
+              <Link className="btn" href="/sources">Add a source</Link>}
             {!v.hasRecords && <button className="btn" type="button" onClick={() => {
               trySample(true);
               if (handoff.current) handoff.current.open = true;
@@ -390,59 +344,33 @@ export function LiveToday() {
             {cards.length === 0 && held.length > 0
               ? "You can compare choices even when a recommendation is held back."
               : `${cards.length} to decide · ${held.length} held back · ${v.items.you_owe.length + v.items.owed_to_you.length} open action items.`}{" "}
-            {v.sync && "Last sync " + v.sync + ". "}
+            {v.pendingRecords > 0 ? (
+              <span role="status">
+                {v.pendingRecords} {v.pendingRecords === 1 ? "record" : "records"} waiting to be read.{" "}
+                Model reads, if enabled, wait for the next scheduled run.{" "}
+              </span>
+            ) : v.sync && "Last sync " + v.sync + ". "}
             {(!v.sync || !v.people.length) && <Link href="/sources">Add a source</Link>}
           </>
         )
       }
     >
+      {capture && describe && (
+        <Capture
+          {...capture}
+          primary
+          focus
+          onClose={() => {
+            open(false);
+            setBox(emptyBox);
+          }}
+        />
+      )}
       {v && board && (
         <div className="cols">
           <div className="stack">
             <ForYou v={v} visible={[...cards, ...held]} busy={busy} save={goal=>void post("/decision/priority",goal)} />
             {!!v.updates?.length && <Changes updates={v.updates} busy={busy} mark={ids=>void post("/decision/seen",ids)} />}
-            {describe &&
-              (v.people.length === 0 ? (
-                <div className="interview">
-                  <p>First, add the person this situation is about. Then come back here to describe it.</p>
-                  <div className="actions">
-                    <Link className="btn btn-p" href="/world?add=person">
-                      Add someone in World
-                    </Link>
-                    <button className="btn" onClick={() => open(false)}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <form
-                  className="interview"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const fields = new FormData(e.currentTarget);
-                    const r = await post<{ described: string }>("/recommend", {
-                      wait_ms: 0,
-                      text: fields.get("text"),
-                      about: fields.get("about") || undefined,
-                    });
-                    if (r) {
-                      added(r.described);
-                      open(false);
-                    }
-                  }}
-                >
-                  <SituationFields people={v.people} starters={v.starters} />
-                  <div className="actions">
-                    <button disabled={busy} className="btn btn-p" data-simulating={busy}>
-                      {busy ? "Simulating…" : "Add situation"}
-                    </button>
-                    <button className="btn" type="button" onClick={() => open(false)}>
-                      Cancel
-                    </button>
-                    <span>Compare the available choices. Nothing is sent.</span>
-                  </div>
-                </form>
-              ))}
             {(cards.length > 0 || (!held.length && !describe)) && (
               <Section id="today.situations" title="Situations" bare empty={!cards.length && !suggest ? "No situation needs a decision today." : undefined}>
                 {subject && starter && suggest && <NextDecision id={subject} name={starter.name ?? sentence(subject)}
@@ -467,7 +395,7 @@ export function LiveToday() {
                 name="Held back"
                 count={held.length}
                 note="Kept for up to 14 days"
-                open={held.some((s) => s.id === newId) || (!cards.length && held.length === 1)}
+                open={held.some((s) => box.done.some((d) => d.href === "/s/" + key(s.id))) || (!cards.length && held.length === 1)}
               >
                 {held.map(card)}
               </CountedList>

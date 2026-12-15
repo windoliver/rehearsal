@@ -178,15 +178,34 @@
     "Graph": {
       "type": "object",
       "properties": {
-        "activity": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Activity"
-          }
+        "version": {
+          "type": "number",
+          "const": 3,
+          "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
           "$ref": "#/definitions/Text",
           "description": "The graph in words, for a screen reader."
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Prefer active entities, then the last exchange, then the newest record."
+        },
+        "caps": {
+          "$ref": "#/definitions/MapCaps"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GraphGroup"
+          }
         },
         "nodes": {
           "type": "array",
@@ -194,65 +213,158 @@
             "$ref": "#/definitions/GraphNode"
           }
         },
-        "edges": {
+        "links": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/GraphEdge"
-          }
+            "$ref": "#/definitions/GraphLink"
+          },
+          "description": "Every confirmed link, then the pairs with the most records together."
+        },
+        "unlisted": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The other pairs seen together. The card of each end still lists them."
+        },
+        "contacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "Those you exchange messages with, most messages first."
         }
       },
       "required": [
+        "version",
         "description",
+        "start",
+        "caps",
+        "groups",
         "nodes",
-        "edges"
+        "links",
+        "unlisted",
+        "contacts"
       ],
       "additionalProperties": false
     },
-    "Activity": {
+    "MapCaps": {
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "number",
+          "minimum": 0
+        },
+        "contacts": {
+          "type": "number",
+          "minimum": 0
+        },
+        "links": {
+          "type": "number",
+          "minimum": 0
+        },
+        "shared": {
+          "type": "number",
+          "minimum": 0
+        },
+        "statements": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Statements about one entity, before the whole list."
+        },
+        "places": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Threads, files or links its records name."
+        },
+        "page": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Rows on a page of anything attached to it."
+        },
+        "records": {
+          "type": "number",
+          "minimum": 0
+        },
+        "topics": {
+          "type": "number",
+          "minimum": 0
+        },
+        "attached": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of each type of what is attached to an expanded entity."
+        },
+        "crowd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The most entities on one record that links each pair of them."
+        },
+        "pairs": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Pairs seen together in `links`."
+        }
+      },
+      "required": [
+        "results",
+        "contacts",
+        "links",
+        "shared",
+        "statements",
+        "places",
+        "page",
+        "records",
+        "topics",
+        "attached",
+        "crowd",
+        "pairs"
+      ],
+      "additionalProperties": false,
+      "description": "How many of each thing a reader shows before it says how many more there are."
+    },
+    "GraphGroup": {
       "type": "object",
       "properties": {
         "id": {
+          "$ref": "#/definitions/Text",
+          "description": "The kind, such as `pack/kind`, or the name a pack gives the group."
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "about": {
           "type": "string"
         },
-        "sent": {
-          "type": "number"
-        },
-        "received": {
-          "type": "number"
-        },
-        "meetings": {
-          "type": "number"
-        },
-        "turns": {
-          "type": "number"
-        },
-        "shared": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "number"
-          }
-        },
-        "sources": {
+        "kinds": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The kinds inside, as a filter names them."
         },
-        "last": {
-          "type": "string"
+        "entities": {
+          "type": "number",
+          "minimum": 0
+        },
+        "active": {
+          "type": "number",
+          "minimum": 0
+        },
+        "quiet": {
+          "type": "number",
+          "minimum": 0
         }
       },
       "required": [
         "id",
-        "sent",
-        "received",
-        "meetings",
-        "turns",
-        "shared",
-        "sources",
-        "last"
+        "name",
+        "about",
+        "kinds",
+        "entities",
+        "active",
+        "quiet"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "The entities of one kind, or of the kinds a pack puts in one group."
     },
     "GraphNode": {
       "type": "object",
@@ -260,25 +372,61 @@
         "id": {
           "$ref": "#/definitions/Text"
         },
-        "label": {
+        "name": {
           "$ref": "#/definitions/Text"
         },
         "kind": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Text",
+          "description": "The kind without its pack's prefix, as the address of a card has it."
+        },
+        "group": {
+          "$ref": "#/definitions/Text",
+          "description": "The id of its group."
         },
         "col": {
           "type": "number",
-          "description": "Grid column, from 0.",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Grid column, from 0."
         },
         "row": {
           "type": "number",
-          "description": "Grid row, from 0.",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Grid row, from 0."
         },
         "scored": {
           "type": "boolean",
           "description": "Scored or exact (solid), or assumed and not scored yet (dashed)."
+        },
+        "local": {
+          "type": "boolean",
+          "description": "It stays on this machine, by the rule the card applies before an agent reads it."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "active",
+            "quiet"
+          ],
+          "description": "Active with a record in the last 60 days or something open."
+        },
+        "score": {
+          "type": "number",
+          "description": "How much it matters to what is open now.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "totals": {
+          "$ref": "#/definitions/Totals"
+        },
+        "last": {
+          "type": "string",
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "you": {
           "type": "boolean",
@@ -287,15 +435,88 @@
       },
       "required": [
         "id",
-        "label",
+        "name",
         "kind",
+        "group",
         "col",
         "row",
-        "scored"
+        "scored",
+        "local",
+        "state",
+        "score",
+        "totals",
+        "last",
+        "sources"
       ],
       "additionalProperties": false
     },
-    "GraphEdge": {
+    "Totals": {
+      "type": "object",
+      "properties": {
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Records that name it. What the app reads off a record is not another one."
+        },
+        "sent": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Messages from you to it alone, and from it."
+        },
+        "received": {
+          "type": "number",
+          "minimum": 0
+        },
+        "meetings": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Calendar events."
+        },
+        "turns": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Turns it speaks in transcripts."
+        },
+        "links": {
+          "type": "number",
+          "minimum": 0
+        },
+        "statements": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Statements on its card: from memory, stated by you, and modelled for its kind."
+        },
+        "decisions": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open decisions about it."
+        },
+        "promises": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open requests and promises between you and it."
+        },
+        "forecasts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Open forecasts about it."
+        }
+      },
+      "required": [
+        "records",
+        "sent",
+        "received",
+        "meetings",
+        "turns",
+        "links",
+        "statements",
+        "decisions",
+        "promises",
+        "forecasts"
+      ],
+      "additionalProperties": false
+    },
+    "GraphLink": {
       "type": "object",
       "properties": {
         "from": {
@@ -304,16 +525,69 @@
         "to": {
           "$ref": "#/definitions/Text"
         },
-        "label": {
+        "kind": {
           "$ref": "#/definitions/Text"
+        },
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "The link in words."
+        },
+        "known": {
+          "$ref": "#/definitions/Known"
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "up",
+            "down",
+            null
+          ]
+        },
+        "strength": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "weak",
+            "medium",
+            "strong",
+            null
+          ]
+        },
+        "since": {
+          "$ref": "#/definitions/Text",
+          "description": "When it began: the date you gave, or the first record with both."
+        },
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Records that name both ends."
         }
       },
       "required": [
         "from",
         "to",
-        "label"
+        "kind",
+        "label",
+        "known",
+        "direction",
+        "strength",
+        "since",
+        "records"
       ],
       "additionalProperties": false
+    },
+    "Known": {
+      "type": "string",
+      "enum": [
+        "confirmed",
+        "observed"
+      ],
+      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
     },
     "Panel<Kinds>": {
       "anyOf": [

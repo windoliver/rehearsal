@@ -1,0 +1,929 @@
+//! Issue 173: questions of the map. One invented world, and one test for each question.
+//! Each question is asked through the CLI, the agent tool and the route, and the three
+//! answers must be the same. The address of each answer is then opened as the screen
+//! opens it, and its count must be the same too.
+
+use commitments::{Commitments, NoPeople, records::Record};
+use intake::Intake;
+use kernel::api::{LogId, Row, Store};
+use kernel::nouns::{Event, Time, Value as Field};
+use schedule::ManualClock;
+use serde_json::{Value, json};
+use server::{Bind, Options, Running, client, wire};
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+use store::Db;
+
+const NOW: &str = "2026-12-01T09:00:00Z";
+const BODY: &str = "The words of an invented message.";
+
+fn t(s: &str) -> Time {
+    Time::parse(s).unwrap()
+}
+
+fn repo(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let (path, to) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copy_dir(&path, &to);
+        } else {
+            fs::copy(&path, to).unwrap();
+        }
+    }
+}
+
+struct World {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    running: Option<Running>,
+    next: Cell<usize>,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        if let Some(running) = self.running.take() {
+            running.stop();
+        }
+    }
+}
+
+fn link(to: &str, label: &str, direction: &str, strength: &str, since: &str) -> Value {
+    json!({"to":to,"label":label,"direction":direction,"strength":strength,"since":format!("{since}T00:00:00Z")})
+}
+
+impl World {
+    /// People who buy from suppliers, one of whom is kept on this machine.
+    fn new() -> World {
+        Self::with_people(&[])
+    }
+
+    fn with_people(extra: &[(&str, &str)]) -> World {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let db = Db::create(&root).unwrap();
+        for pack in ["people", "delivery"] {
+            copy_dir(&repo("packs").join(pack), &root.join("packs").join(pack));
+        }
+        fs::write(
+            root.join("settings.toml"),
+            "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\nmail = \"hosted\"\nprivate = \"local\"\n",
+        )
+        .unwrap();
+        let schema = wire::schema(&wire::packs(&root).unwrap()).unwrap();
+        let mut i = Intake::open(&db, schema, t("2026-11-01T09:00:00Z")).unwrap();
+        let mut put = |id: &str, name: &str, links: Value, when: Option<(&str, &str)>| {
+            let supplier = ["kestrel", "mill", "dock", "press"].contains(&id);
+            let keys = if supplier {
+                json!({"supplier_id": format!("S-{id}")})
+            } else {
+                json!({"email": format!("{id}@example.invalid")})
+            };
+            let kind = if supplier {
+                "delivery/supplier"
+            } else {
+                "people/person"
+            };
+            let said: Vec<Value> = when
+                .iter()
+                .map(|(when, then)| json!({"when":when,"then":then}))
+                .collect();
+            let p = json!({"name":name,"entity":{"id":id,"kind":kind,"keys":keys},"links":links,"statements":said});
+            i.save_profile(serde_json::from_value(p).unwrap()).unwrap();
+        };
+        put("mill", "Harbour Mill", json!([]), None);
+        put("press", "Old Press", json!([]), None);
+        let fed = link("mill", "fed by", "up", "strong", "2026-03-01");
+        put("kestrel", "Kestrel Paper", json!([fed]), None);
+        let ships = link("mill", "ships for", "down", "medium", "2026-03-01");
+        put("dock", "North Dock", json!([ships]), None);
+        let buys = |strength, since| link("kestrel", "buys from", "up", strength, since);
+        put(
+            "dan",
+            "Dan Ortiz",
+            json!([buys("weak", "2026-09-01")]),
+            None,
+        );
+        put(
+            "maya",
+            "Maya Lin",
+            json!([
+                buys("strong", "2026-06-01"),
+                link("dock", "books", "up", "medium", "2026-10-01"),
+                link("dan", "works with", "up", "medium", "2026-06-01"),
+            ]),
+            Some(("asked for a date in writing", "replies within one day")),
+        );
+        put(
+            "noor",
+            "Noor Aziz",
+            json!([buys("medium", "2026-06-01")]),
+            Some(("asked about the lighthouse", "replies within two days")),
+        );
+        put("pia", "Pia Holm", json!([]), None);
+        put("rowan-1", "Rowan Vale", json!([]), None);
+        put("rowan-2", "Rowan Vale", json!([]), None);
+        for (id, name) in extra {
+            put(id, name, json!([]), None);
+        }
+        drop(i);
+        let w = World {
+            _dir: dir,
+            root,
+            running: None,
+            next: Cell::new(0),
+        };
+        // Dan and Pia are on three records together, and nobody linked them.
+        for day in ["20", "21", "22"] {
+            w.message(
+                &db,
+                &format!("2026-11-{day}"),
+                "sam",
+                &["dan", "pia"],
+                "Project Lantern",
+                "mail",
+                false,
+            );
+        }
+        // A machine put Maya and Pia on three more. That is no tie.
+        for day in ["20", "21", "22"] {
+            w.message(
+                &db,
+                &format!("2026-11-{day}"),
+                "robot",
+                &["maya", "pia"],
+                "Nightly digest",
+                "mail",
+                true,
+            );
+        }
+        w.message(
+            &db,
+            "2026-11-25",
+            "maya",
+            &["sam"],
+            "Paper order",
+            "mail",
+            false,
+        );
+        w.message(
+            &db,
+            "2026-11-25",
+            "noor",
+            &["sam"],
+            "Lighthouse keys",
+            "private",
+            false,
+        );
+        for day in ["10", "12"] {
+            w.message(
+                &db,
+                &format!("2026-11-{day}"),
+                "bo",
+                &["sam"],
+                "",
+                "private",
+                false,
+            );
+        }
+        w.saw(&db, "delivery/received", "2026-11-15", &["kestrel"], &[]);
+        w.saw(&db, "delivery/received", "2026-08-01", &["press"], &[]);
+        drop(db);
+        w.serve()
+    }
+
+    fn serve(mut self) -> World {
+        let options = Options::new(&self.root, "test")
+            .clock(Arc::new(ManualClock::new(t(NOW))))
+            .routes(cli::modules::routes());
+        let Bind::Bound(bound) = server::bind(options).unwrap() else {
+            panic!("the folder is held")
+        };
+        self.running = Some(bound.publish().unwrap());
+        self
+    }
+
+    fn saw(
+        &self,
+        db: &Db,
+        kind: &str,
+        on: &str,
+        names: &[&str],
+        fields: &[(&str, Field)],
+    ) -> Event {
+        let n = self.next.get();
+        self.next.set(n + 1);
+        let mut e = Event::draft(
+            kind,
+            t(&format!("{on}T10:00:00Z")),
+            names.iter().map(|id| (*id).into()).collect(),
+            fields
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        );
+        e.id = format!("rec-{n:03}").as_str().into();
+        e.recorded_at = t(NOW);
+        e.content_key = Some(e.id.to_string());
+        db.append(LogId::Observed, t(NOW), &[Row::Event(e.clone())], None)
+            .unwrap();
+        e
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn message(
+        &self,
+        db: &Db,
+        on: &str,
+        from: &str,
+        to: &[&str],
+        subject: &str,
+        source: &str,
+        automated: bool,
+    ) -> Event {
+        let address = |who: &str| format!("{who}@example.invalid");
+        let to: Vec<String> = to.iter().map(|who| address(who)).collect();
+        let text = |s: &str| Field::Text(s.to_owned());
+        self.saw(
+            db,
+            "message",
+            on,
+            &[],
+            &[
+                ("sender_id", text(&address(from))),
+                ("recipients", text(&json!({"to": to, "cc": []}).to_string())),
+                ("is_from_self", Field::Bool(from == "sam")),
+                ("automated", Field::Bool(automated)),
+                ("subject", text(subject)),
+                ("body_text", text(BODY)),
+                ("source", text(source)),
+            ],
+        )
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+            .arg("--data")
+            .arg(&self.root)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn tool(&self, name: &str, args: &Value) -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+            .arg("--data")
+            .arg(&self.root)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        for line in [
+            json!({"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2025-06-18"},"id":1}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args}}),
+        ] {
+            writeln!(input, "{line}").unwrap();
+        }
+        drop(input);
+        let out = child.wait_with_output().unwrap();
+        let last = String::from_utf8(out.stdout).unwrap();
+        serde_json::from_str::<Value>(last.lines().last().unwrap()).unwrap()["result"].clone()
+    }
+
+    fn http(&self, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+        let file = client::running_server(&self.root).unwrap();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .no_proxy()
+            .build()
+            .unwrap();
+        let url = format!("http://127.0.0.1:{}{path}", file.port);
+        let mut request = client
+            .request(method.parse().unwrap(), url)
+            .bearer_auth(file.token);
+        if let Some(body) = body {
+            request = request
+                .header("Content-Type", "application/json")
+                .body(body.to_string());
+        }
+        let response = request.send().unwrap();
+        let code = response.status().as_u16();
+        (
+            code,
+            serde_json::from_slice(&response.bytes().unwrap()).unwrap(),
+        )
+    }
+
+    /// The same question at all three doors. `line` is what you type after `map`.
+    fn ask(&self, line: &[&str], fields: Value) -> Value {
+        let question = line[0];
+        let typed = [&["map"], line, &["--json"]].concat();
+        let out = self.cli(&typed);
+        assert!(out.status.success(), "{out:?}");
+        let said: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let tool = self.tool(&format!("map_{}", question.replace('-', "_")), &fields);
+        assert_ne!(tool["isError"], true, "{tool}");
+        let (code, route) = self.http("POST", &format!("/map/{question}"), Some(&fields));
+        assert_eq!(code, 200, "{route}");
+        assert_eq!(said, route, "the CLI and the route differ");
+        assert_eq!(
+            tool["structuredContent"], route,
+            "the tool and the route differ"
+        );
+        for private in [BODY, "Lighthouse keys", "bo@example.invalid"] {
+            assert!(!route.to_string().contains(private), "{private}: {route}");
+        }
+        if route.get("link").is_none() {
+            fits(&json!({"status":"ready","data":route}));
+            let screen = self.open(route["address"].as_str().unwrap());
+            assert_eq!(screen["matched"], route["matched"], "{line:?}");
+            if route["withheld"] == 0 && route["note"].is_null() {
+                assert_eq!(screen, route, "the screen shows another answer");
+            }
+        }
+        route
+    }
+
+    /// What the screen shows at an address.
+    fn open(&self, address: &str) -> Value {
+        let port = client::running_server(&self.root).unwrap().port;
+        let here = format!("http://127.0.0.1:{port}/world?");
+        let query = address.strip_prefix(&here).expect("an address on the map");
+        // The screen's selection is the entity asked about.
+        let query = query.replace("focus=", "entity=");
+        let (code, view) = self.http("GET", &format!("/view/map?{query}"), None);
+        assert_eq!(code, 200, "{view}");
+        fits(&view);
+        view["data"].clone()
+    }
+
+    fn refused(&self, question: &str, fields: Value) -> String {
+        let (code, v) = self.http("POST", &format!("/map/{question}"), Some(&fields));
+        assert_eq!(code, 400, "{v}");
+        v["error"].as_str().unwrap().to_owned()
+    }
+}
+
+fn fits(view: &Value) {
+    let text = fs::read_to_string(repo("web/schema/map.schema.json")).unwrap();
+    let schema: Value = serde_json::from_str(&text).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    if let Some(e) = validator.iter_errors(view).next() {
+        panic!("{e} at {} in {view}", e.instance_path())
+    }
+}
+
+fn ids(rows: &Value) -> Vec<&str> {
+    let rows = rows.as_array().unwrap().iter();
+    rows.map(|r| r["id"].as_str().unwrap()).collect()
+}
+
+/// A chain or a list of links as `from>to`.
+fn ties(rows: &Value) -> Vec<String> {
+    let rows = rows.as_array().unwrap().iter();
+    rows.map(|l| {
+        format!(
+            "{}>{}",
+            l["from"]["id"].as_str().unwrap(),
+            l["to"]["id"].as_str().unwrap()
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn find_matches_names_kinds_topics_and_statements() {
+    let w = World::new();
+    let found = |words: &str| w.ask(&["find", words], json!({"words":words}));
+    let a = found("KESTREL");
+    assert_eq!(ids(&a["entities"]), ["kestrel"]);
+    assert_eq!(a["entities"][0]["matched_on"], json!(["name"]));
+    let a = found("supplier");
+    assert_eq!(a["matched"], 4);
+    assert_eq!(
+        a["entities"][0]["id"], "kestrel",
+        "the most important first"
+    );
+    assert_eq!(a["entities"][0]["matched_on"], json!(["kind"]));
+    let a = found("paper order");
+    assert_eq!(ids(&a["entities"]), ["maya"]);
+    assert_eq!(a["entities"][0]["matched_on"], json!(["topic"]));
+    let a = found("writing date");
+    assert_eq!(ids(&a["entities"]), ["maya"]);
+    assert_eq!(a["entities"][0]["matched_on"], json!(["statement"]));
+    // Message text is not searched.
+    assert_eq!(found("invented message")["matched"], 0);
+    let a = w.ask(
+        &["find", "a", "--kind", "person", "--limit", "2"],
+        json!({"words":"a","kind":"person","limit":2}),
+    );
+    assert_eq!(a["entities"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        a["matched"], 6,
+        "the number matched, and not the number listed"
+    );
+}
+
+#[test]
+fn about_gives_the_state_the_reason_the_statements_and_the_links() {
+    let w = World::new();
+    let a = w.ask(&["about", "Maya", "Lin"], json!({"entity":"Maya Lin"}));
+    let maya = &a["entity"];
+    assert_eq!(
+        (&maya["id"], &maya["state"]),
+        (&json!("maya"), &json!("active"))
+    );
+    assert_eq!(maya["last"], "2026-11-25");
+    assert_eq!(maya["totals"]["received"], 1);
+    assert_eq!(maya["totals"]["links"], 4);
+    let said = &a["about"]["statements"][0];
+    assert_eq!(
+        said["text"],
+        "When asked for a date in writing, then replies within one day"
+    );
+    assert_eq!(
+        (&said["known"], &said["records"]),
+        (&json!("stated"), &json!(0))
+    );
+    assert_eq!(
+        ties(&a["links"]),
+        ["maya>kestrel", "maya>dan", "maya>dock", "maya>pia"]
+    );
+    assert_eq!(a["links"][3]["known"], "observed");
+    assert_eq!(a["links"][3]["records"], 3);
+    let a = w.ask(&["about", "kestrel"], json!({"entity":"kestrel"}));
+    assert_eq!(a["entity"]["place"], 1);
+    let why = a["entity"]["why"].as_str().unwrap();
+    assert_eq!(why, "1 of 10. 3 links point to it. 1 record in 30 days.");
+    assert_eq!((&a["matched"], &a["withheld"]), (&json!(4), &json!(1)));
+    let text = String::from_utf8(w.cli(&["map", "about", "kestrel"]).stdout).unwrap();
+    for line in [
+        "Kestrel Paper",
+        why,
+        "fed by",
+        "1 kept on this machine",
+        "/world?ask=about&focus=kestrel",
+    ] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+}
+
+#[test]
+fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
+    let w = World::new();
+    let links = |flag: &str, value: &str| {
+        let mut fields = json!({"entity":"kestrel"});
+        fields[flag] = json!(value);
+        let flag = format!("--{flag}");
+        w.ask(&["links", "kestrel", &flag, value], fields)
+    };
+    assert_eq!(
+        ties(&links("relation", "fed by")["links"]),
+        ["kestrel>mill"]
+    );
+    assert_eq!(ties(&links("direction", "out")["links"]), ["kestrel>mill"]);
+    assert_eq!(
+        ties(&links("direction", "in")["links"]),
+        ["dan>kestrel", "maya>kestrel"]
+    );
+    assert_eq!(links("strength", "medium")["matched"], 3, "dan's is weak");
+    assert_eq!(links("strength", "strong")["matched"], 2);
+    assert_eq!(
+        ties(&links("since", "2026-07-01")["links"]),
+        ["dan>kestrel"]
+    );
+    assert_eq!(ties(&links("kind", "supplier")["links"]), ["kestrel>mill"]);
+    let seen = w.ask(
+        &["links", "pia", "--known", "observed"],
+        json!({"entity":"pia","known":"observed"}),
+    );
+    assert_eq!(ties(&seen["links"]), ["pia>dan", "pia>maya"]);
+    let sure = w.ask(
+        &["links", "pia", "--known", "confirmed"],
+        json!({"entity":"pia","known":"confirmed"}),
+    );
+    assert_eq!(sure["matched"], 0);
+}
+
+#[test]
+fn path_gives_the_shortest_chains_of_confirmed_links_or_says_there_is_none() {
+    let w = World::new();
+    let path = |a: &str, b: &str| w.ask(&["path", a, b], json!({"entity":a,"to":b}));
+    let a = path("Maya Lin", "Harbour Mill");
+    let chains: Vec<_> = a["paths"].as_array().unwrap().iter().map(ties).collect();
+    // The chain through Dan is longer.
+    assert_eq!(
+        chains,
+        [["maya>dock", "dock>mill"], ["maya>kestrel", "kestrel>mill"]]
+    );
+    assert_eq!(a["paths"][0][0]["known"], "confirmed");
+    assert_eq!(a["paths"][0][0]["relation"], "books");
+    // A link is walked from either end, and keeps the way it points.
+    let back = path("mill", "maya");
+    assert_eq!(ties(&back["paths"][0]), ["dock>mill", "maya>dock"]);
+    // Pia is on records with Dan. That is no path.
+    let none = path("maya", "pia");
+    assert_eq!((&none["matched"], &none["paths"]), (&json!(0), &json!([])));
+    assert!(none["note"].as_str().unwrap().starts_with("No path."));
+}
+
+#[test]
+fn top_lists_the_most_important_with_why_and_its_filters_count_as_the_screen_does() {
+    let w = World::new();
+    let a = w.ask(&["top"], json!({}));
+    assert_eq!((&a["matched"], &a["withheld"]), (&json!(10), &json!(1)));
+    let rows = a["entities"].as_array().unwrap();
+    assert_eq!(rows[0]["id"], "kestrel");
+    let scores: Vec<_> = rows.iter().map(|r| r["score"].as_u64().unwrap()).collect();
+    assert!(scores.is_sorted_by(|a, b| a >= b), "{scores:?}");
+    assert!(rows.iter().all(|r| !r["why"].as_str().unwrap().is_empty()));
+    let (_, world) = w.http("GET", "/view/world", None);
+    let map = &world["panels"]["graph"]["data"];
+    for group in map["groups"].as_array().unwrap() {
+        let id = group["id"].as_str().unwrap();
+        let of = |state: &str| {
+            let asked = w.ask(
+                &["top", "--group", id, "--state", state],
+                json!({"group":id,"state":state}),
+            );
+            asked["matched"].clone()
+        };
+        assert_eq!(of("active"), group["active"], "{id}");
+        assert_eq!(of("quiet"), group["quiet"], "{id}");
+        let kind = group["kinds"][0].as_str().unwrap();
+        let asked = w.ask(&["top", "--kind", kind], json!({"kind":kind}));
+        assert_eq!(asked["matched"], group["entities"], "{kind}");
+    }
+    let a = w.ask(
+        &["top", "--since", "2026-11-22"],
+        json!({"since":"2026-11-22"}),
+    );
+    assert_eq!(a["matched"], 4, "maya, dan, pia and noor");
+}
+
+#[test]
+fn quiet_lists_what_has_nothing_open_and_no_record_in_the_days_asked() {
+    let w = World::new();
+    let a = w.ask(&["quiet", "--kind", "supplier"], json!({"kind":"supplier"}));
+    assert_eq!(a["matched"], 3);
+    assert!(!ids(&a["entities"]).contains(&"kestrel"));
+    let a = w.ask(
+        &["quiet", "--kind", "supplier", "--days", "10"],
+        json!({"kind":"supplier","days":10}),
+    );
+    assert_eq!(a["matched"], 4, "kestrel's last record is 16 days old");
+    let a = w.ask(
+        &["quiet", "--kind", "supplier", "--days", "200"],
+        json!({"kind":"supplier","days":200}),
+    );
+    assert!(!ids(&a["entities"]).contains(&"press"));
+}
+
+#[test]
+fn leads_are_counts_with_the_records_behind_them() {
+    let w = World::new();
+    let leads = |kind: &str| w.ask(&["leads", "--lead", kind], json!({"lead":kind}));
+    let a = leads("missing_link");
+    let found = a["leads"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "a machine's messages are no tie: {a}");
+    assert_eq!(ids(&found[0]["entities"]), ["dan", "pia"]);
+    assert_eq!(found[0]["count"], 3);
+    let behind = found[0]["records"].as_array().unwrap();
+    let days: Vec<_> = behind.iter().map(|r| r["at"].as_str().unwrap()).collect();
+    assert_eq!(days, ["2026-11-22", "2026-11-21", "2026-11-20"]);
+    let a = leads("not_in_world");
+    let names: Vec<_> = a["leads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| &l["name"])
+        .collect();
+    assert_eq!(names, ["Project Lantern"]);
+    assert_eq!(a["withheld"], 1, "bo is only in a source kept here: {a}");
+    let a = leads("much_depends");
+    assert_eq!(a["matched"], 1);
+    assert_eq!(ids(&a["leads"][0]["entities"]), ["kestrel"]);
+
+    // Confirm the link, and the lead is gone.
+    let body = json!({"action":"draft","input":{"mode":"link","name":"works with","sentence":"works with","kind":"","answers":["up","medium"],"from":"dan","to":"pia"}});
+    let (code, draft) = w.http("POST", "/intake", Some(&body));
+    assert_eq!(code, 200, "{draft}");
+    let (code, v) = w.http(
+        "POST",
+        "/intake",
+        Some(&json!({"action":"confirm","id":draft["id"]})),
+    );
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(leads("missing_link")["matched"], 0);
+}
+
+/// #189. Count open items once, in the same direction as `items`.
+#[test]
+fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
+    let w = World::new();
+    let db = w.running.as_ref().unwrap().shared().db();
+    let items = Commitments::open(db).unwrap();
+    let ask = |from, to, what: &str, confidence| {
+        let e = w.message(db, "2026-11-26", from, &[to], what, "mail", false);
+        let record = Record::of(w.next.get() as i64, e);
+        items
+            .asked(&record, BODY, what, confidence, "rule", &NoPeople, t(NOW))
+            .unwrap()
+    };
+    ask("maya", "sam", "check the map", 1.);
+    ask("maya", "sam", "check the dates", 1.);
+    let dan = ask("sam", "dan", "check the cost", 1.);
+    ask("dan", "sam", "tentative", 0.6);
+    // A later copy names Dan without an exchange. Maya writes again.
+    w.message(
+        db,
+        "2026-11-27",
+        "maya",
+        &["sam", "dan"],
+        "A copy",
+        "mail",
+        false,
+    );
+    let both = || w.ask(&["both-ways"], json!({}));
+    let a = both();
+    assert_eq!(a["matched"], 2);
+    let rows = &a["both_ways"];
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    for (n, id, mine, theirs, day, one_way) in [
+        (0, "maya", 2, 0, "2026-11-27", false),
+        (1, "dan", 0, 1, "2026-11-26", true),
+    ] {
+        assert_eq!(rows[n]["entity"]["id"], id);
+        assert_eq!(rows[n]["you_owe"], mine);
+        assert_eq!(rows[n]["owed_to_you"], theirs);
+        assert_eq!(rows[n]["last_exchange"], day);
+        assert_eq!(rows[n]["one_way"], one_way);
+    }
+    let limited = w.ask(&["both-ways", "--limit", "1"], json!({"limit":1}));
+    assert_eq!(limited["matched"], 2);
+    assert_eq!(limited["both_ways"], json!([rows[0]]));
+    let words = String::from_utf8(w.cli(&["map", "both-ways"]).stdout).unwrap();
+    assert!(
+        words.contains("You owe 2") && words.contains("They owe 1") && words.contains("One way"),
+        "{words}"
+    );
+
+    ask("dan", "sam", "send the price list", 1.);
+    assert!(
+        both()["both_ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["one_way"] == false)
+    );
+    items.dismiss(&dan, &NoPeople, t(NOW)).unwrap();
+    ask("noor", "sam", "private request", 1.);
+    let a = both();
+    assert_eq!(a["withheld"], 1);
+    assert!(!a.to_string().contains("noor"));
+    let local = w.open(a["address"].as_str().unwrap());
+    assert!(local.to_string().contains("Noor Aziz"));
+    assert!(
+        local["both_ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["owed_to_you"] == 0)
+    );
+}
+
+/// #189. Repeated exchanges supply evidence for one pair. A direct record closes it.
+#[test]
+fn passes_through_is_a_lead_with_records_on_both_sides() {
+    let w = World::with_people(&[("ann", "Ann"), ("cal", "Cal"), ("tomas", "Tomas")]);
+    let db = w.running.as_ref().unwrap().shared().db();
+    let write = |from, to, day| w.message(db, day, from, &[to], "Survey", "mail", false);
+    let first = write("ann", "tomas", "2026-11-21");
+    let second = write("tomas", "ann", "2026-11-25");
+    let other = write("cal", "tomas", "2026-11-24");
+    w.saw(
+        db,
+        "delivery/received",
+        "2026-11-26",
+        &["kestrel", "tomas"],
+        &[],
+    );
+    let through = || w.ask(&["passes-through"], json!({}));
+    let a = through();
+    assert_eq!(a["matched"], 1, "{a}");
+    assert!(a["note"].as_str().unwrap().contains("lead"));
+    let lead = &a["passes_through"][0];
+    assert_eq!(lead["via"]["id"], "tomas");
+    assert_eq!(lead["count"], 1);
+    let pair = &lead["pairs"][0];
+    assert_eq!(pair[0]["entity"]["id"], "ann");
+    assert_eq!(pair[0]["count"], 2);
+    assert_eq!(
+        ids(&pair[0]["records"]),
+        [second.id.as_str(), first.id.as_str()]
+    );
+    assert_eq!(pair[1]["entity"]["id"], "cal");
+    assert_eq!(ids(&pair[1]["records"]), [other.id.as_str()]);
+    let words = String::from_utf8(w.cli(&["map", "passes-through"]).stdout).unwrap();
+    for part in ["Tomas", "Ann", "Cal", "1 pair", "lead", other.id.as_str()] {
+        assert!(words.contains(part), "{words}");
+    }
+    write("ann", "cal", "2026-11-27");
+    assert_eq!(through()["matched"], 0);
+
+    // Even a local-only end of the pair keeps the lead and its evidence here.
+    let hidden = write("noor", "tomas", "2026-11-28");
+    let a = through();
+    assert_eq!(a["withheld"], 1);
+    assert_eq!(a["passes_through"], json!([]));
+    assert!(!a.to_string().contains(hidden.id.as_str()));
+    let local = w.open(a["address"].as_str().unwrap());
+    assert_eq!(local["passes_through"][0]["count"], 2);
+    assert!(local.to_string().contains("Noor Aziz"));
+}
+
+/// A name is never guessed.
+#[test]
+fn a_near_name_or_a_shared_one_gives_the_candidates() {
+    let w = World::new();
+    let about = |name: &str| w.ask(&["about", name], json!({"entity":name}));
+    let a = about("Rowan Vale");
+    assert_eq!(ids(&a["candidates"]), ["rowan-1", "rowan-2"]);
+    assert!(a["entity"].is_null());
+    let a = about("Kestral");
+    assert_eq!(ids(&a["candidates"]), ["kestrel"]);
+    assert!(a["entity"].is_null(), "one near name is still a guess");
+    let a = about("Zzyzx");
+    assert_eq!(a["candidates"], json!([]));
+    let a = w.ask(
+        &["path", "maya", "Rowan Vale"],
+        json!({"entity":"maya","to":"Rowan Vale"}),
+    );
+    assert_eq!(ids(&a["candidates"]), ["rowan-1", "rowan-2"]);
+    assert_eq!(about("rowan-2")["entity"]["id"], "rowan-2");
+}
+
+/// The rule of `get_context`: an entity kept on this machine is counted, and not named.
+#[test]
+fn what_stays_on_this_machine_is_counted_and_not_named() {
+    let w = World::new();
+    let hidden = |v: &Value| {
+        let text = v.to_string().to_lowercase();
+        // The caller's own words come back in the question and the address.
+        assert!(!text.contains("noor aziz"), "{v}");
+    };
+    for name in ["noor", "Noor Aziz"] {
+        for (line, fields) in [
+            (vec!["about", name], json!({"entity":name})),
+            (vec!["links", name], json!({"entity":name})),
+            (
+                vec!["path", name, "maya"],
+                json!({"entity":name,"to":"maya"}),
+            ),
+            (
+                vec!["path", "maya", name],
+                json!({"entity":"maya","to":name}),
+            ),
+        ] {
+            let a = w.ask(&line, fields);
+            assert_eq!(a.as_object().unwrap().len(), 1, "only a link: {a}");
+            let shown = w.open(a["link"].as_str().unwrap());
+            assert!(shown.to_string().contains("Noor Aziz"));
+        }
+    }
+    let a = w.ask(&["find", "noor"], json!({"words":"noor"}));
+    assert_eq!((&a["matched"], &a["withheld"]), (&json!(1), &json!(1)));
+    hidden(&a);
+    let a = w.ask(&["about", "Noor Azis"], json!({"entity":"Noor Azis"}));
+    assert_eq!((&a["candidates"], &a["withheld"]), (&json!([]), &json!(1)));
+    hidden(&a);
+    let a = w.ask(&["links", "kestrel"], json!({"entity":"kestrel"}));
+    assert_eq!((&a["matched"], &a["withheld"]), (&json!(4), &json!(1)));
+    hidden(&a);
+    let a = w.ask(
+        &["path", "dan", "noor"],
+        json!({"entity":"dan","to":"noor"}),
+    );
+    assert_eq!(a.as_object().unwrap().len(), 1);
+    // A count would say what is known of it, so this says only that it was not searched.
+    let (_, a) = w.http("POST", "/map/find", Some(&json!({"words":"lighthouse"})));
+    assert_eq!((&a["matched"], &a["withheld"]), (&json!(0), &json!(0)));
+    assert!(a["note"].as_str().unwrap().contains("name and kind only"));
+    assert_eq!(w.open(a["address"].as_str().unwrap())["matched"], 1);
+    let dated = json!({"words":"noor","since":"2026-11-25"});
+    let (_, a) = w.http("POST", "/map/find", Some(&dated));
+    assert_eq!(a["matched"], 0, "the day of its last record is told: {a}");
+    assert_eq!(w.open(a["address"].as_str().unwrap())["matched"], 1);
+
+    // With every source kept here, as a new folder has it, only the address goes out.
+    fs::write(
+        w.root.join("settings.toml"),
+        "[endpoints]\ndefault = \"local\"\nwork = \"local\"\n",
+    )
+    .unwrap();
+    let a = w.ask(&["top"], json!({}));
+    assert_eq!((&a["matched"], &a["withheld"]), (&json!(10), &json!(10)));
+    assert_eq!(a["entities"], json!([]));
+    // A caller cannot say it is the screen.
+    let why = w.refused("top", json!({"door":"screen"}));
+    assert!(why.contains("door"), "{why}");
+}
+
+#[test]
+fn a_wrong_filter_is_an_error_that_names_the_right_ones() {
+    let w = World::new();
+    for (question, fields, says) in [
+        (
+            "top",
+            json!({"strength":"weak"}),
+            "It takes kind, group, state, since, limit",
+        ),
+        ("top", json!({"kind":"boat"}), "It has person, supplier"),
+        ("top", json!({"group":"boat"}), "It has supplier, person"),
+        ("top", json!({"since":"last week"}), "2026-11-30"),
+        ("find", json!({}), "needs `words`"),
+        (
+            "guess",
+            json!({}),
+            "find, about, links, path, top, quiet, leads",
+        ),
+    ] {
+        let why = w.refused(question, fields);
+        assert!(why.contains(says), "{why}");
+    }
+    let out = w.cli(&["map", "top", "--strength", "weak"]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("--strength")
+    );
+    assert!(!w.cli(&["map"]).status.success());
+}
+
+/// Nothing is confirmed, kept or sent.
+#[test]
+fn a_question_only_reads() {
+    let w = World::new();
+    let all = || {
+        for (question, fields) in [
+            ("find", json!({"words":"a"})),
+            ("about", json!({"entity":"maya"})),
+            ("links", json!({"entity":"maya"})),
+            ("path", json!({"entity":"maya","to":"mill"})),
+            ("top", json!({})),
+            ("quiet", json!({})),
+            ("leads", json!({})),
+            ("both-ways", json!({})),
+            ("passes-through", json!({})),
+        ] {
+            w.ask(
+                &match question {
+                    "find" => vec!["find", "a"],
+                    "about" => vec!["about", "maya"],
+                    "links" => vec!["links", "maya"],
+                    "path" => vec!["path", "maya", "mill"],
+                    other => vec![other],
+                },
+                fields,
+            );
+        }
+    };
+    let rows = || -> BTreeMap<String, i64> {
+        let db = w.running.as_ref().unwrap().shared().db();
+        db.read_sql(|c| {
+            let names: Vec<String> = c
+                .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            let count = |name: &String| {
+                c.query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |r| {
+                    r.get(0)
+                })
+            };
+            names.iter().map(|n| Ok((n.clone(), count(n)?))).collect()
+        })
+        .unwrap()
+    };
+    let before = rows();
+    all();
+    let after = rows();
+    for (name, n) in &after {
+        assert_eq!(before.get(name).unwrap_or(&0), n, "{name}");
+    }
+}

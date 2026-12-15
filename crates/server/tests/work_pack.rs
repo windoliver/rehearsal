@@ -631,6 +631,7 @@ fn a_review_not_done_in_its_window_raises_a_situation_with_one_shared_outcome() 
             wider: false,
             seed: 7,
             runs: Runs::default(),
+            candidates: Vec::new(),
         };
         let plan = Plan::new(&fixtures.world, &ask, None, now).expect("its choices plan");
         assert_eq!(

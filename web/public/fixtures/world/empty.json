@@ -12,9 +12,28 @@
     "graph": {
       "status": "ready",
       "data": {
+        "version": 3,
         "description": "No entities yet.",
+        "start": null,
+        "caps": {
+          "results": 25,
+          "contacts": 8,
+          "links": 2,
+          "shared": 6,
+          "statements": 5,
+          "places": 5,
+          "page": 20,
+          "records": 4,
+          "topics": 4,
+          "attached": 3,
+          "crowd": 12,
+          "pairs": 500
+        },
+        "groups": [],
         "nodes": [],
-        "edges": []
+        "links": [],
+        "unlisted": 0,
+        "contacts": []
       }
     },
     "kinds": {

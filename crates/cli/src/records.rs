@@ -19,7 +19,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "sync",
-                about: "Read every enabled source from its cursor, then settle what the new records answer",
+                about: "Read enabled sources, settle forecasts and check for asks and situations",
                 hidden: false,
                 run: sync,
             },
@@ -169,6 +169,15 @@ fn sync(ctx: &Context, args: &[String]) -> ExitCode {
         Ok(r) => r,
         Err(code) => return code,
     };
+    // Match Today's Sync now, including on a folder fed entirely by hand-off.
+    // Wait for the pass to finish, but not for the choices it starts playing.
+    let pass = route(
+        ctx,
+        "sync",
+        "POST",
+        "/recommend",
+        Some(&serde_json::json!({"wait_ms": 0})),
+    );
     if json {
         print_json(&report);
     } else {
@@ -193,8 +202,15 @@ fn sync(ctx: &Context, args: &[String]) -> ExitCode {
             );
         }
         if list("sources").is_empty() && list("failed").is_empty() {
-            println!("No source to read by itself; settled.");
+            println!("No source to read by itself. Forecasts settled.");
         }
+    }
+    if let Err(code) = pass {
+        eprintln!("rehearsal sync: could not complete the check for asks and situations");
+        return code;
+    }
+    if !json {
+        println!("Checked for asks and situations.");
     }
     if report["failed"].as_array().is_some_and(|f| !f.is_empty()) {
         return ExitCode::FAILURE;

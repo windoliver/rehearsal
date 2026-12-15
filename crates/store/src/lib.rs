@@ -11,7 +11,7 @@
 //!   their cursor in one transaction.
 //! - The database itself refuses an update or a delete on a log row, except the one
 //!   update erasure makes (`src/sql/0001.sql`) and, on an observed row, the one masking
-//!   makes (`src/sql/0007.sql`).
+//!   makes (`src/sql/0008.sql`).
 //! - Relations ([`Db::put_relation`]): typed, dated links between stored entities, kept
 //!   beside them and checked against the kinds stored (`src/sql/0004.sql`).
 //! - The pack install record ([`Db::archive_pack`]): which packs are archived

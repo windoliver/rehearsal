@@ -71,47 +71,52 @@ impl Ledger {
     pub fn from_rows(rows: Vec<Row>) -> Ledger {
         let mut ledger = Ledger::default();
         for row in rows {
-            match row {
-                Row::Forecast(f) => ledger.forecasts.push(f),
-                Row::Resolution(r) => ledger
-                    .settlements
-                    .entry(r.forecast.clone())
-                    .or_default()
-                    .push(Settlement {
-                        id: r.id,
-                        forecast: r.forecast,
-                        replaces: None,
-                        found: r.found,
-                        by: r.by,
-                        cites: r.cites,
-                        recorded_at: r.recorded_at,
-                    }),
-                Row::Correction(c) => {
-                    let rows = ledger.settlements.entry(c.forecast.clone()).or_default();
-                    let next = Settlement {
-                        id: c.id,
-                        forecast: c.forecast,
-                        replaces: Some(c.replaces),
-                        found: c.found,
-                        by: c.by,
-                        cites: c.cites,
-                        recorded_at: c.recorded_at,
-                    };
-                    if let Some(previous) = rows.last()
-                        && next.revises_evidence(previous)
-                        && let Some(score) = ledger.scores.get(&previous.id)
-                    {
-                        ledger.scores.insert(next.id.clone(), score.clone());
-                    }
-                    rows.push(next);
-                }
-                Row::Score(s) => {
-                    ledger.scores.insert(s.of.clone(), s.restated());
-                }
-                Row::Event(_) | Row::Belief(_) => {}
-            }
+            ledger.push(row);
         }
         ledger
+    }
+
+    /// The next row of the log.
+    pub(crate) fn push(&mut self, row: Row) {
+        match row {
+            Row::Forecast(f) => self.forecasts.push(f),
+            Row::Resolution(r) => self
+                .settlements
+                .entry(r.forecast.clone())
+                .or_default()
+                .push(Settlement {
+                    id: r.id,
+                    forecast: r.forecast,
+                    replaces: None,
+                    found: r.found,
+                    by: r.by,
+                    cites: r.cites,
+                    recorded_at: r.recorded_at,
+                }),
+            Row::Correction(c) => {
+                let rows = self.settlements.entry(c.forecast.clone()).or_default();
+                let next = Settlement {
+                    id: c.id,
+                    forecast: c.forecast,
+                    replaces: Some(c.replaces),
+                    found: c.found,
+                    by: c.by,
+                    cites: c.cites,
+                    recorded_at: c.recorded_at,
+                };
+                if let Some(previous) = rows.last()
+                    && next.revises_evidence(previous)
+                    && let Some(score) = self.scores.get(&previous.id)
+                {
+                    self.scores.insert(next.id.clone(), score.clone());
+                }
+                rows.push(next);
+            }
+            Row::Score(s) => {
+                self.scores.insert(s.of.clone(), s.restated());
+            }
+            Row::Event(_) | Row::Belief(_) => {}
+        }
     }
 
     /// Every forecast, in the order committed.
