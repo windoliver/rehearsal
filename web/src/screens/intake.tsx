@@ -55,7 +55,7 @@ export function useIntake() {
 }
 
 type Act = ReturnType<typeof useIntake>["act"];
-export type Start = { draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode };
+export type Start = { draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode; from?: string; to?: string; lead?: string };
 
 export function Interview({
   intake,
@@ -79,8 +79,8 @@ export function Interview({
   const input = start?.draft?.input;
   const [mode, setMode] = useState<InterviewMode>(input?.mode ?? start?.mode ?? "thing");
   const [account, setAccount] = useState(input?.mode === "person" ? input.answers[0] : "");
-  const [from, setFrom] = useState(input?.from ?? "");
-  const [to, setTo] = useState(input?.to ?? "");
+  const [from, setFrom] = useState(input?.from ?? start?.from ?? "");
+  const [to, setTo] = useState(input?.to ?? start?.to ?? "");
   const entityName = (id: string) => nodes.find((node) => node.id === id)?.name ?? id;
   const prompts = intake.prompts!;
   async function submit(event: FormEvent<HTMLFormElement>) {

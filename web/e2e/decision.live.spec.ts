@@ -231,7 +231,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "today");
   await link(page, "Compare choices").first().click();
   await expect(page.locator("main")).toContainText("80% interval", { timeout: 180000 });
-  await expect(page.locator("main")).toContainText("untested", { timeout: 180000 });
+  await expect(page.locator(".comparison-gap").first()).toContainText("Still need outcomes for one or both choices", { timeout: 180000 });
   await expect(
     page
       .locator(".cmp tr")
@@ -256,11 +256,28 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   const run = new URL(page.url());
   await expect(page.locator("[data-grounded]")).toContainText("ann-1");
   await expect(page.locator("main")).toContainText("The later date works.");
+  const scene = page.locator('[data-panel="runs.run"] .story-scene');
+  await page.getByLabel("Through step").selectOption("2");
+  await button(page, "Replay run").click({ timeout: 4000 });
+  await expect(scene).toHaveAttribute("data-phase", "outbound");
+  await expect(scene.locator("[data-acting=true]")).toHaveAttribute("data-actor", "you", {timeout: 1500});
+  expect(await page.getByLabel("Through step").inputValue()).toBe("2");
+  await button(page, "Skip to result").click({ timeout: 2500 });
+  await expect(scene).toHaveAttribute("data-phase", "reply");
+  await expect(scene.locator("[data-acting=true]")).toHaveAttribute("data-actor", "model");
+  await button(page, "Previous step").click();
+  await expect(scene).toHaveAttribute("data-phase", "outbound");
+  await button(page, "Next step").click();
+  await expect(scene).toHaveAttribute("data-phase", "reply");
+  await expect(page.locator("main")).toContainText("The later date works.");
+  expect(await change("count")).toBe(0);
   await page.getByLabel("Through step").selectOption("1");
   await expect(page.locator("[data-grounded]")).toHaveCount(0);
   await expect(page.locator("[data-state-line]")).toHaveCount(1);
+  await expect(page.locator('[data-panel="runs.run"] .story-scene')).toHaveAttribute("data-phase", "outbound");
   await page.getByLabel("Through step").selectOption("2");
   await expect(page.locator("[data-grounded]")).toContainText("ann-1");
+  await expect(page.locator('[data-panel="runs.run"] .story-scene')).toHaveAttribute("data-phase", "reply");
   await expect(page.locator('[data-panel="runs.tree"]')).toContainText(/send them the message now/i);
   await capture(page, "runs");
   await button(page, "Fork from a step").click();
@@ -281,7 +298,8 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "ledger");
   await expect(judge.getByRole("button", { name: /^5.*agrees/ })).toBeVisible();
   await judge.getByRole("button", { name: /^5/ }).click();
-  await expect(judge).toContainText("No judged result");
+  await expect(judge).toContainText("No replies need a review");
+  await expect(judge).toContainText("Review a reply");
   // Ann still passes, but a second speaker in the job does not.
   expect(await change("second speaker")).toBe(0);
   for (const url of [run.href, fork]) {
@@ -342,7 +360,7 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await expect(history).toContainText("ann-1");
   await expect(history).toContainText("mail");
   // Use the same UTC day as the card even for readers west of Greenwich.
-  await expect(history.locator("li").filter({ hasText: "ann-1" })).toContainText(/Apr 22, 2027|22 Apr 2027/);
+  await expect(history.locator("li").filter({ hasText: "ann-1" })).toContainText(/Nov 4, 2026|4 Nov 2026/);
   await expect(history).not.toContainText("escalates to her manager");
   await capture(page, "evidence");
 
@@ -427,4 +445,174 @@ test("Today offers editable examples for the selected subject without replacing 
   await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Ann");
   await button(page, "Confirm and save").click();
   await expect(page.getByRole("heading", { name: /Should I send them the message now/ })).toBeVisible();
+});
+
+test("live chat shows one checked response before all samples finish and carries it into the next turn", async ({ page, change }) => {
+  await page.goto(new URL("/chat/ann", page.url()).href);
+  const editor = page.getByLabel("Your draft");
+  const pause = async () => {
+    if (process.env.REHEARSAL_RECORD_DEMOS === "1") await page.waitForTimeout(2600);
+  };
+  await editor.fill("Could we move the review? I’d like two more weeks.");
+  await pause();
+  await change("pause");
+  let first = "";
+  try {
+    await button(page, "Practise draft").click();
+    await expect(page.locator(".msg.me")).toContainText("Could we move the review?");
+    await expect(page.locator(".msg:not(.me)")).toContainText("Friday");
+    first = await page.locator(".msg:not(.me) p").innerText();
+    await expect(page.locator(".story-scene")).toHaveAttribute("data-phase", "reply");
+    await expect(page.locator(".story-scene [data-acting=true]")).toHaveAttribute("data-actor", "model", {timeout: 3000});
+    const actors = page.locator(".story-scene [data-actor] img");
+    await expect(actors).toHaveCount(2);
+    for (const sheet of await actors.all()) {
+      await expect(sheet).toHaveJSProperty("naturalWidth", 256);
+      await expect(sheet).toHaveJSProperty("naturalHeight", 128);
+      await expect(sheet).toHaveCSS("image-rendering", "pixelated");
+    }
+    await expect(page.locator(".story-scene [data-sample]")).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: /checking.*samples/i })).toBeVisible();
+    await expect(page.locator(".dist")).toHaveCount(0);
+    expect(await change("count")).toBe(1);
+    await expect(page.getByRole("button", { name: "Practise draft" })).toBeDisabled();
+    await expect(editor).toBeEditable();
+    if (process.env.CHAT_SHOT) await page.screenshot({ path: process.env.CHAT_SHOT });
+    await pause();
+    await editor.fill("I can do Monday.");
+    await pause();
+  } finally {
+    await change("resume");
+  }
+  await expect(page.locator(".dist > .src")).toContainText("20 samples");
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(1);
+  await expect(page.locator(".msg:not(.me) p")).toHaveText(first);
+  await expect(page.locator(".story-scene [data-sample]")).toHaveCount(20);
+  await expect(page.locator(".story-scene [data-acting=true]")).toHaveCount(0);
+  for (const [i, bar] of (await page.locator(".dist .share").all()).entries()) {
+    const count = Number((await bar.getAttribute("aria-label"))!.match(/(\d+) of 20 samples/)![1]);
+    await expect(page.locator(`.story-scene [data-sample="${i}"]`)).toHaveCount(count);
+  }
+  await expect(page.locator(".conversation-turn")).toContainText(/14 Dec|15 Dec/);
+  await expect(page.locator(".conversation-turn")).not.toContainText(/2027|\d+\.\d+ hours/);
+  const url = page.url();
+  await expect(editor).toHaveValue("I can do Monday.");
+  await expect(editor).toBeFocused();
+  await pause();
+  await editor.press("Shift+Enter");
+  await expect(editor).toHaveValue("I can do Monday.\n");
+  await editor.press("Enter");
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(2);
+  await expect(page.locator(".dist > .src")).toContainText("20 samples");
+  await expect(page.locator(".msg:not(.me)").last()).toContainText("Monday");
+  await expect(editor).toBeEditable();
+  expect(page.url()).toBe(url);
+  expect(await change("check-history")).toBe(40);
+  await pause();
+  await page.reload();
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(2);
+  await expect(page.locator("main")).toContainText("Nothing is sent");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".story-scene")).toBeVisible();
+  expect(await page.locator(".story-scene").evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(editor).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test("a live preview disappears when the active model changes mid-turn", async ({ page, change }) => {
+  await page.goto(new URL("/chat/ann", page.url()).href);
+  await page.getByLabel("Your draft").fill(draft);
+  await change("pause");
+  try {
+    await button(page, "Practise draft").click();
+    await expect(page.locator(".msg:not(.me)")).toContainText("Friday");
+    expect(await change("B")).toBe(1);
+    await closed(page);
+    await expect(page.locator(".story-scene")).toHaveAttribute("data-phase", "practice");
+    await expect(page.locator(".story-scene [data-actor]")).toHaveCount(1);
+    await expect(page.locator(".story-scene [data-actor]")).toHaveAttribute("data-actor", "you");
+    await expect(page.locator(".story-scene [data-sample]")).toHaveCount(0);
+  } finally {
+    await change("resume");
+  }
+  await expect(page).toHaveURL(/\?id=reh-/);
+  await closed(page);
+});
+
+test("chat shortcut opens private practice when the person has no pass", async ({ page, change }) => {
+  const live: string[] = [];
+  page.on("request", req => { if (req.url().endsWith("/live")) live.push(req.method()); });
+  await page.getByRole("button", { name: "Commands", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "Command" });
+  await input.fill("/chat dee");
+  await input.press("Enter");
+  await expect(page).toHaveURL(/\/chat\/dee$/);
+  await expect(page.locator("main")).toContainText("299 of 300 replies");
+  const editor = page.getByLabel("Your draft");
+  await editor.fill("Could you check the survey soon?");
+  await editor.press("Enter");
+  await expect(page.locator(".msg.me")).toContainText("survey soon");
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(0);
+  await expect(page.locator('[data-panel="rehearse.notes"]')).toContainText("soon");
+  await page.getByLabel("Channel").selectOption("email");
+  await editor.fill("Hello");
+  await editor.press("Enter");
+  await expect(editor).toHaveValue("Hello\n");
+  expect(live).toEqual([]);
+  const id = new URL(page.url()).searchParams.get("id");
+  const url = new URL("/rehearse/" + id + "/live", page.url()).href;
+  const response = await page.request.post(url, { data: { draft: "What about Monday?" } });
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(await response.json()).toEqual({ done: true });
+  const terminal = await page.request.post(url, { data: { draft: "Try it", door: "terminal" } });
+  expect(terminal.status()).toBe(400);
+  expect(await change("count")).toBe(0);
+});
+
+test("an accepted move becomes a choice only after installing the Methods draft", async ({ page }) => {
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-method-pack-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const move = "Ask the reviewer what is still unclear before you escalate";
+  try {
+    cli(["intake"], "Maya reviews the draft.\nperson\nMaya\nI asked for a review.\nWhen it was ready\nAsked a question\nmaya@example.org\nMail\nyes\n");
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/world?methods=1", page.url()).href);
+    await button(page, "Add a method").click();
+    await page.getByLabel("Method name").fill("Review guide");
+    await page.getByLabel("Text or recalled guidance").fill(move);
+    await button(page, "Draft statements").click();
+    await expect(button(page, "Accept")).toBeVisible();
+    await expect(button(page, "Draft pack")).toHaveCount(0);
+    await button(page, "Accept").click();
+    await expect(page.getByLabel("Kind for this pack")).toHaveValue("people/person");
+    await button(page, "Draft pack").click();
+    const methods = page.locator('[data-panel="world.methods"]');
+    await expect(methods).toContainText("pack add");
+    await expect(methods).toContainText("Note only");
+    await expect(methods).toContainText("Not forecast");
+    await capture(page, "method-pack");
+    const folder = await methods.getByLabel("Draft folder").inputValue();
+    cli(["pack", "add", folder]);
+    await expect(methods).toContainText("Choice · ");
+    await expect(methods).toContainText("Helped 0 · harmed 0");
+    cli(["recommend", "Should I check with Maya?", "--about", "maya", "--wait", "0"]);
+    await page.goto(new URL("/today", page.url()).href);
+    await page.getByRole("article").filter({ hasText: "Should I check with Maya?" }).getByRole("link", { name: "Compare choices" }).click();
+    const option = page.getByRole("radio", { name: new RegExp(move) });
+    await expect(option).toHaveAccessibleName(/Not forecast/);
+    await expect(page.locator(".choice-picker .sw")).toHaveCount(3);
+    await expect(button(page, "I’m taking this")).toBeEnabled({ timeout: 120_000 });
+    await expect(page.locator(".comparison-summary")).toContainText(/Recommendation held back|No recommendation/);
+    await option.check();
+    await page.getByText("Guidance used", { exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: /Review guide/ })).toBeVisible();
+    await expect(page.locator(".cmp .ivl")).toHaveCount(3);
+    await capture(page, "method-choice");
+  } finally {
+    await page.close();
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

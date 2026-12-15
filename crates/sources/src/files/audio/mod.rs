@@ -283,6 +283,9 @@ pub fn meeting(transcript: &Transcript, title: &str, start: Time, sha256: &str) 
             attendees: labels.clone(),
             responses: Default::default(),
             recurrence: None,
+            exdates: None,
+            time_zone: None,
+            sitting: None,
             status: None,
         }),
     }];

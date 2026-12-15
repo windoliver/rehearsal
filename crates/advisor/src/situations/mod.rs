@@ -19,6 +19,8 @@
 //!   when its trigger's loop closes without you; at its deadline "do nothing" is the
 //!   choice taken; held back for 14 days and then dropped with a note.
 //! - [`Advisor::describe`]: a situation from your own words, through the same templates.
+//!   [`Advisor::describe_candidates`]: one ask, put to two to four candidates, compared
+//!   on whether each replies inside the window, from their own record ([`candidates`]).
 //! - [`Advisor::take`] and [`Advisor::dismiss`]: your actions, stored as events in the
 //!   observed log from the source "you, in the app". Taking a choice commits its
 //!   forecasts to the ledger and writes the decision record; the other choices'
@@ -29,6 +31,7 @@
 //! never does it for you.
 
 pub mod asks;
+mod candidates;
 pub mod choices;
 mod decide;
 pub mod detect;
@@ -54,7 +57,7 @@ use store::Db;
 use crate::runs::{self, Ask, Runner, Runs, Shown};
 use crate::triggers::{self, DESCRIBED, Mode, Past, Stored, Template};
 
-pub use choices::{Drafted, Opened, Role};
+pub use choices::{Candidate, Drafted, Opened, Role};
 pub use decide::{Cue, PlanRecord};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
@@ -281,7 +284,8 @@ pub struct Situation {
     pub held_since: Option<Time>,
     pub dismissed_at: Option<Time>,
     pub taken: Option<Taken>,
-    /// The decision forecasts of each choice, by template.
+    /// The decision forecasts of each choice, by its name: its template, or
+    /// `template@person` when the choices ask different people.
     pub forecasts: BTreeMap<String, Fc>,
     /// The forecasts committed for the choice taken.
     pub committed: Vec<ForecastId>,
@@ -341,6 +345,7 @@ pub struct Advisor<'a> {
     templates: Vec<Template>,
     classifier: Box<dyn Classify + 'a>,
     runs: Runs,
+    example_seed: Option<u64>,
     nothing_at_deadline: bool,
     scored_on_every_close: bool,
 }
@@ -356,6 +361,7 @@ impl<'a> Advisor<'a> {
             templates,
             classifier: Box::new(NoModel),
             runs: Runs::default(),
+            example_seed: None,
             nothing_at_deadline: false,
             scored_on_every_close: false,
         })
@@ -363,6 +369,13 @@ impl<'a> Advisor<'a> {
 
     pub fn with_classifier(mut self, c: impl Classify + 'a) -> Advisor<'a> {
         self.classifier = Box::new(c);
+        self
+    }
+
+    /// Reproduce the random draws of an isolated example. Ordinary decisions
+    /// derive their seeds independently from the situation identifier.
+    pub fn with_example_seed(mut self, seed: u64) -> Self {
+        self.example_seed = Some(seed);
         self
     }
 
@@ -464,11 +477,25 @@ impl<'a> Advisor<'a> {
         passed: &mut Passed,
     ) -> Result<()> {
         for mut s in self.pending()? {
+            self.retitle(&mut s)?;
             self.show(&mut s, ledger, now, passed)?;
             self.read_messages(&mut s, events, now, passed)?;
             self.check_closed(&mut s, events, read_to, now, passed)?;
             self.check_held(&mut s, now, passed)?;
             self.check_deadline(&mut s, now, passed)?;
+        }
+        Ok(())
+    }
+
+    /// An open situation takes its trigger's current title, so a title a pack has
+    /// corrected does not stay wrong until the decision closes.
+    fn retitle(&self, s: &mut Situation) -> Result<()> {
+        let title = self
+            .template(&s.trigger)
+            .map_or_else(|| capital(&s.text), |t| t.text.clone());
+        if s.text != title {
+            s.text = title;
+            self.save(s)?;
         }
         Ok(())
     }
@@ -540,6 +567,27 @@ impl<'a> Advisor<'a> {
     /// `about`; its choices come from the trigger templates for that entity's kind, or
     /// every choice for the kind when none raises a situation.
     pub fn describe(&self, words: &str, about: Option<&EntityId>, now: Time) -> Result<Situation> {
+        self.describe_in_project(words, about, None, now)
+    }
+
+    /// A confirmed project groups the description in a status note. It does
+    /// not replace the person or thing whose behaviour is being compared.
+    pub fn describe_in_project(
+        &self,
+        words: &str,
+        about: Option<&EntityId>,
+        project: Option<&EntityId>,
+        now: Time,
+    ) -> Result<Situation> {
+        if let Some(id) = project
+            && !self
+                .world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.kind.as_str() == "work/project")
+        {
+            return Err(Error::Invalid("Choose an existing project".into()));
+        }
         let words = words.trim();
         if words.is_empty() {
             return Err(Error::Invalid(
@@ -589,10 +637,16 @@ impl<'a> Advisor<'a> {
             "subject".to_owned(),
             Value::Text(subject.as_str().to_owned()),
         );
-        let event = self.append_action(DESCRIBED_EVENT, Vec::new(), fields, now, now)?;
+        let event = self.append_action(
+            DESCRIBED_EVENT,
+            project.cloned().into_iter().collect(),
+            fields,
+            now,
+            now,
+        )?;
         self.raise(Raise {
             trigger: DESCRIBED,
-            text: words.to_owned(),
+            text: capital(words),
             choices: &ids,
             weights: &weights,
             decide_within,
@@ -603,12 +657,18 @@ impl<'a> Advisor<'a> {
     }
 
     fn raise(&self, r: Raise<'_>) -> Result<Situation> {
-        let now = r.now;
-        let beliefs = choices::beliefs(self.db, now)?;
+        let beliefs = choices::beliefs(self.db, r.now)?;
         let drafted = choices::draft(
-            self.world, r.trigger, r.choices, r.subject, r.weights, now, &beliefs,
+            self.world, r.trigger, r.choices, r.subject, r.weights, r.now, &beliefs,
         )
         .map_err(Error::Invalid)?;
+        self.open(r, drafted)
+    }
+
+    /// Open a situation with its drafted choices: its nudge, and the run set its choices
+    /// are played in.
+    fn open(&self, r: Raise<'_>, drafted: Vec<Drafted>) -> Result<Situation> {
+        let now = r.now;
         let horizon = drafted
             .iter()
             .flat_map(|c| &c.opens)
@@ -681,13 +741,30 @@ impl<'a> Advisor<'a> {
             format!("{}-runs-{}", s.id, n + 1)
         };
         let weights = ranked(self.world, s);
+        // Keep held-back candidates and unfinished moves on the card.
+        // Neither participates in forecasts or rankings.
+        let played: Vec<&Drafted> = s
+            .choices
+            .iter()
+            .filter(|c| !c.opens.is_empty())
+            .filter(|c| c.candidate.as_ref().is_none_or(|c| c.held_back.is_none()))
+            .collect();
+        if played.is_empty() {
+            s.note = Some(if s.choices.iter().any(|c| c.candidate.is_some()) {
+                "no candidate has a record of their own, so none is played and nothing is ranked"
+                    .into()
+            } else {
+                "no choice opens a question, so nothing is forecast".into()
+            });
+            return;
+        }
         // When a single common outcome defines success, its share and interval
         // must describe the same outcome that the advisor is ranking.
         let lead = weights.iter().next().and_then(|(key, weight)| {
             let (question, outcome) = key.rsplit_once('/')?;
             (weights.len() == 1
                 && *weight > 0.0
-                && s.choices
+                && played
                     .iter()
                     .all(|c| c.forecast().any(|q| q.as_str() == question)))
             .then(|| runs::Lead {
@@ -695,17 +772,28 @@ impl<'a> Advisor<'a> {
                 outcome: outcome.to_owned(),
             })
         });
+        let candidates = played
+            .iter()
+            .filter_map(|c| c.candidate.as_ref())
+            .map(|c| runs::Candidate {
+                subject: c.subject.clone(),
+                rate: f64::from(c.replied) / f64::from(c.asks.max(1)),
+            })
+            .collect();
         let ask = Ask {
             subject: s.subject.clone(),
-            choices: s.choices.iter().map(|c| c.choice.clone()).collect(),
+            choices: played.iter().map(|c| c.template().clone()).collect(),
             situation: s.text.clone(),
             lead,
             weights,
             as_of: now,
             horizon: None,
             wider: false,
-            seed: u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0),
+            seed: self
+                .example_seed
+                .unwrap_or_else(|| u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0)),
             runs: self.runs,
+            candidates,
         };
         let made = Runner::new(self.db, self.world).and_then(|r| r.create(&job, &ask, now));
         match made {
@@ -744,6 +832,12 @@ impl<'a> Advisor<'a> {
         }
         if weights.values().any(|w| !w.is_finite() || *w < 0.0) {
             return Err(Error::Invalid("weights are numbers of 0 or more".into()));
+        }
+        if s.choices.iter().any(|c| c.candidate.is_some()) {
+            return Err(Error::Refused(format!(
+                "{id} compares candidates on one outcome, a reply inside the window: its \
+                 weights do not change"
+            )));
         }
         let ids: Vec<ChoiceTemplateId> = s.choices.iter().map(|c| c.choice.clone()).collect();
         let beliefs = choices::beliefs(self.db, s.raised_at)?;
@@ -809,7 +903,7 @@ impl<'a> Advisor<'a> {
         if shown.state != "done" {
             return Ok(());
         }
-        let verdict = self.verdict(s, &runner, &job, &shown, ledger, now)?;
+        let verdict = self.verdict(&runner, &job, &shown, ledger, now)?;
         let was_held = matches!(s.verdict, Some(Verdict::HeldBack { .. }));
         let held = matches!(verdict, Verdict::HeldBack { .. });
         if s.state == State::Raised {
@@ -833,7 +927,6 @@ impl<'a> Advisor<'a> {
 
     fn verdict(
         &self,
-        s: &Situation,
         runner: &Runner<'_>,
         job: &str,
         shown: &Shown,
@@ -843,14 +936,14 @@ impl<'a> Advisor<'a> {
         let plan = runner.plan(job)?;
         let setup = plan.frame.setup.digest();
         let record = Record::of(&setup, ledger.track_record(&setup).as_ref());
-        let withheld = self.withheld(s, &plan, now)?;
+        let withheld = self.withheld(&plan, now)?;
         Ok(gate::verdict(shown, &record, withheld.as_deref()))
     }
 
     /// Why behavioural predictions about a person in the situation may not be shown, if
     /// they may not: the run set's set-up has a person speak through a model, and the
     /// fidelity gate of package 3.5 is closed for them.
-    fn withheld(&self, s: &Situation, plan: &runs::Plan, now: Time) -> Result<Option<String>> {
+    fn withheld(&self, plan: &runs::Plan, now: Time) -> Result<Option<String>> {
         let voiced = plan
             .frame
             .setup
@@ -862,10 +955,18 @@ impl<'a> Advisor<'a> {
         }
         let fidelity =
             learn::fidelity::Fidelity::open(self.db).map_err(|e| Error::Store(e.to_string()))?;
-        let gate = fidelity
-            .decide(&s.subject, None, now)
-            .map_err(|e| Error::Store(e.to_string()))?;
-        Ok((!gate.open).then(|| format!("{}: {}", s.subject, gate.why())))
+        // Each person the run set plays: its candidates, or the subject.
+        let mut people: Vec<&EntityId> = plan.choices.iter().map(|c| &c.subject).collect();
+        people.dedup();
+        for person in people {
+            let gate = fidelity
+                .decide(person, None, now)
+                .map_err(|e| Error::Store(e.to_string()))?;
+            if !gate.open {
+                return Ok(Some(format!("{person}: {}", gate.why())));
+            }
+        }
+        Ok(None)
     }
 
     fn read_messages(
@@ -954,6 +1055,10 @@ impl<'a> Advisor<'a> {
             return Ok(());
         }
         let Some(nothing) = s.do_nothing() else {
+            // An ask put to no candidate by its deadline: none is taken, and every
+            // candidate's forecasts go void.
+            self.end(s, How::DatePassed, None, now)?;
+            passed.expired.push(s.id.clone());
             return Ok(());
         };
         self.take_now(s, Some(nothing), By::Deadline, None, now)?;
@@ -1239,6 +1344,14 @@ fn named(world: &World, words: &str) -> Result<EntityId> {
                 .join(" and ")
         ))),
     }
+}
+
+/// A title from your own words: the first letter made capital.
+fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn boundary(text: &str, i: usize) -> bool {

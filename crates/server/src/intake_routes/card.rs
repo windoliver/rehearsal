@@ -4,6 +4,7 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
+    map::Wanted,
     views::{Figure, Panel},
 };
 use anyhow::{Context, Result, ensure};
@@ -58,10 +59,15 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
     Ok(Access::LocalOnly(url.parse()?))
 }
 
+/// The page a query asks for: `page=N`, from 1.
+pub(crate) fn page(query: Option<&str>) -> Result<usize> {
+    let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
+    page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))
+}
+
 /// One page of the records behind an entity, newest first. `query` is `page=N`, from 1.
 pub(super) fn records(s: &Shared, i: &Intake, of: &str, query: Option<&str>) -> Result<Value> {
-    let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
-    let page = page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))?;
+    let page = page(query)?;
     let id = resolve(i, of)?.entity.id.as_str();
     let records = i.records()?;
     Ok(json!(crate::map::read(s, i, &records)?.page(i, id, page)?))
@@ -169,7 +175,10 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
-    overview["statements"] = json!(statements(&card, &stated_on(s, p)?));
+    let statements = statements(&card, &stated_on(s, p)?);
+    let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
+    overview["attached"] = json!(attached);
+    overview["statements"] = json!(statements);
     if let Some(range) = &p.range {
         overview["estimate"] = json!(range);
     }
@@ -212,10 +221,33 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
             crate::decision::attention::list(s.db(), s.now(), Some(p.entity.id.as_str()), &[])?
                 .first()
     {
-        overview["update"] = json!(note);
+        if note.reviewed {
+            if let Some(recent) = overview["recent"].as_array_mut() {
+                recent.insert(0, note.reading());
+            }
+        } else {
+            overview["update"] = json!(note);
+        }
     }
     card["overview"] = overview;
     Ok(card)
+}
+
+/// One page of one type of what is attached to it, under the total the map shows.
+pub(super) fn attached(
+    s: &Shared,
+    i: &Intake,
+    query: &str,
+    items: ContextItems,
+    page: &Wanted,
+) -> Result<Value> {
+    let p = resolve(i, query)?;
+    let records = i.records()?;
+    let card = base(s, i, p, items, &records)?;
+    let statements = statements(&card, &stated_on(s, p)?);
+    let model = crate::map::read(s, i, &records)?;
+    let mut found = model.attached(s, i, p.entity.id.as_str(), &statements, Some(page))?;
+    Ok(json!(found.remove(0)))
 }
 
 /// The day you stated each part you did: that of the oldest version since which it has

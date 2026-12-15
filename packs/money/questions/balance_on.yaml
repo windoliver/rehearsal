@@ -4,7 +4,7 @@
 # in another currency does not answer it.
 question: money/balance_on-v1
 about: money/account
-text: what is its balance 35 days on?
+text: What will the balance be in 35 days?
 answer: {number: {unit: "decimal:USD"}}
 horizon: 35d
 settle: {latest: {event: money/balance, field: amount}}

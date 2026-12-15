@@ -217,7 +217,7 @@
         },
         "why": {
           "$ref": "#/definitions/Text",
-          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 links point to it.\""
+          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 outgoing links.\""
         },
         "details": {
           "$ref": "#/definitions/Details"
@@ -305,6 +305,13 @@
             "$ref": "#/definitions/Statement"
           },
           "description": "Every one its total counts: the most confident first, then what its kind models."
+        },
+        "attached": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Attached"
+          },
+          "description": "Every type, also those with nothing attached."
         },
         "outgoing": {
           "type": "array",
@@ -478,6 +485,7 @@
         }
       },
       "required": [
+        "attached",
         "details",
         "links",
         "node",
@@ -543,7 +551,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record. Empty if it has none."
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
         "sources": {
           "type": "array",
@@ -927,6 +935,461 @@
         "assumed"
       ],
       "description": "The closed list of groundings (design section 03)."
+    },
+    "Attached": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "records"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "direction": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "direction",
+                  "source",
+                  "title",
+                  "body"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
+            "total": {
+              "type": "number",
+              "description": "All there are, however many `items` has.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "items",
+            "sorted",
+            "total",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "statements"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Statement"
+              }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
+            "total": {
+              "type": "number",
+              "description": "All there are, however many `items` has.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "items",
+            "sorted",
+            "total",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "links"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Linked"
+              }
+            },
+            "active": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "number",
+                  "description": "All there are, however many `items` has.",
+                  "minimum": 0
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/Linked"
+                  }
+                }
+              },
+              "required": [
+                "total",
+                "items"
+              ],
+              "additionalProperties": false,
+              "description": "The same window after hiding quiet neighbours. Absent when the lists agree."
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
+            "total": {
+              "type": "number",
+              "description": "All there are, however many `items` has.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "items",
+            "sorted",
+            "total",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "topics"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name",
+                  "count"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
+            "total": {
+              "type": "number",
+              "description": "All there are, however many `items` has.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "items",
+            "sorted",
+            "total",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "decisions"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/OpenQuestion"
+              }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
+            "total": {
+              "type": "number",
+              "description": "All there are, however many `items` has.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "items",
+            "sorted",
+            "total",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "promises"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Promised"
+              }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
+            "total": {
+              "type": "number",
+              "description": "All there are, however many `items` has.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "items",
+            "sorted",
+            "total",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "forecasts"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Forecasted"
+              }
+            },
+            "sorted": {
+              "$ref": "#/definitions/Text",
+              "description": "The order the list is in, in words to show beside it."
+            },
+            "total": {
+              "type": "number",
+              "description": "All there are, however many `items` has.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "items",
+            "sorted",
+            "total",
+            "type"
+          ]
+        }
+      ],
+      "description": "One type of what is attached to an entity (issue 165): its total and its first few."
+    },
+    "OpenQuestion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "simulated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "at",
+        "simulated"
+      ],
+      "additionalProperties": false,
+      "description": "A question you have not answered yet."
+    },
+    "Promised": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "way": {
+          "type": "string",
+          "enum": [
+            "you_owe",
+            "owed_to_you"
+          ]
+        },
+        "what": {
+          "type": "string"
+        },
+        "sentence": {
+          "type": "string",
+          "description": "The sentence it came from."
+        },
+        "due": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "way",
+        "what",
+        "sentence",
+        "due",
+        "source",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "An open request or promise between you and the entity."
+    },
+    "Forecasted": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "said": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "shape": {
+                  "type": "string",
+                  "const": "outcomes"
+                },
+                "p": {
+                  "$ref": "#/definitions/Percent"
+                }
+              },
+              "required": [
+                "shape",
+                "p"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "shape": {
+                  "type": "string",
+                  "const": "decimal"
+                },
+                "lo": {
+                  "type": "string"
+                },
+                "hi": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "shape",
+                "lo",
+                "hi",
+                "unit"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "shape": {
+                  "type": "string",
+                  "const": "number"
+                },
+                "lo": {
+                  "type": "number"
+                },
+                "hi": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "shape",
+                "lo",
+                "hi",
+                "unit"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "due": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "said",
+        "at",
+        "due"
+      ],
+      "additionalProperties": false,
+      "description": "A forecast about the entity that has no answer yet."
+    },
+    "Percent": {
+      "type": "number",
+      "description": "A share in percent.",
+      "minimum": 0,
+      "maximum": 100
     },
     "Panel<Beliefs>": {
       "anyOf": [
@@ -1393,12 +1856,6 @@
       ],
       "additionalProperties": false,
       "description": "A measured or stated figure: a label and its value."
-    },
-    "Percent": {
-      "type": "number",
-      "description": "A share in percent.",
-      "minimum": 0,
-      "maximum": 100
     },
     "Panel<Between>": {
       "anyOf": [

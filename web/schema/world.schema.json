@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 2,
+          "const": 3,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -196,7 +196,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the map opens: the last exchange, or with none the newest record."
+          "description": "Prefer active entities, then the last exchange, then the newest record."
         },
         "caps": {
           "$ref": "#/definitions/MapCaps"
@@ -278,7 +278,7 @@
         "page": {
           "type": "number",
           "minimum": 0,
-          "description": "Rows on a page of its statements, links or records."
+          "description": "Rows on a page of anything attached to it."
         },
         "records": {
           "type": "number",
@@ -287,6 +287,11 @@
         "topics": {
           "type": "number",
           "minimum": 0
+        },
+        "attached": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of each type of what is attached to an expanded entity."
         },
         "crowd": {
           "type": "number",
@@ -309,6 +314,7 @@
         "page",
         "records",
         "topics",
+        "attached",
         "crowd",
         "pairs"
       ],
@@ -414,7 +420,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record. Empty if it has none."
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
         "sources": {
           "type": "array",
@@ -812,12 +818,34 @@
             "$ref": "#/definitions/Proposal"
           },
           "description": "Things that fit no kind."
+        },
+        "leads": {
+          "type": "object",
+          "properties": {
+            "missing_link": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "not_in_world": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "much_depends": {
+              "$ref": "#/definitions/LeadList"
+            }
+          },
+          "required": [
+            "missing_link",
+            "not_in_world",
+            "much_depends"
+          ],
+          "additionalProperties": false,
+          "description": "Recurring names are in `items`, so `not_in_world` has the subjects and files."
         }
       },
       "required": [
         "items",
         "merges",
-        "unclassified"
+        "unclassified",
+        "leads"
       ],
       "additionalProperties": false
     },
@@ -864,6 +892,133 @@
         "detail"
       ],
       "additionalProperties": false
+    },
+    "LeadList": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "first": {
+          "type": "number",
+          "description": "How many to draw before \"Show all\".",
+          "minimum": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FoundLead"
+          },
+          "description": "The most important ones first."
+        }
+      },
+      "required": [
+        "total",
+        "first",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "FoundLead": {
+      "type": "object",
+      "properties": {
+        "lead": {
+          "type": "string",
+          "enum": [
+            "missing_link",
+            "not_in_world",
+            "much_depends"
+          ]
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Named"
+          }
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is not in World yet, in the words of the records."
+        },
+        "count": {
+          "type": "number",
+          "minimum": 0
+        },
+        "why": {
+          "$ref": "#/definitions/Text"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The newest records behind it."
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "count",
+        "entities",
+        "id",
+        "lead",
+        "name",
+        "records",
+        "why"
+      ],
+      "additionalProperties": false,
+      "description": "A lead the map counts (issue 170). Its `id` opens its records, and Ignore takes it."
+    },
+    "Named": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "An entity by name, where an answer points to it."
     },
     "Panel<Packs>": {
       "anyOf": [

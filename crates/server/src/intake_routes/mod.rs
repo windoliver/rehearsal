@@ -4,7 +4,7 @@ pub(crate) mod access;
 pub(crate) mod card;
 mod world;
 
-use crate::{Route, RouteModule, Shared, context_items::ContextItems, wire};
+use crate::{Route, RouteModule, Shared, context_items::ContextItems, map::Wanted, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -34,6 +34,7 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
     let base = Routes::default();
     let world = base.clone();
     let card = base.clone();
+    let attached = base.clone();
     let records = base.clone();
     let context = base.clone();
     RouteModule {
@@ -46,6 +47,15 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                 "/view/entity/{entity}",
                 move |State(s), Path(id): Path<String>| {
                     card.run(s, move |s, i| card::view(s, i, &id, items))
+                },
+            ),
+            Route::get(
+                "/view/entity/{entity}/attached/{kind}",
+                move |State(s), Path((id, kind)): Path<(String, String)>, RawQuery(query)| {
+                    attached.run(s, move |s, i| {
+                        let page = card::page(query.as_deref())?;
+                        card::attached(s, i, &id, items, &Wanted { kind, page })
+                    })
                 },
             ),
             Route::get(
@@ -186,7 +196,14 @@ fn change<D: crate::remember::Door>(
                 out["entity"] = json!(entity);
             }
         }
-        Action::Ignore { id } => i.ignore(&id)?,
+        Action::Ignore { id } => {
+            let records = i.records()?;
+            if crate::map::read(s, i, &records)?.is_lead(s, i, &id)? {
+                i.ignore_lead(&id)?;
+            } else {
+                i.ignore(&id)?;
+            }
+        }
         Action::Review {
             kind,
             reviews,
@@ -237,7 +254,7 @@ fn change<D: crate::remember::Door>(
                 ensure!(
                     crate::decision::attention::list(s.db(), s.now(), Some(&entity), &[])?
                         .iter()
-                        .any(|n| &n.token == token),
+                        .any(|n| !n.reviewed && &n.token == token),
                     "The source changed. Reopen the card and check the latest evidence."
                 );
             }

@@ -56,9 +56,27 @@ pub struct Opened {
     pub why_not: Option<String>,
 }
 
+/// The person a choice asks, when a situation's choices ask different people
+/// (issue #134), and their own record: the asks you sent them whose reply window has
+/// passed, and how many they answered inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub subject: EntityId,
+    /// The choice template that asks them.
+    pub template: ChoiceTemplateId,
+    pub asks: u32,
+    pub replied: u32,
+    /// Why they are held back: no record of their own. A held-back candidate is not
+    /// played, and so never ranked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_back: Option<String>,
+}
+
 /// A drafted choice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drafted {
+    /// Its name among the situation's choices: its template, or `template@person` when
+    /// the choices ask different people.
     pub choice: ChoiceTemplateId,
     /// What it does, in the template's words.
     pub about: String,
@@ -70,9 +88,23 @@ pub struct Drafted {
     pub not_forecast: Vec<String>,
     /// The beliefs it cites.
     pub cites: Vec<BeliefId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<Candidate>,
 }
 
 impl Drafted {
+    /// The choice template it fills.
+    pub fn template(&self) -> &ChoiceTemplateId {
+        self.candidate
+            .as_ref()
+            .map_or(&self.choice, |c| &c.template)
+    }
+
+    /// Whom it is for: its candidate, or the situation's subject.
+    pub fn subject<'s>(&'s self, situation: &'s EntityId) -> &'s EntityId {
+        self.candidate.as_ref().map_or(situation, |c| &c.subject)
+    }
+
     /// The questions it opens that get a forecast.
     pub fn forecast(&self) -> impl Iterator<Item = &QuestionTemplateId> {
         self.opens
@@ -118,7 +150,12 @@ pub fn draft(
             templates.push(c);
         }
     }
-    let nothing = templates.iter().position(|c| c.change == Change::Nothing);
+    // An unfinished move also has no change. Prefer the actual baseline,
+    // even if a pack's name puts its unfinished move first.
+    let nothing = templates
+        .iter()
+        .position(|c| c.change == Change::Nothing && !c.opens.is_empty())
+        .or_else(|| templates.iter().position(|c| c.change == Change::Nothing));
     let ask = templates.iter().position(|c| asks_first(c));
     let (Some(nothing), Some(ask)) = (nothing, ask) else {
         return Err(format!(
@@ -160,41 +197,61 @@ pub fn draft(
                 .to_owned(),
             Role::Move => format!("a move the pack lists for {trigger}"),
         };
-        let opens: Vec<Opened> = c
-            .opens
-            .iter()
-            .map(|q| match check_question(world, q, subject, opened) {
-                Ok(()) => Opened {
-                    template: q.clone(),
-                    forecast: true,
-                    why_not: None,
-                },
-                Err(why) => Opened {
-                    template: q.clone(),
-                    forecast: false,
-                    why_not: Some(why),
-                },
-            })
-            .collect();
-        let not_forecast = weights
-            .keys()
-            .filter(|key| !covers(world, &opens, key))
-            .cloned()
-            .collect();
-        out.push(Drafted {
-            choice: c.choice.clone(),
-            about: c.about.clone(),
-            role,
-            why,
-            opens,
-            not_forecast,
-            cites: cites(world, c, &held),
-        });
+        out.push(fill_choice(
+            world, c, subject, weights, opened, &held, role, why,
+        ));
     }
     if out.len() < FEWEST {
         return Err(format!("{trigger} drafts fewer than {FEWEST} choices"));
     }
     Ok(out)
+}
+
+/// One choice template drafted for `subject`: the questions it opens, each checked
+/// against its template's schema; the outcomes it does not forecast; the beliefs it
+/// cites.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fill_choice(
+    world: &World,
+    c: &ChoiceTemplate,
+    subject: &EntityId,
+    weights: &BTreeMap<String, f64>,
+    opened: Time,
+    held: &[&Belief],
+    role: Role,
+    why: String,
+) -> Drafted {
+    let opens: Vec<Opened> = c
+        .opens
+        .iter()
+        .map(|q| match check_question(world, q, subject, opened) {
+            Ok(()) => Opened {
+                template: q.clone(),
+                forecast: true,
+                why_not: None,
+            },
+            Err(why) => Opened {
+                template: q.clone(),
+                forecast: false,
+                why_not: Some(why),
+            },
+        })
+        .collect();
+    let not_forecast = weights
+        .keys()
+        .filter(|key| !covers(world, &opens, key))
+        .cloned()
+        .collect();
+    Drafted {
+        choice: c.choice.clone(),
+        about: c.about.clone(),
+        role,
+        why,
+        opens,
+        not_forecast,
+        cites: cites(world, c, held),
+        candidate: None,
+    }
 }
 
 /// Whether one of the forecast questions answers `template/outcome`.
@@ -272,7 +329,7 @@ pub fn fill(
 }
 
 /// The latest version of each belief about `subject` that was active at `at`.
-fn held<'b>(beliefs: &'b [Belief], subject: &EntityId, at: Time) -> Vec<&'b Belief> {
+pub(super) fn held<'b>(beliefs: &'b [Belief], subject: &EntityId, at: Time) -> Vec<&'b Belief> {
     let mut latest: BTreeMap<&BeliefId, &Belief> = BTreeMap::new();
     for b in beliefs
         .iter()

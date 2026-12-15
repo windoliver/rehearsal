@@ -8,6 +8,8 @@
 //! - `GET /rehearse/{id}`: the rehearsal as it stands, every turn checked against the gate
 //!   now. `GET /rehearse/{id}/turns/{n}`: one saved turn, by its direct link.
 //! - `POST /rehearse/{id}/turn`: `{"draft": "…", "channel": …}`, the next turn.
+//! - `POST /rehearse/{id}/live`: the same turn for the browser, with a private
+//!   JSON-lines response. A checked first reply can precede completion.
 //! - `POST /rehearse/{id}/fork`: `{"from": n, "draft": "…"}`, a new rehearsal holding the
 //!   turns up to `n`, replayed from the cache, then your draft.
 //! - `POST /rehearse/{id}/vary`: `{"variation": "date_range" | "plan_first" | "email" |
@@ -63,6 +65,7 @@ pub fn routes<W: SyncWire + 'static, V: Wire + 'static>() -> RouteModule {
             Route::get("/rehearse/{id}", show::<V>),
             Route::get("/rehearse/{id}/turns/{n}", saved::<V>),
             Route::post("/rehearse/{id}/turn", turn::<V>),
+            Route::post("/rehearse/{id}/live", live::<V>),
             Route::post("/rehearse/{id}/fork", fork::<V>),
             Route::post("/rehearse/{id}/vary", vary::<V>),
             Route::post("/rehearse/{id}/resample", resample::<V>),
@@ -316,6 +319,66 @@ async fn turn<V: Wire + 'static>(
         with_rehearse::<V, _>(shared, |r| r.turn(&id, &asked.draft, asked.channel, now))
     })
     .await
+}
+
+/// Never broadcast a reply over the folder's shared event stream. The browser
+/// reads the saved turn through its ordinary gated view when the draw finishes.
+async fn live<V: Wire + 'static>(
+    State(shared): State<Shared>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let asked: Next = match body(request).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if asked.door != Door::Page {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "Use the turn endpoint from a terminal",
+        );
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(2);
+    tokio::task::spawn_blocking(move || {
+        let write = |data: serde_json::Value| {
+            let _ = tx.try_send(format!("{data}\n"));
+        };
+        let run = || -> Result<(), String> {
+            let db = shared.db();
+            let world = wire::world(db)?;
+            let voice = V::voice(db);
+            let preview = |reply: &advisor::rehearse::SampleShown| {
+                // A local model can be disabled or replaced during the call.
+                let setup = voice.as_ref().and_then(|v| v.setup());
+                if setup.is_some() && V::voice(db).and_then(|v| v.setup()) == setup {
+                    write(json!({"reply":reply, "samples":advisor::rehearse::SAMPLES}));
+                }
+            };
+            Rehearse::open(db, &world, voice.as_deref())
+                .and_then(|r| {
+                    r.with_preview(&preview)
+                        .turn(&id, &asked.draft, asked.channel, shared.now())
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        };
+        match run() {
+            Ok(()) => write(json!({"done":true})),
+            Err(error) => write(json!({"error":error})),
+        }
+    });
+    let lines = futures_util::stream::unfold(rx, |mut rx| async move {
+        let line = rx.recv().await?;
+        Some((Ok::<_, std::convert::Infallible>(line), rx))
+    });
+    (
+        [
+            ("content-type", "application/x-ndjson"),
+            ("cache-control", "no-store"),
+        ],
+        axum::body::Body::from_stream(lines),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]

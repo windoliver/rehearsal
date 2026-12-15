@@ -1,58 +1,22 @@
 # Rehearsal
 
-**Big decisions should happen twice. Once in Rehearsal. Once in real life.**
+**Big decisions should happen twice.** Try a few options on your computer. See what the evidence supports, change an assumption, then check what actually happened.
 
-Rehearsal runs on your computer. Use your own messages, notes, and files to simulate what might happen if you act now, wait, or try another approach. See the evidence and assumptions behind each option, then check the results against what actually happened.
+[![The Last Ark. The queen has ten minutes to try three ways of asking her captain for help. Watch the full film with sound.](docs/media/last-ark/film.webp)](docs/media/last-ark/film.mp4?raw=1)
 
-https://github.com/user-attachments/assets/ac4d69b9-e399-46fa-a549-bc3ae105254e
-
-[Get started](#quickstart) · [See the app in action](docs/media/demos/README.md) · [Download the film · 1080p · 64s](docs/media/twice/film.mp4?raw=1)
-
-## Install
-
-Paste this into Claude Code or Codex. It needs no build tools and no copy of this repository.
-
-```text
-Install Rehearsal for me and open it. Follow "For agents" in https://github.com/windoliver/rehearsal/blob/main/docs/install.md
-```
-
-**No agent?** Run this on macOS or Linux, then `rehearsal up`. [Install guide](docs/install.md)
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.sh | sh
-```
+[The Last Ark with sound · 64s](docs/media/last-ark/film.mp4?raw=1) · [Try the 30 plans](docs/media/last-ark/README.md) · [Watch 16 app demos](docs/media/demos/README.md)
 
 ## Quickstart
 
-To build from source and let your agent guide you, open this repository and enter **one command in your agent chat**.
+Paste this into **Claude Code** or **Codex**.
 
-| Claude Code | Codex |
-|---|---|
-| `/rehearsal` | `$rehearsal` |
+```text
+Set up https://github.com/windoliver/rehearsal locally, open it in my browser,
+and help me compare my first decision. Ask before importing anything.
+```
 
-Your agent opens the app and starts with [your words in this chat](docs/import-and-extend.md#start-with-one-source). You can also choose a saved agent chat, a Gmail, Outlook or Slack thread, a file, or **a sample**. You approve what gets imported.
+Already in this repository? Send `/rehearsal` in Claude Code or `$rehearsal` in Codex.
 
-Review the people, projects and links your agent drafts in **World**. [Open a card on the map](docs/media/demos/map.md) to see evidence, assumptions and what’s missing. Your agent suggests one [comparison](docs/media/demos/review.md) and explains when another source could help. Later, [check the result](docs/media/demos/calibration.md).
+Try a sample or approve one conversation or file. Choose **Watch comparison** to see a People simulation. Later, select a score in **Ledger** to compare the forecast with the outcome.
 
-## Extend your world
-
-**[Import and extend a world step by step](docs/import-and-extend.md)** · [Try it with sample data](docs/import-and-extend.md#add-a-second-station)
-
-Use the same chat. The agent can turn your notes into a world file and preview it for you.
-
-| Goal | Claude Code | Codex |
-|---|---|---|
-| Try the demo | `/rehearsal demo` | `$rehearsal demo` |
-| Preview a world | `/rehearsal world world.json` | `$rehearsal world world.json` |
-| Add context | `/rehearsal intake notes.txt` | `$rehearsal intake notes.txt` |
-| Define a type | `/rehearsal kind Relay` | `$rehearsal kind Relay` |
-| Add an entity | `/rehearsal entity North Relay as Relay` | `$rehearsal entity North Relay as Relay` |
-| Connect two entities | `/rehearsal link North Relay to Cedar Ridge` | `$rehearsal link North Relay to Cedar Ridge` |
-| Inspect the evidence | `/rehearsal context Cedar Ridge` | `$rehearsal context Cedar Ridge` |
-| Test a [hypothesis](docs/media/demos/hypothesis.md) | `/rehearsal hypothesis Does a signal check help?` | `$rehearsal hypothesis Does a signal check help?` |
-| Review a [method](docs/media/demos/field.md) | `/rehearsal method guide.txt` | `$rehearsal method guide.txt` |
-| Run a comparison | `/rehearsal simulate Upload now or wait?` | `$rehearsal simulate Upload now or wait?` |
-
-**In the app**, press **/** or tap the **/** beside Rehearsal. Try `/world`, `/compare`, `/ledger` or `/agent`. [More commands and terminal examples](integrations/README.md#commands)
-
-[Walkthroughs](docs/getting-started.md) · [How to read results](docs/model-coverage.md) · [Setup help](docs/getting-started.md#build-tools) · [Apache 2.0](LICENSE)
+[Install guide](docs/install.md) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)

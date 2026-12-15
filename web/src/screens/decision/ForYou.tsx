@@ -24,25 +24,22 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
     visible.find((c) => v.updates?.some((n) => n.entity === c.subject && n.reason === "New message")) ??
     visible.find((c) => c.canRehearse) ??
     visible[0];
-  const focus =
-    me.priority === "auto"
-      ? promise && (promise.late || promise.at_risk)
-        ? "promises"
-        : next
-          ? "follow_up"
-          : promise
-            ? "promises"
-            : "review"
-      : me.priority;
+  const automatic = promise && (promise.late || promise.at_risk) ? "promises"
+    : next ? "follow_up" : promise ? "promises" : "review";
+  const focus = me.priority === "auto" ? automatic : me.priority;
+  const target = { promises: "commitments", follow_up: "follow-up", review: "choice history" }[focus];
+  const label = me.priority === "auto" ? "Automatic · " + target : "Suggested next step";
   if (focus === "promises") {
     if (!promise)
       return {
+        label,
         step: "No confirmed commitments are open.",
         why: "Check your latest conversation for a promise or a changed deadline.",
         link: "Review sources",
         href: "/sources",
       };
     return {
+      label,
       step: promise.late ? "Confirm a new date for this overdue commitment." : "Check that you can still meet this commitment.",
       why: promise.what + (promise.due ? " · Due " + date(promise.due) : " · No due date"),
       link: "Review action items",
@@ -52,6 +49,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
   if (focus === "follow_up") {
     if (!next)
       return {
+        label,
         step: "Check for an unanswered request.",
         why: "No open decision is ready for a follow-up here. Look at your latest exchange.",
         link: "Open card",
@@ -61,6 +59,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
     const name = who?.name ?? "this decision";
     const changed = v.updates?.find((n) => n.entity === next.subject);
     return {
+      label,
       step:
         changed?.reason === "Model updated"
           ? "Check the changed assumption for " + name + " before acting."
@@ -78,6 +77,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
   }
   if (me.latest)
     return {
+      label,
       step:
         me.asked >= 2 && me.asked > me.choices / 2
           ? "You often chose to ask first here. Check whether the extra information changed your next move."
@@ -89,6 +89,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
       href: "/ledger",
     };
   return {
+    label,
     step: "No choices recorded in the last 28 days.",
     why: "Record a choice when you make it. Then compare the forecast with what actually happened.",
     link: "See forecasts",
@@ -111,7 +112,7 @@ export function ForYou({
   if (!me) return null;
   const total = me.sent.reduce((n, x) => n + x, 0);
   const max = Math.max(1, ...me.sent);
-  const { step, why, link, href } = suggest(v, me, visible);
+  const { label, step, why, link, href } = suggest(v, me, visible);
   return (
     <section aria-label="For you" className="personal card">
       <div>
@@ -121,7 +122,7 @@ export function ForYou({
         <label>
           My priority
           <select disabled={busy} value={me.priority} onChange={(e) => save(e.target.value)}>
-            <option value="auto">What needs attention</option>
+            <option value="auto">What needs attention (automatic)</option>
             <option value="follow_up">Plan a follow-up</option>
             <option value="promises">Keep my commitments</option>
             <option value="review">Learn from my choices</option>
@@ -152,7 +153,7 @@ export function ForYou({
         </div>
       </div>
       <div className="my-advice" aria-live="polite">
-        <small>Suggested next step</small>
+        <small>{label}</small>
         <b>{step}</b>
         <p>{why}</p>
         {href.startsWith("#") ? <a href={href}>{link}</a> : <Link href={href}>{link}</Link>}

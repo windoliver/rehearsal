@@ -21,7 +21,7 @@ use kernel::api::{Cursor, LogId, Row, Store};
 use kernel::nouns::{SourceId, Span, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
-use schedule::{Clock, ManualClock};
+use schedule::{Clock, JobTable, Jobs, ManualClock, Scheduler, SeedState};
 use serde_json::{Value, json};
 use server::{ServerFile, wire};
 use store::Db;
@@ -59,7 +59,7 @@ fn people_folder(name: &str, read_to: Time) -> PathBuf {
         db.put_entity(entity, at).unwrap();
     }
     let mut by_time: BTreeMap<Time, Vec<Row>> = BTreeMap::new();
-    for e in &fixtures.events {
+    for e in fixtures.events.iter().filter(|e| e.recorded_at <= read_to) {
         by_time
             .entry(e.recorded_at)
             .or_default()
@@ -198,7 +198,7 @@ fn the_scheduled_pass_and_recommend_at_once_raise_one_situation_and_play_it() {
         calls.push(std::thread::spawn(move || {
             let db = Db::open(&root).unwrap();
             let job = server::situations::jobs().jobs.remove(0);
-            (job.run)(&schedule::JobContext { db: &db, now }).unwrap();
+            (job.run)(&schedule::JobContext::new(&db, now)).unwrap();
         }));
         let file = file.clone();
         calls.push(std::thread::spawn(move || {
@@ -301,6 +301,72 @@ fn take_and_dismiss_answer_a_situation_and_your_words_open_one() {
     assert_eq!(unanswered["dismissed"], 1, "{unanswered}");
 }
 
+/// Issue #134: one ask put to candidates, each shown with their share of runs, and
+/// taking one commits forecasts about that one only.
+#[test]
+fn one_ask_put_to_candidates_shows_each_and_taking_one_commits_only_theirs() {
+    let clock = clock();
+    let root = people_folder("candidates", clock.now());
+    synced_at(&root, clock.now());
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let ask = "Who should review the storage budget draft?";
+
+    for body in [
+        json!({"candidates": ["maya", "tomas"]}),
+        json!({"text": ask, "about": "maya", "candidates": ["maya", "tomas"]}),
+        json!({"text": ask, "candidates": ["maya"]}),
+    ] {
+        let (code, refused) = post(&file, "/recommend", &body);
+        assert_eq!(code, 400, "{body}: {refused}");
+    }
+    let (code, reply) = post(
+        &file,
+        "/recommend",
+        &json!({"text": ask, "candidates": ["maya", "tomas"], "wait_ms": 0}),
+    );
+    assert_eq!(code, 200, "{reply}");
+    let id = reply["described"].as_str().unwrap().to_owned();
+    let card = shown(&file, &id);
+    let maya = "people/person_ask_them@maya";
+    let tomas = "people/person_ask_them@tomas";
+    let names: Vec<&str> = card["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["choice"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [maya, tomas], "{card}");
+    for c in card["choices"].as_array().unwrap() {
+        assert!(c["lead"]["share"].is_number(), "a share for each: {c}");
+    }
+    let record = &card["situation"]["choices"][1]["candidate"];
+    assert_eq!(
+        (&record["asks"], &record["replied"]),
+        (&json!(1), &json!(0)),
+        "{card}"
+    );
+
+    let (code, taken) = post(
+        &file,
+        &format!("/situations/{id}/take"),
+        &json!({"choice": tomas}),
+    );
+    assert_eq!(code, 200, "{taken}");
+    let s = &taken["situation"];
+    assert_eq!(s["forecasts"][tomas], "committed", "{s}");
+    assert_eq!(s["forecasts"][maya], "void", "{s}");
+    let committed = s["committed"].as_array().unwrap();
+    assert!(!committed.is_empty(), "{s}");
+    let ledger =
+        scoring::ledger::Ledger::read(&Db::open(&root).unwrap(), Time(i64::MAX / 4)).unwrap();
+    for f in ledger.forecasts() {
+        if committed.iter().any(|c| c == f.id.as_str()) {
+            assert_eq!(f.question.subject.as_str(), "tomas", "{:?}", f.question);
+        }
+    }
+}
+
 #[test]
 fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
     let root = people_folder("scheduled", clock().now());
@@ -313,7 +379,7 @@ fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
         "it runs in the sync stage"
     );
     let now = clock().now();
-    (job.run)(&schedule::JobContext { db: &db, now }).unwrap();
+    (job.run)(&schedule::JobContext::new(&db, now)).unwrap();
     let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
     let all = advisor.situations().unwrap();
     assert_eq!(all.len(), 1, "{all:?}");
@@ -322,4 +388,240 @@ fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
         advisor::situations::State::Shown,
         "its choices played and shown in the same pass"
     );
+}
+
+#[test]
+fn a_stop_ends_the_scheduled_pass_between_two_runs_and_the_next_start_shows_the_situation() {
+    let now = clock().now();
+    let root = people_folder("stop-between-runs", now);
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
+    let table = JobTable::new(&db);
+    let seeds = || {
+        let queue = table.queue().unwrap();
+        queue
+            .first()
+            .map(|set| (set.done, set.running, set.queued))
+            .unwrap_or_default()
+    };
+    let scheduler = Scheduler::new(Jobs::new(vec![server::situations::jobs()]).unwrap());
+    scheduler.start(&db, now).unwrap();
+
+    // The server is asked to stop while the third run plays.
+    scheduler
+        .run_due_until(&db, now, &|| seeds().0 >= 3)
+        .unwrap();
+    let (done, running, queued) = seeds();
+    assert_eq!((done, running), (3, 0), "the run in hand is kept");
+    assert!(queued > 0, "the rest wait");
+    let state = advisor.situations().unwrap()[0].state;
+    assert_eq!(state, advisor::situations::State::Raised);
+
+    // The next start plays the rest and shows it: one situation, each run played once.
+    let set = table.queue().unwrap()[0].id.clone();
+    let restart = now.plus(Span(60));
+    table.resume().unwrap();
+    scheduler.start(&db, restart).unwrap();
+    scheduler.run_due(&db, restart).unwrap();
+    let all = advisor.situations().unwrap();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].state, advisor::situations::State::Shown);
+    for seed in table.seeds(&set).unwrap() {
+        assert_eq!((seed.state, seed.tries), (SeedState::Done, 1), "{seed:?}");
+    }
+}
+
+// #192. Drafting is local, installing is explicit, and a choice with no
+// effect must not take the place of "do nothing" or suppress the other runs.
+#[test]
+fn a_reviewed_move_needs_an_installed_pack_and_an_effect_to_earn_credit() {
+    #[path = "../../learn/tests/support/mod.rs"]
+    mod history;
+    use scoring::ledger::PAST_FREQUENCY;
+
+    let clock = clock();
+    let root = people_folder("method-choice", clock.now());
+    synced_at(&root, clock.now());
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::pack_routes::routes(),
+        server::situations::routes::<ingest::Unwired>(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
+    let file = running.info();
+    let ok = |path: &str, body: Value| {
+        let (status, reply) = post(file, path, &body);
+        assert_eq!(status, 200, "{path}: {reply}");
+        reply
+    };
+    let text = "Ask the reviewer what is still unclear before you escalate";
+    let id = ok(
+        "/methods",
+        json!({"name":"Review guide","origin":"given","text":text}),
+    )["first"]
+        .clone();
+    let request = json!({"ids":[id],"kind":"people/person"});
+    assert_eq!(post(file, "/methods/pack", &request).0, 400);
+    ok(
+        &format!("/methods/{}", id.as_str().unwrap()),
+        json!({"accept":true}),
+    );
+    let draft = ok("/methods/pack", request.clone());
+    let dir = Path::new(draft["folder"].as_str().unwrap());
+    assert!(!dir.starts_with(root.join("packs")));
+    let people = load_pack(&pack(), &[]).unwrap();
+    let pack = load_pack(dir, &[&people]).unwrap();
+    assert_eq!(pack.manifest.uses, ["people"]);
+    assert_eq!(pack.manifest.code.as_deref(), Some("none"));
+    assert_eq!(pack.schema.choices.len(), 1);
+    let choice = pack.schema.choices.values().next().unwrap();
+    assert_eq!(choice.about, text);
+    assert_eq!(choice.for_kind.as_str(), "people/person");
+    assert_eq!(choice.change, kernel::nouns::Change::Nothing);
+    assert!(choice.opens.is_empty());
+    let key = choice.choice.as_str();
+    let point = || read(file, "/methods").1["statements"][0].clone();
+    assert_eq!(point()["state"], "note");
+    assert_eq!(wire::packs(&root).unwrap().len(), 1);
+
+    let install = || ok("/pack/add", json!({"folder":dir}));
+    install();
+    assert_eq!(point()["state"], "in_use");
+    assert_eq!(post(file, "/methods/pack", &request).0, 400);
+    let describe = |words: &str| {
+        let reply = ok(
+            "/recommend",
+            json!({"text":words, "about":"maya", "wait_ms":0}),
+        );
+        let sid = reply["described"].as_str().unwrap();
+        let card = shown(file, sid);
+        assert_eq!(card["situation"]["state"], "shown");
+        let (status, view) = read(file, &format!("/view/compare/{sid}"));
+        assert_eq!(status, 200, "{view}");
+        view
+    };
+    let first = describe("Is the review clear?");
+    let choices = first["choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 4);
+    assert!(
+        choices
+            .iter()
+            .any(|c| c["choice"] == key && c["role"] == "move" && c["opens"] == json!([]))
+    );
+    assert!(
+        choices
+            .iter()
+            .any(|c| c["choice"] == "people/person_do_nothing" && c["role"] == "do_nothing")
+    );
+    assert_eq!(first["methods"][0]["choices"], json!([key]));
+    let runs = first["shown"]["choices"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert!(runs.iter().all(|c| c["choice"] != key));
+    let take = |view: &Value| {
+        ok(
+            &format!("/decision/{}/take", view["id"].as_str().unwrap()),
+            json!({"choice":key,"methods":[id]}),
+        );
+        read(
+            file,
+            &format!("/situations/{}", view["id"].as_str().unwrap()),
+        )
+        .1["situation"]["committed"]
+            .clone()
+    };
+    assert_eq!(take(&first), json!([]));
+
+    // The author supplies a real event and a shared question, then upgrades
+    // the same pack. Only a checked use on a scored forecast counts.
+    let path = fs::read_dir(dir.join("choices"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut edited: Value = serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    edited["opens"] = json!(["people/replies_within-v1"]);
+    edited["change"] = json!({"inject":[{"event":"people/question"}]});
+    fs::write(&path, serde_saphyr::to_string(&edited).unwrap()).unwrap();
+    install();
+    let second = describe("What should we clarify?");
+    assert_eq!(second["shown"]["choices"].as_array().unwrap().len(), 4);
+    let committed = take(&second);
+    assert_eq!(committed.as_array().unwrap().len(), 1);
+    assert_eq!(point()["helped"], 0);
+    let db = Db::open(&root).unwrap();
+    let ledger = history::ledger(&db, clock.now());
+    let f = ledger
+        .forecasts()
+        .iter()
+        .find(|f| f.id.as_str() == committed[0])
+        .unwrap();
+    clock.advance(Span(1));
+    let r = history::resolution(f, history::yes(), clock.now());
+    let score = history::score(f, &r, 0.1, &[(PAST_FREQUENCY, 0.4)]);
+    history::append(
+        &db,
+        clock.now(),
+        vec![Row::Resolution(r), Row::Score(score)],
+    );
+    assert_eq!(point()["helped"], 1);
+    assert_eq!(point()["harmed"], 0);
+    // A second point manually linked to this choice holds a snapshot. It
+    // must not be able to put an archived template back in the advisor.
+    let other = ok(
+        "/methods",
+        json!({"name":"Other guide","origin":"given","text":"Move: Ask before escalating."}),
+    );
+    ok(
+        &format!("/methods/{}", other["first"].as_str().unwrap()),
+        json!({"accept":true,"target":key}),
+    );
+    ok("/pack/remove", json!({"pack":pack.manifest.pack}));
+    assert_eq!(point()["state"], "note");
+    let after = describe("Review it again?");
+    assert!(
+        !after["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["choice"] == key)
+    );
+}
+
+#[test]
+fn an_ask_received_a_week_ago_does_not_claim_the_age_of_its_trigger() {
+    // people/fixtures/world.yaml ev-06 is Tomas's unanswered ask on March 3 at noon.
+    let clock = Arc::new(ManualClock::new(t("2026-03-10T12:00:00Z")));
+    let root = people_folder("week-old-ask", clock.now());
+    synced_at(&root, clock.now());
+    let server = serve(&root, &clock);
+    let file = server.info();
+    let (code, fresh) = post(file, "/recommend", &json!({"wait_ms": 0}));
+    assert_eq!(code, 200, "{fresh}");
+    let id = fresh["raised"][0].as_str().unwrap();
+    let s = &shown(file, id)["situation"];
+    assert_eq!(s["subject"], "tomas");
+    assert_eq!(s["text"], "A request is waiting for your reply.");
+    server.stop();
+}
+
+#[test]
+fn bundled_trigger_titles_read_as_sentences_even_later() {
+    let mut issues = Vec::new();
+    for name in ["people", "work", "money", "delivery"] {
+        let dir = pack().parent().unwrap().join(name).join("triggers");
+        for file in fs::read_dir(dir).unwrap().flatten() {
+            let text = fs::read_to_string(file.path()).unwrap();
+            let title = text.lines().find_map(|l| l.strip_prefix("text: ")).unwrap();
+            if !title.starts_with(char::is_uppercase)
+                || title.contains(" ago")
+                || title.contains(" days")
+                || !title.ends_with('.')
+            {
+                issues.push(title.to_owned());
+            }
+        }
+    }
+    assert!(issues.is_empty(), "{issues:#?}");
 }

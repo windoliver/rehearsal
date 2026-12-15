@@ -120,6 +120,7 @@ pub fn ask(choices: &[&str]) -> Ask {
         wider: false,
         seed: 7,
         runs: Runs::default(),
+        candidates: Vec::new(),
     }
 }
 

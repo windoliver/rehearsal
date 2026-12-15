@@ -30,7 +30,8 @@ use kernel::questions::{AnswerShape, Distribution, Reading, VoidReason};
 use scoring::ledger::{Ledger, is_live, void_named};
 use serde::{Deserialize, Serialize};
 
-use super::meetings::{self, Meeting};
+use super::meetings::Meeting;
+use super::sittings::Calendar;
 use super::{Delivery, SESSION_WAITS, UNANSWERED_AFTER, clock, tables};
 use crate::situations::{APP_SOURCE, Advisor, Error, Result};
 use crate::triggers::{self, Fired, Raises, Template};
@@ -308,10 +309,13 @@ impl Delivery<'_> {
         self.before_date(advisor, now, moved)?;
         self.plans(advisor, now, moved)?;
         self.review(&ledger, now, moved)?;
-        self.before_meeting(advisor, &events, now, moved)?;
+        let calendar = Calendar::read(self.db(), &events, now, &self.config().zone)?;
+        self.before_meeting(advisor, &calendar, &events, now, moved)?;
         self.trigger_check_ins(templates, &events, read_to, now, moved)?;
         self.waiting_sessions(&events, now, moved)?;
-        self.close_check_ins(advisor, templates, &ledger, &events, read_to, now, moved)
+        self.close_check_ins(
+            advisor, templates, &ledger, &calendar, &events, read_to, now, moved,
+        )
     }
 
     pub(super) fn fire(&self, c: CheckIn, moved: &mut Moved) -> Result<()> {
@@ -690,6 +694,7 @@ impl Delivery<'_> {
         advisor: &Advisor<'_>,
         templates: &[Template],
         ledger: &Ledger,
+        calendar: &Calendar<'_>,
         events: &[Event],
         read_to: Time,
         now: Time,
@@ -772,7 +777,7 @@ impl Delivery<'_> {
                     moved.closed.push(c.id.clone());
                 }
                 CheckInKind::BeforeMeeting => {
-                    let on = meetings::still_on(&c, events);
+                    let on = calendar.holds(&c.key, c.due);
                     if on && now < c.due {
                         continue;
                     }

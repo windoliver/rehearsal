@@ -1,3 +1,5 @@
+import { StoryButton } from "../../stage/Stage";
+import { comparisonStory } from "../../stage/story";
 import { useState } from "react";
 import { Link } from "../../app/Link";
 import { navigate } from "../../app/router";
@@ -13,6 +15,8 @@ import {
   key,
   pretty,
   percent,
+  amount,
+  range,
   series,
   sentence,
   rationale,
@@ -26,6 +30,7 @@ import {
   useRemote,
 } from "./shared";
 import { MoneyPaths, type Money } from "./Money";
+import { RunMatrix } from "./StoryScene";
 
 export type Paths = { groups: { steps: string[]; runs: number; share: number; lead: number }[]; why?: string };
 type Shares = Record<string, number>;
@@ -52,6 +57,7 @@ export type Comparison = Base & {
   subject: string;
   canRehearse: boolean;
   subjectName?: string;
+  participants?: Record<string, string>;
   text: string;
   open: boolean;
   taken?: { choice?: string | null; by: "you" | "message" | "deadline" } | null;
@@ -69,7 +75,7 @@ export type Comparison = Base & {
   record?: { scored: number; compared: number; beats_baselines: boolean };
   weakest?: { name: string; why: string; replies: number };
   gaps?: { lead: string; other: string; gap: number; untested: boolean; why?: string }[];
-  basis?: { classes: string[]; sharedReply?: boolean; timing?: { delay: number; unit: string; chance: number | null } | null };
+  basis?: { classes: string[]; measure?: string | null; timingBehaviour?: string | null; sharedReply?: boolean; timing?: { delay: number; unit: string; chance: number | null } | null };
   sensitivity?: string;
   questionText?: Record<string, string>;
   goals?: { question: string; outcome: string }[];
@@ -99,7 +105,7 @@ function answers(q: Question, except?: string) {
     .join(" · ");
 }
 
-function Outcomes({ v }: { v: Comparison }) {
+export function Outcomes({ v }: { v: Comparison }) {
   const [expanded, show] = useState(false);
   const shown = v.shown!;
   const name = (id: string) => sentence(v.choices.find((c) => c.choice === id)?.about ?? pretty(id));
@@ -110,6 +116,7 @@ function Outcomes({ v }: { v: Comparison }) {
     v.basis?.sharedReply && shown.lead.question === "people/replies_within-v1" &&
     ["people/person_send_now", "people/person_ask_them"].every(id => shown.choices.some(c => c.choice === id));
   const failures = shown.choices.some((c) => c.failed);
+  const pending = v.progress?.state === "done" ? "No successful runs" : "Waiting";
   const label = (c: Result, i: number) => (
     <span className="oh">
       <Swatch series={series(i)} />
@@ -168,9 +175,7 @@ function Outcomes({ v }: { v: Comparison }) {
                   <small key={q.template}>{answers(q, shown.lead.outcome)}</small>
                 ))}
             </>
-          ) : (
-            "Waiting"
-          ),
+          ) : pending,
       )}
       {(other.length > 0 || failures) && (
         <tr className="outcome-toggle">
@@ -187,16 +192,12 @@ function Outcomes({ v }: { v: Comparison }) {
         return row(id, question(id), note, (c) => {
           const q = c.questions.find((q) => q.template === id);
           if (!q) return "Not forecast";
-          if (!c.done) return "Waiting";
+          if (!c.done) return pending;
           if (!q.spread) return answers(q);
           return (
             <>
-              <b>
-                {number.format(q.spread.median)} {q.spread.unit}
-              </b>
-              <small>
-                80% interval · {number.format(q.spread.low)}–{number.format(q.spread.high)}
-              </small>
+              <b>{amount(q.spread.median, q.spread.unit)}</b>
+              <small>80% interval · {range(q.spread.low, q.spread.high, q.spread.unit)}</small>
             </>
           );
         });
@@ -247,6 +248,11 @@ function GoalPicker({ v, busy, run }: { v: Comparison; busy: boolean; run: (key:
   );
 }
 
+function timingName(v: Comparison) {
+  if (v.basis?.measure) return v.basis.measure;
+  return v.basis?.timingBehaviour === "people/reply_assumed-v1" ? "Reply time" : "Time estimate";
+}
+
 function ComparisonBasis({ v }: { v: Comparison }) {
   const shown = v.shown;
   if (!shown || v.withheld) return null;
@@ -258,7 +264,7 @@ function ComparisonBasis({ v }: { v: Comparison }) {
   const unit = timing && (timing.delay === 1 ? timing.unit.replace(/s$/, "") : timing.unit);
   const assumption = timing
     ? (timing.chance != null ? percent(timing.chance) + "% is the starting " + (reply ? "reply " : "") + "chance. " : "") +
-      "Starting delay · " +
+      timingName(v) + " · " +
       number.format(timing.delay) +
       " " +
       unit +
@@ -274,7 +280,7 @@ function ComparisonBasis({ v }: { v: Comparison }) {
   const check = reply
     ? "A reply can arrive without agreement. Is a reply the outcome you want?"
     : timing
-      ? "Would a longer delay change which option works for you?"
+      ? `Would a higher estimate for “${timingName(v)}” change your choice?`
       : "Which missing input could change the result?";
   const missing = (assumed || timing) && (v.verdict?.shown === "held_back" || !scored || shown.order?.low === 0);
   const next = !v.open
@@ -326,15 +332,24 @@ export function LiveCompare({ id }: { id: string }) {
       : v?.taken?.choice ?? v?.choices[0]?.choice;
   const shown = v?.shown,
     p = v?.progress;
-  const pair = !p?.partial && p?.state === "done" ? shown?.order : undefined;
+  const played = v?.choices.filter((c) => c.opens.length > 0 && !c.candidate?.held_back) ?? [];
+  const failed = p?.state === "done" && p.runs.failed > 0 && !shown?.choices.some(c => c.done > 0);
+  const pair = !failed && !p?.partial && p?.state === "done" ? shown?.order : undefined;
   const name = (id: string) => v?.choices.find((c) => c.choice === id)?.about ?? pretty(id);
   const explain = (text?: string) => text?.replace(/^[Uu]ntested: /, "").replace(/\b[\w-]+\/[\w-]+/g, name);
-  const sensitivity = explain(v?.sensitivity);
+  const behaviour = v?.basis?.timingBehaviour;
+  const sensitivity = v && behaviour
+    ? explain(v.sensitivity)?.replaceAll("delay of " + name(behaviour), () => {
+        const label = timingName(v);
+        return /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+      })
+    : explain(v?.sensitivity);
   const gapLeader = v?.gaps?.[0]?.lead;
   // A situation about an account is drawn in the money view, in place of the outcomes.
   const money = useRemote<Money>("/view/compare/" + key(id) + "/money");
   const paths = money.data?.decision === "paths" ? money.data : undefined;
   const outcomes = !paths && money.vs.status !== "loading";
+  const story = v && outcomes ? comparisonStory(v,selected) : null;
   return (
     <Screen
       title="Compare choices"
@@ -343,6 +358,7 @@ export function LiveCompare({ id }: { id: string }) {
       notice={notice}
       actions={
         <>
+          {story && <StoryButton story={story} />}
           {v && <Link href={"/world?focus=" + key(v.subject)}>Open map</Link>}
           <Link href="/today" className="btn">
             Today
@@ -369,13 +385,15 @@ export function LiveCompare({ id }: { id: string }) {
             <Section
               id="compare.outcomes"
               title={v.job ? "Outcomes across runs" : "No simulation"}
-              empty={v.job ? undefined : simulationNote(v.note || "There are no simulation results for these choices.")}
+              empty={failed
+                ? v.withheld ?? "No runs succeeded. Check the subject and its model in Open map, then start a new comparison."
+                : v.job ? undefined : simulationNote(v.note || "There are no simulation results for these choices.")}
               note={
                 p && (
                   <span role="status">
                     {p.partial && p.state !== "done" ? "Partial · " : ""}
                     {sentence(pretty(p.state))} · {number.format(p.runs.done)}
-                    {p.state !== "done" && " of " + number.format(p.runs.asked)} runs · {p.runs.failed} failed
+                    {p.state !== "done" && " of " + number.format(p.runs.asked)} runs{p.state === "done" && " total"}{p.runs.failed > 0 && " · " + p.runs.failed + " failed"}
                     {pair
                       ? pair.identical
                         ? " · Same score in all " + pair.pairs + " paired runs"
@@ -390,7 +408,7 @@ export function LiveCompare({ id }: { id: string }) {
               {shown && <Outcomes v={v} />}
               <div className="panel-b comparison-summary">
                 <div>
-                  {v.withheld ?? <Pick verdict={v.verdict} choices={v.choices} />}
+                  {v.withheld ?? <Pick verdict={v.verdict} choices={v.choices} complete={p?.state === "done"} scored={v.record?.scored} />}
                   {v.note && <p>{v.note}</p>}
                   <GoalPicker
                     key={v.job}
@@ -426,7 +444,8 @@ export function LiveCompare({ id }: { id: string }) {
                     </p>
                     {pair && (
                       <p>
-                        We compare the top two choices under the same conditions in each run. At each check, the 99% interval
+                        The total counts all choices and checks of changed assumptions. Each pair compares the two leading choices
+                        under the same conditions. A new simulation can produce different estimates. At each check, the 99% interval
                         for their weighted score difference must stay above zero to call a lead.{" "}
                         <b>{sentence(name(pair.leader))}</b> vs. <b>{sentence(name(pair.runner_up))}</b>
                         {pair.identical
@@ -446,13 +465,13 @@ export function LiveCompare({ id }: { id: string }) {
             title={v.open ? "Explore a choice" : "Review choices"}
             note={
               v.open &&
-              (v.job
+              (v.job && !failed
                 ? "Taking a choice records it in the Ledger. Nothing is sent."
                 : "Taking a choice records your decision without a forecast.")
             }
           >
             <div className="choice-picker" role="radiogroup" aria-label="Explore a choice">
-              {v.choices.map((c, i) => (
+              {v.choices.map((c) => (
                 <label key={c.choice}>
                   <input
                     type="radio"
@@ -460,8 +479,12 @@ export function LiveCompare({ id }: { id: string }) {
                     checked={selected === c.choice}
                     onChange={() => explore({ id, choice: c.choice })}
                   />
-                  <Swatch series={series(i)} />
-                  {sentence(c.about)}
+                  {played.includes(c) && <Swatch series={series(played.indexOf(c))} />}
+                  <span>
+                    {sentence(c.about)}
+                    {!c.opens.length && <> <b className="tag">Not forecast</b></>}
+                    {c.candidate && <small> · {sentence(c.why)}</small>}
+                  </span>
                   {v.taken?.choice === c.choice && (
                     <b className="tag">
                       {v.taken.by === "deadline" ? "Default at deadline" : v.taken.by === "message" ? "Matched from message" : "Your choice"}
@@ -495,6 +518,9 @@ export function LiveCompare({ id }: { id: string }) {
                   }}
                 >
                   <div>
+                    {!c.opens.length && (
+                      <p>Not forecast. Add an effect and a shared outcome question to the pack, then reinstall it for new decisions.</p>
+                    )}
                     <details>
                       <summary>Forecast details</summary>
                       <p>{rationale(c)}</p>
@@ -519,8 +545,8 @@ export function LiveCompare({ id }: { id: string }) {
                       >
                         <summary>Guidance used</summary>
                         <p>
-                          Check only what informed this choice. Recording it lets the ledger track results. The simulated shares
-                          stay the same.
+                          Check only what informed this choice. The ledger counts help or harm when a forecast is scored.
+                          Checking a point leaves these runs unchanged.
                         </p>
                         {methods.map((m) => (
                           <label key={m.id}>
@@ -537,7 +563,7 @@ export function LiveCompare({ id }: { id: string }) {
                                 })
                               }
                             />
-                            {m.name} · {m.title} · {m.text}
+                            {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + m.text}
                           </label>
                         ))}
                       </details>
@@ -550,7 +576,7 @@ export function LiveCompare({ id }: { id: string }) {
                       </Link>
                     )}
                     {v.canRehearse && c.role !== "do_nothing" && (
-                      <Link className="btn" href={practise(v.subject, id, c)}>
+                      <Link className="btn" href={practise(c.candidate?.subject ?? v.subject, id, c)}>
                         Rehearse
                       </Link>
                     )}
@@ -565,21 +591,28 @@ export function LiveCompare({ id }: { id: string }) {
             })}
             {!v.open && <Link href="/ledger">Open Ledger</Link>}
           </Section>
-          {outcomes && <ComparisonBasis v={v} />}
-          {outcomes && v.job && (
+          {outcomes && !failed && <ComparisonBasis v={v} />}
+          {outcomes && !failed && v.job && (
             <div className="three">
               <Section id="compare.split" title="Why the runs split">
                 {!shown && <p>{v.withheld ?? "Waiting for runs."}</p>}
+                {shown?.choices.some(c => c.paths.groups.length) && (
+                  <p className="src">One square per completed simulation. Blue marks the outcome before adjustment.</p>
+                )}
                 <ul className="learn">
                   {shown?.choices.map((c) => (
                     <li key={c.choice}>
                       <b>{sentence(name(c.choice))}</b>
+                      <RunMatrix key={v.job} paths={c.paths} outcome={shown.lead.outcome !== "yes"
+                        ? sentence(pretty(shown.lead.outcome))
+                        : shown.lead.question === "fieldsite/arrived-v1" ? "On time"
+                        : shown.lead.question === "people/replies_within-v1" ? "Reply in time" : "Yes"}/>
                       <span>
                         {c.paths.why
-                          ? pathSummary(c.paths.why)
+                          ? pathSummary(c.paths.why, v.participants)
                           : c.done
                             ? "No split among completed paths."
-                            : "Waiting for runs."}
+                            : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}
                       </span>
                     </li>
                   ))}
@@ -605,7 +638,7 @@ export function LiveCompare({ id }: { id: string }) {
                 {v.gaps?.map((g) => (
                   <details key={g.other} className="comparison-gap">
                     <summary>
-                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">untested</b>}
+                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">Still need outcomes for one or both choices</b>}
                     </summary>
                     {explain(g.why) ?? "Both choices have a settled record."}
                   </details>

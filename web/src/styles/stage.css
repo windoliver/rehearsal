@@ -1,0 +1,104 @@
+.story-dialog {
+  width: min(730px, 96vw);
+  max-height: 94dvh;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--frame);
+  border-radius: var(--r-panel);
+  color: var(--ink);
+  background: var(--surface);
+}
+.story-dialog::backdrop {
+  background: color-mix(in srgb, var(--midnight) 78%, transparent);
+}
+.story-dialog :is(header, footer),
+.story-controls {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.story-dialog strong {
+  font: 680 17px var(--f-display);
+  margin-right: auto;
+}
+.story-dialog select {
+  font: inherit;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 6px;
+  border-radius: var(--r);
+}
+.story-dialog figure {
+  margin: 12px 0;
+  min-width: 0;
+}
+.story-dialog canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--r);
+}
+.story-dialog figcaption {
+  margin-top: 8px;
+  font-size: var(--t-sm);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.story-dialog figcaption b {
+  color: var(--ink);
+}
+.story-dialog footer {
+  margin: 12px 0;
+  color: var(--ink-2);
+}
+.story-controls .btn[aria-current] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.story-dialog details summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.story-dialog textarea {
+  width: 100%;
+  font: var(--label-font);
+  background: var(--paper);
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.story-dialog details p {
+  margin: 10px 0;
+}
+.story-stills {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+}
+.story-score {
+  color: var(--accent);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  padding: 4px 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.story-watch::before,
+.story-score::before {
+  content: "";
+  display: inline-block;
+  border: 5px solid transparent;
+  border-right: 0;
+  border-left: 7px solid currentColor;
+  margin-right: 6px;
+}
+@media (max-width: 540px) {
+  .story-dialog {
+    padding: 10px;
+  }
+  .story-dialog .btn {
+    min-height: 40px;
+  }
+}

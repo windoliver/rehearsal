@@ -1,5 +1,20 @@
 use super::*;
+use crate::files::time;
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 const GRAPH: &str = "https://graph.microsoft.com/v1.0";
+/// What to ask for of one series: the days of its cancelled sittings, and for each changed
+/// one what the list gives for a meeting, and the start it had.
+const EXCEPTIONS: &str = "$select=cancelledOccurrences,exceptionOccurrences,originalStart,\
+    subject,body,organizer,attendees,start,end,isAllDay,location,isCancelled,\
+    lastModifiedDateTime&$expand=exceptionOccurrences";
+
+/// The position in a Microsoft calendar: the series asked for at the last read. The list
+/// is the whole calendar each time, and leaves out an event that was deleted, so one of
+/// these that is not in it any more was.
+#[derive(Default, Serialize, Deserialize)]
+struct Asked {
+    series: BTreeSet<String>,
+}
 impl Reader<'_> {
     pub(super) fn graph(&self, from: &Cursor) -> Result<Batch, String> {
         let kind = self.config.kind;
@@ -15,6 +30,9 @@ impl Reader<'_> {
             base.clone()
         };
         let mut events = vec![];
+        let mut records = vec![];
+        let mut listed = BTreeSet::new();
+        let mut asked = Asked::default();
         for _ in 0..10000 {
             // Pagination URLs and stored cursors are data, never a choice of
             // which host should receive a delegated access token.
@@ -39,14 +57,25 @@ impl Reader<'_> {
                     .map(instant)
                     .transpose()?;
                 if kind == Kind::GraphCalendar {
-                    let event = calendar_event(item, true)?;
-                    events.push(self.event(
-                        from,
-                        id,
-                        edited.unwrap_or(event.start),
-                        edited,
-                        Body::Event(event),
-                    ));
+                    let mut event = calendar_event(item, true)?;
+                    if let Some(zone) = repeats_in(item, self.now) {
+                        let r = self.get(&format!("{base}/{}?{EXCEPTIONS}", segment(id)), &[])?;
+                        // Deleted since it was listed.
+                        if r.status == 404 {
+                            continue;
+                        }
+                        asked.series.insert(id.into());
+                        if let Some((off, changed)) = exceptions(&r.json()?, id, event.start, &zone)
+                        {
+                            event.exdates = Some(off);
+                            event.time_zone = Some(zone);
+                            for (item, event) in changed {
+                                records.push(self.meeting(&item, event)?);
+                            }
+                        }
+                    }
+                    listed.insert(id.to_owned());
+                    records.push(self.meeting(item, event)?);
                     continue;
                 }
                 let mail = kind == Kind::GraphMail;
@@ -101,13 +130,99 @@ impl Reader<'_> {
                 url = next.into();
                 continue;
             }
-            let position = if kind == Kind::GraphMail {
-                field(&v, "@odata.deltaLink")?.into()
-            } else {
-                self.now.to_string()
+            let position = match kind {
+                Kind::GraphMail => field(&v, "@odata.deltaLink")?.into(),
+                Kind::GraphCalendar => {
+                    let before: Asked = serde_json::from_str(&from.position).unwrap_or_default();
+                    let gone = before.series.difference(&listed);
+                    events.extend(gone.map(|id| self.deleted(from, id)));
+                    events.extend(self.meetings(from, std::mem::take(&mut records)));
+                    json!(asked).to_string()
+                }
+                _ => self.now.to_string(),
             };
             return Ok((events, position));
         }
         Err("Too many Graph pages.".into())
     }
+    fn meeting(&self, item: &Json, event: CalendarEvent) -> Result<Record, String> {
+        let edited = item["lastModifiedDateTime"]
+            .as_str()
+            .map(instant)
+            .transpose()?;
+        Ok(self.record(
+            field(item, "id")?,
+            edited.unwrap_or(event.start),
+            edited,
+            Body::Event(event),
+        ))
+    }
+}
+
+/// The zone a listed event repeats in, if a later sitting of it can be read: it repeats by
+/// days or weeks and has not ended, and is not cancelled or all day.
+fn repeats_in(item: &Json, now: Time) -> Option<String> {
+    let range = &item["recurrence"]["range"];
+    let kind = item["recurrence"]["pattern"]["type"].as_str()?;
+    // Its last day is a day in its own zone, which can be a day behind.
+    let yesterday = time::date(Time(now.0 - 86_400));
+    let ended = range["type"] == "endDate" && *range["endDate"].as_str()? < *yesterday;
+    if !["daily", "weekly"].contains(&kind)
+        || ended
+        || item["isCancelled"] == true
+        || item["isAllDay"] == true
+    {
+        return None;
+    }
+    let zone = [&range["recurrenceTimeZone"], &item["originalStartTimeZone"]]
+        .into_iter()
+        .filter_map(Json::as_str)
+        .find(|z| !z.is_empty())?;
+    zones::iana(zone).map(String::from)
+}
+
+/// The days taken out of a series, and each changed sitting with its place in it.
+type Exceptions = (Vec<String>, Vec<(Json, CalendarEvent)>);
+
+/// What the answer for one series says became of its sittings. None unless it can all be
+/// read.
+fn exceptions(answer: &Json, series: &str, start: Time, zone: &str) -> Option<Exceptions> {
+    if !answer["exceptionOccurrences@odata.nextLink"].is_null() {
+        return None;
+    }
+    let zone = TimeZone::get(zone).ok()?;
+    let mut off = BTreeSet::new();
+    for sitting in answer["cancelledOccurrences"].as_array()? {
+        off.extend(days(sitting.as_str()?, start, &zone)?);
+    }
+    let mut changed = vec![];
+    for item in answer["exceptionOccurrences"].as_array()? {
+        let mut event = calendar_event(item, true).ok()?;
+        event.sitting = Some(Sitting {
+            series_id: series.to_owned(),
+            original_start: instant(item["originalStart"].as_str()?).ok()?.to_string(),
+        });
+        changed.push((item.clone(), event));
+    }
+    Some((off.iter().map(Date::to_string).collect(), changed))
+}
+
+/// The days a cancelled sitting takes out. Microsoft names it `OID.<series>.<day>` and does
+/// not say in which zone the day is. So the sitting on that day in UTC is off, as well as
+/// the one on that day in the series' own zone.
+fn days(sitting: &str, start: Time, zone: &TimeZone) -> Option<Vec<Date>> {
+    let day: Date = sitting.rsplit_once('.')?.1.parse().ok()?;
+    let at = Timestamp::from_second(start.0).ok()?;
+    let at = at.to_zoned(zone.clone()).time();
+    let in_utc = |d: &Date| {
+        let sits = d.to_datetime(at).to_zoned(zone.clone()).ok()?;
+        Some(sits.with_time_zone(TimeZone::UTC).date())
+    };
+    let around = [day.yesterday().ok()?, day, day.tomorrow().ok()?];
+    Some(
+        around
+            .into_iter()
+            .filter(|d| *d == day || in_utc(d) == Some(day))
+            .collect(),
+    )
 }

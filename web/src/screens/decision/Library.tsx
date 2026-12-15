@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
 import { key, pretty, sentence, useRemote } from "./shared";
@@ -10,13 +10,69 @@ export type Library = {
     kind: keyof typeof mapping;
     label: string;
     name: string;
+    chapter?: string;
+    section?: string;
     passage?: string;
     state: string;
     title: string;
   })[];
+  kinds: string[];
   templates: Record<string, string[]>;
   lessons: (Counts & { origin: string; retired: boolean })[];
 };
+type Statement = Library["statements"][number];
+
+// Keep the stable id as the form value. Include the pack in the visible
+// label so two templates with the same short name are distinguishable.
+function templateName(id: string) {
+  const slash = id.lastIndexOf("/");
+  if (slash < 0) return id;
+  const pack = id.slice(0, slash).replace(/[-_/]/g, " ");
+  const move = pretty(id).replace(/^person /, "");
+  const version = id.match(/-v(\d+)$/);
+  return sentence(move) + " · " + sentence(pack) + (version ? " v" + version[1] : "");
+}
+
+function methodTitle(title: string) {
+  return title.split(" · ").map(templateName).join(" · ");
+}
+
+function PointList({ statements, selected, select }: {
+  statements: Statement[];
+  selected: string;
+  select: (id: string) => void;
+}) {
+  const chapters = new Map<string, Statement[]>();
+  for (const point of statements) {
+    const key = JSON.stringify([point.name, point.chapter]);
+    const group = chapters.get(key) ?? [];
+    group.push(point);
+    chapters.set(key, group);
+  }
+  return (
+    <div className="point-list" role="group" aria-label="Ideas by source">
+      {Array.from(chapters, ([id, points]) => {
+        const { name, chapter } = points[0];
+        return (
+          <div className="method-chapter" key={id}>
+            {chapter && <small>{name}</small>}
+            <h3>{chapter || name} · {points.length} {points.length === 1 ? "point" : "points"}</h3>
+            {points.map((s, i) => (
+              <Fragment key={s.id}>
+                {s.section && s.section !== points[i - 1]?.section && <h4>{s.section}</h4>}
+                <button type="button" aria-pressed={selected === s.id} onClick={() => select(s.id)}>
+                  <small>{s.state === "draft" ? sentence(s.kind) : methodTitle(s.title)}</small>
+                  <span>{s.text}</span>
+                </button>
+              </Fragment>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const mapping = {
   claim: ["Assumption", "A belief to test. This does not describe any particular person."],
   move: ["Possible choice", "Link to an existing choice or keep as a note."],
@@ -25,17 +81,19 @@ const mapping = {
 };
 function MethodPoint({
   s,
-  templates,
+  library,
   busy,
   post,
 }: {
   s: Library["statements"][number];
-  templates: Library["templates"];
+  library: Library;
   busy: boolean;
-  post: (path: string, body: unknown) => Promise<unknown>;
+  post: <R = object>(path: string, body: unknown, reload?: boolean) => Promise<R | undefined>;
 }) {
   const [kind, change] = useState(s.kind);
   const [text, write] = useState(s.text);
+  const [pack, saved] = useState<{ folder: string; data: string }>();
+  const others = library.statements.filter((p) => p.state === "note" && p.id !== s.id);
   const draft = s.state === "draft";
   const path = "/methods/" + key(s.id);
   const current = draft ? kind : s.kind;
@@ -43,8 +101,9 @@ function MethodPoint({
     <div className="method">
       <div className="method-head">
         <b>{s.name}</b>
-        <span className="tag">{s.state === "in_use" || s.state === "note" ? s.title : pretty(s.state)}</span>
+        <span className="tag">{s.state === "in_use" || s.state === "note" ? methodTitle(s.title) : pretty(s.state)}</span>
       </div>
+      {s.chapter && <p className="src">{[s.chapter, s.section].filter(Boolean).join(" › ")}</p>}
       <p className="point">{draft ? text : s.text}</p>
       <div className="mapping">
         <b>{sentence(current)}</b> → {mapping[current][0]}
@@ -95,9 +154,9 @@ function MethodPoint({
                 Pack template
                 <select key={kind} name="target">
                   <option value="">Keep as a note</option>
-                  {templates[kind]?.map((k) => (
+                  {library.templates[kind]?.map((k) => (
                     <option key={k} value={k}>
-                      {pretty(k)} · {k}
+                      {templateName(k)}
                     </option>
                   ))}
                 </select>
@@ -118,9 +177,58 @@ function MethodPoint({
           Helped {s.helped} · harmed {s.harmed}
         </p>
       )}
+      {s.state === "note" && library.kinds.length > 0 && (
+        <form
+          className="interview"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const fields = new FormData(e.currentTarget);
+            const ids = [s.id, ...fields.getAll("include")];
+            const result = await post<{ folder: string; data: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
+            if (result) saved(result);
+          }}
+        >
+          <p>Draft YAML for this note. Review the files before installing the pack.</p>
+          <label>
+            Kind for this pack
+            <select name="kind" defaultValue={library.kinds.includes("people/person") ? "people/person" : library.kinds[0]}>
+              {library.kinds.map((kind) => <option key={kind}>{kind}</option>)}
+            </select>
+          </label>
+          {others.length > 0 && (
+            <details>
+              <summary>Include other notes</summary>
+              {others.map((p) => (
+                <label key={p.id} className="pack-note">
+                  <input type="checkbox" name="include" value={p.id} />
+                  {p.name} · {mapping[p.kind][0]} · {p.text}
+                </label>
+              ))}
+            </details>
+          )}
+          <button className="btn btn-s" disabled={busy}>Draft pack</button>
+        </form>
+      )}
+      {pack && (
+        <div className="guidance interview" role="status">
+          <label>
+            Draft folder
+            <input readOnly value={pack.folder} onFocus={(e) => e.currentTarget.select()} />
+          </label>
+          <p>
+            Review the passages in <code>points.yaml</code>. Follow <code>README.md</code> to fill in effects and questions.
+            Choices stay <b>Not forecast</b> until then. Triggers and questions in <code>drafts/</code> stay inactive.
+          </p>
+          <p>After review, run this command to install or update the pack.</p>
+          <code>rehearsal --data {quote(pack.data)} pack add {quote(pack.folder)}</code>
+        </div>
+      )}
     </div>
   );
 }
+
+// Only server-provided paths enter this shell command.
+const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
 
 export function Methods() {
   const { vs, post, busy, notice } = useRemote<Library>("/methods");
@@ -147,24 +255,16 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Review up to seven points per source. Only a linked template can match a choice, trigger or question. Accepted guidance
-              never changes a person’s model.
+              Review up to seven points per section, with up to 200 new drafts per guide.
+              Link a point to an installed template or accept it as a note to draft a pack.
+              Claims remain assumptions until scored.
             </p>
             {current && (
-              <div className={v.statements.length > 1 ? "point-review" : undefined}>
-                {v.statements.length > 1 && (
-                  <div className="point-list" role="group" aria-label="Ideas by source">
-                    {v.statements.map((s, i) => (
-                      <button type="button" key={s.id} aria-pressed={current.id === s.id} onClick={() => select(s.id)}>
-                        <small>
-                          {i + 1} · {s.name} · {s.state === "draft" ? sentence(s.kind) : s.title}
-                        </small>
-                        <span>{s.text}</span>
-                      </button>
-                    ))}
-                  </div>
+              <div className={v.statements.length > 1 || current.chapter ? "point-review" : undefined}>
+                {(v.statements.length > 1 || current.chapter) && (
+                  <PointList statements={v.statements} selected={current.id} select={select} />
                 )}
-                <MethodPoint key={current.id} s={current} templates={v.templates} busy={busy} post={post} />
+                <MethodPoint key={current.id} s={current} library={v} busy={busy} post={post} />
               </div>
             )}
             {adding ? (
@@ -196,8 +296,10 @@ export function Methods() {
                   <textarea required={given} name="text" rows={5} />
                 </label>
                 <span className="src">
-                  {!given && "With a connected model, leave this blank to recall guidance. "}Paste a guide or notes. Local extraction
-                  looks for steps, actions and questions. For a precise mapping, start each line with Claim, Move, Cue or Measure
+                  {given
+                    ? "Paste HTML, Markdown or plain text. Reuse the method name for an edited guide. Accepted points stay only where their passages still match. "
+                    : "With a connected model, leave this blank to recall guidance. "}
+                  A measure needs a count or a rule for settling the outcome. For a precise mapping, start each line with Claim, Move, Cue or Measure
                   followed by a colon.
                 </span>
                 <div className="actions">
@@ -254,17 +356,17 @@ export function SpotCheck() {
   return (
     <Panel
       id="ledger.judge"
-      title="Check the judge"
-      note="1 judged result in 20"
+      title="Review a reply"
+      note="Check 1 in 20 automatically interpreted replies"
       panel={vs.status === "ready" ? { status: "ready", data: vs.view } : vs}
       isEmpty={(d) => !d.checks.length}
-      empty="No judged result is waiting for a check."
+      empty="No replies need a review."
     >
       {({ checks: [c] }) => (
         <div className="ask">
           {notice}
           <p>
-            <b>{c.about}</b> · Judge read {c.outcome}
+            <b>{c.about}</b> · Interpreted as {c.outcome}
           </p>
           <p>{c.reply ? <q className="ev">{c.reply}</q> : "Original reply unavailable"}</p>
           <p>How would you rate this reply?</p>

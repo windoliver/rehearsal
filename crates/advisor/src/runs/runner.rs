@@ -75,8 +75,8 @@ struct Prepared {
     plan: Plan,
     history: Vec<Event>,
     worlds: BTreeMap<Variant, World>,
-    /// For a choice whose runs play a party's own record (#131): the world it plays, by
-    /// variant and choice.
+    /// For a choice whose runs play someone's own record, a reviewer's (#131) or a
+    /// candidate's (#134): the world it plays, by variant and choice.
     owned: BTreeMap<(Variant, usize), World>,
     forms: Forms,
     channel: Option<Arc<Channel>>,
@@ -195,6 +195,13 @@ impl<'a> Runner<'a> {
         tables::open(self.db)
     }
 
+    /// List queued jobs before reading their world. A new subject can be
+    /// imported while a scheduler is loading the installed packs.
+    pub fn open_jobs(db: &Db) -> Result<Vec<(String, String)>, Error> {
+        tables::make(db)?;
+        tables::open(db)
+    }
+
     /// Take seed `seed` of `job` if it is queued.
     pub fn take(&self, job: &str, seed: u32) -> Result<Option<Lease>, Error> {
         Ok(self.table().start(job, seed)?)
@@ -247,7 +254,13 @@ impl<'a> Runner<'a> {
         for v in plan.variants() {
             let world = plan.world(self.world, v);
             for (i, choice) in plan.choices.iter().enumerate() {
-                if let Some(w) = own.world_for(&world, &choice.change) {
+                // A choice that asks one candidate plays that candidate's own (#134).
+                let played = if plan.ask.candidates.is_empty() {
+                    own.world_for(&world, &choice.change)
+                } else {
+                    Some(plan.world_for(self.world, v, i))
+                };
+                if let Some(w) = played {
                     owned.insert((v, i), w);
                 }
             }
@@ -540,6 +553,17 @@ impl<'a> Runner<'a> {
 
     /// Step until the job is settled, paused or waiting on a seed held elsewhere.
     pub fn work(&self, job: &str, now: impl Fn() -> Time) -> Result<Step, Error> {
+        if let Some(stop) = self.stops(job)? {
+            return Ok(stop);
+        }
+        // A worker may predate the subject. Never spend either attempt on
+        // a world that cannot run the job. A current worker can pick it up.
+        let subject = self.plan(job)?.ask.subject;
+        if !self.world.entities.contains_key(&subject) {
+            return Err(Error::Invalid(format!(
+                "simulation subject {subject} is missing from this world"
+            )));
+        }
         loop {
             match self.step(job, now())? {
                 Step::Played(..) | Step::Grew(_) => continue,

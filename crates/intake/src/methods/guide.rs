@@ -1,0 +1,135 @@
+//! One reading of the visible text for local extraction, agent citations and revisions.
+//! The original document stays intact in Observed. No links or resources are loaded.
+use ego_tree::iter::Edge;
+use pulldown_cmark::{Event, Options, Parser, html};
+use scraper::{Html, Node};
+
+#[derive(Default)]
+pub(super) struct Section {
+    pub chapter: Option<String>,
+    pub section: Option<String>,
+    pub text: String,
+}
+
+impl Section {
+    pub fn quiz(&self) -> bool {
+        self.chapter.iter().chain(&self.section).any(|title| {
+            let lower = title.to_lowercase();
+            ["quiz", "self-check", "self check", "knowledge check"]
+                .iter()
+                .any(|tag| lower.contains(tag))
+        })
+    }
+}
+
+fn document(text: &str) -> Html {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim_start().starts_with('<') {
+        return Html::parse_document(text);
+    }
+    let mut rendered = String::new();
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    // A plain-text guide often puts one point on each line.
+    let events = Parser::new_ext(text, options).map(|event| match event {
+        Event::SoftBreak => Event::HardBreak,
+        other => other,
+    });
+    html::push_html(&mut rendered, events);
+    Html::parse_document(&rendered)
+}
+
+fn blocks(text: &str) -> Vec<(u8, String)> {
+    let mut blocks = Vec::new();
+    let mut line = String::new();
+    let mut level = 0;
+    let mut hidden = None;
+    let mut flush = |line: &mut String, level| {
+        if !line.trim().is_empty() {
+            blocks.push((level, line.split_whitespace().collect::<Vec<_>>().join(" ")));
+        }
+        line.clear();
+    };
+    for edge in document(text).tree.root().traverse() {
+        let (node, opening) = match edge {
+            Edge::Open(node) => (node, true),
+            Edge::Close(node) => (node, false),
+        };
+        if let Some(id) = hidden {
+            if node.id() == id {
+                hidden = None;
+            }
+            continue;
+        }
+        match node.value() {
+            Node::Text(t) if opening => line.push_str(t),
+            Node::Element(e) => match e.name() {
+                "head" | "script" | "style" | "nav" | "noscript" | "template" | "svg" => {
+                    hidden = Some(node.id());
+                }
+                _ if e.attr("hidden").is_some() || e.attr("aria-hidden") == Some("true") => {
+                    hidden = Some(node.id());
+                }
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    flush(&mut line, level);
+                    level = if opening {
+                        e.name().as_bytes()[1] - b'0'
+                    } else {
+                        0
+                    };
+                }
+                "p" | "div" | "br" | "hr" | "section" | "article" | "header" | "footer"
+                | "main" | "aside" | "li" | "pre" | "blockquote" | "dt" | "dd" | "tr" | "td"
+                | "th" | "figcaption" => flush(&mut line, level),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    flush(&mut line, level);
+    blocks
+}
+
+pub(super) fn sections(text: &str) -> Vec<Section> {
+    let blocks = blocks(text);
+    let mut counts = [0; 7];
+    for (level, _) in &blocks {
+        counts[*level as usize] += 1;
+    }
+    let mut levels = (1..=6).filter(|&l| counts[l] > 0);
+    let first = levels.next().unwrap_or(1);
+    // A single title above two more levels usually names the whole book.
+    let chapter_level = match (counts[first], levels.next(), levels.next()) {
+        (1, Some(second), Some(_)) => second,
+        _ => first,
+    };
+    let mut path: Vec<(usize, String)> = Vec::new();
+    let mut sections = Vec::new();
+    let mut current = Section::default();
+    for (level, words) in blocks {
+        if level == 0 {
+            if !current.text.is_empty() {
+                current.text.push('\n');
+            }
+            current.text.push_str(&words);
+            continue;
+        }
+        if !current.text.is_empty() {
+            sections.push(std::mem::take(&mut current));
+        }
+        let level = level as usize;
+        path.retain(|(l, _)| *l < level && level > chapter_level);
+        path.push((level, words));
+        current.chapter = Some(path[0].1.clone());
+        current.section = (path.len() > 1).then(|| {
+            path[1..]
+                .iter()
+                .map(|(_, title)| title.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        });
+    }
+    if !current.text.is_empty() {
+        sections.push(current);
+    }
+    sections
+}

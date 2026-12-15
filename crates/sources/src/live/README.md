@@ -38,6 +38,10 @@ Gmail starts with up to 50 messages. Later polls check for new changes
 before reading another page of older mail. A busy poll can defer backfill.
 For a large mailbox, use the Takeout importer to load history sooner.
 
+Microsoft Calendar's list does not say which sittings of a repeating meeting
+were cancelled or moved. Each sync sends one more request for each daily or
+weekly meeting that has not ended.
+
 Google and Microsoft sign-in opens a provider page. The single-use callback
 listens on 127.0.0.1 for five minutes. Return to **Sources** to check the
 result. If a grant expires and cannot be refreshed, reconnect from **Add a

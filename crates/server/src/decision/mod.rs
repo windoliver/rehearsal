@@ -46,6 +46,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::get("/view/rehearse/{person}/{id}", runs::saved::<V>),
             Route::get("/methods", methods::list),
             Route::post("/methods", methods::draft::<D>),
+            Route::post("/methods/pack", methods::pack),
             Route::post("/methods/{id}", methods::review),
             Route::post("/decision/review/{id}", review),
             Route::post("/decision/priority", personal::priority),
@@ -242,9 +243,27 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,
+            "pendingRecords":s.handoffs().pending(),
             "sync":crate::simulate::last_sync(db).map_err(|e|anyhow!(e))?.map(|t|format::ago(t,now))}))
     })
     .await
+}
+
+// Use the label as it was when the comparison ran. Keep free text out
+// of engine plans and never use a later edit to rename an earlier result.
+fn estimate_label(db: &store::Db, subject: &str, at: Time) -> Result<Option<String>> {
+    if !feedback::present(db, "intake_versions")? {
+        return Ok(None);
+    }
+    Ok(db.read_sql(|c| {
+        c.query_row(
+            "SELECT (SELECT json_extract(body,'$.range.param') FROM intake_versions
+             WHERE object='entity:'||? AND recorded_at<=? ORDER BY seq DESC LIMIT 1)",
+            (subject, at.0),
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+    })?)
 }
 
 async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Response {
@@ -276,6 +295,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 data["verdict"] = json!(sit.verdict);
                 data["gaps"] = json!(card.gaps);
                 data["sensitivity"] = json!(card.sensitivity);
+                data["participants"] = json!(runs::participants(s, &w, &plan)?);
                 let questions = shown.choices.iter().flat_map(|c| &c.questions)
                     .filter_map(|q| w.schema.questions.get(&q.template))
                     .filter(|q| !q.text.is_empty())
@@ -287,7 +307,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                     let mut goals = vec![];
                     for q in plan.questions.first().into_iter().flatten() {
                         let kernel::questions::AnswerShape::Outcomes(names) = &q.answer else { continue };
-                        if sit.choices.iter().all(|c| c.forecast().any(|id| id == &q.template))
+                        if sit.choices.iter().filter(|c| !c.opens.is_empty()).all(|c| c.forecast().any(|id| id == &q.template))
                             && plan.questions.iter().all(|qs| qs.iter().any(|other| other.template == q.template))
                         {
                             for name in names {
@@ -299,7 +319,12 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 }
                 // Use the saved setup even if a card or pack has since changed.
                 // Withheld runs must not reveal their inputs.
+                let measure = if plan.subject_input.as_deref() == Some("estimate") && plan.timing.is_some() {
+                    estimate_label(s.db(), sit.subject.as_str(), plan.frame.recorded_at)?
+                } else { None };
                 data["basis"] = json!({
+                    "measure": measure,
+                    "timingBehaviour": plan.timing.as_ref().and(plan.weakest.as_ref()).map(|w| &w.behaviour),
                     "classes": plan.frame.setup.behaviours.iter().map(|b| &b.class).collect::<Vec<_>>(),
                     "timing": plan.timing,
                     "sharedReply": plan.frame.setup.behaviours.iter()

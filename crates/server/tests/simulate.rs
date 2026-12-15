@@ -14,11 +14,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use advisor::runs::{Ask, Runner};
 use kernel::api::{LogId, Row, Store};
 use kernel::nouns::{SourceId, Span, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
-use schedule::{Clock, ManualClock};
+use schedule::{Clock, JobTable, Jobs, ManualClock, Scheduler, SeedState};
 use serde_json::{Value, json};
 use server::{ServerFile, wire};
 use store::Db;
@@ -182,4 +183,50 @@ fn a_simulation_syncs_first_when_the_last_sync_is_over_30_minutes_old() {
         "a sync 31 minutes old runs again first: {stale}"
     );
     done(&file, stale["job"].as_str().unwrap());
+}
+
+#[test]
+fn a_stop_ends_the_scheduled_job_between_two_runs_and_the_next_start_plays_the_rest() {
+    let root = people_folder("stop-between-runs");
+    let db = Db::open(&root).unwrap();
+    let now = clock().now();
+    let world = wire::world(&db).unwrap();
+    let ask: Ask = serde_json::from_value(json!({
+        "subject": "maya",
+        "choices": ["people/person_send_now", "people/person_do_nothing"],
+        "as_of": now,
+        "seed": 7,
+        "runs": {"first": 8, "max": 8},
+    }))
+    .unwrap();
+    let runner = Runner::new(&db, &world).unwrap();
+    for job in ["one", "two"] {
+        runner.create(job, &ask, now).unwrap();
+    }
+    let table = JobTable::new(&db);
+    let count = |job: &str, state| {
+        let seeds = table.seeds(job).unwrap();
+        seeds.iter().filter(|s| s.state == state).count()
+    };
+    let scheduler = Scheduler::new(Jobs::new(vec![server::simulate::jobs()]).unwrap());
+    scheduler.start(&db, now).unwrap();
+
+    // The server is asked to stop while the third run of the first set plays.
+    let asked = || count("one", SeedState::Done) >= 3;
+    scheduler.run_due_until(&db, now, &asked).unwrap();
+    assert_eq!(count("one", SeedState::Done), 3, "the run in hand is kept");
+    assert_eq!(count("one", SeedState::Queued), 13, "the rest wait");
+    assert_eq!(count("two", SeedState::Queued), 16, "no other set starts");
+
+    // The next start plays what was left, each run once.
+    let restart = now.plus(Span(60));
+    table.resume().unwrap();
+    scheduler.start(&db, restart).unwrap();
+    scheduler.run_due(&db, restart).unwrap();
+    for job in ["one", "two"] {
+        assert_eq!(table.job_state(job).unwrap().as_deref(), Some("done"));
+        for seed in table.seeds(job).unwrap() {
+            assert_eq!((seed.state, seed.tries), (SeedState::Done, 1), "{seed:?}");
+        }
+    }
 }

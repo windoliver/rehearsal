@@ -238,6 +238,17 @@ pub struct SampleShown {
     pub means: &'static str,
 }
 
+impl Reply {
+    fn shown(&self, sample: usize) -> SampleShown {
+        SampleShown {
+            sample,
+            says: self.says.clone(),
+            stance: self.stance,
+            means: means(self.stance),
+        }
+    }
+}
+
 /// How many of the samples took one stance.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StanceCount {
@@ -294,7 +305,7 @@ pub struct Resample {
 pub struct Offered {
     pub situation: String,
     pub choice: ChoiceTemplateId,
-    /// In words: "If ann has not replied within about 2 h, then check in."
+    /// In words: "If ann has not replied within about 2 hours, then check in."
     pub text: String,
     pub cue: Cue,
     pub ask: String,
@@ -347,6 +358,7 @@ pub struct Rehearse<'a> {
     db: &'a Db,
     world: &'a World,
     voice: Option<&'a dyn Voice>,
+    preview: Option<&'a dyn Fn(&SampleShown)>,
 }
 
 /// The seed of a turn: its own stream of the rehearsal's seed.
@@ -379,7 +391,19 @@ impl<'a> Rehearse<'a> {
     ) -> Result<Rehearse<'a>> {
         tables::make(db)?;
         Fidelity::open(db)?;
-        Ok(Rehearse { db, world, voice })
+        Ok(Rehearse {
+            db,
+            world,
+            voice,
+            preview: None,
+        })
+    }
+
+    /// Release the same first valid sample as the completed turn, without
+    /// committing a partial draw or reporting a distribution before it exists.
+    pub fn with_preview(mut self, preview: &'a dyn Fn(&SampleShown)) -> Self {
+        self.preview = Some(preview);
+        self
     }
 
     pub fn rehearsal(&self, id: &str) -> Result<Rehearsal> {
@@ -406,10 +430,15 @@ impl<'a> Rehearse<'a> {
         }
         if let Some(id) = &start.situation {
             let s = self.situation(id)?;
-            if s.subject != start.person {
+            // A choice that asks one candidate is rehearsed with that candidate.
+            let about = start
+                .choice
+                .as_ref()
+                .and_then(|choice| s.choices.iter().find(|c| c.choice == *choice))
+                .map_or(&s.subject, |c| c.subject(&s.subject));
+            if *about != start.person {
                 return Err(Error::Invalid(format!(
-                    "{id} is about {}: rehearse its choice with them",
-                    s.subject
+                    "{id} is about {about}: rehearse its choice with them"
                 )));
             }
             let Some(choice) = &start.choice else {
@@ -552,6 +581,7 @@ impl<'a> Rehearse<'a> {
         let seeds = draw_seeds(turn.frame.seed, draw);
         let mut keys = Vec::with_capacity(seeds.len());
         let mut label = card.label.clone();
+        let mut preview = self.preview;
         for seed in &seeds {
             let mut request = Request::new(PROMPT, *seed);
             request.content = content.clone();
@@ -560,6 +590,12 @@ impl<'a> Rehearse<'a> {
                     label = answer.label.clone();
                     keys.push(match answer.outcome {
                         Outcome::Value(reply) if (1..=5).contains(&reply.stance) => {
+                            if let Some(show) = preview.take()
+                                && let Behavioural::Shown { predictions, .. } =
+                                    Fidelity::open(self.db)?.release(pass, &reply, None, now)?
+                            {
+                                show(&predictions.shown(keys.len() + 1));
+                            }
                             Some(answer.key)
                         }
                         _ => None,
@@ -616,14 +652,10 @@ impl<'a> Rehearse<'a> {
                 None => None,
             });
         }
-        let shown = said.iter().enumerate().find_map(|(i, s)| {
-            s.as_ref().map(|s| SampleShown {
-                sample: i + 1,
-                says: s.says.clone(),
-                stance: s.stance,
-                means: means(s.stance),
-            })
-        });
+        let shown = said
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| s.as_ref().map(|s| s.shown(i + 1)));
         let spread = STANCES
             .iter()
             .map(|(stance, m)| StanceCount {

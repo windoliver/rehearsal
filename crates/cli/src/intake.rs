@@ -150,6 +150,25 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
                         );
                     }
                 }
+                for row in plan["identifiers"].as_array().into_iter().flatten() {
+                    println!(
+                        "{} {} for {}  {} / {}  {}",
+                        if row["remove"] == true {
+                            "Remove"
+                        } else {
+                            "Attach"
+                        },
+                        if row["field"] == "thread_id" {
+                            "thread"
+                        } else {
+                            "channel"
+                        },
+                        row["entity"].as_str().context("Missing entity")?,
+                        row["source"].as_str().context("Missing source")?,
+                        row["account_id"].as_str().context("Missing account")?,
+                        row["value"].as_str().context("Missing identifier")?
+                    );
+                }
                 for row in plan["links"].as_array().context("Missing links")? {
                     println!(
                         "{} → {}  {}  ({}, {})",
