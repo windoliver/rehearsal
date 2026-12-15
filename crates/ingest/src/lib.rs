@@ -61,7 +61,7 @@ pub use handoff::{HandedIn, StoredId, hand_in};
 pub use identity::{Identities, IdentityVersion, MergeId};
 pub use job::{Report, SourceReport, Unwired, Wire, sync};
 pub use senders::{Sender, Senders};
-pub use stage::{Part, Raw, Staged};
+pub use stage::{Part, Raw, Staged, first_line, message_line};
 
 /// One route by which a record arrived: the envelope's `seen_via` line.
 pub use sources::files::envelope::SeenVia as Line;

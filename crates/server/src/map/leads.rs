@@ -315,10 +315,12 @@ impl<'a> Model<'a> {
                 named.entry(name).or_default().push(&self.records[*n]);
             }
         }
+        let notices = self.notices();
         let drafts = i.current_counts()?.into_iter();
         Ok(drafts
             .map(|draft| {
-                let records = named.get(&privacy::handle(&draft.input.from));
+                let from = privacy::handle(&draft.input.from);
+                let records = notices.get(&from).or_else(|| named.get(&from));
                 let records = records.cloned().unwrap_or_default();
                 Found {
                     id: draft.id,
@@ -333,6 +335,27 @@ impl<'a> Model<'a> {
                 }
             })
             .collect())
+    }
+
+    /// The messages that name a thing World does not hold (#233), by its name: what an
+    /// event read out of a notice stands on is the notice.
+    fn notices(&self) -> HashMap<String, Vec<&'a Event>> {
+        let key = |l: ingest::Line| (l.source, l.account_id, l.native_id);
+        let mut named: HashMap<_, String> = HashMap::new();
+        for e in self.records {
+            if let Some(name) = e.fields.get(intake::named::NAMED).and_then(Value::as_text)
+                && let Some(message) = ingest::message_line(e)
+            {
+                named.insert(key(message), privacy::handle(name));
+            }
+        }
+        let mut out: HashMap<String, Vec<&'a Event>> = HashMap::new();
+        for e in self.records.iter().filter(|e| e.kind.as_str() == "message") {
+            if let Some(name) = ingest::first_line(e).and_then(|l| named.get(&key(l))) {
+                out.entry(name.clone()).or_default().push(e);
+            }
+        }
+        out
     }
 
     /// The subjects and files that recur. `known` are the names of what World has.
