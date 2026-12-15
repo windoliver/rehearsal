@@ -1,0 +1,23 @@
+# GitHub's mail, in its own words. The change is named as GitHub writes it,
+# storage/atlas#42, from the subject. There are three GitHub layouts and not six: GitHub
+# sends no mail when you ask someone for a review, and its mail about a failed workflow
+# names the branch and the commit, not the pull request. It sends no mail about your own
+# review either, unless you turn on your own updates in its notification settings.
+#
+# A review asked of you. GitHub sends it to the repository, with a copy to you, so the
+# first address copied is yours.
+source: work/notice_github_review_asked
+about: GitHub's notice that your review of a pull request is requested; it names the change and you
+event: work/review_asked
+mail:
+  From: '^notifications@github\.com$'
+  Cc: '^(?P<you>[^,\s]+)'
+  Subject: '^(?:Re: )?\[(?P<project>[^\]\s]+/[^\]\s]+)\] .*\((?:PR )?#(?P<number>[0-9]+)\)$'
+  Body: '(?m)^@?\S+ requested your review on: '
+join:
+  change: '{project}#{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+  - {column: you}
+key: [change, you, Date]

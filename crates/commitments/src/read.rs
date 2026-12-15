@@ -1,8 +1,10 @@
 //! Reading later records for open items (Build 9). Whether a promise was kept settles by
 //! rule where a record shows it: a promise only to write back is kept when its owner
-//! writes in the thread. Otherwise the judge of 3.3 reads each later message of the
+//! writes in the thread, and not by an automatic reply (issue 234). Otherwise the judge of 3.3 reads each later message of the
 //! thread against the rubric this package writes. With no rubric, or one the judge will
 //! not read with, nothing is read: the judge never guesses.
+
+use std::collections::BTreeMap;
 
 use judge::{Rubric, Verdict};
 use kernel::nouns::{Event, Time};
@@ -59,8 +61,8 @@ pub(crate) fn later(c: &Commitments<'_>, item: &Item, until: Time) -> Result<Vec
         .collect())
 }
 
-/// The rule's reading: a promise only to write back is done when its owner writes.
-fn by_rule(item: &Item, r: &Record) -> bool {
+/// A promise only to write back is done when its owner writes.
+fn writes_back(item: &Item, r: &Record) -> bool {
     item.shows_as == ShowsAs::Reply
         && wrote(r, &item.owner)
         && (item.thread.is_some() || sent_to(r, &item.to))
@@ -74,21 +76,30 @@ impl Commitments<'_> {
         let open = self
             .db
             .read_sql(|c| item::query(c, "i.state = 'open'", &[]))?;
+        let automated = records::automated(self.db)?;
         for item in open {
             let until = item.end().map_or(now, |end| end.min(now));
-            let read: Vec<String> = self.db.read_sql(|c| {
-                let mut q = c.prepare("SELECT record FROM commitments_readings WHERE item = ?1")?;
-                let rows = q.query_map([&item.id], |r| r.get(0))?;
+            // Each record read for the item, and whether the rule passed over it as an
+            // automatic reply.
+            let read: BTreeMap<String, bool> = self.db.read_sql(|c| {
+                let mut q = c.prepare(
+                    "SELECT record, outcome = 'neither' AND by = 'rule'
+                     FROM commitments_readings WHERE item = ?1",
+                )?;
+                let rows = q.query_map([&item.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 rows.collect()
             })?;
             let promise = records::one(self.db, &item.record)?;
             for r in later(self, &item, until)? {
-                if read.iter().any(|id| id == r.id().as_str()) {
+                let machine = automated.is(&r.event);
+                // You have since said its sender is a person: it is read again.
+                let again = |passed_over: &bool| *passed_over && !machine;
+                if read.get(r.id().as_str()).is_some_and(|p| !again(p)) {
                     continue;
                 }
-                let (outcome, by) = if by_rule(&item, &r) {
+                let (outcome, by) = if writes_back(&item, &r) {
                     done.by_rule += 1;
-                    ("done".to_owned(), "rule")
+                    (if machine { "neither" } else { "done" }.to_owned(), "rule")
                 } else if let Some(reader) = reader {
                     let reply = Event {
                         id: for_item(r.id(), &item.id),
@@ -142,7 +153,7 @@ impl Commitments<'_> {
         let release_ends = !self.wording.move_as_new;
         Ok(self.db.write_sql(|tx| {
             tx.execute(
-                "INSERT OR IGNORE INTO commitments_readings (item, record, at, outcome, by)
+                "INSERT OR REPLACE INTO commitments_readings (item, record, at, outcome, by)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![item.id, r.id().as_str(), r.at().0, outcome, by],
             )?;
