@@ -369,11 +369,11 @@ fn before_a_meeting_a_check_in_lists_what_is_open_with_each_person_in_it() {
         "Weekly planning",
         "send the venue list",
         "review the rollout plan",
-        "should the storage cutover move a week",
+        "Should the storage cutover move a week",
     ] {
         assert!(c.text.contains(said), "{said:?} in {:?}", c.text);
     }
-    for left_out in ["lee", "review the budget", "waiting on maya"] {
+    for left_out in ["lee", "review the budget", "Waiting on maya"] {
         assert!(!c.text.contains(left_out), "{left_out:?} in {:?}", c.text);
     }
 }

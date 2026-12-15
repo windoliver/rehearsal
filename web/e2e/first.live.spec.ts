@@ -1172,6 +1172,7 @@ test("the draft and its plan use the completed comparison's reply timing", async
     const table = page.locator(".cmp");
     const share = await table.locator("tbody tr").first().locator("td").nth(1).locator(".cell b").innerText();
     const median = await table.locator("tr").filter({hasText:/hours until they reply/i}).locator("td").nth(1).locator("b").innerText();
+    expect(median).toMatch(/^(\d+ minutes?|about \d+ (hours|days))$/);
     await page.getByRole("link",{name:"Rehearse",exact:true}).click();
     await page.getByLabel("Your draft").fill("Can you review this by Friday?");
     await page.getByRole("button",{name:"Practise draft"}).click();
@@ -1195,6 +1196,23 @@ test("a missing subject in a populated World never falls back to Maya", async ({
     await expect(page.locator(".km-open")).toHaveCount(0);
     await page.getByRole("link",{name:"Open map",exact:true}).click();
     await expect(page.locator(".km-open")).toContainText("Maya");
+  });
+});
+
+test("Today counts one open action item and two", async ({page}) => {
+  let copies = 1;
+  await page.route("**/view/today", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    // The demo owes one. The second is the same item again.
+    data.items.you_owe = Array(copies).fill(data.items.you_owe[0]).map((x, i) => ({...x, id: x.id + i}));
+    await route.fulfill({response,json:data});
+  });
+  await withLauncher(page,"demo",async()=>{
+    await expect(page.locator("main")).toContainText("· 1 open action item.");
+    copies = 2;
+    await page.reload();
+    await expect(page.locator("main")).toContainText("· 2 open action items.");
   });
 });
 

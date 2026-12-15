@@ -4,7 +4,7 @@
 # the choices (§02 "Proactive by default").
 trigger: work/date_at_risk-v1
 about: work/project
-text: the tracker moved its date later a day ago and it has not landed
+text: The tracker moved its date later and it has not landed
 after: work/slipped
 within: 1d
 fires_unless: {event_by: {event: work/landed}}

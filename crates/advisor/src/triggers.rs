@@ -73,7 +73,8 @@ pub struct Template {
     pub trigger: String,
     /// The kind of entity it watches.
     pub about: KindId,
-    /// What it watches, in words.
+    /// What it watches, in words: the title of what it raises. It stays up as long as the
+    /// decision is open, so it starts with a capital and states no age.
     pub text: String,
     /// The event that starts its clock.
     pub after: EventType,

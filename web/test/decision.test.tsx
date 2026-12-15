@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
 import { Pick, date, fidelityReason, pretty, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
@@ -37,4 +38,52 @@ test("a date in another year says its year, and one in this year does not", () =
   next.setFullYear(now.getFullYear() + 1);
   expect(date(next.toISOString())).toContain(String(next.getFullYear()));
   expect(date(now.toISOString())).not.toContain(String(now.getFullYear()));
+});
+
+// #204. Compare read "0.61 hours" and "80% interval · 0.34–17.22".
+function answer(template: string, spread: { unit: string; low: number; median: number; high: number }) {
+  const lead = "people/replies_within-v1";
+  const v = {
+    choices: [],
+    shown: {
+      choices: [
+        {
+          choice: "people/person_send_now",
+          lead: { share: 0.6, low: 0.5, high: 0.7 },
+          questions: [
+            { template: lead, shares: { yes: 0.6, no: 0.4 }, not_yet: 0, void: 0 },
+            { template, shares: {}, not_yet: 0, void: 0, spread },
+          ],
+          failed: 0,
+          asked: 40,
+          done: 40,
+          seeds_done: [1],
+          paths: { groups: [] },
+        },
+      ],
+      lead: { question: lead, outcome: "yes" },
+      unread: [],
+    },
+  } as unknown as Comparison;
+  return renderToStaticMarkup(<Outcomes v={v} />)
+    .split("<tr")
+    .at(-1)!
+    .replace(/<[^>]+>/g, " ");
+}
+
+test("Compare says how long a reply takes in words, never in decimal hours", () => {
+  const reply = answer("people/reply_after-v1", { unit: "hours", low: 0.34, median: 0.61, high: 17.22 });
+  expect(reply).toContain("37 minutes");
+  expect(reply).toContain("80% interval · 20 minutes to 17 hours");
+  expect(reply).not.toMatch(/\d\.\d/);
+});
+
+test("Compare writes a shared unit once, and leaves a number that is not a time as it was", () => {
+  expect(answer("delivery/lead_days-v1", { unit: "days", low: 2.6, median: 7.4, high: 25.7 })).toMatch(
+    /about 7 days\s+80% interval · 3 to 26 days/,
+  );
+  expect(answer("people/reply_after-v1", { unit: "hours", low: 5.9, median: 6.05, high: 6.2 })).toMatch(
+    /about 6 hours\s+80% interval · about 6 hours/,
+  );
+  expect(answer("toy/level-v1", { unit: "litres", low: 1.25, median: 2.5, high: 4 })).toMatch(/2\.5 litres\s+80% interval · 1\.25–4/);
 });
