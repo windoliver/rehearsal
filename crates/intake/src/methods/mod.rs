@@ -275,6 +275,14 @@ enum Entry {
     },
 }
 
+/// Where each point of a given guide comes from.
+fn places(rows: &[Statement], name: &str) -> BTreeSet<[Option<String>; 3]> {
+    rows.iter()
+        .filter(|s| s.origin == Origin::Given && s.name == name)
+        .map(|s| [s.chapter.clone(), s.section.clone(), s.passage.clone()])
+        .collect()
+}
+
 #[derive(Default)]
 struct History {
     rows: Vec<Statement>,
@@ -343,9 +351,10 @@ impl<'a> Library<'a> {
         let history = Self::new(self.db, self.now).history()?;
         let mut entries = Vec::new();
         let mut revision = key.clone();
+        let mut unchanged = false;
         if given {
             if let Some((latest, index)) = history.editions.get(name) {
-                ensure!(latest != &key, "This method is already in the library");
+                unchanged = latest == &key;
                 // Even reverting to a previous edition needs fresh IDs for new drafts.
                 revision = digest(&(&key, index));
             }
@@ -360,8 +369,13 @@ impl<'a> Library<'a> {
                 "This method is already in the library"
             );
         }
-        let rows = draft::prepare(&source, points, history.rows, &revision)?;
-        if given {
+        let held = unchanged.then(|| places(&history.rows, name));
+        let rows = draft::prepare(&source, points, history.rows, &revision, unchanged)?;
+        ensure!(
+            held != Some(places(&rows, name)),
+            "This method is already in the library"
+        );
+        if given && !unchanged {
             let mut e = Event::draft(
                 "methods/document",
                 self.now,

@@ -91,23 +91,37 @@ fn blocks(text: &str) -> Vec<(u8, String)> {
     blocks
 }
 
+/// The top heading that names the whole guide instead of a chapter: where it is, and the
+/// level of the chapters under it. A page can have other headings beside its title, such
+/// as a menu, so the title is the one over nearly every lower heading, two levels of them.
+fn title(blocks: &[(u8, String)], top: u8) -> Option<(usize, u8)> {
+    let headings: Vec<(usize, u8)> = blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, (level, _))| *level > 0)
+        .map(|(n, (level, _))| (n, *level))
+        .collect();
+    let lower = headings.iter().filter(|(_, level)| *level > top).count();
+    headings
+        .chunk_by(|_, (_, next)| *next > top)
+        .filter(|under| under[0].1 == top && (under.len() - 1) * 10 >= lower * 9)
+        .find_map(|under| {
+            let chapters = under[1..].iter().map(|(_, level)| *level).min()?;
+            let deeper = under[1..].iter().any(|(_, level)| *level > chapters);
+            deeper.then_some((under[0].0, chapters))
+        })
+}
+
 pub(super) fn sections(text: &str) -> Vec<Section> {
     let blocks = blocks(text);
-    let mut counts = [0; 7];
-    for (level, _) in &blocks {
-        counts[*level as usize] += 1;
-    }
-    let mut levels = (1..=6).filter(|&l| counts[l] > 0);
-    let first = levels.next().unwrap_or(1);
-    // A single title above two more levels usually names the whole book.
-    let chapter_level = match (counts[first], levels.next(), levels.next()) {
-        (1, Some(second), Some(_)) => second,
-        _ => first,
-    };
+    let levels = blocks.iter().map(|(level, _)| *level);
+    let top = levels.filter(|level| *level > 0).min().unwrap_or(1);
+    let title = title(&blocks, top);
+    let mut chapter_level = top as usize;
     let mut path: Vec<(usize, String)> = Vec::new();
     let mut sections = Vec::new();
     let mut current = Section::default();
-    for (level, words) in blocks {
+    for (n, (level, words)) in blocks.into_iter().enumerate() {
         if level == 0 {
             if !current.text.is_empty() {
                 current.text.push('\n');
@@ -117,6 +131,10 @@ pub(super) fn sections(text: &str) -> Vec<Section> {
         }
         if !current.text.is_empty() {
             sections.push(std::mem::take(&mut current));
+        }
+        if level == top {
+            let of_title = title.filter(|(at, _)| *at == n);
+            chapter_level = of_title.map_or(top, |(_, chapters)| chapters) as usize;
         }
         let level = level as usize;
         path.retain(|(l, _)| *l < level && level > chapter_level);
