@@ -121,17 +121,34 @@ pub(crate) fn changes(
         .collect())
 }
 
-pub(super) fn week(db: &Db, ledger: &Ledger, now: Time) -> Result<Vec<Words>> {
+/// What changed in the last seven days, each by the name on its card: `names` holds the
+/// reviewed names by entity id, and `text` words a forecast's question.
+pub(super) fn week(
+    db: &Db,
+    ledger: &Ledger,
+    now: Time,
+    names: &BTreeMap<String, String>,
+    text: &dyn Fn(&kernel::questions::Question) -> String,
+) -> Result<Vec<Words>> {
     let from = now.0 - 7 * 86400;
-    let said: Vec<String> = db.read_sql(|c| {
+    let name = |id: &str| names.get(id).map_or(id, String::as_str).to_owned();
+    let said: Vec<(String, String, String)> = db.read_sql(|c| {
         let mut q = c.prepare(
-            "SELECT a.about || ' · ' || a.behaviour || ' · ' || m.why
+            "SELECT a.about, a.behaviour, m.why
             FROM memory_changes m JOIN memory_claims a USING(belief)
             WHERE m.recorded_at BETWEEN ? AND ? ORDER BY m.recorded_at DESC",
         )?;
-        q.query_map(params![from, now.0], |r| r.get(0))?.collect()
+        q.query_map(params![from, now.0], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect()
     })?;
-    let mut changes: Vec<Words> = said.into_iter().map(Words::from).collect();
+    let mut changes: Vec<Words> = said
+        .into_iter()
+        .map(|(about, behaviour, why)| {
+            Words::from(format!("{} · {behaviour} · {why}", name(&about)))
+        })
+        .collect();
     for correction in ledger
         .corrections()
         .iter()
@@ -144,7 +161,8 @@ pub(super) fn week(db: &Db, ledger: &Ledger, now: Time) -> Result<Vec<Words>> {
         {
             let what = format!(
                 "{} · {} · corrected ",
-                f.question.subject, f.question.template
+                name(f.question.subject.as_str()),
+                text(&f.question)
             );
             let at = correction.recorded_at;
             changes.push(Words::Parts(vec![what.into(), Part::At { at }]));
@@ -176,5 +194,30 @@ fn a_detected_choice_describes_the_message_without_its_storage_key() {
     assert!(
         line.contains("sent message") && !line.contains(&key),
         "{line}"
+    );
+}
+
+// Today's "Corrected this week" read "maya · Replied that afternoon · you stated it".
+#[test]
+fn a_change_this_week_names_its_entity_rather_than_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    db.write_sql(|tx| {
+        tx.execute_batch(
+            "CREATE TABLE memory_claims(belief, about, behaviour);
+            CREATE TABLE memory_changes(belief, why, recorded_at);
+            INSERT INTO memory_claims VALUES('b1', 'maya', 'Replied that afternoon');
+            INSERT INTO memory_changes VALUES('b1', 'you stated it', 100);",
+        )
+    })
+    .unwrap();
+    let names = BTreeMap::from([("maya".to_owned(), "Maya".to_owned())]);
+    let lines = week(&db, &Ledger::default(), Time(200), &names, &|q| {
+        q.template.to_string()
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&lines).unwrap(),
+        serde_json::json!(["Maya · Replied that afternoon · you stated it"])
     );
 }
