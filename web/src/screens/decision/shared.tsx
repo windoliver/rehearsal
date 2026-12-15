@@ -60,6 +60,8 @@ export const date = (s: string) => {
 };
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const SECONDS: Record<string, number> = { seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800 };
+/** Whether `amount` and `range` write this unit in words. */
+export const isTime = (unit: string) => Object.hasOwn(SECONDS, unit);
 /** Minutes up to an hour and a half, hours up to a day and a half, then days:
  * the same steps as `span_words` in crates/advisor/src/rehearse/timing.rs. */
 function rounded(value: number, unit: string) {
@@ -74,7 +76,8 @@ export function amount(value: number, unit: string) {
   const { name, text } = rounded(value, unit);
   return name === "minute" ? text : "about " + text;
 }
-/** A range of amounts. A time is in words: "20 minutes to 17 hours". */
+/** A range of amounts. A time is in words: "20 minutes to 17 hours", as `span_range`
+ * in crates/advisor/src/rehearse/timing.rs writes it for the terminal. */
 export function range(low: number, high: number, unit: string) {
   if (!SECONDS[unit]) return number.format(low) + "–" + number.format(high);
   const [a, b] = [rounded(low, unit), rounded(high, unit)];

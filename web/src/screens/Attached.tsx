@@ -7,7 +7,7 @@ import { served, useView, variant, type ViewState } from "../data/source";
 import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
 import { Pager, partName, Statements } from "./EntityDetails";
-import { sentence } from "./decision/shared";
+import { isTime, range, sentence } from "./decision/shared";
 
 export type Kind = Attached["type"];
 export type Tone = "fact" | "model" | "run";
@@ -132,7 +132,13 @@ function rows(g: Attached, bodies: Bodies): Row[] {
       }));
     case "forecasts":
       return g.items.map((f) => {
-        const said = f.said.shape === "outcomes" ? f.said.p + "%" : `${f.said.lo} to ${f.said.hi} ${f.said.unit}`;
+        // A time is in words, as the Ledger writes it.
+        const said =
+          f.said.shape === "outcomes"
+            ? f.said.p + "%"
+            : f.said.shape === "number" && isTime(f.said.unit)
+              ? range(f.said.lo, f.said.hi, f.said.unit)
+              : `${f.said.lo} to ${f.said.hi} ${f.said.unit}`;
         return {
           id: itemId(g.type, f.id),
           tone: "model",

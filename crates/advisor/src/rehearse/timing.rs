@@ -175,15 +175,50 @@ pub(super) fn linked(
 /// A span in words: 50 minutes, about 3 hours, about 2 days. Compare writes its times in
 /// the same steps: `amount` in web/src/screens/decision/shared.tsx.
 pub fn span_words(span: Span) -> String {
+    let step = step(span);
+    let words = counted(step);
+    if step.1 == "minute" {
+        words
+    } else {
+        format!("about {words}")
+    }
+}
+
+/// Two spans as a range in the same steps, as `range` in
+/// web/src/screens/decision/shared.tsx writes one: 21 minutes to 17 hours, 3 to 5 days.
+/// Ends that round alike are one span.
+pub fn span_range(low: Span, high: Span) -> String {
+    let (a, b) = (step(low), step(high));
+    if a == b {
+        span_words(low)
+    } else if a.1 == b.1 {
+        format!("{} to {}", a.0, counted(b))
+    } else {
+        format!("{} to {}", counted(a), counted(b))
+    }
+}
+
+/// An amount in a unit of time as a span, to the second: 1.0833 hours is 65 minutes.
+/// `None` when the unit is not one of time.
+pub fn span_of(value: f64, unit: &str) -> Option<Span> {
+    kernel::questions::time_unit(unit).map(|s| Span((value * s as f64).round() as i64))
+}
+
+/// A span rounded to its step: whole minutes below an hour and a half, whole hours below
+/// a day and a half, then whole days.
+fn step(span: Span) -> (i64, &'static str) {
     let s = span.0.max(0);
     if s < 90 * 60 {
-        let n = ((s + 30) / 60).max(1);
-        format!("{n} minute{}", if n == 1 { "" } else { "s" })
+        (((s + 30) / 60).max(1), "minute")
     } else if s < 36 * 3_600 {
-        format!("about {} hours", (s + 1_800) / 3_600)
+        ((s + 1_800) / 3_600, "hour")
     } else {
-        format!("about {} days", (s + 43_200) / 86_400)
+        ((s + 43_200) / 86_400, "day")
     }
+}
+
+fn counted((n, name): (i64, &str)) -> String {
+    format!("{n} {name}{}", if n == 1 { "" } else { "s" })
 }
 
 /// The message a rehearsal turn is: the choice given, when it puts an event on the clock
@@ -322,6 +357,23 @@ mod tests {
         assert_eq!(span_words(Span(20)), "1 minute");
         assert_eq!(span_words(Span(3 * 3_600 + 1_000)), "about 3 hours");
         assert_eq!(span_words(Span(2 * 86_400)), "about 2 days");
+    }
+
+    /// #218: the terminal ledger read "0.34305–17.2167 hours" and "1.0833333333333333 hours".
+    #[test]
+    fn ranges_and_amounts_of_time_in_words() {
+        let hours = |h: f64| span_of(h, "hours").unwrap();
+        assert_eq!(
+            span_range(hours(0.34305), hours(17.2167)),
+            "21 minutes to 17 hours"
+        );
+        assert_eq!(
+            span_range(hours(2.6 * 24.0), hours(25.7 * 24.0)),
+            "3 to 26 days"
+        );
+        assert_eq!(span_range(hours(5.9), hours(6.2)), "about 6 hours");
+        assert_eq!(span_words(hours(1.0833333333333333)), "65 minutes");
+        assert_eq!(span_of(1.5, "litres"), None);
     }
 
     /// #204: the summary read "median among replies 6.05 hours".

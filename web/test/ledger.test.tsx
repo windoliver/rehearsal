@@ -28,7 +28,8 @@ test("a money row is written in its currency's format, its best baseline too", (
 });
 
 test("a range of anything else with equal ends is one value too, and its score stays as sent", () => {
-  const days = { ...row, said: { shape: "number", lo: 3, hi: 3, unit: "days" }, outcome: "4 days", score: "0.50", baseline: undefined } as const;
-  const [, said, , result, score] = cells(days);
-  expect([said, result, score]).toEqual(["3 days", "4 days", "0.50"]);
+  // A time is in words (#218); any other unit is written as it was sent.
+  const litres = { ...row, said: { shape: "number", lo: 3, hi: 3, unit: "litres" }, outcome: "4 litres", score: "0.50", baseline: undefined } as const;
+  const [, said, , result, score] = cells(litres);
+  expect([said, result, score]).toEqual(["3 litres", "4 litres", "0.50"]);
 });

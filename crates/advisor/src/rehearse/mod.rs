@@ -64,7 +64,7 @@ pub use ask::{Asked, Origin, Said, Used};
 pub use first::{FIRST, FirstDraft, SUGGESTION, WRITES, Written};
 pub use notes::{DRAFT, LONG, Note, Variation, Varied, notes, vary};
 pub use persona::{Card, PROMPT, Reply, STANCES, Unwired, Voice, Wire, means, prompt, register};
-pub use timing::{Expect, Timing, span_words};
+pub use timing::{Expect, Timing, span_of, span_range, span_words};
 
 /// Persona replies sampled for one turn, or one re-run.
 pub const SAMPLES: usize = 20;
