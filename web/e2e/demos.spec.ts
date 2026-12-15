@@ -15,6 +15,13 @@ test("the offline demo player follows all 16 transcripts and keeps captions outs
   await page.goto(pathToFileURL(join(folder, "index.html")).href + "#chat");
   const video = page.locator("video");
   await expect(video).toHaveAttribute("src", "chat.mp4");
+  // Native controls sit at the bottom of the element, below the complete 16:9 picture.
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({width, height:812});
+    const clearance = await video.evaluate(v => v.clientHeight - v.clientWidth * 9 / 16);
+    expect.soft(clearance).toBeGreaterThanOrEqual(60);
+    await expect.soft(video).toHaveCSS("object-position", "50% 0%", {timeout:700});
+  }
   const links = page.getByRole("navigation").getByRole("link");
   await expect(links).toHaveCount(16);
   for (const link of await links.all()) {
@@ -22,6 +29,12 @@ test("the offline demo player follows all 16 transcripts and keeps captions outs
     const content = readFileSync(join(folder, name + ".md"), "utf8");
     const steps = [...content.matchAll(/^- `(0:\d\d)` \*\*(.*?)\*\* · (.+)$/gm)];
     expect(steps.length).toBeGreaterThan(2);
+    if (name === "relay") {
+      const text = steps.map(s => s[3]).join(" ");
+      expect.soft(text).not.toMatch(/\b\d{1,2}:\d{2}\b/);
+      expect.soft(text).toContain("1 h 32 min");
+    }
+    if (name === "map") expect.soft(steps.find(s => s[1] === "0:14")?.[3]).toContain("Maya and Cedar share two records");
     expect(existsSync(join(folder, name + ".mp4"))).toBe(true);
     expect(existsSync(join(folder, name + ".webp"))).toBe(true);
     await link.click();

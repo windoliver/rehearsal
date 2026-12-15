@@ -16,12 +16,16 @@ header div { display:flex; flex-wrap:wrap; gap:8px }
 header strong { display:flex; align-items:center; gap:10px; font-size:22px; letter-spacing:-.7px }
 svg { width:24px; color:var(--gold) }
 main { display:grid; grid-template-columns:minmax(0,1fr) 285px; align-items:start; gap:clamp(18px,3vw,36px) }
-article { min-width:0 }
+article { min-width:0; container-type:inline-size }
 small, time { font:500 13px ui-monospace,monospace; color:var(--soft) }
 #group, h2 { font:600 13px ui-monospace,monospace; text-transform:uppercase; letter-spacing:.08em; color:var(--mint) }
 h2 { margin:0 0 12px }
 h1 { font-size:clamp(25px,3vw,40px); line-height:1.12; letter-spacing:-.04em; margin:10px 0 20px }
 video { box-shadow:0 0 0 1px #856043;display:block; width:100%; aspect-ratio:16/9; border-radius:12px; background:#0c0912; border:1px solid var(--line) }
+/* Keep the native controls below the entire frame, including its caption. */
+@supports (height:1cqw) {
+  video:not(:fullscreen) { height:calc(56.25cqw + 72px); object-fit:contain; object-position:center top }
+}
 a, button { color:inherit; font:inherit; text-decoration:none }
 a:hover, button:hover { background:#362940 }
 :focus-visible { outline:3px solid var(--pink); outline-offset:1px }
@@ -81,7 +85,7 @@ const demos = {
     [3, "World", "Start with Maya. Blue nodes show observed records."],
     [6, "Source", "Read the reply. Maya wants the survey one section at a time."],
     [10, "Statement", "“Replied that afternoon” is an interpretation you can correct."],
-    [14, "Relationship", "Cedar has two records from this thread. The link’s strength is an assumption."],
+    [14, "Relationship", "Maya and Cedar share two records. The link’s strength is an assumption."],
     [18, "Check the link", "Hide model links. The original message stays on the map."],
     [22, "Decision", "Follow the link to the open question about section two."],
     [25, "Results", "Both messages use the same reply model. Each gets 45% in this comparison."],
@@ -169,9 +173,9 @@ const demos = {
     [3, "Six hours", "The relay closes in six hours. Compare four upload plans."],
     [7, "Every run", "Starting now made the deadline in 57 of 80 runs. Follow one blue square."],
     [11, "One upload", "The operator starts the transfer. Follow the survey across the valley."],
-    [14, "Receipt", "The survey arrives at 16:47, well inside the six-hour window."],
+    [14, "Receipt", "The survey arrives 1 h 32 min after the upload starts, within the six-hour window."],
     [18, "Replay", "Replaying the saved steps leaves the result unchanged."],
-    [23, "Takeaway", "This upload made it. Others missed. 15:15 — Upload starts · 16:47 — Survey received · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked."]
+    [23, "Takeaway", "This upload made it. Others missed. 6 hours — Relay window · 1 h 32 min — Upload time · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked."]
   ]],
   feedback: ["Feedback", 46, "What if the upload takes seven hours?", [
     [0, "Intro", "A field log challenges a four-hour estimate."],
