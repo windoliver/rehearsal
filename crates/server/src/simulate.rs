@@ -334,6 +334,19 @@ fn work(db: &Db, job: &str, now: &dyn Fn() -> Time) -> Result<Step, String> {
     runner.work(job, now).map_err(|e| e.to_string())
 }
 
+/// Play a run set for a scheduled job until it is settled, paused or waiting on a seed
+/// held elsewhere, or until the server is asked to stop. That is asked between two runs,
+/// so none is cut off, and the runs left stay queued.
+pub(crate) fn play(cx: &JobContext<'_>, runner: &Runner<'_>, job: &str) -> Result<(), String> {
+    while !cx.stopping() {
+        match runner.step(job, cx.now).map_err(|e| e.to_string())? {
+            Step::Played(..) | Step::Grew(_) => {}
+            Step::Settled | Step::Paused(_) | Step::Waiting => break,
+        }
+    }
+    Ok(())
+}
+
 /// The scheduled job: every run set not done and not being worked here, oldest first;
 /// one paused for budget is let run again.
 fn pick_up(cx: &JobContext<'_>) -> Result<(), String> {
@@ -347,7 +360,7 @@ fn pick_up(cx: &JobContext<'_>) -> Result<(), String> {
         if state == "paused" {
             runner.unpause(&job).map_err(|e| e.to_string())?;
         }
-        runner.work(&job, || cx.now).map_err(|e| e.to_string())?;
+        play(cx, &runner, &job)?;
     }
     Ok(())
 }

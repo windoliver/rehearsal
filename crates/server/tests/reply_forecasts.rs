@@ -518,7 +518,7 @@ fn the_scheduled_settle_leaves_a_read_in_progress_to_settle_itself() {
     let now = t("2026-12-30T10:00:00Z");
     let settle = || {
         let job = wire::jobs::<Scored>().jobs.remove(0);
-        (job.run)(&schedule::JobContext { db: &db, now }).unwrap();
+        (job.run)(&schedule::JobContext::new(&db, now)).unwrap();
         only(&ledger(&root), WITHIN).status
     };
     let Claim::Taken(read) = job::claim(&db, &SourceId::new("mail"), now).unwrap() else {
@@ -706,7 +706,7 @@ fn a_taken_choices_forecast_waits_for_the_packs_event_and_the_mails_does_not() {
     db.append(LogId::Observed, now, &[Row::Event(event)], None)
         .unwrap();
     let job = wire::jobs::<Scored>().jobs.remove(0);
-    (job.run)(&schedule::JobContext { db: &db, now }).unwrap();
+    (job.run)(&schedule::JobContext::new(&db, now)).unwrap();
     assert_eq!(
         stands(&choice.id),
         Some((said.clone(), vec![EventId::new("read-off")]))

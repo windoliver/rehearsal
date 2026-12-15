@@ -155,9 +155,5 @@ fn the_sync_job_is_registered_every_30_minutes_and_runs_on_the_scheduler() {
 
     // With nothing wired, the job still runs and settles.
     let plain = job::module::<ingest::Unwired>();
-    (plain.jobs[0].run)(&JobContext {
-        db: &db,
-        now: later,
-    })
-    .unwrap();
+    (plain.jobs[0].run)(&JobContext::new(&db, later)).unwrap();
 }
