@@ -130,6 +130,86 @@ export type TodayData = Base & {
 };
 /** What is open before a meeting. The check-in's own `text` says the same, for a reader
  * with no screen. */
+/** Today's subtitle: what waits on you, in counts, leaving out a zero. Each held-back
+ * card says why. */
+export const todayCounts = (decide: number, held: number, items: number) =>
+  [
+    decide ? decide + " to decide" : "",
+    held ? held + " held back" : "",
+    decide || held ? "" : "Nothing to decide",
+    `${items} open action ${items === 1 ? "item" : "items"}`,
+  ].filter(Boolean).join(" · ") + ".";
+/** The panel says "Due now" only above a check-in that is. */
+export const checkInNote = (due: number) => (due > 0 ? "Due now" : undefined);
+/** The weekly review line says whether it is ahead or already due. */
+export const nextReview = (at?: string, now = Date.now()) =>
+  at ? (Date.parse(at) > now ? "Next weekly review · " : "Weekly review due · ") + date(at) : "No weekly review scheduled.";
+
+/** The last 30 days of scores, the people models and the triggers. Figures appear once
+ * something is scored. A trigger gets a row of its own only when it is not simply active
+ * with nothing dismissed. */
+export function ModelHealth({ v, busy, on }: {
+  v: Pick<TodayData, "scored" | "score" | "baseline" | "calibration" | "health" | "triggers">;
+  busy: boolean;
+  on: (trigger: string) => void;
+}) {
+  const routine = v.triggers.filter((t) => t.mode === "active" && t.dismissed === 0 && !t.note);
+  const notable = v.triggers.filter((t) => !routine.includes(t));
+  return (
+    <>
+      {v.scored > 0 ? (
+        <Figures
+          figures={[
+            { label: "Forecasts scored", value: String(v.scored) },
+            { label: "Brier score", value: v.score?.toFixed(3) ?? "—" },
+            { label: v.baseline ? pretty(v.baseline[0]) : "Best baseline", value: v.baseline?.[1].toFixed(3) ?? "—" },
+            { label: "Calibration error", value: v.calibration?.toFixed(3) ?? "—" },
+          ]}
+        />
+      ) : (
+        <p className="src">No forecast scored in 30 days.</p>
+      )}
+      <ul className="learn">
+        {v.health.map((p) => (
+          <li key={p.name}>
+            <b>
+              <Link href={"/chat/" + key(p.name)}>{sentence(p.name)}</Link> · {p.replies} replies
+            </b>
+            <span>{fidelityReason(p.why)}</span>
+          </li>
+        ))}
+      </ul>
+      <h3 className="ai-h">Triggers</h3>
+      {routine.length > 0 && (
+        <details className="src">
+          <summary>
+            {routine.length} active, none dismissed
+          </summary>
+          {routine.map((t) => sentence(pretty(t.trigger))).join(", ")}.
+        </details>
+      )}
+      <ul className="learn">
+        {notable.map((t) => (
+          <li key={t.trigger}>
+            <b>
+              {sentence(pretty(t.trigger))} · {pretty(t.mode)}
+            </b>
+            <span>
+              {t.dismissed} dismissed of {t.of}. {t.note}
+            </span>
+            {t.mode === "off" && (
+              <button className="btn btn-s" disabled={busy} onClick={() => on(t.trigger)}>
+                Switch on
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {!v.triggers.length && <p className="src">No triggers installed.</p>}
+    </>
+  );
+}
+
 function before(m: Meeting) {
   const promise = (how: string, p: Promised) => `${how} "${p.what}"` + (p.due ? " by " + day(p.due) : "");
   const people = m.people.map((p) =>
@@ -338,7 +418,7 @@ export function LiveToday() {
               <Swatch series={series(i)} />
               {sentence(c.about)}
             </div>
-            <p>{rationale(c)}</p>
+            {rationale(c) && <p>{rationale(c)}</p>}
           </div>
         ))}
       </div>
@@ -377,9 +457,7 @@ export function LiveToday() {
       summary={
         v && (
           <>
-            {cards.length === 0 && held.length > 0
-              ? "You can compare choices even when a recommendation is held back."
-              : `${cards.length} to decide · ${held.length} held back · ${items} open action ${items === 1 ? "item" : "items"}.`}{" "}
+            {todayCounts(cards.length, held.length, items)}{" "}
             {v.pendingRecords > 0 ? (
               <span role="status">
                 {v.pendingRecords} {v.pendingRecords === 1 ? "record" : "records"} waiting to be read.{" "}
@@ -484,7 +562,7 @@ export function LiveToday() {
             </Section>
           </div>
           <aside className="stack">
-            <Section id="today.checkins" title="Check-ins" note="Due now">
+            <Section id="today.checkins" title="Check-ins" note={checkInNote(board.check_ins.length)}>
               {board.check_ins.map((c) => (
                 <div key={c.id} className="ask">
                   <h3 className="ai-h">
@@ -518,47 +596,11 @@ export function LiveToday() {
                   )}
                 </div>
               ))}
-              <p className="src">{board.review_at ? "Weekly review · " + date(board.review_at) : "No weekly review scheduled."}</p>
+              <p className="src">{nextReview(board.review_at)}</p>
             </Section>
             <StatusNote />
             <Section id="today.health" title="Model health" note="30 days">
-              <Figures
-                figures={[
-                  { label: "Forecasts scored", value: String(v.scored) },
-                  { label: "Brier score", value: v.score?.toFixed(3) ?? "—" },
-                  { label: v.baseline ? pretty(v.baseline[0]) : "Best baseline", value: v.baseline?.[1].toFixed(3) ?? "—" },
-                  { label: "Calibration error", value: v.calibration?.toFixed(3) ?? "—" },
-                ]}
-              />
-              <ul className="learn">
-                {v.health.map((p) => (
-                  <li key={p.name}>
-                    <b>
-                      <Link href={"/chat/" + key(p.name)}>{sentence(p.name)}</Link> · {p.replies} replies
-                    </b>
-                    <span>{fidelityReason(p.why)}</span>
-                  </li>
-                ))}
-              </ul>
-              <h3 className="ai-h">Triggers</h3>
-              <ul className="learn">
-                {v.triggers.map((t) => (
-                  <li key={t.trigger}>
-                    <b>
-                      {sentence(pretty(t.trigger))} · {pretty(t.mode)}
-                    </b>
-                    <span>
-                      {t.dismissed} dismissed of {t.of}. {t.note}
-                    </span>
-                    {t.mode === "off" && (
-                      <button className="btn btn-s" disabled={busy} onClick={() => post("/triggers/" + key(t.trigger) + "/on")}>
-                        Switch on
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {!v.triggers.length && <p className="src">No triggers installed.</p>}
+              <ModelHealth v={v} busy={busy} on={(trigger) => post("/triggers/" + key(trigger) + "/on")} />
             </Section>
             <Section id="today.corrected" title="Corrected this week" empty={v.corrected.length ? undefined : "Nothing was corrected this week."}>
               <ul className="learn">

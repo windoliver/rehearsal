@@ -544,7 +544,7 @@ export function LiveCompare({ id }: { id: string }) {
                     )}
                     <details>
                       <summary>Forecast details</summary>
-                      <p>{rationale(c)}</p>
+                      {rationale(c) && <p>{rationale(c)}</p>}
                       {c.opens
                         .filter((q) => !q.forecast)
                         .map((q) => (

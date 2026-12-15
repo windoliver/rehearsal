@@ -60,7 +60,8 @@ export function rationale(c: Choice) {
   if (c.role === "ask_first") return "Check your assumptions before you decide.";
   if (c.why.startsWith("a move the pack lists for ")) {
     const trigger = c.why.slice("a move the pack lists for ".length);
-    return trigger === "advisor/described" ? "One option to compare." : "Available for " + pretty(trigger) + ".";
+    // A choice in a situation you described needs no line to say it is a choice.
+    return trigger === "advisor/described" ? "" : "Available for " + pretty(trigger) + ".";
   }
   return sentence(c.why);
 }
