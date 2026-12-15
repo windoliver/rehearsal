@@ -88,8 +88,12 @@ impl Alike {
 /// letters the name itself spells are its acronym: the last word of "Harbor API" is not.
 fn words(name: &str) -> Vec<String> {
     const SMALL: [&str; 9] = ["a", "an", "and", "for", "in", "of", "on", "the", "to"];
-    // An address is an identifier, not a name.
-    if name.contains('@') {
+    // An address is an identifier, not a name. So is a change on a code host, as in
+    // "cold/atlas!42".
+    let change = name.rsplit_once(['!', '#']).is_some_and(|(project, n)| {
+        project.contains('/') && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+    });
+    if change || name.contains('@') {
         return vec![];
     }
     let mut words: Vec<String> = name
@@ -118,10 +122,15 @@ struct Name {
 impl Name {
     fn of(name: &str) -> Name {
         let words = words(name);
-        Name {
-            joined: words.concat(),
-            words,
+        let mut joined = String::new();
+        for word in &words {
+            // "1.2" is not "12".
+            if joined.ends_with(char::is_numeric) && word.starts_with(char::is_numeric) {
+                joined.push(' ');
+            }
+            joined.push_str(word);
         }
+        Name { joined, words }
     }
 
     fn like(&self, other: &Name) -> Option<&'static str> {

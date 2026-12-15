@@ -55,6 +55,12 @@ fn names_are_alike_past_case_punctuation_and_a_trailing_acronym_or_one_inside_th
         ("Harbor billing", "Harbor old billing"),
         // A last word in capitals that does not shorten the name is part of it.
         ("Harbor API", "Harbor UI"),
+        // Two numbers are not one.
+        ("Release 1.2", "Release 12"),
+        // A change on a code host is known by its project and number (#233).
+        ("cold/web2!1", "cold/web!21"),
+        ("cold/atlas!42", "north/cold/atlas!42"),
+        ("cold/atlas#42", "north/cold/atlas#42"),
         ("***", "---"),
     ] {
         assert_eq!(alike(a, b), None, "{a} / {b}");
