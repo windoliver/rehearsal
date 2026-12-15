@@ -10,6 +10,7 @@ use crate::{
     map::{Wanted, filter::Filter},
     wire,
 };
+use advisor::situations::asks::PERSON;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -18,11 +19,14 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use intake::{Intake, Interview, Statement};
-use kernel::nouns::{BeliefId, BeliefState};
+use kernel::nouns::{BeliefId, BeliefState, EntityId};
 use memory::Memory;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Default)]
 pub(crate) struct Routes {
@@ -201,6 +205,7 @@ fn change<D: crate::remember::Door>(
     action: Action,
 ) -> Result<Value> {
     let mut out = json!({"ok":true});
+    let known = people(i);
     match action {
         Action::Import { world, apply } => {
             out = i.import_world(world, apply)?;
@@ -335,8 +340,23 @@ fn change<D: crate::remember::Door>(
         } => edit(s, i, &entity, id, Some(Statement { when, then }))?,
         Action::Delete { entity, id } => edit(s, i, &entity, id, None)?,
     }
+    let added = &people(i) - &known;
+    // The choice is saved. If this cannot read the records, the next pass still will.
+    if !added.is_empty()
+        && let Ok(stored) = i.records()
+    {
+        crate::situations::people_added(s, &added, &stored);
+    }
     s.events().publish("intake", json!({}));
     Ok(out)
+}
+
+fn people(i: &Intake<'_>) -> BTreeSet<EntityId> {
+    let entities = i.profiles.values().map(|p| &p.entity);
+    entities
+        .filter(|e| e.kind.as_str() == PERSON)
+        .map(|e| e.id.clone())
+        .collect()
 }
 
 fn edit(
