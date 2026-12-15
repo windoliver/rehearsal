@@ -471,6 +471,12 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
   border: 1px solid var(--rule-2); border-radius: var(--r);
 }
 .interview .actions { margin-top: var(--sp-3); }
+.identifier-review {
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  align-items: center; padding: var(--sp-4) 0; border-bottom: 1px solid var(--rule);
+}
+.identifier-review:last-child { border-bottom: 0; padding-bottom: 0; }
+.identifier-review .actions { margin-top: 0; }
 .intake-note { margin: 0; color: var(--accent); font-size: var(--t-md); }
 .review { margin: 0; font-size: var(--t-sm); }
 .review dt { color: var(--ink-2); margin-top: var(--sp-4); }

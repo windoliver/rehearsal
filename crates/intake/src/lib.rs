@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod files;
+pub mod identifiers;
 mod interview;
 pub mod methods;
 pub mod packs;

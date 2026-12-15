@@ -273,3 +273,63 @@ test("an answer from the terminal opens on the map with its selection, filters a
     rmSync(data, { recursive: true, force: true });
   }
 });
+
+// #183. A draft stays out of the map until review. A recurring thread is a separate decision.
+test("review a project identifier, tie a recurring thread and remove it on the card", async ({ page }) => {
+  test.setTimeout(150_000);
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-identifiers-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const intake = page.locator('[data-panel="world.intake"]');
+  const found = page.locator('[data-panel="world.found"]');
+  try {
+    const up = cli(["up"]).match(/Open the screens: (\S+)/)![1];
+    cli(["scope", "add", "demo-mail"]);
+    cli(["scope", "allow", "demo-mail", "person", "maya@example.org"]);
+    cli(["ingest", "--stdin"], readFileSync(join(import.meta.dirname, "../../integrations/examples/cedar-review.json"), "utf8"));
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(up);
+    await page.getByRole("link", { name: "World", exact: true }).click();
+    await page.getByRole("button", { name: "Add something" }).click();
+    await intake.getByLabel("Describe it").fill("An invented survey.");
+    await intake.getByLabel("Name", { exact: true }).fill("Cedar");
+    await intake.getByLabel("What kind is it?").fill("work/project");
+    await intake.getByLabel(/can happen/).fill("Review");
+    await intake.getByLabel(/depend on/).fill("Weather");
+    await intake.getByLabel(/want to predict/).fill("When it lands");
+    await intake.getByLabel(/evidence/).fill("Mail");
+    await intake.getByRole("button", { name: "Add identifier" }).click();
+    await intake.getByLabel("Identifier type").selectOption("tracker_id");
+    await intake.getByLabel("Identifier value").fill("CED-2");
+    await intake.getByLabel("Identifier source").fill("Project log");
+    await intake.getByRole("button", { name: "Save draft" }).click();
+    await expect(intake).toContainText("CED-2");
+    await intake.getByRole("button", { name: "Confirm" }).click();
+    await expect(found).toContainText("cedar-survey");
+    await expect(found).toContainText("sam@example.com");
+    await found.getByLabel("Tie thread to").selectOption("cedar");
+    await found.getByRole("button", { name: "Confirm identifier" }).click();
+    await expect(found).not.toContainText("cedar-survey");
+    await page.goto(new URL("/world/project/cedar", page.url()).href);
+    const card = page.getByRole("region", { name: "Record identifiers" });
+    await expect(card).toContainText("CED-2");
+    await expect(card).toContainText("Project log");
+    await expect(card).toContainText("cedar-survey");
+    await expect(card).toContainText("sam@example.com");
+    const evidence = page.getByRole("region", { name: "Relationship overview" });
+    await expect(evidence).toContainText("one section at a time");
+    await evidence.getByRole("button", { name: "Add an observation" }).click();
+    await expect(evidence.getByLabel("Then", { exact: true })).toHaveValue("");
+    await evidence.getByRole("button", { name: "Cancel" }).click();
+    await card.getByRole("button", { name: "Remove cedar-survey" }).click();
+    await expect(card).not.toContainText("cedar-survey");
+    await page.reload();
+    await expect(card).toContainText("CED-2");
+    await expect(page.locator("main")).not.toContainText("cedar-survey");
+    await expect(evidence).not.toContainText("one section at a time");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  } finally {
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true });
+  }
+});

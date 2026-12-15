@@ -299,6 +299,31 @@
           ],
           "additionalProperties": false
         },
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/Identifier"
+              },
+              "since": {
+                "$ref": "#/definitions/Text"
+              }
+            },
+            "required": [
+              "key",
+              "since"
+            ],
+            "additionalProperties": false
+          }
+        },
         "statements": {
           "type": "array",
           "items": {
@@ -888,6 +913,29 @@
       ],
       "additionalProperties": false,
       "description": "The newest few, and how many there are. Text from a record: the app opens none."
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
     },
     "Statement": {
       "type": "object",

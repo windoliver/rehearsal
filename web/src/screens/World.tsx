@@ -1,3 +1,4 @@
+import { SuggestIdentifier } from "./RecordIdentifiers";
 import { KnowledgeMap } from "./KnowledgeMap";
 import { quietLabel } from "./EntityDetails";
 import { shortLabel } from "./Connections";
@@ -164,7 +165,7 @@ function Proposals({ items, decide, look = false }: { items: Proposal[]; decide:
 }
 
 const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
-const foundIn = (d: Found) => d.items.length + d.merges.length + d.unclassified.length + leadsOf(d);
+const foundIn = (d: Found) => d.items.length + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -209,7 +210,7 @@ export function World({ which }: { which: string }) {
       {(d) => <>
         {start && notice}
         <Interview key={start?.draft?.id ?? start?.id ?? start?.lead ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
-          kinds={kinds.status === "ready" ? kinds.data.items.map((kind) => kind.name) : []}
+          kinds={kinds.status === "ready" ? kinds.data.items : []}
           intake={d} start={start} open={open} act={act} busy={busy}
           onConfirmed={(mode) => {
             if (guided && mode === "person") return navigate("/today?describe");
@@ -241,6 +242,10 @@ export function World({ which }: { which: string }) {
               <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
             </>}
+            {d.identifiers?.map((suggestion) => (
+              <SuggestIdentifier key={suggestion.id} suggestion={suggestion} act={act} busy={busy}
+                targets={leading.nodes.filter((n) => d.targets?.[suggestion.field]?.includes(n.id))} />
+            ))}
             {d.merges.length > 0 && (
               <>
                 <div className="hr" />

@@ -647,8 +647,26 @@ fn project_record_ids_are_explicit_scoped_unique_and_revocable() {
     };
     assert_eq!(card()["node"]["state"], "quiet");
     assert_eq!(card()["node"]["local"], false);
+    // #183. Only this account has two messages in the thread.
+    let world = read(&file, "/view/world");
+    let suggested = world["panels"]["found"]["data"]["identifiers"]
+        .as_array()
+        .unwrap();
+    let survey = suggested.iter().find(|s| s["value"] == "survey").unwrap();
+    assert_eq!(survey["count"], 2);
+    assert_eq!(survey["source"], "mail");
+    assert_eq!(survey["account_id"], SAM);
     let preview = import(bind("cedar", false), false);
     assert_eq!(preview["identifiers"][0]["value"], "survey");
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    ask(
+        &file,
+        "POST",
+        "/intake",
+        json!({"action":"tie","entity":"cedar","id":survey["id"]}),
+    );
+    assert_eq!(card()["node"]["totals"]["records"], 2);
+    import(bind("cedar", true), true);
     assert_eq!(card()["node"]["totals"]["records"], 0);
     import(bind("cedar", false), true);
     let attached = card();

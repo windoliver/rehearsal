@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use intake::Intake;
+use intake::identifiers;
 use kernel::nouns::{Event, Value};
 use kernel::schema::records::{EVENT, MESSAGE};
 
@@ -19,14 +20,16 @@ pub(super) enum Part<'e> {
     Invited,
     /// They speak in it, with these turns.
     Spoke(Vec<&'e str>),
+    /// A confirmed identifier says this message is about the entity.
+    Subject,
     /// The record names them some other way.
     Named,
 }
 
 impl Part<'_> {
-    /// An exchange with them. Being copied on a message is not one: its words are
-    /// someone else's, to someone else.
-    pub(super) fn exchange(&self, e: &Event) -> bool {
+    /// Evidence about the entity. Being copied on a message alone says nothing
+    /// about the recipient. An identified thread does give evidence about its subject.
+    pub(super) fn evidence(&self, e: &Event) -> bool {
         *self != Part::Named || e.kind.as_str() != MESSAGE
     }
 }
@@ -34,52 +37,6 @@ impl Part<'_> {
 pub(super) type Parties<'a, 'e> = BTreeMap<&'a str, Part<'e>>;
 
 type Owners<'a> = HashMap<String, Option<&'a str>>;
-type ScopedId<'a> = (&'a str, &'a str, &'a str, &'a str);
-
-/// Confirmed thread and channel bindings shared by the map and weekly note.
-/// Two roots claiming the same identifier cannot establish a match.
-#[derive(Default)]
-pub(crate) struct Bindings<'a>(HashMap<ScopedId<'a>, Option<&'a str>>);
-
-impl<'a> Bindings<'a> {
-    pub(crate) fn add(
-        &mut self,
-        id: &'a str,
-        entries: &'a [intake::world_import::ConfirmedIdentifier],
-    ) {
-        for entry in entries {
-            let k = &entry.key;
-            let owner = self
-                .0
-                .entry((&k.source, &k.account_id, &k.field, &k.value))
-                .or_insert(Some(id));
-            if *owner != Some(id) {
-                *owner = None;
-            }
-        }
-    }
-
-    pub(crate) fn matched(&self, e: &Event) -> BTreeSet<&'a str> {
-        let mut ids = BTreeSet::new();
-        if !self.0.is_empty()
-            && e.kind.as_str() == MESSAGE
-            && let Some(via) = text(e, "seen_via")
-            && let Ok(lines) = serde_json::from_str::<Vec<ingest::Line>>(via)
-        {
-            for line in lines {
-                for field in ["thread_id", "channel_id"] {
-                    if let Some(value) = text(e, field)
-                        && let Some(Some(id)) =
-                            self.0.get(&(&line.source, &line.account_id, field, value))
-                    {
-                        ids.insert(*id);
-                    }
-                }
-            }
-        }
-        ids
-    }
-}
 
 /// An identifier two entities claim identifies neither.
 fn claim<'a>(owners: &mut Owners<'a>, value: &str, entity: &'a str) {
@@ -100,29 +57,30 @@ fn text<'e>(e: &'e Event, field: &str) -> Option<&'e str> {
 /// Every identifier of every entity. Merged entities are the one they were merged into.
 pub(super) struct Join<'a> {
     ids: BTreeMap<&'a str, &'a str>,
+    /// A record key can only match its own field, never a correspondent.
+    records: identifiers::Index<'a>,
     /// Who any key's value belongs to.
     any: Owners<'a>,
     /// Who a value belongs to when a record holds it in a field named like the key.
     named: BTreeMap<&'a str, Owners<'a>>,
-    /// Scoped record ids never participate in handle or display-name matching.
-    scoped: Bindings<'a>,
 }
 
 impl<'a> Join<'a> {
     pub(super) fn new(i: &'a Intake) -> Join<'a> {
         let mut join = Join {
             ids: BTreeMap::new(),
+            records: i.record_index(),
             any: Owners::new(),
             named: BTreeMap::new(),
-            scoped: Bindings::default(),
         };
         for (id, p) in &i.profiles {
             let root = i.merged.get(id).unwrap_or(id).as_str();
             join.ids.insert(id, root);
-            join.scoped.add(root, &p.identifiers);
             // Two entities can have one name, so a name identifies neither, as when World
             // looks for the same thing twice.
-            let identifies = |(key, _): &(&String, &String)| !key.contains("name");
+            let identifies = |(key, _): &(&String, &String)| {
+                !key.contains("name") && !identifiers::supported(key)
+            };
             for (key, value) in p.entity.keys.iter().filter(identifies) {
                 claim(&mut join.any, value, root);
                 claim(join.named.entry(key).or_default(), value, root);
@@ -160,9 +118,6 @@ impl<'a> Join<'a> {
         } else if let Some(id) = intake::correspondent(e).and_then(|h| self.owner(&h)) {
             found.insert(id, if yours { Part::Sent } else { Part::Received });
         }
-        for id in self.scoped.matched(e) {
-            found.entry(id).or_insert(Part::Named);
-        }
         // Whatever the record's type: the entities a pack's event names, the other ends
         // of the record, and any field named like a key of some kind.
         let events = e
@@ -181,6 +136,14 @@ impl<'a> Join<'a> {
             .chain(ends.filter_map(|h| self.owner(&h)))
             .chain(fields)
             .collect();
+        for id in self.records.named(e) {
+            let part = if e.kind.as_str() == MESSAGE {
+                Part::Subject
+            } else {
+                Part::Named
+            };
+            found.entry(id).or_insert(part);
+        }
         for id in named {
             found.entry(id).or_insert(Part::Named);
         }
