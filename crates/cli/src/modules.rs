@@ -46,6 +46,9 @@ pub fn routes() -> Vec<RouteModule> {
         // and /rehearse/ask. Without a local model and a current pass, a rehearsal
         // is practice.
         server::rehearse::routes::<server::live::Live, server::local_model::Local>(),
+        // #232 · a draft you confirmed: /rehearse/goes, confirm and withdraw for the page,
+        // /rehearse/confirmed/{situation} for your agent.
+        server::confirmed_draft::routes(),
         // 4.6 · check-ins and delivery: /delivery, /checkins, answer a check-in.
         server::delivery::routes(),
         // #137 · status note: /status-note, a draft of the week for someone else.
