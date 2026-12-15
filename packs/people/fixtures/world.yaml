@@ -32,3 +32,6 @@ events:
   - {id: ev-16, type: people/proposal, at: 2026-03-10T10:00:00Z, recorded_at: 2026-03-10T10:00:00Z, entities: [storage]}
   - {id: ev-17, type: people/agenda_item, at: 2026-03-12T09:00:00Z, recorded_at: 2026-03-12T09:00:00Z, entities: [planning]}
   - {id: ev-18, type: people/cancelled, at: 2026-03-12T14:00:00Z, recorded_at: 2026-03-12T14:00:00Z, entities: [planning]}
+  - {id: ev-19, type: people/team_asked, at: 2026-03-03T09:00:00Z, recorded_at: 2026-03-03T09:00:00Z, entities: [storage]}
+  - {id: ev-20, type: people/team_replied, at: 2026-03-03T15:00:00Z, recorded_at: 2026-03-03T15:02:00Z, entities: [storage]}
+  - {id: ev-21, type: people/team_asked, at: 2026-03-06T10:00:00Z, recorded_at: 2026-03-06T10:00:00Z, entities: [storage]}

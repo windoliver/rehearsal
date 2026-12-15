@@ -682,7 +682,8 @@ fn batch(plan: &Plan, variant: Variant, from: u32, first_run: u32, count: u32) -
 
 /// Your record for each template the choices open with named outcomes: the share of past
 /// questions that ended each way, how many forecasts of it are scored, and the
-/// calibration error on them. A template with no scored forecast has no anchor.
+/// calibration error on them. A template with no scored forecast has no anchor, and when
+/// the choices are ranked on more than one, none of those has an anchor unless each does.
 fn records(db: &Db, plan: &Plan, now: Time) -> Result<Records, Error> {
     let ledger = Ledger::read(db, now)?;
     let mut out = Records::new();
@@ -741,6 +742,10 @@ fn records(db: &Db, plan: &Plan, now: Time) -> Result<Records, Error> {
                 calibration_error: stats::calibrate::calibration_error(&p, &y, 10).unwrap_or(0.0),
             },
         );
+    }
+    let ranked: BTreeSet<_> = (0..plan.choices.len()).map(|i| plan.ranked(i)).collect();
+    if !ranked.iter().all(|q| out.contains_key(*q)) {
+        out.retain(|q, _| !ranked.contains(q));
     }
     Ok(out)
 }

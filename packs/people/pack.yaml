@@ -15,12 +15,14 @@ adds:
     - people/reply_timing-v1
     - people/reply_in_context-v1
     - people/team_decides-v1
+    - people/team_replies-v1
     - people/meeting_decides-v1
   questions:
     - people/replies_within-v1
     - people/reply_after-v1
     - people/stance-v1
     - people/team_decision-v1
+    - people/team_replies_within-v1
     - people/meeting_decision-v1
   choices:
     - people/person_send_now

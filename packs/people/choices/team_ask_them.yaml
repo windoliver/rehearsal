@@ -1,3 +1,5 @@
+# It opens the question about the proposal only: that is what a situation about a team
+# compares. An ask put to candidates is ranked on people/team_replies_within-v1 instead.
 choice: people/team_ask_them
 for: people/team
 about: ask the team what they think before proposing anything

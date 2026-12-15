@@ -720,7 +720,7 @@ fn every_shipped_stated_range_is_named() {
             }
         }
     }
-    assert_eq!(named, 5);
+    assert_eq!(named, 6);
 }
 
 // ---------------------------------------------------------------------------

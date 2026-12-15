@@ -1,0 +1,9 @@
+# The same window and outcomes as the question about one person, so an ask put to a person
+# or to a team can be compared on it. Silence is one of the outcomes.
+question: people/team_replies_within-v1
+about: people/team
+text: does anyone on the team reply within two days?
+answer: {outcomes: ["yes", "no"]}
+horizon: 2d
+settle: {event_by: {event: people/team_replied}}
+controlled_by: others

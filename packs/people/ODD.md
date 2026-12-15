@@ -6,11 +6,12 @@ experience of a few people, not a portrait of them: nothing here is a type, a tr
 score, a reading of sincerity or of what someone feels (design §02, §14).
 
 **Entities.** A person (`people/person`), keyed by mail address or handle. A team
-(`people/team`) that decides proposals put to it, led by a person (`people/led_by`). A
-meeting (`people/meeting`), a recurring sitting where agenda items are decided or carried
-over. A person may report to another (`people/reports_to`), belong to a team and hear
-its decisions (`people/member_of`), and attend a meeting and hear what it decides
-(`people/attends`).
+(`people/team`) that decides proposals put to it and answers asks put to it, led by a
+person (`people/led_by`), and known by its mail or list address, its handle or its
+channel. A meeting (`people/meeting`), a recurring sitting where agenda items are
+decided or carried over. A person may report to another (`people/reports_to`), belong to
+a team and hear its decisions (`people/member_of`), and attend a meeting and hear what
+it decides (`people/attends`).
 
 **State.** What a person did is counted from records (`replies`). Three context
 variables are stated for the situation a message reaches them in: their load that day,
@@ -35,8 +36,21 @@ assumption's; the simpler wins a tie. A team decides a proposal, and a meeting a
 item, with a chance you state: how members' replies become a decision is assumed until a
 form for it exists.
 
-**Questions.** Do they reply within two days (yes or no, silence included)? How many
-hours until they reply? What stance does the reply take, 1 to 5? Does the team decide a
+An ask to a team (`people/team_asked`) is a message you send in its channel or to its
+list address. Its reply (`people/team_replied`) is the first message after that in the
+same thread from anyone but you, whether or not you model them as a member; a message a
+machine sent is not a reply. When either message names no thread, the next message in
+that channel or to that address is taken. These events are the team's own: an ask in its
+channel is not an ask to a member, and what a member replies to you elsewhere is not the
+team's reply. `people/team_replies-v1` (assumed, active) answers an ask to a team with a
+chance and after a delay you state. **This is an assumption.** No published figures for
+teams were found, so it starts from the ones stated for one person: half answered, about
+an hour later. When candidates are compared, each is played at the share of your own
+past asks they answered, in place of that chance.
+
+**Questions.** Do they reply within two days (yes or no, silence included)? Does anyone
+on the team reply within two days, with the same outcomes and window? How many hours
+until they reply? What stance does the reply take, 1 to 5? Does the team decide a
 proposal, hold it over, or reach no decision? Is a meeting item decided, carried over,
 or left with no decision? Stance is the one question no predicate settles: it names the
 rubric `people/stance`, and the judge (`crates/judge`) reads the reply against it. One
@@ -53,9 +67,10 @@ situation). You wrote to them and two days on no reply has come (a check-in).
 questions. Answers make drafts only.
 
 **Fixtures.** An invented office: two people, a team and a weekly meeting, a fortnight
-of messages, and a seeded run of sending one message. `records.yaml` holds the text of
-the replies the judge reads, and `judge.yaml` what the judge said of each, so the stance
-cases settle on stored replies with no model. Every name and text is invented.
+of messages, two asks to the team of which one was answered, and a seeded run of sending
+one message. `records.yaml` holds the text of the replies the judge reads, and
+`judge.yaml` what the judge said of each, so the stance cases settle on stored replies
+with no model. Every name and text is invented.
 
 **Left out.** Character, personality types and trait scores (off; never from a few
 messages), signs of lying, feelings, the voice form that writes replies (4.1), the work
