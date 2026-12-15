@@ -1,4 +1,4 @@
-//! What in the records is worth a look (the Discover list of issue 170). Each lead is a
+//! What in the records is worth a look (the Discover list of issues 170 and 187). Each lead is a
 //! count over stored data, with the records behind it. No model is called, and nothing is
 //! confirmed, linked or merged. World, the CLI and the agent tools list the same ones.
 
@@ -36,6 +36,8 @@ pub enum Kind {
     NotInWorld,
     /// Much rests on an entity you have said nothing about lately.
     MuchDepends,
+    /// Two people write about the same thing, and nothing is between them.
+    ShouldTalk,
 }
 
 /// A lead as an answer gives it.
@@ -87,6 +89,7 @@ pub struct Discover {
     pub missing_link: List,
     pub not_in_world: List,
     pub much_depends: List,
+    pub should_talk: List,
 }
 
 pub(super) struct Found<'a> {
@@ -154,7 +157,7 @@ impl<'a> Model<'a> {
 
     /// The same leads by kind, without the names World proposes itself.
     pub fn discover(&self, s: &Shared, i: &Intake<'_>) -> Result<Discover> {
-        let mut kinds: [Vec<Found>; 3] = Default::default();
+        let mut kinds: [Vec<Found>; 4] = Default::default();
         for lead in self.in_order(self.counted(s, i, &self.lead_records(s)?)?) {
             kinds[lead.kind as usize].push(lead);
         }
@@ -166,7 +169,7 @@ impl<'a> Model<'a> {
                 kind: crate::intake_routes::kind_name(p.entity.kind.as_str()).to_owned(),
             }
         };
-        let [missing_link, not_in_world, much_depends] = kinds.map(|leads| List {
+        let [missing_link, not_in_world, much_depends, should_talk] = kinds.map(|leads| List {
             total: leads.len(),
             first: FIRST,
             items: leads
@@ -182,6 +185,7 @@ impl<'a> Model<'a> {
             missing_link,
             not_in_world,
             much_depends,
+            should_talk,
         })
     }
 
@@ -260,6 +264,7 @@ impl<'a> Model<'a> {
         let mut out = self.missing_links(own, &links);
         out.extend(self.not_in_world(s, own, &known)?);
         out.extend(self.much_depends(s, own)?);
+        out.extend(self.should_talk(s, i, own));
         let past = i.past_drafts()?;
         out.retain(|l| !past.contains(&l.id));
         Ok(out)
@@ -312,10 +317,12 @@ impl<'a> Model<'a> {
                 named.entry(name).or_default().push(&self.records[*n]);
             }
         }
+        let notices = self.notices();
         let drafts = i.current_counts()?.into_iter();
         Ok(drafts
             .map(|draft| {
-                let records = named.get(&privacy::handle(&draft.input.from));
+                let from = privacy::handle(&draft.input.from);
+                let records = notices.get(&from).or_else(|| named.get(&from));
                 let records = records.cloned().unwrap_or_default();
                 Found {
                     id: draft.id,
@@ -330,6 +337,27 @@ impl<'a> Model<'a> {
                 }
             })
             .collect())
+    }
+
+    /// The messages that name a thing World does not hold (#233), by its name: what an
+    /// event read out of a notice stands on is the notice.
+    fn notices(&self) -> HashMap<String, Vec<&'a Event>> {
+        let key = |l: ingest::Line| (l.source, l.account_id, l.native_id);
+        let mut named: HashMap<_, String> = HashMap::new();
+        for e in self.records {
+            if let Some(name) = e.fields.get(intake::named::NAMED).and_then(Value::as_text)
+                && let Some(message) = ingest::message_line(e)
+            {
+                named.insert(key(message), privacy::handle(name));
+            }
+        }
+        let mut out: HashMap<String, Vec<&'a Event>> = HashMap::new();
+        for e in self.records.iter().filter(|e| e.kind.as_str() == "message") {
+            if let Some(name) = ingest::first_line(e).and_then(|l| named.get(&key(l))) {
+                out.entry(name.clone()).or_default().push(e);
+            }
+        }
+        out
     }
 
     /// The subjects and files that recur. `known` are the names of what World has.
@@ -434,6 +462,26 @@ impl<'a> Model<'a> {
             }
         }
         Ok(out.into_values().collect())
+    }
+
+    fn should_talk(&self, s: &Shared, i: &Intake<'_>, own: &[usize]) -> Vec<Found<'a>> {
+        let found = self.apart(s, i, own).into_iter().map(|pair| {
+            let (a, b) = pair.ends;
+            let records = pair.records.iter().map(|n| &self.records[*n]);
+            let records: Vec<&Event> = records.collect();
+            Found {
+                id: digest(&("lead", Kind::ShouldTalk, a, b)),
+                kind: Kind::ShouldTalk,
+                ends: vec![a.to_owned(), b.to_owned()],
+                name: None,
+                count: records.len(),
+                why: pair.why,
+                said: None,
+                local: false,
+                records,
+            }
+        });
+        found.collect()
     }
 
     /// The subjects of each entity's records.

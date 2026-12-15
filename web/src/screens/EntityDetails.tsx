@@ -137,8 +137,8 @@ function Pages<T>({ what, rows, per, children }: { what: string; rows: T[]; per:
 }
 
 /** The records of an entity or a lead, by its part of the address: `entity/maya`. With
- * `other`, those of an entity that name both: what is behind a link. */
-export function Records({ of, other }: { of: string; other?: string }) {
+ * `other`, those behind the link between an entity and that one. */
+export function Records({ of, other, title = "Records" }: { of: string; other?: string; title?: string }) {
   const [page, go] = useState(1);
   const query = useCallback(() => "?page=" + page + (other ? "&with=" + encodeURIComponent(other) : ""), [page, other]);
   const state = useView<RecordPage>(of + "/records", undefined, variant(), query);
@@ -148,7 +148,7 @@ export function Records({ of, other }: { of: string; other?: string }) {
   return (
     <>
       <h4>
-        {other ? "Records that name both" : "Records"} · {total.toLocaleString("en")}
+        {title} · {total.toLocaleString("en")}
       </h4>
       {total > 0 && <small>Newest first</small>}
       <Rows

@@ -103,9 +103,17 @@ your change waiting on a named reviewer (`work/notice_review_waiting`), a review
 (`work/notice_reviewed`), a merge (`work/notice_merged`), and a pipeline failing or
 passing (`work/notice_check_failed`, `work/notice_check_passed`). They are written for an
 invented host that sends from `notices@code.example.invalid` and writes one line a
-notice, such as "dan asked you to review storage/atlas!42." A real host words its notices
-its own way: its layouts are copies of these with its own patterns. A notice read by both
-routes is one event.
+notice, such as "dan asked you to review storage/atlas!42." Nine more read real mail
+(#233), three for GitHub (`work/notice_github_…`: a review asked, a review, a merge) and
+six for GitLab (`work/notice_gitlab_…`: one for each event above). GitLab's are known by
+the headers GitLab puts on its mail and not by an address, so a self-hosted server is
+read as it is. GitHub sends no mail when you ask for a review, and its mail about a
+failed workflow names no pull request, so neither is read. Any other host's layouts are
+copies of these with its own patterns. A notice read by both routes is one event.
+
+A notice about a change that is not an entity yet is kept as an event and drafts that
+change for you to add, with the notice behind it. Once you add it, the notices stored
+before are about it.
 
 **Reference data.** `reference/on_time.yaml`: about 30% of 37 psychology honours students
 finished their theses by the time they predicted (Buehler, Griffin and Ross 1994, study
@@ -129,6 +137,5 @@ follows); a project that lands early, which the runs do not date; a choice that 
 a project's chance of missing its date, since both fitted behaviours have nothing a
 choice may set; and asking its owner reaching the owner in a run. For a change: what a
 review says, whether a failed check delays a review, a review that is asked and then
-withdrawn, more than one reviewer on one request, and a change the app has not been
-told of: a notice about a change that is not an entity yet is kept as an event and
-raises nothing.
+withdrawn, more than one reviewer on one request, and a change you have not added: its
+notices raise nothing until you do.

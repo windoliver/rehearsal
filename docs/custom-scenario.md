@@ -66,7 +66,7 @@ In **World → Found in your records**, choose **Look** to review the records be
 
 You can search for a confirmed value with `rehearsal map find C-harbor`. Use `rehearsal map about <entity> --json` to see the confirmation dates on the identifiers listed among the key statements.
 
-Work pack 0.1.1 added these project fields and 0.1.2 adds `work/document`. Upgrade an older folder from the repository root with `rehearsal --data "$folder" pack add packs/work`.
+Work pack 0.1.1 added these project fields and 0.1.3 adds `work/document`. Upgrade an older folder from the repository root with `rehearsal --data "$folder" pack add packs/work`.
 
 ### Draft what stored records name
 

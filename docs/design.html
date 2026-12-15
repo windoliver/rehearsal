@@ -3351,7 +3351,7 @@ allowed-tools:
 <tbody>
 <tr><td class="k">recommend</td><td><code>/recommend [situation]</code></td><td><code>$rehearsal-recommend</code></td><td><code>rehearsal recommend</code></td><td><code>list_situations</code> · <code>simulate</code> · <code>job_status</code> · <code>take_choice</code> · <code>dismiss</code> · <code>answer_checkin</code></td><td>Today</td></tr>
 <tr><td class="k">simulate</td><td><code>/simulate &lt;situation, choices&gt;</code></td><td><code>$rehearsal-simulate</code></td><td><code>rehearsal simulate</code></td><td><code>simulate</code> · <code>job_status</code> · <code>get_run</code></td><td>Compare</td></tr>
-<tr><td class="k">rehearse</td><td><code>/rehearse &lt;person&gt; [draft]</code></td><td><code>$rehearsal-rehearse</code></td><td><code>rehearsal rehearse</code></td><td><code>chat_turn</code> · <code>first_draft</code></td><td>Rehearse</td></tr>
+<tr><td class="k">rehearse</td><td><code>/rehearse &lt;person&gt; [draft]</code></td><td><code>$rehearsal-rehearse</code></td><td><code>rehearsal rehearse</code></td><td><code>chat_turn</code> · <code>first_draft</code> · <code>get_confirmed_draft</code></td><td>Rehearse</td></tr>
 <tr><td class="k">context</td><td><code>/rehearsal:context &lt;entity&gt;</code></td><td><code>$rehearsal-context</code></td><td><code>rehearsal context</code> · <code>rehearsal map</code></td><td><code>get_context</code> · <code>map_find</code> · <code>map_about</code> · <code>map_links</code> · <code>map_path</code> · <code>map_top</code> · <code>map_quiet</code> · <code>map_leads</code> · <code>map_both_ways</code> · <code>map_passes_through</code></td><td>World · entity card</td></tr>
 <tr><td class="k">sync</td><td><code>/sync</code></td><td><code>$rehearsal-sync</code></td><td><code>rehearsal sync</code></td><td>connector read tools · <code>get_scope</code> · <code>ingest_records</code> · <code>sync</code></td><td>Sources</td></tr>
 <tr><td class="k">add</td><td><code>/add &lt;file | link | text&gt;</code></td><td><code>$rehearsal-add</code></td><td><code>rehearsal add</code></td><td><code>ingest_file</code></td><td>Sources · inbox</td></tr>
@@ -3361,7 +3361,7 @@ allowed-tools:
 <li><b>One word at every door.</b> The slash command, the terminal command and the screen share a verb. The terminal verbs <code>sim</code>, <code>chat</code>, <code>situations</code> and <code>import</code> are renamed to match.</li>
 <li><b>Fresh records first.</b> <code>recommend</code>, <code>simulate</code> and <code>rehearse</code> begin with a sync when the last one is more than 30 minutes old. <code>context</code> and <code>ledger</code> never sync; they only read.</li>
 <li><b>You run them, the model does not.</b> Every skill sets <code>disable-model-invocation: true</code>.</li>
-<li><b>Restricted text stays on the page.</b> For an entity limited to a local model, <code>context</code> and <code>rehearse</code> print only a link. The MCP tools <code>chat_turn</code> and <code>first_draft</code> also return only the link. The page checks the gate when opened.</li>
+<li><b>Restricted text stays on the page.</b> For an entity limited to a local model, <code>context</code> and <code>rehearse</code> print only a link. The MCP tools <code>chat_turn</code>, <code>first_draft</code> and <code>get_confirmed_draft</code> also return only the link. The page checks the gate when opened.</li>
 <li><b>No command for the rest.</b> Erasing, packs, code permission and settings are typed in the terminal, never run by an agent.</li>
 <li><b>After a recommendation.</b> If you then say which choice you took, or dismiss one, the agent records it with <code>take_choice</code> or <code>dismiss</code>.</li>
 </ul>
@@ -3432,7 +3432,7 @@ claude -p "/rehearsal:sync" \
 <tr><td class="k">Read it back, never write it in</td><td>After sending, hand the message in only by reading it from the source, as <code>/sync</code> does, or leave it to the next sync.</td></tr>
 <tr><td class="k">Never in a run the server starts</td><td>A headless run keeps read tools and <code>ingest_records</code> only. No skill lists a tool that sends in its <code>allowed-tools</code>, so a host that asks before a tool call asks before each send as well. The skill's rule is the gate; that prompt is a second one where the host shows it.</td></tr>
 </tbody></table></div>
-<p>The confirm action, <code>get_confirmed_draft</code>, the match on the confirmed words and the steps in the rehearse skill land together in one package. Until it lands, the skills keep “Never send drafts”.</p>
+<p>The confirm action, <code>get_confirmed_draft</code>, the match on the confirmed words and the steps in the rehearse skill landed together in one package (issue 232).</p>
 <p>Not confirmed: which hosted connectors can send, or reply inside an existing thread. Some can only save a draft in the mailbox. Then the agent saves it in the thread on the same yes, you press send in your mail app, and the match is the same.</p>
 </div></details>
 </section>

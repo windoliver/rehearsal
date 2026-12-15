@@ -11,7 +11,7 @@ use commitments::records::Texts;
 use commitments::view::Lists;
 use commitments::{Commitments, Found, Reader, State, kept};
 use judge::Judge;
-use kernel::nouns::Time;
+use kernel::nouns::{Time, Value};
 use scoring::calendar::WorkingHours;
 use support::*;
 
@@ -89,6 +89,44 @@ fn a_promise_only_to_write_back_is_kept_by_rule_when_its_owner_writes() {
     let item = c.item(&id).unwrap().unwrap();
     assert_eq!((item.state, item.kept), (State::Done, Some(true)));
     assert_eq!(model.calls().len(), 0, "no model call");
+}
+
+/// Issue #234: an automatic reply is not its owner writing back. Your word on the sender
+/// stands over the mark.
+#[test]
+fn an_automatic_reply_keeps_no_promise_to_write_back() {
+    let folder = Folder::graduated("settle-automatic");
+    let c = folder.commitments();
+    let reply = Found {
+        kind: FoundKind::Reply,
+        ..promise(
+            "I'll get back to you by Thursday.",
+            "get back to you",
+            "author",
+            "recipient",
+            Some("2026-01-08"),
+            0.9,
+        )
+    };
+    let id = says(&c, "m1", start(), MAYA, YOU, "q", &[reply]).remove(0);
+    let at = start().plus(days(1));
+    let mut away = message("m2", at, MAIL, MAYA, &[YOU], "q", "I am away until Monday.");
+    away.fields.insert("automated".into(), Value::Bool(true));
+    put(c.db(), &away, at);
+    let state = || c.item(&id).unwrap().unwrap().state;
+
+    let read = c.read(None, at).unwrap();
+    assert_eq!((read.done, read.unread), (0, 0), "{read:?}");
+    assert_eq!(state(), State::Open);
+    c.read(None, at).unwrap();
+    assert_eq!(state(), State::Open, "read again, it is still no answer");
+
+    ingest::Senders::open(c.db())
+        .unwrap()
+        .overrule(MAYA, Some(false), at)
+        .unwrap();
+    assert_eq!(c.read(None, at).unwrap().done, 1);
+    assert_eq!(state(), State::Done);
 }
 
 #[test]

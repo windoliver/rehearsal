@@ -1,0 +1,16 @@
+# A failed pipeline on GitLab. One that ran for no merge request names no change, and is
+# not read.
+source: work/notice_gitlab_check_failed
+about: GitLab's notice that a pipeline failed on a change
+event: work/check_failed
+mail:
+  Automated: '.'
+  Body: '(?ms)^Pipeline #?(?P<pipeline>[^\n]+?) has failed!.*?^Merge request: ![0-9]+ \( https?://[^/\s]+/(?P<project>[^\s()]+?)/-/merge_requests/(?P<number>[0-9]+)'
+join:
+  change: '{project}!{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+fields:
+  pipeline: {column: pipeline}
+key: [change, pipeline]

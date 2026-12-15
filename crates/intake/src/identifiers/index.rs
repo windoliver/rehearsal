@@ -4,7 +4,7 @@
 use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
 use kernel::nouns::Event;
 use kernel::schema::Schema;
-use kernel::schema::records::{DOCUMENT, EVENT};
+use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE};
 use std::collections::{BTreeSet, HashMap};
 
 pub const FIELDS: &[&str] = &[
@@ -18,6 +18,39 @@ pub const FIELDS: &[&str] = &[
 
 pub fn supported(field: &str) -> bool {
     FIELDS.contains(&field)
+}
+
+/// A thing that two records can both hold, in the order a label names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum What {
+    Channel,
+    File,
+    Link,
+    Series,
+    Subject,
+}
+
+impl What {
+    /// What the identifier in `field` names. A tracker number is one entity's own.
+    pub fn of(field: &str) -> Option<What> {
+        Some(match field {
+            "channel_id" => What::Channel,
+            "file_address" => What::File,
+            "link_address" => What::Link,
+            "series" => What::Series,
+            _ => return None,
+        })
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            What::Channel => "channel",
+            What::File => "file",
+            What::Link => "link",
+            What::Series => "meeting series",
+            What::Subject => "subject",
+        }
+    }
 }
 
 fn text<'a>(e: &'a Event, field: &str) -> Option<&'a str> {
@@ -94,6 +127,15 @@ pub fn links(e: &Event) -> impl Iterator<Item = &str> {
     .chain(text(e, "link_address"))
 }
 
+/// The chat thread a message is in. A chat message names only who wrote it, and whoever is
+/// in its thread can read it. Mail has a subject and names everyone it is for.
+pub fn chat_thread(e: &Event) -> Option<&str> {
+    let chat = e.kind.as_str() == MESSAGE && text(e, "subject").is_none();
+    // Some imports give every message of a channel one thread, with the channel's name.
+    let own = |thread: &&str| text(e, "channel_id") != Some(*thread);
+    text(e, "thread_id").filter(own).filter(|_| chat)
+}
+
 /// Installed pack keys predate account scopes. A card statement with no account
 /// only matches records that have no account either.
 type Scope<'a> = Option<(&'a str, &'a str)>;
@@ -108,7 +150,7 @@ fn scope<'a>(source: &'a str, account: &'a str) -> (&'a str, &'a str) {
 }
 
 /// Each route on the record is a separate namespace for identifiers.
-pub(crate) fn routes(e: &Event) -> BTreeSet<(String, String)> {
+pub fn routes(e: &Event) -> BTreeSet<(String, String)> {
     if let Some(via) = text(e, "seen_via") {
         let Ok(lines) = serde_json::from_str::<Vec<ingest::Line>>(via) else {
             return BTreeSet::new();

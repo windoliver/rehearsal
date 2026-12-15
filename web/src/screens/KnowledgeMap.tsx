@@ -5,13 +5,14 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ComponentType,
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { date, day } from "../time";
-import { pick, served, useView, type ViewState } from "../data/source";
+import { isLive, pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import { Rich } from "../parts/Rich";
 import type { Attached, EntityView, Graph, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
 import { attachment, Ring, visibleGroup, type Expanded } from "./Attached";
 import { recordName, sharedRecords, shortLabel, since } from "./Connections";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
+import { GuideMap } from "./GuideMap";
 import { leadWhy } from "./Leads";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
@@ -95,9 +96,17 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
     browse(false);
     navigate(mapUrl(address, focused(id, showQuiet && !answer)));
   }
+  // Off by default. It takes the place of the drawing, and turning it off goes back to the same entity.
+  const guides = isLive() && served("today") && params.has("guides");
+  function toggleGuides() {
+    const at = [requested !== null && focused(requested), params.get("quiet") === "1" && "quiet=1", !guides && "guides"];
+    navigate(mapUrl(address, at.filter(Boolean).join("&")));
+  }
   const otherView = mapUrl(address, [mine ? "" : "me", showQuiet ? "quiet=1" : ""].filter(Boolean).join("&"));
   let drawing: ReactNode;
-  if (mine) {
+  if (guides) {
+    drawing = <GuideMap nodes={graph.nodes} onDraw={setDrawn} />;
+  } else if (mine) {
     const contacts = graph.contacts.flatMap((id) => visible.get(id) ?? []);
     drawing = <MyConnections contacts={contacts} caps={graph.caps} hidden={!showQuiet && quiet.length > 0} onDraw={setDrawn} />;
   } else if (!focus || !visible.has(focus.id)) {
@@ -145,8 +154,8 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
                 <Link href="/world?ask=passes_through" aria-current={question === "passes_through" ? "page" : undefined}>Passes through</Link>
               </>}
             </div>
-            {!mine && <LinkFilters graph={graph} />}
-            {!mine && stated.length > 0 && (
+            {!mine && !guides && <LinkFilters graph={graph} />}
+            {!mine && !guides && stated.length > 0 && (
               <button type="button" className="km-filter" data-tone="model" aria-pressed={models} onClick={toggleModels}
                 title="Show or hide the links you confirmed and your drafts">
                 Model links
@@ -154,6 +163,12 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
             )}
             <Legend drawn={drawn} />
           </>
+        )}
+        {isLive() && served("today") && (
+          <label className="km-quiet km-guides">
+            <input type="checkbox" role="switch" checked={guides} onChange={toggleGuides} />
+            Guides
+          </label>
         )}
         {browsing && (
           <div className="km-results">
@@ -168,7 +183,7 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
           </div>
         )}
       </div>
-      {!answer && quiet.length > 0 && (
+      {!answer && !guides && quiet.length > 0 && (
         <div className="km-quiet">
           <label>
             <input type="checkbox" role="switch" checked={showQuiet} onChange={toggleQuiet} />
@@ -186,7 +201,7 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
         <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
       )}
       {!asks && answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
-      {!answer && !mine && !Grid && stated.some((l) => l.drawn) && (
+      {!answer && !mine && !guides && !Grid && stated.some((l) => l.drawn) && (
         <div className="relation-list km-links">
           {stated.filter((l) => l.drawn).map((e, i) => {
             const a = visible.get(e.from), b = visible.get(e.to);
@@ -202,7 +217,7 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
           })}
         </div>
       )}
-      {showQuiet && !answer && !Grid && !mine && quiet.length > 0 && (
+      {showQuiet && !answer && !guides && !Grid && !mine && quiet.length > 0 && (
         <div className="km-links km-quiet-list" role="group" aria-label="Quiet entities">
           {quiet.map((n) => (
             <button key={n.id} type="button" onClick={() => visit(n.id)}>
@@ -634,7 +649,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       id: linkKey(l),
       known: l.known,
       provenance: l.known === "observed"
-        ? "Observed together · " + l.label + ". No influence is implied."
+        ? (l.records ? "Observed together · " : "Seen in records · ") + l.label + ". No influence is implied."
         : standing(l) + " · " + l.label + (l.since ? " · since " + date(since(l)) : ""),
       tone: l.known === "observed" ? "fact" : "model",
       title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,

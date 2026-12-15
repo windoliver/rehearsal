@@ -146,6 +146,12 @@ impl Interview {
         // one label never attaches it to another Alex's records.
         if self.mode == Mode::Record && self.from.starts_with("transcript-") {
             slug(&self.from)
+        } else if self.mode == Mode::Record
+            && let Some(kind) = i.schema.kinds.get(&self.kind_id(i).as_str().into())
+            && crate::named::identifier(kind).is_some()
+        {
+            // The id its notices already name it by.
+            crate::named::id(&self.from)
         } else {
             let id = slug(&self.name);
             // Distinct addresses (or two model-supplied display names) can
@@ -324,9 +330,12 @@ impl Intake<'_> {
                 prediction = Some(a[2].clone());
                 sources.push(a[3].clone());
             }
-            Mode::Record => {
-                identify(&mut entity, &input.from);
-            }
+            Mode::Record => match crate::named::identifier(&def) {
+                Some(key) => {
+                    entity.keys.insert(key.to_owned(), input.from.clone());
+                }
+                None => identify(&mut entity, &input.from),
+            },
             Mode::Link => unreachable!(),
         }
         if matches!(input.mode, Mode::Thing | Mode::Number) && !input.from.is_empty() {
