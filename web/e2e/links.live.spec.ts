@@ -109,7 +109,7 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(chosen).not.toContainText("demo-mail · " + day(at(3)));
     await expect(chosen).not.toContainText("Confirmed by you");
     expect(await dashes("observed")).toBe("none");
-    await expect(legend).toHaveText(/Seen together.*Assumed link/);
+    await expect(legend).toHaveText(/Seen in records.*Assumed link/);
     await expect(legend).not.toContainText("Confirmed link");
     await expect(filters).not.toContainText("hidden");
 
@@ -119,7 +119,7 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(page).toHaveURL(/focus=maya&quiet=1&known=confirmed%2Cassumed$/);
     await expect(filters.getByRole("status")).toHaveText("1 link hidden");
     await expect(legend).toHaveText(/Confirmed link.*Assumed link/);
-    await expect(legend).not.toContainText("Seen together");
+    await expect(legend).not.toContainText("Seen in records");
     await expect(map.locator('.km-plane line[data-known="observed"]')).toHaveCount(0);
     await expect(map.getByRole("group", { name: "Shared evidence" })).not.toContainText("Eli");
     await expand("Maya");
@@ -198,7 +198,7 @@ test("on the plain map a link opens by keyboard, a draft is dashed and a filter 
     expect(await dashes("West Relay → North Relay")).toBe("none");
     expect(await dashes("North Relay → South Relay")).not.toBe("none");
     await expect(legend).toHaveText(/Assumed, not scored yet.*Confirmed link.*Assumed link/);
-    await expect(legend).not.toContainText(/Seen together|Scored or exact|Decision/);
+    await expect(legend).not.toContainText(/Seen in records|Scored or exact|Decision/);
     await link("North Relay → South Relay").focus();
     await page.keyboard.press("Enter");
     const open = graph.locator("[data-link-details]");

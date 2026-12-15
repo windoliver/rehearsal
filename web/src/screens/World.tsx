@@ -317,6 +317,7 @@ export function World({ which }: { which: string }) {
             {leadsOf(d) === 0 ? names : <>
               <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length} {...leading}>{names}</Leads>
               <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
+              <Leads title="Should talk" list={d.leads.should_talk} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
             </>}
             {!!d.held?.length && <>
