@@ -57,6 +57,8 @@ pub struct Interview {
     pub kind: String,
     #[serde(default)]
     pub answers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identifiers: Vec<crate::world_import::RecordIdentifier>,
     #[serde(default)]
     pub from: String,
     #[serde(default)]
@@ -78,6 +80,19 @@ pub(crate) fn slug(name: &str) -> String {
 }
 
 impl Interview {
+    pub fn identifier_fields<'a>(&self, i: &'a Intake) -> Vec<&'a str> {
+        if !matches!(self.mode, Mode::Thing | Mode::Number) {
+            return vec![];
+        }
+        let kind = self.kind_id(i);
+        i.schema
+            .kinds
+            .get(&kind.as_str().into())
+            .into_iter()
+            .flat_map(crate::identifiers::fields)
+            .collect()
+    }
+
     pub fn range(&self) -> Result<AssumedRange> {
         ensure!(
             self.mode == Mode::Number && self.answers.len() == 5,
@@ -155,6 +170,19 @@ impl Interview {
             "Complete the interview first"
         );
         let a = &self.answers;
+        if !self.identifiers.is_empty() {
+            ensure!(
+                matches!(self.mode, Mode::Thing | Mode::Number),
+                "Add identifiers to an entity"
+            );
+            let kind = self.kind_id(i);
+            let def = i
+                .schema
+                .kinds
+                .get(&kind.as_str().into())
+                .ok_or_else(|| anyhow::anyhow!("This kind has no record identifiers"))?;
+            crate::identifiers::validate(def, self.identifiers.iter())?;
+        }
         if self.mode == Mode::Link {
             ensure!(
                 self.from != self.to
@@ -337,12 +365,16 @@ impl Intake<'_> {
                 description: input.sentence,
                 account,
                 sources,
-                identifiers: vec![],
                 range,
                 prediction,
                 statements,
                 closed: vec![],
                 links: vec![],
+                identifiers: input
+                    .identifiers
+                    .into_iter()
+                    .map(|key| key.stated(self.now))
+                    .collect(),
             }),
         ))
     }

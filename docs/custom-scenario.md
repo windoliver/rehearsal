@@ -47,6 +47,25 @@ The [example JSON](../integrations/examples/fieldsite-world.json) supports up to
 | `entities` with `mode: "number"` | `name`, `kind`, `measure` with units, numeric `low`, `best`, `high`, `confidence` in percent |
 | `links` | `from` and `to` entity IDs, `label`, `direction` (`up` or `down`), `strength` (`weak`, `medium` or `strong`) |
 
+A `thing` or `number` can also have an `identifiers` array. For example, include these statements in a `work/project` entry.
+
+```json
+{
+  "identifiers": [
+    {"field": "channel_id", "value": "C-harbor", "source": "team-chat", "account_id": "sam@example.invalid"},
+    {"field": "series", "value": "Harbor billing sync", "source": "calendar", "account_id": "sam@example.invalid"}
+  ]
+}
+```
+
+Use the exact `source` and `account_id` from the import. Omit `account_id` only for records without an account. The confirmation date and source appear on the card. If two cards claim the same field and value within an account, it matches neither.
+
+The work pack also accepts `thread_id`, `tracker_id`, `file_address` (document title or attachment name) and `link_address` (full address). Other kinds accept the fields their pack declares. For a calendar with no series ID, use the full meeting title.
+
+For an existing card, review recurring identifiers in **World → Found in your records** or add and remove them on the card. Removing one leaves the original records intact.
+
+If a folder still uses work pack 0.1.0, upgrade it from the repository root with `rehearsal --data "$folder" pack add packs/work` before using the new project fields.
+
 Set `folder` to the user's data folder and `world` to the proposed JSON path. Preview without links first if you need the new IDs. Reuse confirmed IDs for existing cards. A conflicting name or handle needs review.
 
 ```sh

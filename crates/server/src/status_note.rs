@@ -91,14 +91,17 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = shared.now();
         let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
-        let mut index = crate::map::Bindings::default();
+        let mut index = intake::identifiers::Index::new(&world.schema);
+        for entity in world.entities.values() {
+            index.add_entity(entity.id.as_str(), entity);
+        }
         for (id, keys) in &confirmed {
             index.add(id, keys);
         }
         let note =
             status_note::draft_with_bindings(db, &world, &TimeZone::system(), lines, now, |e| {
                 index
-                    .matched(e)
+                    .named(e)
                     .into_iter()
                     .map(kernel::nouns::EntityId::new)
                     .collect()

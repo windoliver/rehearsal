@@ -642,6 +642,12 @@
     "Kind": {
       "type": "object",
       "properties": {
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
         "about": {
           "type": "string"
         },
@@ -792,6 +798,21 @@
     "Found": {
       "type": "object",
       "properties": {
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IdentifierSuggestion"
+          }
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/Text"
+            }
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -846,6 +867,37 @@
         "merges",
         "unclassified",
         "leads"
+      ],
+      "additionalProperties": false
+    },
+    "IdentifierSuggestion": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "count": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "count",
+        "field",
+        "id",
+        "source",
+        "value"
       ],
       "additionalProperties": false
     },
@@ -1249,6 +1301,12 @@
                 "$ref": "#/definitions/Text"
               }
             },
+            "identifiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Identifier"
+              }
+            },
             "from": {
               "type": "string"
             },
@@ -1298,6 +1356,29 @@
         "person",
         "link"
       ]
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
     },
     "IntakeMessage": {
       "type": "object",

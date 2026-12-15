@@ -180,7 +180,7 @@ pub fn draft_with_bindings(
         .iter()
         .filter(|e| e.kind.as_str() == LANDED && in_week(e.at))
     {
-        let p = project(world, e, Vec::new());
+        let p = project(world, e, bindings(e));
         let what = match &p {
             Some(p) => name(p)?,
             None => names(db, world, &e.entities)?,
