@@ -2,6 +2,7 @@
 // from `/view/compare/{situation}/money`. The server sends every amount as an exact decimal
 // string; they become numbers here only to be drawn and printed.
 import type { ComparePathsView, Item } from "../../view";
+import { currencyFormat } from "../../parts/money";
 import { Reasoning } from "../../parts/Reasoning";
 import { PathsScreen } from "../Compare";
 import { percent, sentence, series } from "./shared";
@@ -32,10 +33,9 @@ export type Money = {
 };
 
 function amounts(unit: string | null | undefined) {
-  const format = unit
-    ? new Intl.NumberFormat(undefined, { style: "currency", currency: unit, maximumFractionDigits: 0 })
-    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-  return (s: string | number | null | undefined) => (s == null ? "" : format.format(Number(s)));
+  const plain = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+  const write = unit ? currencyFormat(unit, true) : (s: string | number) => plain.format(Number(s));
+  return (s: string | number | null | undefined) => (s == null ? "" : write(s));
 }
 
 const day = (at: string) =>

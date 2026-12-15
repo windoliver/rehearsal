@@ -15,6 +15,8 @@ import {
   key,
   pretty,
   percent,
+  amount,
+  range,
   series,
   sentence,
   rationale,
@@ -103,21 +105,7 @@ function answers(q: Question, except?: string) {
     .join(" · ");
 }
 
-/** Durations stay numeric in the saved comparison and export. */
-function duration(value: number, days: boolean) {
-  // Round the total first so carry at the hour or day boundary is exact.
-  const scale = days ? 24 : 60;
-  const total = Math.round(Math.abs(value) * scale);
-  const major = Math.floor(total / scale), minor = total % scale;
-  const count = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s");
-  if (!total && value !== 0) return days ? "under an hour" : "under a minute";
-  const parts = [];
-  if (major) parts.push(count(major, days ? "day" : "hour"));
-  if (minor || !major) parts.push(count(minor, days ? "hour" : "minute"));
-  return (value < 0 ? "−" : "") + parts.join(" ");
-}
-
-function Outcomes({ v }: { v: Comparison }) {
+export function Outcomes({ v }: { v: Comparison }) {
   const [expanded, show] = useState(false);
   const shown = v.shown!;
   const name = (id: string) => sentence(v.choices.find((c) => c.choice === id)?.about ?? pretty(id));
@@ -206,17 +194,10 @@ function Outcomes({ v }: { v: Comparison }) {
           if (!q) return "Not forecast";
           if (!c.done) return pending;
           if (!q.spread) return answers(q);
-          const { median, low, high, unit } = q.spread;
-          const days = unit === "days" || unit === "day";
-          const elapsed = days || unit === "hours" || unit === "hour";
           return (
             <>
-              <b>
-                {elapsed ? duration(median, days) : number.format(median) + " " + unit}
-              </b>
-              <small>
-                80% interval · {elapsed ? duration(low, days) + " to " + duration(high, days) : number.format(low) + "–" + number.format(high)}
-              </small>
+              <b>{amount(q.spread.median, q.spread.unit)}</b>
+              <small>80% interval · {range(q.spread.low, q.spread.high, q.spread.unit)}</small>
             </>
           );
         });

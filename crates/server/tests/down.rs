@@ -7,8 +7,13 @@ mod support;
 use std::fs;
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
+use schedule::{JobContext, JobModule, JobSpec, Stage, cadence, scheduled};
 use server::{Down, DownError, ServerFile, folder};
+use store::Db;
 use support::*;
 
 #[test]
@@ -99,4 +104,105 @@ fn a_server_that_holds_the_lock_but_refuses_the_token_is_left_alone() {
         "nothing is deleted under a held lock"
     );
     running.stop();
+}
+
+/// What the jobs of the test below did, in order, on each data folder.
+static DID: Mutex<Vec<(PathBuf, &'static str)>> = Mutex::new(Vec::new());
+/// Open once the first job may end.
+static GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+fn note(ctx: &JobContext<'_>, what: &'static str) {
+    DID.lock()
+        .unwrap()
+        .push((ctx.db.root().to_path_buf(), what));
+}
+
+fn did(root: &Path) -> Vec<&'static str> {
+    let did = DID.lock().unwrap();
+    did.iter()
+        .filter(|(on, _)| on == root)
+        .map(|(_, what)| *what)
+        .collect()
+}
+
+/// A job that is still running when the server is asked to stop.
+fn first(ctx: &JobContext<'_>) -> Result<(), String> {
+    note(ctx, "first starts");
+    let open = GATE.0.lock().unwrap();
+    let (open, _) = GATE
+        .1
+        .wait_timeout_while(open, Duration::from_secs(20), |open| !*open)
+        .unwrap();
+    if !*open {
+        return Err("the test never let the first job end".into());
+    }
+    note(ctx, "first ends");
+    Ok(())
+}
+
+#[test]
+fn a_stop_asked_during_a_job_lets_it_end_and_leaves_the_other_due_jobs_to_the_next_start() {
+    let job = |name, stage, run| JobSpec {
+        name,
+        every: cadence::DAILY,
+        stage,
+        run,
+    };
+    let jobs = || {
+        vec![JobModule {
+            name: "m",
+            jobs: vec![
+                job("first", Stage::Sync, first),
+                job("second", Stage::Settle, |ctx| {
+                    note(ctx, "second");
+                    Ok(())
+                }),
+                job("third", Stage::Review, |ctx| {
+                    note(ctx, "third");
+                    Ok(())
+                }),
+            ],
+        }]
+    };
+    let root = folder("stop-mid-jobs");
+
+    // All three are due at the first start. Stop is asked while the first one runs.
+    let running = start_with(&root, vec![], jobs());
+    eventually("the first job starts", || did(&root) == ["first starts"]);
+    let file = running.info().clone();
+    let (code, _) = raw(file.port, "POST /shutdown", &good(&file));
+    assert_eq!(code, 202);
+    assert!(
+        !folder::lock_is_free(&root),
+        "the lock is held while a job still writes to the folder"
+    );
+    *GATE.0.lock().unwrap() = true;
+    GATE.1.notify_all();
+    running.wait();
+
+    // The first job ended, and the server let go of the folder without the other two.
+    assert!(folder::lock_is_free(&root));
+    assert_eq!(did(&root), ["first starts", "first ends"]);
+    let rows = scheduled(&Db::open(&root).unwrap()).unwrap();
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|row| (&*row.name, &*row.state, row.last_run_at.is_some()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("first", "waiting", true),
+            ("second", "waiting", false),
+            ("third", "waiting", false)
+        ]
+    );
+
+    // The next start runs the two that were left, once and in order, and not the first.
+    let running = start_with(&root, vec![], jobs());
+    eventually("the jobs left over run", || did(&root).len() >= 4);
+    running.stop();
+    assert_eq!(
+        did(&root),
+        ["first starts", "first ends", "second", "third"]
+    );
 }

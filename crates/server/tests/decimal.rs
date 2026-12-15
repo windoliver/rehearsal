@@ -125,6 +125,12 @@ fn statement_amounts_survive_correction_export_and_restart() {
     assert_eq!(row["said"]["lo"], "9007199254740992");
     assert_eq!(row["outcome"], format!("{long} USD"));
     assert_eq!(row["score"], format!("{loss} USD"));
+    // #203. The screen formats these; they reach it exact.
+    assert_eq!(
+        (&row["money"]["unit"], &row["money"]["outcome"]),
+        (&serde_json::json!("USD"), &serde_json::json!(long))
+    );
+    assert_eq!(row["money"]["score"], loss);
     let csv = ledger::csv(&db, late).unwrap();
     assert!(
         csv.contains("9007199254740992 to 9007199254740992 USD"),

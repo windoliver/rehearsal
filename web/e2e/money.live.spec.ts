@@ -75,10 +75,35 @@ async function capture(page: Page, name: string) {
   await page.setViewportSize(desktop);
 }
 
+// #203. Every amount a balance row shows is in the currency's format, to the cent at most,
+// and the row names the account, not its number.
+async function ledgerWritesMoney(page: Page) {
+  const money = /^-?\$\d{1,3}(,\d{3})*(\.\d\d)?$/;
+  const forecasts = page.locator('[data-panel="ledger.forecasts"]');
+  const rows = forecasts.locator("tbody tr").filter({ hasText: "What will the balance be in 35 days?" });
+  const settled = rows.filter({ hasText: "$6,535.15" });
+  await expect(settled).toHaveCount(1);
+  for (const row of await rows.all()) {
+    const [text, said, , result, score] = await row.locator("td").allInnerTexts();
+    expect(text).toMatch(/^Everyday account: /);
+    const ends = said.split(" to ");
+    for (const end of ends) expect(end).toMatch(money);
+    expect(new Set(ends).size, said).toBe(ends.length);
+    if (result === "Open") continue;
+    expect(result).toMatch(money);
+    const [loss, ...notes] = score.split("\n").filter(Boolean);
+    expect(loss).toMatch(/^\$[\d,]+\.\d\d$/);
+    expect(notes[0]).toBe("weighted miss, lower is better");
+    for (const [amount] of notes.join(" ").matchAll(/\S*\d\S*/g)) expect(amount).toMatch(money);
+  }
+  await expect(forecasts).not.toContainText("00004217");
+  await expect(forecasts).not.toContainText("USD");
+}
+
 test("a money situation opens Compare in the money view, and its balance question settles from a later statement", async ({ page, served }) => {
   await page.goto(new URL("/s/" + encodeURIComponent(served.situation), page.url()).href);
   const main = page.locator("main");
-  await expect.soft(main).toContainText("The bank flagged a low balance", {timeout:2200});
+  await expect(main).toContainText("The bank flagged a low balance");
   const paths = page.locator('[data-panel="compare.paths"]');
   await expect(paths).toContainText("Balance over the next 12 months, 500 paths per choice");
   const jan31 = "(31 Jan 2026|Jan 31, 2026)";
@@ -127,10 +152,11 @@ test("a money situation opens Compare in the money view, and its balance questio
   const forecasts = page.locator('[data-panel="ledger.forecasts"]');
   await expect(forecasts).toContainText("Everyday account: What will the balance be in 35 days?");
   await expect(forecasts).not.toContainText("00004217");
-  await expect(forecasts).toContainText("$5,088.09 to $6,822.75");
+  await ledgerWritesMoney(page);
+  await expect(forecasts).toContainText("$5,088 to $6,823");
   const settled = forecasts.getByRole("row").filter({ hasText: "$6,535.15" });
-  await expect(settled.getByRole("cell", { name: "$6,845.30", exact: true })).toBeVisible();
-  await expect(settled).toContainText("$155.08");
+  await expect(settled.getByRole("cell", { name: "$5,618 to $7,204", exact: true })).toBeVisible();
+  await expect(settled.getByRole("button", { name: /Watch outcome/ })).toHaveText("$108.94");
   await expect(page.locator('[data-panel="ledger.judge"]')).toContainText("No replies need a review.");
   await capture(page, "ledger");
 });

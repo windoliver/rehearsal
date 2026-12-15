@@ -35,7 +35,7 @@ Blue nodes show records and topics. Model links show assumptions. Green nodes sh
 
 **Keep a decision with its project.** Tell your agent “Compare how to ask Maya about section two and file the decision under Cedar.” For a project and person already in your folder, the command is `rehearsal recommend "Should I ask Maya to review section two?" --about maya --project cedar`. Maya is the person in the comparison. Cedar is the heading in your weekly status note after you choose. Rehearsal sends nothing.
 
-**Why did this rank first?** The map weighs open decisions, requests, forecasts, recent records and the strength of confirmed dependencies at either end of an arrow. Sharing a record alone adds no dependency weight. In `./start case`, the hypothesis has two outgoing links to evidence. Each source has just one incoming link. The rank helps you decide what to inspect first. It says nothing about whether the hypothesis is true.
+**Why did this rank first?** The map weighs open decisions, requests, forecasts, recent records and the strength of confirmed dependencies at either end of an arrow. Sharing a record alone adds no dependency weight. In `./start case`, one source supports the hypothesis and another challenges it. Both links raise the hypothesis’s rank. Citing a source doesn’t raise the source’s rank. The rank helps you decide what to inspect first. It says nothing about whether the hypothesis is true.
 
 Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.
 
@@ -43,6 +43,7 @@ Search for **Packing time** to explore the supplier’s effect on an estimate. F
 
 > Show me what we know about Cedar Mill, what changed and what matters for the next delivery. Cite the sources, flag assumptions and suggest one next step. Skip simulation.
 
+- **World → Found in your records.** Besides recurring names, it lists two people or things on three or more records with no link, subjects and files that recur, and whatever much rests on with nothing said lately. Each is worth a look and is not a fact. **Look** opens the records behind it. Drafting adds nothing until you confirm.
 - **World → open a card.** Set **My goal** to change the advice. Open **How this is modeled** for the active method, inputs and limits. Correct a statement, estimate or outgoing connection from the card.
 - **Today → What changed.** In the sample folder, paste `Packing time: 25 minutes per crate` as a record in **Sources**. Review the proposed change from 20. Try a new record with 39 to see an alert outside the range. Acknowledging the alert leaves the estimate alone.
 - **World → Methods.** Give your agent an article or policy. Check the extracted points against their passages and edit the suggested mapping before accepting. In an eligible comparison, use **Change goal** to rerun the choices against a different outcome.

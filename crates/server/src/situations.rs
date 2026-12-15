@@ -17,10 +17,15 @@
 //! - `GET /triggers`, and `POST /triggers/{trigger}/on` to switch one on (Build 2).
 //! - The scheduled job `situations`, every 30 minutes in the sync stage, right after the
 //!   sync: the same pass, and the new situations' choices played.
+//! - After a burst of agent hand-offs, one rule-only pass within five seconds (#188).
 //!
 //! Your takes, dismissals, descriptions and switches are stored as observed events from
 //! "you, in the app". Nothing here sends anything to anyone: a choice is a description of
 //! what you could do.
+
+mod handoff;
+
+pub(crate) use handoff::{Handoffs, handed_in};
 
 use std::collections::BTreeMap;
 use std::path::{Path as FolderPath, PathBuf};
@@ -240,33 +245,33 @@ fn play(shared: &Shared, jobs: Vec<String>) -> mpsc::Receiver<()> {
                 serde_json::json!({ "job": job, "state": state }),
             );
         }
-        let shown = with_advisor(&shared, |a| a.pass(shared.now()));
-        if let Ok(passed) = shown {
-            publish(&shared, &passed);
-        }
+        let _ = with_advisor(&shared, |a| pass(&shared, a));
         let _ = done.send(());
     });
     ended
 }
 
-/// What a pass did, on the event stream: ids and counts, never what a record said.
-fn publish(shared: &Shared, passed: &Passed) {
-    if passed == &Passed::default() {
-        return;
+/// Called under the situations lock. A manual pass can get there before the timer.
+/// An ask alone changes Today even if no situation has reached its trigger yet.
+fn pass(shared: &Shared, advisor: &Advisor<'_>) -> Result<Passed, Error> {
+    let records = shared.handoffs().begin();
+    let passed = advisor.pass(shared.now())?;
+    shared.handoffs().finish(records);
+    if records != 0 || passed != Passed::default() {
+        // Only ids and counts, never record text or the details of a problem.
+        let mut data = serde_json::json!({
+            "raised": passed.raised, "shown": passed.shown,
+            "acted": passed.acted, "asked": passed.asked,
+            "closed": passed.closed, "expired": passed.expired,
+            "dropped": passed.dropped, "released": passed.released,
+        });
+        if records != 0 {
+            data["records"] = records.into();
+            data["model_reads"] = "next_scheduled_run".into();
+        }
+        shared.events().publish("situations", data);
     }
-    shared.events().publish(
-        "situations",
-        serde_json::json!({
-            "raised": passed.raised,
-            "shown": passed.shown,
-            "acted": passed.acted,
-            "asked": passed.asked,
-            "closed": passed.closed,
-            "expired": passed.expired,
-            "dropped": passed.dropped,
-            "released": passed.released,
-        }),
-    );
+    Ok(passed)
 }
 
 /// What `POST /recommend` reads.
@@ -316,9 +321,9 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
             ));
         }
         let synced = sync_if_stale::<W>(shared)?;
-        let now = shared.now();
         let (passed, described) = with_advisor(shared, |a| {
-            let passed = a.pass(now)?;
+            let passed = pass(shared, a)?;
+            let now = shared.now();
             let described = match &b.text {
                 Some(words) if !b.candidates.is_empty() => {
                     Some(a.describe_candidates(words, &b.candidates, now)?.id)
@@ -331,7 +336,6 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
             };
             Ok((passed, described))
         })?;
-        publish(shared, &passed);
         let jobs = raised_jobs(shared)?;
         if !jobs.is_empty() {
             let ended = play(shared, jobs);
@@ -525,7 +529,11 @@ fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
         let Some(_claim) = Working::claim(cx.db.root().to_path_buf(), &job) else {
             continue;
         };
-        runner.work(&job, || cx.now).map_err(|e| e.to_string())?;
+        crate::simulate::play(cx, &runner, &job)?;
+        if cx.stopping() {
+            // The next start's pass shows what was played, and plays the rest.
+            return Ok(());
+        }
         played = true;
     }
     if played || !passed.raised.is_empty() {

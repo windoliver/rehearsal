@@ -55,6 +55,43 @@ export function rationale(c: Choice) {
   return sentence(c.why);
 }
 export { localMoment as date } from "../../time";
+
+const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+// Keep subunits on delivery times and interval endpoints. Rounding both
+// endpoints to the same hour could hide a spread the simulation actually saw.
+const SECONDS: Record<string, number> = {
+  second: 1, seconds: 1, minute: 60, minutes: 60, hour: 3600, hours: 3600,
+  day: 86400, days: 86400, week: 604800, weeks: 604800,
+};
+const count = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s");
+function duration(value: number, unit: string) {
+  const days = SECONDS[unit] >= 86400;
+  const scale = days ? 24 : 60;
+  const total = Math.round(Math.abs(value) * SECONDS[unit] / (days ? 3600 : 60));
+  const major = Math.floor(total / scale), minor = total % scale;
+  if (!total && value !== 0) return days ? "under an hour" : "under a minute";
+  const parts = [];
+  if (major) parts.push(count(major, days ? "day" : "hour"));
+  if (minor || !major) parts.push(count(minor, days ? "hour" : "minute"));
+  return (value < 0 ? "−" : "") + parts.join(" ");
+}
+
+/** Reply medians follow span_words in advisor so practice and Compare agree. */
+export function amount(value: number, unit: string) {
+  if (!Object.hasOwn(SECONDS, unit)) return number.format(value) + " " + unit;
+  if (SECONDS[unit] >= 86400 || value < 0) return duration(value, unit);
+  const s = Math.round(value * SECONDS[unit]);
+  if (s < 90 * 60) return count(Math.max(1, Math.round(s / 60)), "minute");
+  return "about " + (s < 36 * 3600 ? count(Math.round(s / 3600), "hour") : count(Math.round(s / 86400), "day"));
+}
+
+export function range(low: number, high: number, unit: string) {
+  if (!Object.hasOwn(SECONDS, unit)) return number.format(low) + "–" + number.format(high);
+  const a = duration(low, unit), b = duration(high, unit);
+  if (a === b) return a;
+  const shared = /^(\d+) (\w+)$/.exec(a);
+  return (shared && b.endsWith(" " + shared[2]) && b.split(" ").length === 2 ? shared[1] : a) + " to " + b;
+}
 export const key = encodeURIComponent;
 
 export async function request<T>(path: string, init: RequestInit): Promise<T> {

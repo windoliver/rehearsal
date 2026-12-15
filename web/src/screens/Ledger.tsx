@@ -1,9 +1,9 @@
 import { StoryButton } from "../stage/Stage";
-import { formatSaid, ledgerStory, ledgerValue } from "../stage/story";
+import { ledgerStory, ledgerValue } from "../stage/story";
 import { Calibration } from "./Calibration";
 import { SpotCheck } from "./decision/Library";
 import { Component, useCallback, useState, type ReactNode } from "react";
-import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState } from "../view";
+import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said, ScoredRow } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { Btn, Buttons, Head } from "../app/common";
@@ -11,6 +11,31 @@ import { Card, Panel } from "../parts/Panel";
 import { StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
+import { currencyFormat, moneyRange } from "../parts/money";
+
+/** What a forecast said, in its answer shape: a probability, or a range. */
+function said(s: Said) {
+  if (s.shape === "outcomes") return `${s.p}%`;
+  if (s.shape === "decimal") return moneyRange(s.lo, s.hi, s.unit);
+  return s.lo === s.hi ? `${s.lo} ${s.unit}` : `${s.lo} to ${s.hi} ${s.unit}`;
+}
+
+/** A scored row's words, with a forecast of money written in its currency's format. */
+function settled(r: ScoredRow) {
+  const { money, outcome, score, baseline } = r;
+  if (!money) return {
+    outcome: ledgerValue(r.said, outcome),
+    score: ledgerValue(r.said, score),
+    baseline: baseline && ledgerValue(r.said, baseline),
+  };
+  const write = currencyFormat(money.unit);
+  return {
+    outcome: write(money.outcome),
+    score: money.score ? write(money.score) : score,
+    measures: money.score && "weighted miss, lower is better",
+    baseline: money.best && `best baseline ${write(money.best.score)} (${money.best.name})`,
+  };
+}
 
 function emptyForecasts(guide?: ForecastGuidance): string {
   if (guide?.state === "historical") {
@@ -53,7 +78,7 @@ function Result({ r }: { r: LedgerRow }) {
     <>
       <span className="res">
         {mark}
-        {ledgerValue(r.said, r.outcome)}
+        {settled(r).outcome}
       </span>
       {r.outcomeNote && <small>{r.outcomeNote}</small>}
     </>
@@ -130,7 +155,7 @@ class KeepPosition extends Component<{ through?: number; children: ReactNode }> 
   }
 }
 
-function ForecastTable({ data, through, go }: { data: Forecasts; through?: number; go: Go }) {
+export function ForecastTable({ data, through, go }: { data: Forecasts; through?: number; go: Go }) {
   const { rows, page } = data.page ? data : fixturePage(data.rows, through);
   const pages = page && (page.total > page.size || page.through < page.total) ? page : null;
   return (
@@ -140,7 +165,7 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
         {rows.map((r, i) => {
           const story = ledgerStory(r);
           const scored = r.result !== "open" && r.result !== "void";
-          const score = scored ? ledgerValue(r.said, r.score) : "";
+          const words = scored ? settled(r) : undefined;
           return (
             <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}>
               <td>
@@ -153,14 +178,15 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
                   </>
                 )}
               </td>
-              <td className="p">{formatSaid(r.said)}</td>
+              <td className="p">{said(r.said)}</td>
               <td>{r.due}</td>
               <td>
                 <Result r={r} />
               </td>
               <td className="p" data-score="">
-                {scored && r.superseded ? <s>{score}</s> : story ? <StoryButton story={story}>{score}</StoryButton> : score}
-                {scored && r.baseline && <small>{ledgerValue(r.said, r.baseline)}</small>}
+                {scored && r.superseded ? <s>{words?.score}</s> : story ? <StoryButton story={story}>{words?.score}</StoryButton> : words?.score}
+                {words?.measures && <small>{words.measures}</small>}
+                {words?.baseline && <small>{words.baseline}</small>}
               </td>
               <td>{scored ? r.changed : ""}</td>
             </tr>
