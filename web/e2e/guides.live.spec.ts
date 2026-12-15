@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { markSize } from "../src/screens/Importance";
 import { shotTheme } from "./shotTheme";
 
 const expect = check.configure({ timeout: 15_000 });
@@ -182,6 +183,13 @@ test("a guide is listed by chapter, leads from a used point to its Ledger row, a
     await expect(trigger).toBeVisible();
     await expect(board.getByRole("button", { name: "Question · Replies within", exact: true })).toBeVisible();
     expect(await overlaps(board)).toEqual([]);
+    // Maya is an entity, so her mark is as large as her score says. A trigger has none.
+    const person = board.getByRole("link", { name: "Person · Maya" }).locator(".km-dot");
+    const score = await page.evaluate(() => fetch("/view/world").then((reply) => reply.json()).then((view) =>
+      (view.panels.graph.data.nodes as { id: string; score: number }[]).find((n) => n.id === "maya")!.score));
+    expect(score).toBeGreaterThan(0);
+    expect((await person.boundingBox())!.width).toBe(markSize(score));
+    expect((await trigger.locator(".km-dot").boundingBox())!.width).toBe(46);
     // The line runs from the point to the trigger it is tied to.
     await waits.click();
     await expect(detail).toContainText("Tied to Trigger · Unanswered ask");
