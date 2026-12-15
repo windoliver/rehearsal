@@ -463,6 +463,41 @@ fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
     w.running.stop();
 }
 
+/// Issue 167, point 9: the screen draws the first few of these, so what matters most leads.
+/// By name they come the other way round.
+#[test]
+fn links_seen_in_records_lead_with_what_matters_most() {
+    let berth = |n: usize| ["B1", "B2", "B3", "B4"][n - 1];
+    let keys: Vec<[(&str, &str); 1]> = (1..=4).map(|n| [("berth_no", berth(n))]).collect();
+    let w = World::new(
+        "map-seen-order",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-1", "harbour/berth", &keys[0], &[]),
+            ("berth-2", "harbour/berth", &keys[1], &[]),
+            ("berth-3", "harbour/berth", &keys[2], &[]),
+            ("berth-4", "harbour/berth", &keys[3], &[]),
+        ],
+    );
+    // One record each with berth 1. Alone, berth 3 has ten more and berth 4 thirty.
+    for (n, more) in [(2, 0), (3, 10), (4, 30)] {
+        w.saw("harbour/moored", LATELY, &[berth(1), berth(n)], &[]);
+        for _ in 0..more {
+            w.saw("harbour/moored", LATELY, &[berth(n)], &[]);
+        }
+    }
+    let card = w.card("berth-1");
+    let links: Vec<_> = card["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["id"].as_str().unwrap(), l["records"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(links, [("berth-4", 1), ("berth-3", 1), ("berth-2", 1)]);
+    w.running.stop();
+}
+
 /// A file that names what its pack does not declare is refused when the pack is added.
 #[test]
 fn a_pack_whose_map_file_is_wrong_is_not_installed() {

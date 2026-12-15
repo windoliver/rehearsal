@@ -354,11 +354,12 @@ impl<'a> Model<'a> {
                     .keeps([a, b], Known::Observed, super::SEEN, None),
             });
         }
-        // Links you stated keep the order you made them in.
+        // Links you stated keep the order you made them in. Of those only seen, the ones to
+        // what matters most lead, because the screen draws the first few.
         out.sort_by_key(|l| match l.known {
-            Known::Assumed => (0, String::new()),
-            Known::Observed => (1, l.id.clone()),
-            Known::Confirmed => (2, String::new()),
+            Known::Assumed => (0, 0),
+            Known::Observed => (1, self.standing[&l.id].1),
+            Known::Confirmed => (2, 0),
         });
         out
     }

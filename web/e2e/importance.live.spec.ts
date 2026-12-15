@@ -2,7 +2,7 @@
 // records. Search lists what matters most first, and the map says how that is worked out.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shotTheme } from "./shotTheme";
@@ -102,5 +102,73 @@ test("search lists what matters most first, and the map says how importance work
   } finally {
     cli(["down"]);
     rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// Before a folder has any records, World draws a plain grid of boxes.
+test("a box on the plain grid is as large as its score, and the largest covers nothing", async ({ page }) => {
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-importance-grid-"));
+  const cli = (args: string[]) => execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8" });
+  const names = ["North", "South", "West", "East", "Hill", "Dune"].map((n) => n + " Relay");
+  const id = (name: string) => name.toLowerCase().replace(" ", "-");
+  try {
+    const file = join(data, "world.json");
+    writeFileSync(file, JSON.stringify({
+      entities: names.map((name) => ({ mode: "thing", kind: "relay", name, sentence: name + " in the invented survey.",
+        event: "Reports", dependencies: "Weather", prediction: "Will it report?", source: "Site log" })),
+      // All but Dune pass their signal to North.
+      links: names.slice(1, 5).map((name) => ({ from: id(name), to: "north-relay", label: "Relays to", direction: "up", strength: "strong", sentence: "It passes the signal on." })),
+    }));
+    cli(["intake", "import", file, "--apply"]);
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/world", page.url()).href);
+    const graph = page.locator('[data-panel="world.graph"]');
+    await expect(graph.locator("svg [data-node]")).toHaveCount(6);
+    const boxes = () => graph.locator("svg [data-node]").evaluateAll((all) => all.map((node) => {
+      const rect = node.querySelector("rect")!;
+      const [x, y, width, height] = ["x", "y", "width", "height"].map((name) => Number(rect.getAttribute(name)));
+      return { id: node.getAttribute("data-node")!, x, y, width, height };
+    }));
+    const height = Object.fromEntries((await boxes()).map((b) => [b.id, b.height]));
+    expect(height["north-relay"]).toBeGreaterThan(height["south-relay"]);
+    expect(height["south-relay"]).toBeGreaterThan(height["dune-relay"]);
+    expect(height["south-relay"]).toBe(height["west-relay"]);
+    if (process.env.AGENT_SHOTS) {
+      await page.evaluate(() => document.fonts.ready);
+      for (const theme of ["dark", "light"] as const) {
+        await shotTheme(page, theme);
+        await graph.screenshot({ path: join(ROOT, `web/shots/live/importance-grid-${theme}.png`) });
+      }
+    }
+
+    // Every second box gets the highest score there is.
+    const view = await page.evaluate(() => fetch("/view/world").then((reply) => reply.json()));
+    view.panels.graph.data.nodes.forEach((n: { score: number }, i: number) => (n.score = i % 2 ? 100 : 0));
+    await page.route(/\/view\/world(\?|$)/, (route) => route.fulfill({ json: view }));
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 810 });
+      await page.reload();
+      await expect(graph.locator("svg [data-node]")).toHaveCount(6);
+      const all = await boxes();
+      expect(new Set(all.map((b) => b.height)).size).toBe(2);
+      expect(Math.max(...all.map((b) => b.height))).toBe(2 * Math.min(...all.map((b) => b.height)));
+      const [, , w, h] = await graph.locator("svg.wg").evaluate((el) => el.getAttribute("viewBox")!.split(" ").map(Number));
+      for (const b of all) expect(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h, b.id).toBe(true);
+      // No box covers another, the words on a link or the words in a box.
+      const covered = await graph.locator("svg").evaluate((svg) => {
+        const seen = [...svg.querySelectorAll("[data-node] rect, .wl")].map((el) => [el.parentElement!.textContent, el.getBoundingClientRect()] as const);
+        return seen.flatMap(([a, p], i) => seen.slice(i + 1).flatMap(([b, q]) =>
+          p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1 ? [a + " / " + b] : []));
+      });
+      expect(covered).toEqual([]);
+      const outside = await graph.locator("svg [data-node]").evaluateAll((nodes) => nodes.filter((node) => {
+        const box = node.querySelector("rect")!.getBoundingClientRect();
+        return [...node.querySelectorAll("text")].some((t) => t.getBoundingClientRect().top < box.top || t.getBoundingClientRect().bottom > box.bottom);
+      }).length);
+      expect(outside).toBe(0);
+    }
+  } finally {
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
