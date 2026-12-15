@@ -1,6 +1,7 @@
 //! Extractive fallback. Within a section, prefer numbered exercises, then marked
 //! statements, actions and measures. Keep the supporting words separate.
 use super::Kind;
+use super::guide::{Role, Section};
 use serde::Deserialize;
 
 pub const PER_SECTION: usize = 7;
@@ -216,26 +217,44 @@ fn exercise(line: &str) -> Option<Point> {
     point(line, body)
 }
 
-pub fn extract(text: &str, quiz: bool) -> Vec<Point> {
-    let exercises: Vec<_> = text
+/// The points of one section, best first. A quiz, front matter and labels give none. In
+/// a section on how to do something, each list item is one step.
+pub fn extract(section: &Section) -> Vec<Point> {
+    if section.quiz() || section.front {
+        return Vec::new();
+    }
+    let lines: Vec<(Role, &str)> = section
         .lines()
-        .map(str::trim)
-        .filter(|line| !quiz || !line.contains('?'))
+        .filter(|(role, _)| *role != Role::Label)
+        .collect();
+    let exercises: Vec<_> = lines
+        .iter()
+        .map(|(_, line)| line.trim())
         .filter_map(exercise)
         .take(PER_SECTION)
         .collect();
     if exercises.len() >= 2 {
         return exercises;
     }
+    let procedure = section.procedure();
+    let candidates = lines.into_iter().flat_map(|(role, line)| {
+        let step = procedure && role == Role::Item && line.chars().count() <= 700;
+        let passages: Box<dyn Iterator<Item = &str>> = if step {
+            Box::new(std::iter::once(line))
+        } else {
+            Box::new(passages(line))
+        };
+        passages.map(move |s| (step, s))
+    });
     let mut best: Vec<(u8, usize, Point)> = Vec::new();
-    for (index, s) in passages(text).enumerate() {
-        if (quiz && s.contains('?'))
-            || s.chars().take(701).count() > 700
-            || best.iter().any(|(_, _, prev)| prev.passage == s)
-        {
+    for (index, (step, s)) in candidates.enumerate() {
+        if s.chars().take(701).count() > 700 || best.iter().any(|(_, _, prev)| prev.passage == s) {
             continue;
         }
-        let Some(p) = point(s, s) else { continue };
+        let Some(mut p) = point(s, s) else { continue };
+        if step && p.kind == Kind::Claim && p.text == s {
+            p.kind = Kind::Move;
+        }
         let priority = if p.text != s {
             0
         } else if p.kind != Kind::Claim {
@@ -250,6 +269,6 @@ pub fn extract(text: &str, quiz: bool) -> Vec<Point> {
             break;
         }
     }
-    best.sort_by_key(|(_, index, _)| *index);
+    // Drafting takes them in this order; the review shows them in the document's order.
     best.into_iter().map(|(_, _, p)| p).collect()
 }

@@ -99,7 +99,7 @@ pub(super) fn prepare(
         handoff(&mut batches, points)?;
     } else {
         for b in &mut batches {
-            b.pending = extract::extract(&b.section.text, b.section.quiz());
+            b.pending = extract::extract(&b.section);
         }
     }
     if given {
