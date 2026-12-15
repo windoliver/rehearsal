@@ -345,6 +345,7 @@ pub struct Advisor<'a> {
     templates: Vec<Template>,
     classifier: Box<dyn Classify + 'a>,
     runs: Runs,
+    example_seed: Option<u64>,
     nothing_at_deadline: bool,
     scored_on_every_close: bool,
 }
@@ -360,6 +361,7 @@ impl<'a> Advisor<'a> {
             templates,
             classifier: Box::new(NoModel),
             runs: Runs::default(),
+            example_seed: None,
             nothing_at_deadline: false,
             scored_on_every_close: false,
         })
@@ -367,6 +369,13 @@ impl<'a> Advisor<'a> {
 
     pub fn with_classifier(mut self, c: impl Classify + 'a) -> Advisor<'a> {
         self.classifier = Box::new(c);
+        self
+    }
+
+    /// Reproduce the random draws of an isolated example. Ordinary decisions
+    /// derive their seeds independently from the situation identifier.
+    pub fn with_example_seed(mut self, seed: u64) -> Self {
+        self.example_seed = Some(seed);
         self
     }
 
@@ -558,6 +567,27 @@ impl<'a> Advisor<'a> {
     /// `about`; its choices come from the trigger templates for that entity's kind, or
     /// every choice for the kind when none raises a situation.
     pub fn describe(&self, words: &str, about: Option<&EntityId>, now: Time) -> Result<Situation> {
+        self.describe_in_project(words, about, None, now)
+    }
+
+    /// A confirmed project groups the description in a status note. It does
+    /// not replace the person or thing whose behaviour is being compared.
+    pub fn describe_in_project(
+        &self,
+        words: &str,
+        about: Option<&EntityId>,
+        project: Option<&EntityId>,
+        now: Time,
+    ) -> Result<Situation> {
+        if let Some(id) = project
+            && !self
+                .world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.kind.as_str() == "work/project")
+        {
+            return Err(Error::Invalid("Choose an existing project".into()));
+        }
         let words = words.trim();
         if words.is_empty() {
             return Err(Error::Invalid(
@@ -607,7 +637,13 @@ impl<'a> Advisor<'a> {
             "subject".to_owned(),
             Value::Text(subject.as_str().to_owned()),
         );
-        let event = self.append_action(DESCRIBED_EVENT, Vec::new(), fields, now, now)?;
+        let event = self.append_action(
+            DESCRIBED_EVENT,
+            project.cloned().into_iter().collect(),
+            fields,
+            now,
+            now,
+        )?;
         self.raise(Raise {
             trigger: DESCRIBED,
             text: capital(words),
@@ -753,7 +789,9 @@ impl<'a> Advisor<'a> {
             as_of: now,
             horizon: None,
             wider: false,
-            seed: u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0),
+            seed: self
+                .example_seed
+                .unwrap_or_else(|| u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0)),
             runs: self.runs,
             candidates,
         };

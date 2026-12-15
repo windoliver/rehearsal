@@ -10,12 +10,15 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 
 ## Commands
 
-**In your agent session**, use `/rehearsal` in Claude Code or `$rehearsal` in Codex, with an optional action. The [quickstart](../README.md#quickstart) includes examples. The agent runs the launcher and keeps track of the selected folder.
+**In your agent session**, use `/rehearsal` in Claude Code or `$rehearsal` in Codex, with an optional action. [Set up Rehearsal](../README.md#quickstart) or [see complete commands](#extend-your-world). The agent runs the launcher and keeps track of the selected folder.
 
 | After the skill name | What opens |
 |---|---|
 | No action, `setup` or `start` | Your own local folder and a guided first decision |
 | `session` or `session chat.jsonl` | Preview relevant user messages here or in one selected local session |
+| `chat Maya` | Open private message or email practice for Maya |
+| `replay personal` | [Walk through seven sent messages](../docs/getting-started.md#replay-a-recording-in-the-app) in an isolated browser |
+| `story` | [Watch a saved comparison or export an outcome](#watch-and-export-a-story) |
 | `demo` or `map` | A first decision or the evidence behind it |
 | `case` | A hypothesis with conflicting sources |
 | `field` | A custom world and a comparison of four actions |
@@ -27,7 +30,9 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 
 **In the app**, press `/` outside a text field or tap the slash beside Rehearsal. Type a command and press Enter, or choose it from the menu. Escape closes the menu.
 
+- Use `/theme` to switch between Ark night and daylight. The browser remembers your choice on this origin.
 - Navigate with `/today`, `/world`, `/context maya`, `/methods` and `/ledger`. Use the exact entity ID after `/context`.
+- [Practise a private conversation](#practise-a-conversation) with `/chat maya`. Replace `maya` with the person’s ID.
 - Start a review with `/sources`, `/kind`, `/entity`, `/person`, `/link` or `/hypothesis`. A link needs two confirmed entities.
 - `/compare` opens a decision form. `/agent` prepares a request for you to send. Browser shortcuts never execute shell commands.
 
@@ -62,6 +67,24 @@ Ask **“Open the Rehearsal knowledge map with invented data.”** The agent run
 
 For a scoped import, `intake list --json` returns pending draft IDs. On approval, `intake confirm <draft-id> --json` returns the new entity ID for a confirmed person, number or thing. Pass that exact ID to `recommend --about`. Each job can be inspected with `simulate --job <job-id> --json` without creating another decision.
 
+## Extend your world
+
+Use these commands in your agent chat. Review what your agent proposes before saving.
+
+| Goal | Claude Code | Codex |
+|---|---|---|
+| Try the demo | `/rehearsal demo` | `$rehearsal demo` |
+| Preview a world | `/rehearsal world world.json` | `$rehearsal world world.json` |
+| Add context | `/rehearsal intake notes.txt` | `$rehearsal intake notes.txt` |
+| Define a type | `/rehearsal kind Relay` | `$rehearsal kind Relay` |
+| Add an entity | `/rehearsal entity North Relay as Relay` | `$rehearsal entity North Relay as Relay` |
+| Connect two entities | `/rehearsal link North Relay to Cedar Ridge` | `$rehearsal link North Relay to Cedar Ridge` |
+| Inspect the evidence | `/rehearsal context Cedar Ridge` | `$rehearsal context Cedar Ridge` |
+| [Practise a conversation](#practise-a-conversation) | `/rehearsal chat Maya` | `$rehearsal chat Maya` |
+| Test a [hypothesis](../docs/media/demos/hypothesis.md) | `/rehearsal hypothesis Does a signal check help?` | `$rehearsal hypothesis Does a signal check help?` |
+| Review a [method](../docs/media/demos/field.md) | `/rehearsal method guide.txt` | `$rehearsal method guide.txt` |
+| Run a comparison | `/rehearsal simulate Upload now or wait?` | `$rehearsal simulate Upload now or wait?` |
+
 ## Bring your own world and method
 
 [Follow the import guide](../docs/import-and-extend.md) to turn a source into cards, add a connection to an existing world and test a new subject.
@@ -75,6 +98,35 @@ The agent can prepare a [world file](examples/fieldsite-world.json) from the app
 In the demo, ask **“Compare sending Maya the request now with asking her first. Show me the reply window and uncertainty. Leave the decision open.”** The agent can run the [CLI commands](../docs/tour.html#commands) directly. Rehearsal runs the simulations locally.
 
 An existing MCP client can instead start `rehearsal --data "$folder" mcp` over standard input and output. Use `simulate` to start a comparison, `job_status` to check completion and `get_run` to read the result. A session restricted to source handoff exposes only `get_scope` and `ingest_records`. The standalone plugin and the signed release are described [below](#the-plugin-and-the-codex-skills).
+
+## Watch and export a story
+
+In **Compare choices**, select a People option, then **Watch comparison**. Click any scene to pause there. The green frame marks a simulation. In **Ledger**, click the play icon beside a current score to compare the forecast with the recorded outcome. Use **Save GIF** to keep a silent copy locally. The file contains the names and results visible in the story.
+
+Try `/rehearsal story` in Claude Code or `$rehearsal story` in Codex. Ask for the latest approved comparison, a specific scored outcome, or a local export. The agent can use the following commands from a built checkout with Playwright Chromium installed. Use the folder and situation ID from the selected session.
+
+```sh
+node web/scripts/story.mjs --data "$folder" --compare "$id" --choice 2 --out plan.json
+node web/scripts/story.mjs --data "$folder" --compare "$id" --choice 2 --plan plan.json --out comparison.mp4
+node web/scripts/story.mjs --data "$folder" --ledger 1 --skin office --out outcome.gif
+```
+
+`--choice 2` previews the second option in **Explore a choice**. It records no decision. Use the same option when replaying a plan. Omit the flag for the default selection. `--ledger 1` means the first playable score on the first page.
+
+The command leaves the local server running. Choose a new filename for each export. Install Chromium with `cd web && npx playwright install chromium` after installing the web dependencies. MP4 also needs FFmpeg.
+
+**Storyboard** exposes a plan that you can inspect or paste back. Use a plan from the same saved result, with `kingdom` or `office` as the skin. A comparison can omit its opening record. If the estimate, choice, or observation changes, export a fresh plan. See [how the stage works](../web/design-system.md#happen-twice).
+
+## Practise a conversation
+
+Use `/rehearsal chat Maya` in Claude Code or `$rehearsal chat Maya` in Codex. In the app, choose **Rehearse** on a person’s card or type `/chat maya` with their ID.
+
+- **Message** uses Enter to practise and Shift+Enter for a new line. **Email** keeps Enter for paragraphs. Choose **Practise draft** when ready.
+- With an [eligible local model](../docs/local-model.md#what-the-check-measures), the first simulated reply appears while the remaining samples run. Type your follow-up right away. Each turn uses the card and earlier eligible turns in this conversation.
+- [Watch the lights above the river](../docs/media/demos/chat.md). When the 20 samples finish, match each light to its color in **Possible replies**. Check how often the first reply’s stance came up before relying on it.
+- In **draft practice**, you get wording notes and available timing estimates. **Ask about** looks up past records with citations in either mode. Nothing is sent.
+
+For terminal use, `rehearsal rehearse maya --json` starts a conversation. Continue with `rehearsal rehearse --continue <rehearsal-id> "Can we move the review?" --json`. Terminal results wait for the full turn. A local-only person opens in the browser.
 
 ## Use a local agent session
 

@@ -221,7 +221,13 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
             crate::decision::attention::list(s.db(), s.now(), Some(p.entity.id.as_str()), &[])?
                 .first()
     {
-        overview["update"] = json!(note);
+        if note.reviewed {
+            if let Some(recent) = overview["recent"].as_array_mut() {
+                recent.insert(0, note.reading());
+            }
+        } else {
+            overview["update"] = json!(note);
+        }
     }
     card["overview"] = overview;
     Ok(card)

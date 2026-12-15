@@ -109,8 +109,12 @@ export type TodayData = Base & {
   corrected: string[];
   updates?: Update[];
 };
-const party = (p: Party) => p.handle || p.entity || p.label || "You";
-function Items({ items, incoming = false }: { items: Item[]; incoming?: boolean }) {
+function Items({ items, subjects, incoming = false }: {
+  items: Item[];
+  subjects: TodayData["starters"]["subjects"];
+  incoming?: boolean;
+}) {
+  const party = (p: Party) => (p.entity && subjects[p.entity]?.name) || p.handle || p.label || p.entity || "You";
   return !items.length ? (
     <p className="src">Nothing open.</p>
   ) : (
@@ -120,7 +124,7 @@ function Items({ items, incoming = false }: { items: Item[]; incoming?: boolean 
           <b>
             {party(incoming ? i.owner : i.to)} · {i.what}
           </b>
-          <q className="ev">{i.sentence}</q>
+          {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
           <span>
             {i.due ? "Due " + date(i.due) : i.review_at ? "Review " + date(i.review_at) : "No date"}
             {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
@@ -287,14 +291,7 @@ export function LiveToday() {
       </div>
       <p className="sit-why" data-why="">
         {v?.starters.subjects[s.subject]?.name ?? sentence(s.subject)} · {s.trigger === "advisor/described" ? "Described by you" : "Surfaced by " + pretty(s.trigger)}
-        {s.quote
-          ? s.quote !== s.text && (
-              <>
-                {" "}
-                · <q className="ev">{s.quote}</q>
-              </>
-            )
-          : s.record && <> · Record {s.record}</>}
+        {s.quote && s.quote !== s.text && <> · <q className="ev">{s.quote}</q></>}
       </p>
       <div className="choices">
         {s.choices.map((c, i) => (
@@ -408,11 +405,11 @@ export function LiveToday() {
               <div id="my-actions" className="ai2">
                 <div>
                   <h3 className="ai-h">You owe</h3>
-                  <Items items={v.items.you_owe} />
+                  <Items items={v.items.you_owe} subjects={v.starters.subjects} />
                 </div>
                 <div>
                   <h3 className="ai-h">Owed to you</h3>
-                  <Items items={v.items.owed_to_you} incoming />
+                  <Items items={v.items.owed_to_you} subjects={v.starters.subjects} incoming />
                 </div>
               </div>
               <CountedList name="Maybe" count={v.items.maybe.length} note="Dropped after 14 days">

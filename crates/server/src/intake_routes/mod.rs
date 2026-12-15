@@ -237,7 +237,7 @@ fn change<D: crate::remember::Door>(
                 ensure!(
                     crate::decision::attention::list(s.db(), s.now(), Some(&entity), &[])?
                         .iter()
-                        .any(|n| &n.token == token),
+                        .any(|n| !n.reviewed && &n.token == token),
                     "The source changed. Reopen the card and check the latest evidence."
                 );
             }

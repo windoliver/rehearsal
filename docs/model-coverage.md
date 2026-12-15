@@ -34,7 +34,7 @@ Three details help interpret a comparison.
 Open **Today → For you**. Choose **My priority** to steer one suggestion. Rehearsal remembers the selection in this folder. Changing it leaves simulation rankings alone.
 
 - **What needs attention** looks first for overdue or at-risk commitments, then open decisions, other commitments and your last recorded choice.
-- **Plan a follow-up** highlights an open decision. If a relevant message just arrived, check the new evidence on its card.
+- **Plan a follow-up** highlights an open decision. Automatic priority can choose this same step when it is the most relevant one. If a relevant message just arrived, check the new evidence on its card.
 - **Keep my commitments** starts with what you owe. Unconfirmed suggestions stay in **Maybe**.
 - **Learn from my choices** brings back your latest confirmed choice so you can check the outcome in Ledger.
 

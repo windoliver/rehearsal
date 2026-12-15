@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 pub use attached::{Attached, Wanted};
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
+pub(crate) use join::Bindings;
 use join::{Join, Part, Parties};
 pub use records::{Page, Place, PlaceList, Places};
 
@@ -214,7 +215,7 @@ pub struct Link {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Credit {
-    /// A dependency counts toward what the link points to.
+    /// A dependency contributes to both entities, with its direction preserved.
     Dependency,
     /// Support and challenge both count toward the claim that cites the evidence.
     Evidence,
@@ -572,6 +573,12 @@ impl<'a> Model<'a> {
                     let s = credited.entry(&l.to).or_default();
                     s.pointing += 1;
                     s.links += weight;
+                    // Both endpoints get attention, but only the target bears the dependency.
+                    if l.from != l.to {
+                        let source = credited.entry(&l.from).or_default();
+                        source.outgoing += 1;
+                        source.links += weight;
+                    }
                 }
                 Credit::Evidence => {
                     let s = credited.entry(&l.from).or_default();

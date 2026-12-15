@@ -127,6 +127,6 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     expect(new Set(writes)).toEqual(new Set(["/intake"]));
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   }
 });

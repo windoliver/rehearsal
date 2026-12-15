@@ -329,6 +329,17 @@ fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
             .map(|g| g["name"].as_str().unwrap().to_owned());
         let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
         let scores = ["north-office", "south-office", "pump-1"].map(score);
+        assert_eq!(
+            score("berth-4"),
+            score("north-office") + score("south-office"),
+            "both ends of each confirmed dependency count toward attention"
+        );
+        assert!(
+            w.card("berth-4")["why"]
+                .as_str()
+                .unwrap()
+                .contains("outgoing")
+        );
         w.running.stop();
         (names.collect::<Vec<_>>(), groups, scores, first)
     };

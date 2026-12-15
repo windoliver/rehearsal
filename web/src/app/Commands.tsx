@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentRequest } from "../parts/AgentRequest";
+import { toggleTheme } from "./theme";
 import { navigate } from "./router";
 import "../styles/commands.css";
 
-// Browser commands only open a view or prepare a draft. No shell dispatch,
+// Commands navigate, prepare a draft or set a local preference. No shell dispatch,
 // connector calls or private arguments in external agent URLs.
 const commands = [
   ["agent", "Start with Claude Code or Codex", ""],
@@ -11,8 +12,10 @@ const commands = [
   ["sources", "Choose a source or file", "/sources"],
   ["world", "Explore the knowledge map", "/world"],
   ["context", "Find a subject or enter its ID", "/world"],
+  ["chat", "Practise privately with a person · /chat maya", "/world"],
   ["compare", "Describe a decision", "/today?describe"],
   ["methods", "Review a guide or rule", "/world?methods=1"],
+  ["theme", "Switch between Ark night and daylight", ""],
   ["ledger", "Check past outcomes", "/ledger"],
   ["kind", "Define a type", "/world?add=kind"],
   ["entity", "Describe an entity", "/world?add=thing"],
@@ -21,9 +24,10 @@ const commands = [
   ["hypothesis", "Draft a testable claim", "/world?add=hypothesis"],
 ] as const;
 
-const aliases = new Map([["map","world"],["intake","sources"],["simulate","compare"],["rehearsal","agent"],["help",""]]);
+const aliases = new Map([["map","world"],["intake","sources"],["simulate","compare"],["rehearse","chat"],["rehearsal","agent"],["help",""]]);
 
 export function Commands() {
+  const launcher = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, change] = useState("/");
@@ -48,7 +52,7 @@ export function Commands() {
   const [raw, id, extra] = query.trim().replace(/^\//, "").split(/\s+/);
   const verb = aliases.get(raw.toLowerCase()) ?? raw.toLowerCase();
   const choices = commands.filter(([name]) => !extra && (id
-    ? name === "context" && verb === name && /^[\w-]+$/.test(id)
+    ? (name === "context" || name === "chat") && verb === name && /^[\w-]+$/.test(id)
     : name.startsWith(verb)));
   function select([name, , href]: typeof commands[number]) {
     if (name === "agent") {
@@ -57,11 +61,17 @@ export function Commands() {
       return;
     }
     dialog.current?.close();
+    if (name === "theme") {
+      toggleTheme();
+      launcher.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (name === "chat" && id) return navigate("/chat/" + encodeURIComponent(id));
     navigate(name === "context" && id ? "/world?focus=" + encodeURIComponent(id) : href);
   }
   return (
     <>
-      <button type="button" className="command-key" aria-label="Commands" aria-keyshortcuts="/" aria-haspopup="dialog" title="Commands (/)" onClick={open}>/</button>
+      <button ref={launcher} type="button" className="command-key" aria-label="Commands" aria-keyshortcuts="/" aria-haspopup="dialog" title="Commands (/)" onClick={open}>/</button>
       <dialog ref={dialog} className="commands" aria-label="Commands" onClose={() => showAgent(false)}>
         <div className="command-heading">
           <b>{agent ? "Start with an agent" : "Commands"}</b>
@@ -72,7 +82,11 @@ export function Commands() {
             onChange={e => change(e.target.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing) return;
-              if (e.key === "Enter" && choices.length === 1) select(choices[0]);
+              if (e.key === "Enter" && choices.length === 1) {
+                // Don't let the same Enter click the control that regains focus.
+                e.preventDefault();
+                select(choices[0]);
+              }
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 dialog.current?.querySelector<HTMLButtonElement>(".command-list button")?.focus();
@@ -87,7 +101,7 @@ export function Commands() {
             }
           }}>
             {choices.map(row => <button type="button" key={row[0]} onClick={() => select(row)}>
-              <code>/{row[0]}</code><span>{row[1]}</span>
+              <code>/{row[0]}</code><span>{row[0] === "chat" && id ? "Practise privately with " + id : row[1]}</span>
             </button>)}
             {choices.length === 0 && <p role="status">No matching command. Try /world or /context followed by an entity ID.</p>}
           </div>

@@ -59,7 +59,7 @@ fn people_folder(name: &str, read_to: Time) -> PathBuf {
         db.put_entity(entity, at).unwrap();
     }
     let mut by_time: BTreeMap<Time, Vec<Row>> = BTreeMap::new();
-    for e in &fixtures.events {
+    for e in fixtures.events.iter().filter(|e| e.recorded_at <= read_to) {
         by_time
             .entry(e.recorded_at)
             .or_default()
@@ -587,4 +587,41 @@ fn a_reviewed_move_needs_an_installed_pack_and_an_effect_to_earn_credit() {
             .iter()
             .any(|c| c["choice"] == key)
     );
+}
+
+#[test]
+fn an_ask_received_a_week_ago_does_not_claim_the_age_of_its_trigger() {
+    // people/fixtures/world.yaml ev-06 is Tomas's unanswered ask on March 3 at noon.
+    let clock = Arc::new(ManualClock::new(t("2026-03-10T12:00:00Z")));
+    let root = people_folder("week-old-ask", clock.now());
+    synced_at(&root, clock.now());
+    let server = serve(&root, &clock);
+    let file = server.info();
+    let (code, fresh) = post(file, "/recommend", &json!({"wait_ms": 0}));
+    assert_eq!(code, 200, "{fresh}");
+    let id = fresh["raised"][0].as_str().unwrap();
+    let s = &shown(file, id)["situation"];
+    assert_eq!(s["subject"], "tomas");
+    assert_eq!(s["text"], "A request is waiting for your reply.");
+    server.stop();
+}
+
+#[test]
+fn bundled_trigger_titles_read_as_sentences_even_later() {
+    let mut issues = Vec::new();
+    for name in ["people", "work", "money", "delivery"] {
+        let dir = pack().parent().unwrap().join(name).join("triggers");
+        for file in fs::read_dir(dir).unwrap().flatten() {
+            let text = fs::read_to_string(file.path()).unwrap();
+            let title = text.lines().find_map(|l| l.strip_prefix("text: ")).unwrap();
+            if !title.starts_with(char::is_uppercase)
+                || title.contains(" ago")
+                || title.contains(" days")
+                || !title.ends_with('.')
+            {
+                issues.push(title.to_owned());
+            }
+        }
+    }
+    assert!(issues.is_empty(), "{issues:#?}");
 }

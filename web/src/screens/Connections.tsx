@@ -1,3 +1,4 @@
+import { localMoment } from "../time";
 import { Pixel } from "../parts/Pixel";
 import { useState } from "react";
 import type { Linked, Overview, Totals } from "../view";
@@ -252,8 +253,7 @@ export function Relationship({
           {a.recent.slice(0, 2).map((event, n) => (
             <div className="source-line" key={n}>
               <small>
-                {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {date(event.at)}{" "}
-                {event.direction !== "Transcript" && event.at.slice(11, 16) + " UTC"} · {event.source}
+                {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {localMoment(event.at)} · {event.source}
               </small>
               <p>{event.body || event.title}</p>
             </div>
@@ -264,7 +264,7 @@ export function Relationship({
               {a.recent.slice(2).map((event, n) => (
                 <div className="source-line" key={n}>
                   <small>
-                    {recordName(event)} · {date(event.at)} · {event.source}
+                    {recordName(event)} · {localMoment(event.at)} · {event.source}
                   </small>
                   <p>{event.body || event.title}</p>
                 </div>

@@ -550,7 +550,9 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .conversation-turn .msg.me { background: var(--accent-wash); border-color: transparent; border-bottom-right-radius: var(--sp-1); }
 .conversation-turn .msg.me .meta b { color: var(--accent); }
 .conversation-turn .msg:not(.me) { border-bottom-left-radius: var(--sp-1); }
-.conversation-turn .msg p { white-space: pre-wrap; font-size: var(--t-lg); }
+.conversation-turn .msg p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-lg); }
+.live-turn { margin-top: var(--sp-6); }
+.live-turn [role=status] { color: var(--accent); }
 .reply-basis, .reply-timing { font-size: var(--t-sm); color: var(--ink-2); margin: 0; }
 .msg .reply-basis, .reply-timing p, .dist + .reply-basis { margin: var(--sp-4) 0 0; }
 .decision-screen .composer label { flex-basis: 100%; }
