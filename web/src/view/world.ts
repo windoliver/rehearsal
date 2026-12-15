@@ -8,7 +8,20 @@ export interface Modelled {
   detail?: Text;
 }
 
+export interface Identifier {
+  field: Text;
+  value: Text;
+  source: Text;
+  account_id?: string;
+}
+
+export interface IdentifierSuggestion extends Identifier {
+  id: Text;
+  count: number;
+}
+
 export interface Kind {
+  identifierFields?: Text[];
   about?: string;
   attributes?: Array<{ label: string; value: string }>;
   notes?: Text[];
@@ -59,6 +72,8 @@ export interface LeadList {
 }
 
 export interface Found {
+  identifiers?: IdentifierSuggestion[];
+  targets?: Record<string, Text[]>;
   items: Proposal[];
   /** Merge proposals: the same thing twice. */
   merges: Proposal[];
@@ -105,6 +120,7 @@ export interface PendingDraft {
     mode: InterviewMode;
     kind: string;
     answers: Text[];
+    identifiers?: Identifier[];
     from: string;
     to: string;
   };

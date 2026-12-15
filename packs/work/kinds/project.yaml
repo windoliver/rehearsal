@@ -2,9 +2,9 @@
 # rule from the plan; whether it misses that date, and when it lands after, are read
 # from what finished projects did (design §03, "A kind you define: project").
 kind: work/project
-version: 1
+version: 2
 about: a piece of work with a date, such as an invented storage migration
-keys: [tracker_id, name]
+keys: [tracker_id, name, channel_id, series, thread_id, file_address, link_address]
 attributes:
   planned_days:
     type: number

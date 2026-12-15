@@ -2,6 +2,6 @@
 # flow is 250.00 higher than it would have been.
 choice: money/cut_back
 for: money/account
-about: spend $250 a month less from it, starting this month
+about: spend $250 less per month, starting this month
 change: {inject: [{event: money/cut, fields: {amount: "250.00", currency: USD}}, {event: money/balance, after: 1s}]}
 opens: [money/under_floor_by-v1, money/balance_on-v1]

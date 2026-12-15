@@ -127,6 +127,21 @@ enum Action {
     Ignore {
         id: String,
     },
+    Identify {
+        entity: String,
+        identifier: intake::world_import::RecordIdentifier,
+    },
+    Tie {
+        entity: String,
+        id: String,
+    },
+    Dismiss {
+        id: String,
+    },
+    Untie {
+        entity: String,
+        previous: intake::world_import::ConfirmedIdentifier,
+    },
     Merge {
         id: String,
     },
@@ -179,7 +194,9 @@ fn change<D: crate::remember::Door>(
             }
         }
         Action::Draft { input, replace } => {
-            out = json!(i.revise(input, replace.as_deref())?);
+            let draft = i.revise(input, replace.as_deref())?;
+            out = json!(draft);
+            out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
@@ -199,6 +216,10 @@ fn change<D: crate::remember::Door>(
                 i.ignore(&id)?;
             }
         }
+        Action::Identify { entity, identifier } => i.add_identifier(&entity, identifier)?,
+        Action::Tie { entity, id } => i.review_identifier(&id, Some(&entity))?,
+        Action::Dismiss { id } => i.review_identifier(&id, None)?,
+        Action::Untie { entity, previous } => i.remove_identifier(&entity, &previous)?,
         Action::Merge { id } => {
             i.merge(&id)?;
         }
@@ -237,7 +258,7 @@ fn change<D: crate::remember::Door>(
                 ensure!(
                     crate::decision::attention::list(s.db(), s.now(), Some(&entity), &[])?
                         .iter()
-                        .any(|n| &n.token == token),
+                        .any(|n| !n.reviewed && &n.token == token),
                     "The source changed. Reopen the card and check the latest evidence."
                 );
             }

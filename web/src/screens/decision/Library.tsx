@@ -4,6 +4,7 @@ import { AgentRequest } from "../../parts/AgentRequest";
 import { key, pretty, sentence, useRemote } from "./shared";
 
 type Counts = { text: string; helped: number; harmed: number };
+type ClaimTie = { type: "kind" | "trigger" | "person" | "question"; id: string };
 export type Library = {
   statements: (Counts & {
     id: string;
@@ -15,12 +16,30 @@ export type Library = {
     passage?: string;
     state: string;
     title: string;
+    tie: ClaimTie | null;
+    legacy: boolean;
   })[];
   kinds: string[];
   templates: Record<string, string[]>;
+  people: Record<string, string>;
   lessons: (Counts & { origin: string; retired: boolean })[];
 };
 type Statement = Library["statements"][number];
+
+// Keep the stable id as the form value. Include the pack in the visible
+// label so two templates with the same short name are distinguishable.
+function templateName(id: string) {
+  const slash = id.lastIndexOf("/");
+  if (slash < 0) return id;
+  const pack = id.slice(0, slash).replace(/[-_/]/g, " ");
+  const move = pretty(id).replace(/^person /, "");
+  const version = id.match(/-v(\d+)$/);
+  return sentence(move) + " · " + sentence(pack) + (version ? " v" + version[1] : "");
+}
+
+function methodTitle(title: string) {
+  return title.split(" · ").map(templateName).join(" · ");
+}
 
 function PointList({ statements, selected, select }: {
   statements: Statement[];
@@ -46,7 +65,10 @@ function PointList({ statements, selected, select }: {
               <Fragment key={s.id}>
                 {s.section && s.section !== points[i - 1]?.section && <h4>{s.section}</h4>}
                 <button type="button" aria-pressed={selected === s.id} onClick={() => select(s.id)}>
-                  <small>{s.state === "draft" ? sentence(s.kind) : s.title}</small>
+                  <small>
+                    {s.state === "draft" ? sentence(s.kind) : methodTitle(s.title)}
+                    {s.legacy && " · Choose a tie"}
+                  </small>
                   <span>{s.text}</span>
                 </button>
               </Fragment>
@@ -59,11 +81,56 @@ function PointList({ statements, selected, select }: {
 }
 
 const mapping = {
-  claim: ["Assumption", "A belief to test. This does not describe any particular person."],
+  claim: ["Assumption", "Choose which decisions this claim applies to. You can change this later."],
   move: ["Possible choice", "Link to an existing choice or keep as a note."],
   cue: ["Trigger", "Link to an existing situation trigger or keep as a note."],
   measure: ["Outcome question", "Link to a question with a resolution rule or keep as a note."],
 };
+
+function tieValue(tie: ClaimTie) {
+  return tie.type + ":" + tie.id;
+}
+
+function selectedTie(value: string): ClaimTie | null {
+  const colon = value.indexOf(":");
+  if (colon < 0) return null;
+  return { type: value.slice(0, colon) as ClaimTie["type"], id: value.slice(colon + 1) };
+}
+
+function ClaimScope({ library, value, choose }: {
+  library: Library;
+  value: string;
+  choose: (value: string) => void;
+}) {
+  const { templates, people } = library;
+  const targets = {
+    kind: library.kinds,
+    trigger: templates.cue,
+    person: Object.keys(people),
+    question: templates.measure,
+  };
+  const tie = selectedTie(value);
+  return (
+    <label>
+      Applies to
+      <select value={value} onChange={(e) => choose(e.target.value)}>
+        {value === "legacy" && <option value="legacy" disabled>All decisions · choose a tie</option>}
+        {tie && !targets[tie.type].includes(tie.id) && <option value={value} disabled>Previous tie unavailable</option>}
+        <option value="">Methods only</option>
+        {Object.entries(targets).map(([type, ids]) => (
+          <optgroup key={type} label={sentence(type)}>
+            {ids.map((id) => (
+              <option key={id} value={type + ":" + id}>
+                {sentence(type)} · {type === "person" ? sentence(people[id]) : templateName(id)}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function MethodPoint({
   s,
   library,
@@ -77,16 +144,20 @@ function MethodPoint({
 }) {
   const [kind, change] = useState(s.kind);
   const [text, write] = useState(s.text);
-  const [pack, saved] = useState<{ folder: string; data: string }>();
-  const others = library.statements.filter((p) => p.state === "note" && p.id !== s.id);
+  const [pack, setPack] = useState<{ folder: string; data: string }>();
+  const others = library.statements.filter((p) => p.state === "note" && p.kind !== "claim" && p.id !== s.id);
   const draft = s.state === "draft";
   const path = "/methods/" + key(s.id);
   const current = draft ? kind : s.kind;
+  const saved = s.legacy ? "legacy" : s.tie ? tieValue(s.tie) : "";
+  const [selection, choose] = useState(saved);
+  const tie = selectedTie(selection);
+  const applies = current === "claim" && <ClaimScope library={library} value={selection} choose={choose} />;
   return (
     <div className="method">
       <div className="method-head">
         <b>{s.name}</b>
-        <span className="tag">{s.state === "in_use" || s.state === "note" ? s.title : pretty(s.state)}</span>
+        <span className="tag">{s.state === "in_use" || s.state === "note" ? methodTitle(s.title) : pretty(s.state)}</span>
       </div>
       {s.chapter && <p className="src">{[s.chapter, s.section].filter(Boolean).join(" › ")}</p>}
       <p className="point">{draft ? text : s.text}</p>
@@ -113,11 +184,13 @@ function MethodPoint({
               accept: true,
               kind,
               text: text !== s.text ? text : undefined,
+              tie: kind === "claim" ? tie : undefined,
               target: new FormData(e.currentTarget).get("target") || undefined,
             });
           }}
         >
           <p className="src">{mapping[kind][1]}</p>
+          {applies}
           <details>
             <summary>Edit mapping</summary>
             <label>
@@ -141,7 +214,7 @@ function MethodPoint({
                   <option value="">Keep as a note</option>
                   {library.templates[kind]?.map((k) => (
                     <option key={k} value={k}>
-                      {pretty(k)} · {k}
+                      {templateName(k)}
                     </option>
                   ))}
                 </select>
@@ -158,11 +231,21 @@ function MethodPoint({
           </div>
         </form>
       ) : (
-        <p className="src">
-          Helped {s.helped} · harmed {s.harmed}
-        </p>
+        <>
+          <p className="src">Helped {s.helped} · harmed {s.harmed}</p>
+          {s.kind === "claim" && s.state !== "retired" && (
+            <form className="interview" onSubmit={(e) => {
+              e.preventDefault();
+              void post(path + "/tie", { tie });
+            }}>
+              {s.legacy && <p>This earlier claim still appears on all decisions. Choose a tie or keep it in Methods only.</p>}
+              {applies}
+              <button className="btn" disabled={busy || selection === saved}>Save tie</button>
+            </form>
+          )}
+        </>
       )}
-      {s.state === "note" && library.kinds.length > 0 && (
+      {s.state === "note" && s.kind !== "claim" && library.kinds.length > 0 && (
         <form
           className="interview"
           onSubmit={async (e) => {
@@ -170,7 +253,7 @@ function MethodPoint({
             const fields = new FormData(e.currentTarget);
             const ids = [s.id, ...fields.getAll("include")];
             const result = await post<{ folder: string; data: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
-            if (result) saved(result);
+            if (result) setPack(result);
           }}
         >
           <p>Draft YAML for this note. Review the files before installing the pack.</p>
@@ -217,7 +300,7 @@ const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
 
 export function Methods() {
   const { vs, post, busy, notice } = useRemote<Library>("/methods");
-  const [selected, select] = useState("");
+  const [selected, select] = useState(() => new URLSearchParams(location.search).get("claim") ?? "");
   const [given, fromText] = useState(true);
   const [adding, open] = useState(false);
   return (
@@ -241,15 +324,21 @@ export function Methods() {
             </details>
             <p className="src">
               Review up to seven points per section, with up to 200 new drafts per guide.
-              Link a point to an installed template or accept it as a note to draft a pack.
-              Claims remain assumptions until scored.
+              Tie a claim to a kind, trigger, person or question to see it in Compare. Claims remain assumptions until scored.
+              Link other points to installed templates or keep them as notes to draft a pack.
             </p>
             {current && (
               <div className={v.statements.length > 1 || current.chapter ? "point-review" : undefined}>
                 {(v.statements.length > 1 || current.chapter) && (
                   <PointList statements={v.statements} selected={current.id} select={select} />
                 )}
-                <MethodPoint key={current.id} s={current} library={v} busy={busy} post={post} />
+                <MethodPoint
+                  key={current.id + current.state + (current.tie ? tieValue(current.tie) : "")}
+                  s={current}
+                  library={v}
+                  busy={busy}
+                  post={post}
+                />
               </div>
             )}
             {adding ? (
@@ -341,17 +430,17 @@ export function SpotCheck() {
   return (
     <Panel
       id="ledger.judge"
-      title="Check the judge"
-      note="1 judged result in 20"
+      title="Review a reply"
+      note="Check 1 in 20 automatically interpreted replies"
       panel={vs.status === "ready" ? { status: "ready", data: vs.view } : vs}
       isEmpty={(d) => !d.checks.length}
-      empty="No judged result is waiting for a check."
+      empty="No replies need a review."
     >
       {({ checks: [c] }) => (
         <div className="ask">
           {notice}
           <p>
-            <b>{c.about}</b> · Judge read {c.outcome}
+            <b>{c.about}</b> · Interpreted as {c.outcome}
           </p>
           <p>{c.reply ? <q className="ev">{c.reply}</q> : "Original reply unavailable"}</p>
           <p>How would you rate this reply?</p>

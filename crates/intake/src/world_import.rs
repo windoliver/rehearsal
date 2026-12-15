@@ -15,6 +15,51 @@ pub struct WorldImport {
     entities: Vec<Card>,
     #[serde(default)]
     links: Vec<Edge>,
+    #[serde(default)]
+    identifiers: Vec<IdentifierChange>,
+}
+
+/// An opaque id is meaningful only within the account and field where it was recorded.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct RecordIdentifier {
+    pub source: String,
+    #[serde(default)]
+    pub account_id: String,
+    pub field: String,
+    pub value: String,
+}
+
+impl RecordIdentifier {
+    pub(crate) fn check(&self) -> Result<()> {
+        ensure!(
+            matches!(self.field.as_str(), "thread_id" | "channel_id"),
+            "Choose a message thread or channel"
+        );
+        for s in [&self.source, &self.account_id, &self.value] {
+            ensure!(
+                !s.trim().is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control),
+                "Use a source, account and identifier on one line each"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmedIdentifier {
+    pub key: RecordIdentifier,
+    pub since: kernel::nouns::Time,
+}
+
+#[derive(Deserialize, Serialize)]
+struct IdentifierChange {
+    entity: String,
+    #[serde(default)]
+    remove: bool,
+    #[serde(flatten)]
+    key: RecordIdentifier,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -33,6 +78,8 @@ struct Kind {
 enum Card {
     Thing {
         kind: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        identifiers: Vec<RecordIdentifier>,
         name: String,
         sentence: String,
         event: String,
@@ -42,6 +89,8 @@ enum Card {
     },
     Number {
         kind: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        identifiers: Vec<RecordIdentifier>,
         name: String,
         sentence: String,
         measure: String,
@@ -73,19 +122,21 @@ struct Edge {
 }
 
 impl WorldImport {
-    fn rows(self) -> Result<Vec<Interview>> {
-        let count = self.kinds.len() + self.entities.len() + self.links.len();
+    fn rows(self) -> Result<(Vec<Interview>, Vec<IdentifierChange>)> {
+        let count =
+            self.kinds.len() + self.entities.len() + self.links.len() + self.identifiers.len();
         ensure!(
             (1..=256).contains(&count),
-            "Use 1 to 256 kinds, entities and links per file"
+            "Use 1 to 256 kinds, entities, links and identifiers per file"
         );
         let mut rows = Vec::with_capacity(count);
-        let row = |mode, kind, name, sentence, answers| Interview {
+        let row = |mode, kind, name, sentence, answers, identifiers| Interview {
             mode,
             kind,
             name,
             sentence,
             answers,
+            identifiers,
             from: String::new(),
             to: String::new(),
         };
@@ -96,11 +147,13 @@ impl WorldImport {
                 k.name,
                 k.sentence,
                 vec![k.event, k.dependencies, k.prediction, k.source],
+                vec![],
             ));
         }
         for card in self.entities {
             rows.push(match card {
                 Card::Thing {
+                    identifiers,
                     kind,
                     name,
                     sentence,
@@ -114,8 +167,10 @@ impl WorldImport {
                     name,
                     sentence,
                     vec![event, dependencies, prediction, source],
+                    identifiers,
                 ),
                 Card::Number {
+                    identifiers,
                     kind,
                     name,
                     sentence,
@@ -136,6 +191,7 @@ impl WorldImport {
                         best.to_string(),
                         confidence.to_string(),
                     ],
+                    identifiers,
                 ),
                 Card::Person {
                     name,
@@ -151,12 +207,14 @@ impl WorldImport {
                     name,
                     sentence,
                     vec![exchange, when, response, handle, source],
+                    vec![],
                 ),
             });
         }
         for e in self.links {
             rows.push(Interview {
                 mode: Mode::Link,
+                identifiers: vec![],
                 kind: String::new(),
                 name: e.label,
                 sentence: e.sentence,
@@ -165,13 +223,13 @@ impl WorldImport {
                 answers: vec![e.direction, e.strength],
             });
         }
-        Ok(rows)
+        Ok((rows, self.identifiers))
     }
 }
 
 impl Intake<'_> {
     pub fn import_world(&mut self, world: WorldImport, apply: bool) -> Result<Value> {
-        let rows = world.rows()?;
+        let (rows, identifiers) = world.rows()?;
         let mut staged = Intake {
             db: self.db,
             now: self.now,
@@ -259,17 +317,50 @@ impl Intake<'_> {
                 reserve(format!("entity:{id}"), format!("entity-{id}.yaml"))?;
                 if input.mode != Mode::Link {
                     entities
-                        .push(json!({"id":id,"kind":p.entity.kind,"name":p.name,"range":p.range}));
+                        .push(json!({"id":id,"kind":p.entity.kind,"name":p.name,"range":p.range,"identifiers":input.identifiers}));
                 }
                 staged.profiles.insert(id, p);
             }
+        }
+        // Resolve all destinations before saving any. This also supports attaching
+        // a thread to an existing entity without replacing its other statements.
+        let mut touched = BTreeSet::new();
+        for change in &identifiers {
+            let id = &change.entity;
+            let p = staged
+                .profiles
+                .get_mut(id)
+                .context("Unknown entity for this identifier")?;
+            ensure!(
+                !staged.merged.contains_key(id),
+                "Use the current entity for this identifier"
+            );
+            change.key.check()?;
+            crate::packs::writable(self.db, &p.entity.kind)?;
+            reserve(format!("entity:{id}"), format!("entity-{id}.yaml"))?;
+            if change.remove {
+                p.identifiers.retain(|entry| entry.key != change.key);
+            } else if !p.identifiers.iter().any(|entry| entry.key == change.key) {
+                p.identifiers.push(ConfirmedIdentifier {
+                    key: change.key.clone(),
+                    since: self.now,
+                });
+            }
+            touched.insert(id);
         }
         if apply {
             for input in rows {
                 let draft = self.propose(input)?;
                 self.confirm(&draft.id)?;
             }
+            for id in touched {
+                let mut p = self.profiles[id].clone();
+                p.identifiers.clone_from(&staged.profiles[id].identifiers);
+                self.save_profile(p)?;
+            }
         }
-        Ok(json!({"applied":apply,"kinds":kinds,"entities":entities,"links":links}))
+        Ok(
+            json!({"applied":apply,"kinds":kinds,"entities":entities,"links":links,"identifiers":identifiers}),
+        )
     }
 }

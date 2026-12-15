@@ -114,7 +114,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
 
     // The colours of the legend say how each is known.
     const colour = (of: Locator) => of.evaluate((el) => getComputedStyle(el).getPropertyValue("--tone"));
-    const legend = (name: string) => colour(map.locator(".km-legend span", { hasText: name }));
+    const legend = (name: string) => colour(map.locator(".km-legend [data-tone]", { hasText: name }));
     for (const [name, tone] of [["Records", "Observed"], ["Statements", "Model"], ["Open questions", "Decision"]])
       expect(await colour(group(name).locator(".km-row").first()), name).toBe(await legend(tone));
 

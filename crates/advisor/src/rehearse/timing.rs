@@ -317,6 +317,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_approximate_reply_median_does_not_imply_minute_precision_for_long_waits() {
+        let measured = Timing::measured(
+            Span(172800),
+            0.6,
+            Some(6.05),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(measured.delay.as_deref(), Some("about 6 hours"));
+        assert_eq!(measured.delay_seconds, Some(21780));
+    }
+
+    #[test]
     fn spans_in_words() {
         assert_eq!(span_words(Span(50 * 60)), "50 minutes");
         assert_eq!(span_words(Span(20)), "1 minute");
