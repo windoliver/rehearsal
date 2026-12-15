@@ -112,7 +112,9 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     await expect(form.getByLabel("Name", { exact: true })).toHaveValue("");
     await form.getByLabel("Describe it in one sentence").fill("Dan checks what Maya measures.");
     await form.getByLabel("Name", { exact: true }).fill("checks for");
+    const saved = page.waitForResponse((r) => new URL(r.url()).pathname === "/intake" && r.request().method() === "POST");
     await form.getByRole("button", { name: "Save draft" }).click();
+    expect((await (await saved).json()).sources, "the draft keeps where its lead came from").toContain("demo-mail");
     await expect(pair).toHaveCount(0);
     await expect(page.locator('[data-panel="world.intake"]')).toContainText("Dan → Maya");
     // The map shows your draft, and says it is one (issue 168).

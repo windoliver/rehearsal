@@ -129,6 +129,8 @@ enum Action {
     Draft {
         input: Interview,
         replace: Option<String>,
+        /// The lead it is drafted from.
+        lead: Option<String>,
     },
     List,
     Confirm {
@@ -208,8 +210,16 @@ fn change<D: crate::remember::Door>(
                 return Ok(out);
             }
         }
-        Action::Draft { input, replace } => {
-            let draft = i.revise(input, replace.as_deref())?;
+        Action::Draft {
+            input,
+            replace,
+            lead,
+        } => {
+            let sources = match lead {
+                Some(id) => crate::map::read(s, i, &i.records()?)?.lead_sources(s, i, &id)?,
+                None => Default::default(),
+            };
+            let draft = i.revise(input, replace.as_deref(), sources)?;
             out = json!(draft);
             out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }

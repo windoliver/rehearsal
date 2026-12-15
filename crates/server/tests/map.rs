@@ -2130,6 +2130,9 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
             .map(|f| f.unwrap().path()),
     );
     assert!(files.len() > 4, "{files:?}");
+    // The map's own route, and its leads in World.
+    files.push(repo("crates/server/src/map_routes.rs"));
+    files.push(repo("web/src/screens/Leads.tsx"));
     let mut named = BTreeMap::new();
     for file in files {
         let found: Vec<String> = words(&code(&file))

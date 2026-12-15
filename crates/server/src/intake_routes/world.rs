@@ -25,7 +25,8 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let records = i.records()?;
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
-    let leads = model.discover(s, i)?;
+    let proposals = proposals::<D>(s, i)?;
+    let leads = model.discover(s, i, &proposals)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
     let mut kinds = vec![];
@@ -81,7 +82,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let mut items = vec![];
     let mut held = vec![];
     let mut unclassified = vec![];
-    for d in proposals::<D>(s, i)? {
+    for d in proposals {
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
         if d.held_back {
             item["detail"] = json!(format!("{} · {} messages", d.input.sentence, d.count));
