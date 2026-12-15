@@ -94,7 +94,8 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let records = i.records()?;
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
-    let leads = model.discover(s, i)?;
+    let proposals = proposals::<D>(s, i)?;
+    let leads = model.discover(s, i, &proposals)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
     let mut kinds = vec![];
@@ -150,13 +151,12 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let mut items = vec![];
     let mut held = vec![];
     let mut unclassified = vec![];
-    let counted = proposals::<D>(s, i)?;
     let offered = i.offered(&records)?;
-    let mut new = i.adds(&counted);
+    let mut new = i.adds(&proposals);
     new.extend(offered.things.iter().map(|t| t.adds()));
     let alike = i.alike(&new)?;
     let flagged = |id: &str| alike.iter().any(|p| p.draft.as_deref() == Some(id));
-    for d in counted {
+    for d in proposals {
         // It is listed with the entity it may be.
         if flagged(&d.id) {
             continue;

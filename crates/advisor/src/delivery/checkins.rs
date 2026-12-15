@@ -645,7 +645,8 @@ impl Delivery<'_> {
 
     /// A coding-agent session waiting on you: its latest record is the agent's closing
     /// message, the importer found a question in it (`asks`), and nothing has come in the
-    /// session for [`SESSION_WAITS`]. One check-in per question.
+    /// session for [`SESSION_WAITS`]. One check-in per question, however many records of
+    /// the session ask it.
     fn waiting_sessions(&self, events: &[Event], now: Time, moved: &mut Moved) -> Result<()> {
         for e in sessions(events).into_values() {
             let Some(question) = text(e, "asks") else {
@@ -654,15 +655,16 @@ impl Delivery<'_> {
             if from_self(e) || now < e.at.plus(SESSION_WAITS) {
                 continue;
             }
-            let key = format!("session:{}", e.id);
+            let asked = first_asked(events, e);
+            let key = format!("session:{}", asked.id);
             if tables::has_key(self.db(), &key)? {
                 continue;
             }
             let said = format!("{} is waiting for you: “{question}”", session_name(e));
             let due = now.plus(UNANSWERED_AFTER);
             let mut c = CheckIn::new(key, CheckInKind::Session, said, now, due, now);
-            c.raised_by = Some(e.id.clone());
-            c.raised_by_at = Some(e.at);
+            c.raised_by = Some(asked.id.clone());
+            c.raised_by_at = Some(asked.at);
             self.fire(c, moved)?;
         }
         Ok(())
@@ -745,7 +747,8 @@ impl Delivery<'_> {
                             .iter()
                             .find(|e| &e.id == asked)
                             .and_then(|e| text(e, "thread_id"))?;
-                        sessions(events).remove(thread).map(|e| e.id.clone())
+                        let latest = sessions(events).remove(thread)?;
+                        Some(first_asked(events, latest).id.clone())
                     });
                     if latest.as_ref() != c.raised_by.as_ref() {
                         c.close(CheckInState::Closed, "closed by itself", now);
@@ -1014,6 +1017,29 @@ fn sessions(events: &[Event]) -> BTreeMap<&str, &Event> {
         }
     }
     latest
+}
+
+/// The record that first asked what `latest`, the latest of its session, asks: the
+/// earliest with that question since you last wrote. An agent that goes on working after
+/// it asks through its question tool closes its turn still asking (#236).
+fn first_asked<'e>(events: &'e [Event], latest: &'e Event) -> &'e Event {
+    let Some(question) = text(latest, "asks") else {
+        return latest;
+    };
+    let session = || {
+        events.iter().filter(|e| {
+            !e.deleted
+                && e.kind.as_str() == "message"
+                && text(e, "agent").is_some()
+                && text(e, "thread_id") == text(latest, "thread_id")
+        })
+    };
+    let wrote = session().filter(|e| from_self(e)).map(|e| e.at).max();
+    session()
+        .filter(|e| !from_self(e) && text(e, "asks") == Some(question))
+        .filter(|e| wrote.is_none_or(|at| e.at > at))
+        .min_by_key(|e| e.at)
+        .unwrap_or(latest)
 }
 
 /// A session by its agent, its title or the start of its id, and its project folder:

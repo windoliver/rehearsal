@@ -205,6 +205,16 @@ fn event_id(kind: &str, record: &EventId, entities: &[EntityId]) -> EventId {
     ))
 }
 
+/// The id of the row that takes an event back.
+fn gone(id: &EventId) -> EventId {
+    EventId::new(format!("{id}~gone"))
+}
+
+/// The id [`event_id`] gave an event, whichever time it was added.
+fn first_id(id: &EventId) -> &str {
+    id.as_str().split('~').next().unwrap_or_default()
+}
+
 /// What one reading for asks did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Read {
@@ -564,23 +574,25 @@ impl Advisor<'_> {
     }
 
     /// Make the log hold what the records call for: add each event wanted that is not
-    /// there, and take back each of ours that is no longer wanted. An event taken back is
-    /// not added again.
+    /// there, and take back each of ours that is no longer wanted. One taken back and wanted
+    /// again, as when you undo your word on a sender and give it again, is added once more.
     fn follow(&self, events: &[Event], wanted: Vec<Event>, now: Time) -> Result<()> {
-        let have: BTreeMap<&EventId, &Event> = events
+        let have: BTreeMap<&str, &Event> = events
             .iter()
             .filter(|e| ours(e))
-            .map(|e| (&e.id, e))
+            .map(|e| (first_id(&e.id), e))
             .collect();
-        let ids: BTreeSet<&EventId> = wanted.iter().map(|e| &e.id).collect();
+        let ids: BTreeSet<&str> = wanted.iter().map(|e| e.id.as_str()).collect();
         let mut rows = Vec::new();
         for e in &wanted {
-            if !have.contains_key(&e.id) && !self.stored(&e.id)? {
-                rows.push(e.clone());
+            if !have.contains_key(e.id.as_str())
+                && let Some(id) = self.unused(&e.id)?
+            {
+                rows.push(Event { id, ..e.clone() });
             }
         }
-        for e in have.values().filter(|e| !ids.contains(&e.id)) {
-            let gone = EventId::new(format!("{}~gone", e.id));
+        for e in have.values().filter(|e| !ids.contains(first_id(&e.id))) {
+            let gone = gone(&e.id);
             if !self.stored(&gone)? {
                 rows.push(Event {
                     id: gone,
@@ -591,6 +603,22 @@ impl Advisor<'_> {
             }
         }
         self.append_all(rows, now)
+    }
+
+    /// The id to add an event under: its own the first time, then `<id>~2` and so on, as a
+    /// row in the log keeps its id. None while one is stored and not taken back.
+    fn unused(&self, id: &EventId) -> Result<Option<EventId>> {
+        let mut next = id.clone();
+        for time in 2.. {
+            if !self.stored(&next)? {
+                return Ok(Some(next));
+            }
+            if !self.stored(&gone(&next))? {
+                return Ok(None);
+            }
+            next = EventId::new(format!("{id}~{time}"));
+        }
+        Ok(None)
     }
 
     fn stored(&self, id: &EventId) -> Result<bool> {
@@ -671,7 +699,7 @@ impl Advisor<'_> {
                     std::slice::from_ref(&p),
                 );
                 let raised = self.situations()?.into_iter().find(|s| {
-                    s.raised_by.as_ref() == Some(&asked)
+                    s.raised_by.as_ref().map(first_id) == Some(asked.as_str())
                         && matches!(s.state, State::Raised | State::Shown)
                 });
                 if let Some(s) = raised {

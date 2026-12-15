@@ -242,3 +242,55 @@ fn a_question_asked_through_the_agents_tool_raises_the_check_in_and_your_answer_
         "{open:?}"
     );
 }
+/// Issue #236, sentence 4: an agent that asks and goes on working closes its turn with the
+/// question still open. It is one question, so it has one check-in, raised from the record
+/// that asked it, and your answer closes that.
+#[test]
+fn a_turn_that_closes_after_its_check_in_was_raised_does_not_raise_it_again() {
+    let db = fresh("session-closes-late");
+    let world = world();
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    let dir = scratch("session-closes-late-log");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rollout.jsonl");
+    let whole = std::fs::read_to_string(fixture("codex-question.jsonl")).unwrap();
+    let (asking, closing) = whole.trim_end().rsplit_once('\n').unwrap();
+
+    // Asked at 15:08. At 16:10 the agent is still at work.
+    std::fs::write(&path, format!("{asking}\n")).unwrap();
+    let question = import(&db, &path, t("2026-12-11T15:30:00Z")).pop().unwrap();
+    assert_eq!(body(&question), "Who pays the return postage?");
+    d.tick(&templates(), &Silent, t("2026-12-11T16:10:00Z"))
+        .unwrap();
+    let raised = sessions(&d);
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert_eq!(raised[0].raised_by.as_ref(), Some(&question.id));
+
+    // Its turn closes at 17:20, and nothing comes in for another hour.
+    let closing = closing.replace("T15:20:00.000Z", "T17:20:00.000Z");
+    let log = format!("{asking}\n{closing}\n");
+    std::fs::write(&path, &log).unwrap();
+    import(&db, &path, t("2026-12-11T17:21:00Z"));
+    for now in ["2026-12-11T17:25:00Z", "2026-12-11T18:30:00Z"] {
+        d.tick(&templates(), &Silent, t(now)).unwrap();
+        let all = sessions(&d);
+        assert_eq!(all.len(), 1, "at {now}: {all:?}");
+        assert_eq!(all[0].state, CheckInState::Open, "at {now}");
+    }
+
+    // You answer it.
+    let answer = serde_json::json!({
+        "timestamp": "2026-12-11T19:00:00.000Z", "type": "event_msg",
+        "payload": {"type": "item_completed", "turn_id": "t3", "item": {
+            "type": "UserMessage", "id": "item-u9",
+            "content": [{"type": "text", "text": "They do."}]
+        }}
+    });
+    std::fs::write(&path, format!("{log}{answer}\n")).unwrap();
+    import(&db, &path, t("2026-12-11T19:01:00Z"));
+    d.tick(&templates(), &Silent, t("2026-12-11T19:05:00Z"))
+        .unwrap();
+    let all = sessions(&d);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].note.as_deref(), Some("closed by itself"));
+}

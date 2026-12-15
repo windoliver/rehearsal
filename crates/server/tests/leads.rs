@@ -385,6 +385,60 @@ fn a_lead_you_ignored_stays_ignored() {
     assert_eq!(code, 400, "{v}");
 }
 
+/// Points 3 and 6. One address can be who wrote and what the records are about.
+#[test]
+fn a_name_world_already_offers_or_you_ignored_is_not_a_subject_too() {
+    // `Cedar` writes to you. You write to `crew`, which never answers.
+    for (from, to, named) in [("cedar", "sam", "items"), ("sam", "crew", "held")] {
+        let who = if from == "sam" { to } else { from };
+        let w = World::new(&format!("leads-name-{who}"), &[]);
+        let add = || w.message(from, &[to], &address(who), &[]);
+        (0..3).for_each(|_| add());
+        let view = w.view();
+        let found = &view["found"]["data"];
+        assert_eq!(found[named][0]["identifier"], address(who), "{found}");
+        assert_eq!(w.totals(), [0, 0, 0, 0], "{who} is listed once: {found}");
+        let (_, all) = w.send("POST", "/map/leads", &json!({}));
+        assert_eq!(all["matched"], 1, "{all}");
+
+        w.act(json!({"action":"ignore","id":found[named][0]["id"]}));
+        add();
+        assert_eq!(w.totals(), [0, 0, 0, 0], "{who} stays ignored");
+        let (_, all) = w.send("POST", "/map/leads", &json!({}));
+        assert_eq!(all["matched"], 0, "{all}");
+    }
+}
+
+/// Points 3 and 5. A draft keeps every source behind its lead, not only those of the newest
+/// records on the screen.
+#[test]
+fn a_draft_from_a_lead_keeps_the_sources_of_all_its_records() {
+    let w = World::new("leads-sources", &["maya", "pia"]);
+    for source in ["private", "mail", "mail", "mail", "mail", "mail"] {
+        let from = [("source", Field::Text(source.into()))];
+        w.message("maya", &["sam", "pia"], "Harbour plans", &from);
+    }
+    let leads = w.leads();
+    let thing = json!({"mode":"thing","name":"Harbour plans","kind":"topic",
+        "sentence":"A survey.","answers":["Review","Weather","When will it finish?","mail"]});
+    let link = json!({"mode":"link","name":"works with","kind":"","sentence":"They work together.",
+        "answers":["up","strong"],"from":"maya","to":"pia"});
+    for (kind, input) in [("not_in_world", thing), ("missing_link", link)] {
+        let lead = &rows(&leads[kind])[0]["id"];
+        let draft = json!({"action":"draft","input":input,"lead":lead});
+        let saved = w.act(draft.clone());
+        assert_eq!(saved["sources"], json!(["mail", "private"]), "{kind}");
+        let edit = json!({"action":"draft","input":input,"replace":saved["id"]});
+        assert_eq!(
+            w.act(edit)["sources"],
+            saved["sources"],
+            "an edit drops none"
+        );
+        let (code, v) = w.send("POST", "/intake", &draft);
+        assert_eq!(code, 400, "a lead a draft covers starts no other: {v}");
+    }
+}
+
 /// Points 1 and 8.
 #[test]
 fn leads_come_by_importance_then_by_count_and_none_is_left_out_without_a_count() {

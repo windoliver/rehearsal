@@ -77,6 +77,14 @@ umask 077
 # Only temporary examples get the recorded random streams. The server also
 # checks its folder so that child processes cannot seed a personal world.
 unset REHEARSAL_EXAMPLE_ROOT REHEARSAL_EXAMPLE_SEED
+# Example mail, with its Monday, 7 December 2026, moved to last week's: an ask first read
+# two weeks after it was sent is not listed.
+recent() {
+  local back=$(($(date -u +%u) + 6)) monday tuesday
+  monday=$(days_ago "$back") tuesday=$(days_ago $((back - 1)))
+  sed "s/2026-12-07/$monday/g; s/2026-12-08/$tuesday/g" "integrations/examples/$1"
+}
+days_ago() { date -u -v-"$1"d +%F 2>/dev/null || date -u -d "$1 days ago" +%F; }
 screen=Today
 if [[ ${1:-} == calibration ]]; then
   data=$(mktemp -d "${TMPDIR:-/tmp}/rehearsal-calibration.XXXXXXXX")
@@ -110,7 +118,7 @@ elif [[ ${1:-} == demo || ${1:-} == map || ${1:-} == updates ]]; then
   # Replay exactly what the agent would hand in, without reading any account.
   "$bin" --data "$data" scope add demo-mail >/dev/null
   "$bin" --data "$data" scope allow demo-mail person maya@example.org >/dev/null
-  "$bin" --data "$data" ingest --stdin < integrations/examples/cedar-review.json >/dev/null
+  "$bin" --data "$data" ingest --stdin < <(recent cedar-review.json) >/dev/null
   # Use the same interview as a person at the terminal. Only these invented
   # answers in the fresh demo get an automatic confirmation.
   interview() { printf '%s\n' "$@" yes | "$bin" --data "$data" intake >/dev/null; }
@@ -127,7 +135,7 @@ elif [[ ${1:-} == demo || ${1:-} == map || ${1:-} == updates ]]; then
   if [[ $1 == updates ]]; then
     "$bin" --data "$data" scope add demo-operations >/dev/null
     "$bin" --data "$data" scope allow demo-operations person dispatch@example.org >/dev/null
-    "$bin" --data "$data" ingest --stdin < integrations/examples/cedar-operations.json >/dev/null
+    "$bin" --data "$data" ingest --stdin < <(recent cedar-operations.json) >/dev/null
   else
     "$bin" --data "$data" recommend "Demo · Should I ask Maya to review section two today?" --about maya --project cedar --wait 0 >/dev/null
   fi
