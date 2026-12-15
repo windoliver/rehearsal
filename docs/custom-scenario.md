@@ -68,6 +68,24 @@ You can search for a confirmed value with `rehearsal map find C-harbor`. Use `re
 
 If a folder still uses work pack 0.1.0, upgrade it from the repository root with `rehearsal --data "$folder" pack add packs/work` before using the new project fields.
 
+The preview lists a new name under `duplicates` when it may be something you already have: the same kind, and a name that is equal once case, punctuation and its own trailing acronym (such as HBM) are removed, or one name inside the other. Harbor billing and Harbor billing migration are such a pair. People are left out, because two people can share a name. Each pair comes with three choices. Copy one into a `duplicates` array in the file. `--apply` waits until every pair has one.
+
+```json
+{
+  "duplicates": [
+    {"entity": "harbor-billing", "same_as": "harbor-billing-migration"}
+  ]
+}
+```
+
+| Choice | Field | What it does |
+|---|---|---|
+| Same thing | `same_as` | Merges `entity` into the other one. The card keeps the other name, and has the identifiers and records of both. |
+| Part of | `part_of` | Adds a confirmed link from `entity` labelled “part of”. It starts as a weak push up. Change that on the card. |
+| Different | `different_from` | Keeps both, and does not ask about the pair again. |
+
+Swap the two IDs to keep the other name, or to reverse a part. Undo a merge in **World → Found in your records**. A draft is checked the same way. `rehearsal intake list` shows what it may be, and `rehearsal intake same`, `part-of` or `different` with the pair’s ID takes the choice.
+
 Set `folder` to the user's data folder and `world` to the proposed JSON path. Preview without links first if you need the new IDs. Reuse confirmed IDs for existing cards. A conflicting name or handle needs review.
 
 ```sh

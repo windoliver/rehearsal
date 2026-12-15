@@ -1917,7 +1917,8 @@ fn the_statements_counted_are_the_ones_on_the_card() {
                 .any(|n| n["id"] == *id)
         })
         .unwrap();
-    assert_eq!(counted(&map, root), listed(root) as u64, "merged");
+    // The merged card also lists the name the other one had (#186).
+    assert_eq!(counted(&map, root), listed(root) as u64 + 1, "merged");
     w.running.stop();
 }
 
@@ -2607,6 +2608,47 @@ fn record_identifiers_need_confirmation_and_removal_ungroups_the_asks() {
     w.running.stop();
 }
 
+/// #183, points 1 to 3, for a team: its channel is suggested from the records, and they
+/// join the team once you tie it.
+#[test]
+fn a_team_holds_its_channel_and_gets_the_records_in_it() {
+    let w = World::new(
+        "team-channel",
+        &["people", "work"],
+        &[],
+        &[("storage", "people/team", &[], &[])],
+    );
+    for n in 0..3 {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[
+                ("sender_id", "tom"),
+                ("source", "chat"),
+                ("thread_id", &format!("chat-{n}")),
+                ("channel_id", "C-storage"),
+                ("body_text", "The disks are full again."),
+            ],
+        );
+    }
+    assert_eq!(w.page("storage", 1)["total"], 0);
+    let world = w.get("/view/world");
+    let found = world["panels"]["found"]["data"]["identifiers"].as_array();
+    let channel = found.unwrap().iter().find(|d| d["field"] == "channel_id");
+    let channel = channel.unwrap_or_else(|| panic!("no channel to tie: {found:?}"));
+    assert_eq!(channel["value"], "C-storage");
+    assert_eq!(channel["count"], 3);
+    w.post(json!({"action":"tie","id":channel["id"],"entity":"storage"}));
+    assert_eq!(w.page("storage", 1)["total"], 3);
+    // A team's channel does not make the team a project in the weekly note.
+    let (code, note) = send_json(w.running.info(), "GET", "/status-note", &Value::Null);
+    assert_eq!(code, 200, "{note}");
+    let groups = note["groups"].as_array().unwrap();
+    assert!(groups.iter().all(|g| g["project"].is_null()), "{note}");
+    w.running.stop();
+}
+
 #[test]
 fn record_identifiers_match_only_their_fields_and_only_one_owner() {
     let w = World::new("identifier-fields", &["people", "work"], &[], &[]);
@@ -2809,6 +2851,147 @@ fn map_answers_include_confirmed_identifier_statements_until_removed() {
     let previous = &w.card("pier")["identifiers"][0];
     w.post(json!({"action":"untie","entity":"pier","previous":previous}));
     assert_eq!(find(), 0);
+    w.running.stop();
+}
+
+/// Issue 186. A short name for a project you have: one entity with the records of both,
+/// until you undo it. Every name, channel and message is invented.
+#[test]
+fn the_same_thing_under_two_names_has_the_records_of_both_until_undone() {
+    const LONG: &str = "harbor-billing-migration";
+    let w = World::new("two-names", &["people", "work"], &[], &[]);
+    let project = |name: &str, channel: &str| {
+        json!({"mode":"thing","kind":"work/project","name":name,"sentence":"Move the billing.",
+            "event":"It ships","dependencies":"Review","prediction":"Will it ship?","source":"Plan",
+            "identifiers":[{"field":"channel_id","value":channel,"source":"chat"}]})
+    };
+    let import = |entity: Value, duplicates: Value, apply: bool| {
+        let world = json!({"entities":[entity],"duplicates":duplicates});
+        w.post(json!({"action":"import","world":world,"apply":apply}))
+    };
+    import(
+        project("Harbor billing migration", "C-move"),
+        json!([]),
+        true,
+    );
+    for (channel, count) in [("C-move", 3), ("C-harbor", 2)] {
+        for _ in 0..count {
+            w.saw("message", LATELY, &[], &[("channel_id", channel)]);
+        }
+    }
+    // A message that only says the name joins nothing.
+    let said = [
+        ("subject", "Harbor billing"),
+        ("body_text", "Harbor billing"),
+    ];
+    w.saw("message", LATELY, &[], &said);
+
+    let short = project("Harbor billing", "C-harbor");
+    let plan = import(short.clone(), json!([]), false);
+    let pair = &plan["duplicates"][0];
+    assert_eq!(pair["other"], LONG, "{plan}");
+    let world = json!({"entities":[short],"duplicates":[]});
+    let unanswered = json!({"action":"import","world":world,"apply":true});
+    assert_eq!(
+        send_json(w.running.info(), "POST", "/intake", &unanswered).0,
+        400
+    );
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(w.page(LONG, 1)["total"], 3);
+
+    import(short, json!([pair["choices"]["Same thing"]]), true);
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(w.page(LONG, 1)["total"], 5);
+    // The card has the other name and its channel, and either name opens it.
+    let card = w.card(LONG);
+    let keys = card["identifiers"].as_array().unwrap();
+    let values: Vec<_> = keys.iter().map(|k| k["key"]["value"].as_str()).collect();
+    assert_eq!(
+        values,
+        [Some("C-move"), Some("Harbor billing"), Some("C-harbor")]
+    );
+    assert_eq!(keys[1]["key"]["field"], "name");
+    assert_eq!(keys[1]["since"], "2026-12-01T09:00:00Z");
+    assert_eq!(
+        card["statements"].as_array().unwrap().len() as u64,
+        card["node"]["totals"]["statements"]
+    );
+    assert_eq!(w.card("Harbor%20billing")["node"]["id"], LONG);
+    assert_eq!(w.map()["nodes"][0]["also"], json!(["Harbor billing"]));
+    // A channel that came with the other name can be taken off this card.
+    w.post(json!({"action":"untie","entity":LONG,"previous":keys[2]}));
+    assert_eq!(w.page(LONG, 1)["total"], 3);
+    w.post(json!({"action":"identify","entity":LONG,"identifier":keys[2]["key"]}));
+    assert_eq!(w.page(LONG, 1)["total"], 5);
+
+    let merges = || w.get("/view/world")["panels"]["found"]["data"]["merges"].clone();
+    assert_eq!(merges()[0]["actions"], json!(["Undo merge"]));
+    w.post(json!({"action":"undo","id":merges()[0]["id"]}));
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(w.page("harbor-billing", 1)["total"], 0);
+    assert_eq!(merges(), json!([]));
+    w.running.stop();
+}
+
+/// Issue 186, point 4. A draft from records is listed with the entity it may be.
+#[test]
+fn a_draft_from_records_is_shown_with_the_entity_it_may_already_be() {
+    let w = World::new(
+        "draft-names",
+        &["people", "delivery"],
+        &[],
+        &[(
+            "north-pier",
+            "delivery/supplier",
+            &[("name", "North Pier")],
+            &[],
+        )],
+    );
+    for name in ["North Pier Supplies", "Kestrel Freight", "Kestrel"] {
+        for _ in 0..2 {
+            w.saw("document", LATELY, &[], &[("counterparty", name)]);
+        }
+    }
+    let found = || w.get("/view/world")["panels"]["found"]["data"].clone();
+    let first = found();
+    let names = |list: &Value| -> Vec<String> {
+        let rows = list.as_array().unwrap().iter();
+        rows.map(|r| r["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        names(&first["items"]),
+        ["Kestrel", "Kestrel Freight"],
+        "{first}"
+    );
+    assert_eq!(
+        names(&first["merges"]),
+        ["North Pier Supplies and North Pier"]
+    );
+    let pair = &first["merges"][0];
+    assert_eq!(
+        pair["actions"],
+        json!(["Same thing", "Part of", "Different"])
+    );
+    // The terminal and the agent tools list the same pair.
+    let listed = w.post(json!({"action":"list"}));
+    let drafts = listed.as_array().unwrap().iter();
+    let alike: Vec<_> = drafts.filter(|d| d["alike"].is_array()).collect();
+    assert_eq!(alike.len(), 1);
+    assert_eq!(alike[0]["alike"][0]["id"], pair["id"]);
+    // Adding every draft of the kind leaves this one for its own choice.
+    // Two new names on the list that are alike are added, and asked about next.
+    let reviews = json!([first["items"][0]["review"], first["items"][1]["review"]]);
+    w.post(
+        json!({"action":"review","kind":"delivery/supplier","reviews":reviews,"decision":"add"}),
+    );
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(found()["merges"].as_array().unwrap().len(), 2);
+
+    w.post(json!({"action":"settle","id":pair["id"],"choice":"different"}));
+    let after = found();
+    assert_eq!(names(&after["merges"]), ["Kestrel Freight and Kestrel"]);
+    assert_eq!(names(&after["items"]), ["North Pier Supplies"]);
     w.running.stop();
 }
 

@@ -10,6 +10,7 @@ use crate::{
     map::{Wanted, filter::Filter},
     wire,
 };
+use advisor::situations::asks::PERSON;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -17,12 +18,16 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use intake::alike::Choice;
 use intake::{Intake, Interview, Statement};
-use kernel::nouns::{BeliefId, BeliefState};
+use kernel::nouns::{BeliefId, BeliefState, EntityId};
 use memory::Memory;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Default)]
 pub(crate) struct Routes {
@@ -163,6 +168,10 @@ enum Action {
     Undo {
         id: String,
     },
+    Settle {
+        id: String,
+        choice: Choice,
+    },
     Connection {
         entity: String,
         previous: intake::Link,
@@ -201,6 +210,7 @@ fn change<D: crate::remember::Door>(
     action: Action,
 ) -> Result<Value> {
     let mut out = json!({"ok":true});
+    let known = people(i);
     match action {
         Action::Import { world, apply } => {
             out = i.import_world(world, apply)?;
@@ -210,13 +220,14 @@ fn change<D: crate::remember::Door>(
         }
         Action::Draft { input, replace } => {
             let draft = i.revise(input, replace.as_deref())?;
-            out = json!(draft);
+            out = world::reviewed(i, vec![json!(draft)])?.remove(0);
             out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
-            return Ok(json!(pending));
+            let rows = pending.iter().map(|d| json!(d)).collect();
+            return Ok(json!(world::reviewed(i, rows)?));
         }
         Action::Confirm { id } => {
             if let Some(entity) = i.confirm_with_entity(&id)? {
@@ -251,6 +262,14 @@ fn change<D: crate::remember::Door>(
             i.merge(&id)?;
         }
         Action::Undo { id } => i.undo(&id)?,
+        Action::Settle { id, choice } => {
+            i.settle(&id, choice)?;
+            out["message"] = json!(match choice {
+                Choice::Same => "Merged. You can undo it in Found in your records.",
+                Choice::PartOf => "Linked as part of.",
+                Choice::Different => "Kept as two.",
+            });
+        }
         Action::Connection {
             entity,
             previous,
@@ -335,8 +354,23 @@ fn change<D: crate::remember::Door>(
         } => edit(s, i, &entity, id, Some(Statement { when, then }))?,
         Action::Delete { entity, id } => edit(s, i, &entity, id, None)?,
     }
+    let added = &people(i) - &known;
+    // The choice is saved. If this cannot read the records, the next pass still will.
+    if !added.is_empty()
+        && let Ok(stored) = i.records()
+    {
+        crate::situations::people_added(s, &added, &stored);
+    }
     s.events().publish("intake", json!({}));
     Ok(out)
+}
+
+fn people(i: &Intake<'_>) -> BTreeSet<EntityId> {
+    let entities = i.profiles.values().map(|p| &p.entity);
+    entities
+        .filter(|e| e.kind.as_str() == PERSON)
+        .map(|e| e.id.clone())
+        .collect()
 }
 
 fn edit(

@@ -68,6 +68,8 @@ export interface Totals {
 export interface GraphNode {
   id: Text;
   name: Text;
+  /** The names of what was merged into it. A search finds it by these too. */
+  also?: Text[];
   /** The kind without its pack's prefix, as the address of a card has it. */
   kind: Text;
   /** The id of its group. */
