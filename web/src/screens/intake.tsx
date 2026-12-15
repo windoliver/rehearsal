@@ -59,6 +59,9 @@ export function useIntake() {
   };
 }
 
+/** Your choice on two names that may be one thing, by its button. */
+export const CHOICES: Record<string, string> = { "Same thing": "same", "Part of": "part_of", Different: "different" };
+
 type Act = ReturnType<typeof useIntake>["act"];
 export type Start = { draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode; from?: string; to?: string; lead?: string };
 
@@ -206,7 +209,7 @@ export function Interview({
           <span>Start with a conversation in <a href="/sources">Sources</a>. For a missing person, project or link, choose <b>Add something</b>.</span>
         </>
       )}
-      {intake.pending?.map(({ input: d, id }, n) => (
+      {intake.pending?.map(({ input: d, id, alike }, n) => (
         <div key={id} className="stack">
           {n > 0 && <div className="hr" />}
           <div>
@@ -236,12 +239,26 @@ export function Interview({
             ))}
           </dl>
           {d.mode === "number" && <span className="src">Each end of the range will widen by 10% of its width.</span>}
+          {alike?.map((pair) => (
+            <div key={pair.id} className="stack">
+              <span><b>{pair.name}</b> may be <b>{pair.other_name}</b>. {pair.detail}</span>
+              <div className="actions">
+                {pair.actions.map((label) => (
+                  <button key={label} type="button" disabled={busy} className="btn btn-s" onClick={async () => {
+                    if (await act("settle", { id: pair.id, choice: CHOICES[label] }) && label !== "Different") onConfirmed(d.mode);
+                  }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
           <div className="actions">
-            <button type="button" disabled={busy} className="btn btn-p" onClick={async () => {
+            {!alike && <button type="button" disabled={busy} className="btn btn-p" onClick={async () => {
               if (await act("confirm", { id })) onConfirmed(d.mode);
             }}>
               Confirm
-            </button>
+            </button>}
             <button type="button" disabled={busy} className="btn" onClick={() => open({ draft: intake.pending![n] })}>
               Edit
             </button>

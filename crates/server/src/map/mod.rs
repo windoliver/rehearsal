@@ -799,7 +799,7 @@ fn count_statements<'a>(
             .entry(kind)
             .or_insert_with(|| card::targets(i, kind).len());
         tallies.entry(id).or_default().totals.statements +=
-            card::stated(p).len() + parts + p.identifiers.len();
+            card::stated(p).len() + parts + i.identifiers_of(id).len();
     }
     Ok(())
 }

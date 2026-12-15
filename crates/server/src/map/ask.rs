@@ -683,7 +683,9 @@ impl<'m> Asked<'m, '_> {
                 continue;
             }
             let mut on = vec![];
-            if holds(&n.name) {
+            // What was merged into it is found by the name it had too.
+            let mut also = self.i.merged.iter().filter(|(_, into)| into == id);
+            if holds(&n.name) || also.any(|(from, _)| holds(&self.i.profiles[from].name)) {
                 on.push("name");
             }
             if holds(&n.kind) {
@@ -700,8 +702,9 @@ impl<'m> Asked<'m, '_> {
                 let stated = card::stated(&self.i.profiles[*id]);
                 if said.get(*id) == Some(&true)
                     || stated.iter().filter_map(|p| p["part"].as_str()).any(&holds)
-                    || self.i.profiles[*id]
-                        .identifiers
+                    || self
+                        .i
+                        .identifiers_of(id)
                         .iter()
                         .any(|field| holds(&field.text()))
                 {
@@ -900,7 +903,8 @@ impl<'m> Asked<'m, '_> {
         let stated = card::stated(p);
         let stated = stated.iter().filter_map(|part| part["part"].as_str());
         out.extend(stated.map(|text| plainly(text.to_owned(), "stated")));
-        out.extend(p.identifiers.iter().map(|field| Statement {
+        let identifiers = self.i.identifiers_of(p.entity.id.as_str());
+        out.extend(identifiers.iter().map(|field| Statement {
             last: field.since.to_string(),
             ..plainly(field.text(), "stated")
         }));

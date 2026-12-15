@@ -2,6 +2,7 @@
 use crate::remember::Door;
 use crate::{Shared, views::Panel};
 use anyhow::Result;
+use intake::alike::{Alike, Choice};
 use intake::{Intake, Mode, questions};
 use kernel::nouns::Time;
 use kernel::schema::{Grounding, Target};
@@ -18,6 +19,30 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
             })
         }),
     }
+}
+
+/// Drafts as a client reviews them: each with the entities it may already be (#186).
+pub(super) fn reviewed(i: &Intake, drafts: &[intake::Draft]) -> Result<Vec<Value>> {
+    if drafts.is_empty() {
+        return Ok(vec![]);
+    }
+    let pairs = i.alike(drafts)?;
+    let rows = drafts.iter().map(|d| {
+        let mut row = json!(d);
+        let own = pairs.iter().filter(|p| p.draft.as_ref() == Some(&d.id));
+        let alike: Vec<_> = own.map(|p| pair(p, json!(p))).collect();
+        if !alike.is_empty() {
+            row["alike"] = json!(alike);
+        }
+        row
+    });
+    Ok(rows.collect())
+}
+
+fn pair(p: &Alike, mut row: Value) -> Value {
+    row["detail"] = json!(p.detail());
+    row["actions"] = json!(Choice::ALL.map(Choice::label));
+    row
 }
 
 pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
@@ -80,7 +105,13 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     let mut items = vec![];
     let mut held = vec![];
     let mut unclassified = vec![];
-    for d in proposals::<D>(s, i)? {
+    let counted = proposals::<D>(s, i)?;
+    let alike = i.alike(&counted)?;
+    for d in counted {
+        // It is listed with the entity it may be.
+        if alike.iter().any(|p| p.draft.as_ref() == Some(&d.id)) {
+            continue;
+        }
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
         if d.held_back {
             item["detail"] = json!(format!("{} · {} messages", d.input.sentence, d.count));
@@ -103,7 +134,14 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     let targets = i.identifier_targets()?;
     let identifiers = i.identifier_suggestions(&records, &targets)?;
     let mut merges = vec![];
+    for p in &alike {
+        let name = format!("{} and {}", p.name, p.other_name);
+        merges.push(pair(p, json!({"id":p.id,"name":name})));
+    }
     for m in i.merges()? {
+        if alike.iter().any(|p| p.id == m.id) {
+            continue;
+        }
         let (Some(a), Some(b)) = (i.profiles.get(&m.from), i.profiles.get(&m.into)) else {
             continue;
         };
@@ -148,7 +186,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
             "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets})),
-            "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
+            "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":reviewed(i, &drafts)?,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),
     )

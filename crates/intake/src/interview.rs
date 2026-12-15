@@ -148,12 +148,26 @@ impl Interview {
             slug(&self.from)
         } else {
             let id = slug(&self.name);
-            // Distinct addresses (or two model-supplied display names) can
-            // have the same slug. Never replace another correspondent's card.
-            if self.mode == Mode::Record && i.profiles.contains_key(&id) {
-                format!("item-{}", &kernel::ledger::digest(&self.from)[..16])
-            } else {
-                id
+            let Some(taken) = i.profiles.get(&id) else {
+                return id;
+            };
+            let other_name = |p: &Profile| p.name.trim() != self.name.trim();
+            match self.mode {
+                // Distinct addresses (or two model-supplied display names) can
+                // have the same slug. Never replace another correspondent's card.
+                Mode::Record => format!("item-{}", &kernel::ledger::digest(&self.from)[..16]),
+                // One name written two ways is a pair to ask about (#186).
+                Mode::Thing | Mode::Number
+                    if taken.entity.kind.as_str() == self.kind_id(i)
+                        && other_name(taken)
+                        && crate::alike::alike(&taken.name, &self.name).is_some() =>
+                {
+                    (2..)
+                        .map(|n| format!("{id}-{n}"))
+                        .find(|id| i.profiles.get(id).is_none_or(|p| !other_name(p)))
+                        .expect("some number is free")
+                }
+                _ => id,
             }
         }
     }

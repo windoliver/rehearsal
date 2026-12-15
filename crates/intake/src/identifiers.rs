@@ -78,6 +78,31 @@ pub struct Suggestion<'a> {
 }
 
 impl Intake<'_> {
+    /// The identifiers on the card of an entity: its own, those of each entity merged
+    /// into it, and the name that one had. A name is kept to be read and looked up by
+    /// you. No record joins by it.
+    pub fn identifiers_of(&self, id: &str) -> Vec<ConfirmedIdentifier> {
+        let own = self.profiles.get(id).into_iter();
+        let mut out: Vec<_> = own.flat_map(|p| p.identifiers.iter().cloned()).collect();
+        for (alias, _) in self.merged.iter().filter(|(_, into)| *into == id) {
+            let (Some(p), Some(since)) = (self.profiles.get(alias), self.merged_at.get(alias))
+            else {
+                continue;
+            };
+            if !crate::alike::is_person(&p.entity.kind) {
+                let name = RecordIdentifier {
+                    source: "Merged in World".into(),
+                    account_id: String::new(),
+                    field: "name".into(),
+                    value: p.name.clone(),
+                };
+                out.push(name.stated(*since));
+            }
+            out.extend(p.identifiers.iter().cloned());
+        }
+        out
+    }
+
     pub fn record_index(&self) -> Index<'_> {
         let mut index = Index::new(&self.schema);
         for (id, p) in &self.profiles {
@@ -199,7 +224,10 @@ impl Intake<'_> {
             .context("Unknown kind")?;
         validate(kind, std::iter::once(&identifier))?;
         ensure!(
-            !p.identifiers.iter().any(|i| i.key == identifier),
+            !self
+                .identifiers_of(entity)
+                .iter()
+                .any(|i| i.key == identifier),
             "That identifier is already on the card"
         );
         p.identifiers.push(identifier.stated(self.now));
@@ -212,13 +240,17 @@ impl Intake<'_> {
         previous: &ConfirmedIdentifier,
     ) -> Result<()> {
         ensure!(!self.merged.contains_key(entity), "Use the current card");
-        let mut p = self.profiles.get(entity).context("Unknown entity")?.clone();
-        let at = p
-            .identifiers
+        ensure!(self.profiles.contains_key(entity), "Unknown entity");
+        // The card also shows those of the entities merged into this one.
+        let mut p = self
+            .profiles
             .iter()
-            .position(|key| key == previous)
-            .context("That identifier changed. Reopen the card.")?;
-        p.identifiers.remove(at);
+            .filter(|(id, _)| self.merged.get(*id).unwrap_or(id) == entity)
+            .map(|(_, p)| p)
+            .find(|p| p.identifiers.contains(previous))
+            .context("That identifier changed. Reopen the card.")?
+            .clone();
+        p.identifiers.retain(|key| key != previous);
         self.save_profile(p)
     }
 }

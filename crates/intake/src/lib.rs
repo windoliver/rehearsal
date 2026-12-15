@@ -2,6 +2,7 @@
 //! explicitly authored YAML file crosses into the versioned world.
 #![forbid(unsafe_code)]
 
+pub mod alike;
 mod files;
 pub mod identifiers;
 mod interview;
@@ -30,6 +31,8 @@ pub struct Intake<'a> {
     pub schema: Schema,
     pub profiles: BTreeMap<String, Profile>,
     pub merged: BTreeMap<String, String>,
+    /// When each of those was merged.
+    merged_at: BTreeMap<String, Time>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -196,15 +199,32 @@ impl Intake<'_> {
             .remove(id)
             .flatten()
             .ok_or_else(|| anyhow::anyhow!("No such pending draft"))?;
-        if d.count > 0 {
-            ensure!(
-                self.current_counts()?
-                    .iter()
-                    .any(|found| d.matches_count(found)),
-                CHANGED
+        if let Some(pair) = self
+            .alike(std::slice::from_ref(&d))?
+            .iter()
+            .find(|p| p.draft.is_some())
+        {
+            anyhow::bail!(
+                "{} may be {}. Choose Same thing, Part of or Different first",
+                pair.name,
+                pair.other_name
             );
         }
+        self.recount(&d)?;
         self.confirm_draft(d)
+    }
+
+    /// A draft counted from records is confirmed only as it was reviewed.
+    fn recount(&self, d: &Draft) -> Result<()> {
+        ensure!(
+            d.count == 0
+                || self
+                    .current_counts()?
+                    .iter()
+                    .any(|found| d.matches_count(found)),
+            CHANGED
+        );
+        Ok(())
     }
 
     fn confirm_draft(&mut self, d: Draft) -> Result<Option<String>> {
@@ -222,8 +242,19 @@ impl Intake<'_> {
     pub fn review(&mut self, kind: &str, reviews: &[String], decision: Decision) -> Result<()> {
         let mut log = self.log()?;
         let mut drafts = Vec::new();
-        for found in self.current_counts()? {
-            if found.unclassified || found.held_back || found.input.kind != kind {
+        let counts = self.current_counts()?;
+        // Each of these has a choice of its own.
+        let alike: BTreeSet<_> = self
+            .alike(&counts)?
+            .into_iter()
+            .filter_map(|p| p.draft)
+            .collect();
+        for found in counts {
+            if found.unclassified
+                || found.held_back
+                || found.input.kind != kind
+                || alike.contains(&found.id)
+            {
                 continue;
             }
             let d = log.remove(&found.id).flatten().context(CHANGED)?;

@@ -247,6 +247,7 @@ impl<'a> Intake<'a> {
             schema,
             profiles: BTreeMap::new(),
             merged: BTreeMap::new(),
+            merged_at: BTreeMap::new(),
         };
         i.refresh_merges()?;
         let rows: Vec<(String, String, String, String)> = db.read_sql(|c| {
@@ -486,9 +487,7 @@ impl<'a> Intake<'a> {
             if into == id.as_str()
                 && let Some(other) = self.profiles.get(alias)
             {
-                for (k, v) in &other.entity.keys {
-                    projected.keys.insert(format!("{alias}:{k}"), v.clone());
-                }
+                projected.keys.extend(known_by(alias, other));
             }
         }
         self.db.put_entity(&projected, self.now)?;
@@ -593,6 +592,15 @@ impl<'a> Intake<'a> {
     }
 }
 
+/// What a merged entity adds to the one that keeps it: its keys, and its name. A
+/// person's name identifies no one, so it is not added.
+fn known_by(from: &str, alias: &Profile) -> impl Iterator<Item = (String, String)> {
+    let name = (!crate::alike::is_person(&alias.entity.kind)).then_some(("alias", &alias.name));
+    let keys = alias.entity.keys.iter().map(|(k, v)| (k.as_str(), v));
+    keys.chain(name)
+        .map(move |(k, v)| (format!("{from}:{k}"), v.clone()))
+}
+
 fn build(
     mut schema: Schema,
     profiles: &BTreeMap<String, Profile>,
@@ -604,12 +612,10 @@ fn build(
         .collect();
     let mut relations = vec![];
     for (from, into) in merged {
-        if let Some(alias) = entities.remove(&EntityId::new(from))
+        if entities.remove(&EntityId::new(from)).is_some()
             && let Some(target) = entities.get_mut(&EntityId::new(into))
         {
-            for (k, v) in alias.keys {
-                target.keys.insert(format!("{from}:{k}"), v);
-            }
+            target.keys.extend(known_by(from, &profiles[from]));
         }
     }
     for (id, p) in profiles {

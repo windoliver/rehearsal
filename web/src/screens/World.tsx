@@ -6,7 +6,7 @@ import { Methods } from "./decision/Library";
 import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
-import { Interview, useIntake, type Start } from "./intake";
+import { CHOICES, Interview, useIntake, type Start } from "./intake";
 import { Leads, useLook } from "./Leads";
 import { Link } from "../app/Link";
 import { navigate } from "../app/router";
@@ -226,6 +226,7 @@ export function World({ which }: { which: string }) {
   }
   function decide(item: Proposal, label: string) {
     if (label === "Define a kind") return open({ id: item.id, name: item.name });
+    if (CHOICES[label]) return void act("settle", { id: item.id, choice: CHOICES[label] });
     const action = label === "Add" || label === "Add as team" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
     void act(action, { id: item.id });
   }
