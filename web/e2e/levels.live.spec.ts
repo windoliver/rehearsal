@@ -99,7 +99,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   if (!data) return;
   cli(["down"]);
-  rmSync(data, { recursive: true, force: true });
+  rmSync(data, { recursive: true, force: true, maxRetries: 5 });
 });
 
 /** Sign in, and open an address of the map. */
