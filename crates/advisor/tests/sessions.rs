@@ -170,3 +170,75 @@ fn a_session_whose_last_turn_asks_nothing_raises_no_check_in() {
         .unwrap();
     assert!(sessions(&d).is_empty(), "{:?}", sessions(&d));
 }
+
+/// Issue #236, sentences 1, 2 and 4: a question asked through the agent's question tool
+/// raises the same check-in, quoting it, though the turn is not over; your answer in the
+/// session closes it.
+#[test]
+fn a_question_asked_through_the_agents_tool_raises_the_check_in_and_your_answer_closes_it() {
+    let db = fresh("session-tool-question");
+    let world = world();
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    let path = fixture("claude-code-question.jsonl");
+    let asking = import(&db, &path, t("2026-12-10T10:06:00Z")).pop().unwrap();
+    let waits = asking.at.plus(SESSION_WAITS);
+    d.tick(&templates(), &Silent, waits.plus(kernel::nouns::Span(-60)))
+        .unwrap();
+    assert!(sessions(&d).is_empty(), "{:?}", sessions(&d));
+    d.tick(&templates(), &Silent, waits.plus(kernel::nouns::Span(60)))
+        .unwrap();
+    let raised = sessions(&d);
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert!(
+        raised[0]
+            .text
+            .contains("“Where should sign-ups go? Pick a colour for the button”"),
+        "{}",
+        raised[0].text
+    );
+    assert_eq!(raised[0].raised_by.as_ref(), Some(&asking.id));
+
+    let dir = scratch("session-tool-answered");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut more = std::fs::read_to_string(&path).unwrap();
+    more.push_str(
+        &serde_json::json!({
+            "type": "user", "uuid": "u9", "timestamp": "2026-12-10T12:00:00.000Z",
+            "sessionId": "5f0c1d2e-0000-4000-8000-00000000c1a5",
+            "cwd": "/home/sam/projects/kite", "isSidechain": false,
+            "message": {"role": "user", "content": [
+                {"tool_use_id": "toolu_q2", "type": "tool_result", "content": "answered"}
+            ]},
+            "toolUseResult": {"answers": {"Where should sign-ups go?": "The mail list"}}
+        })
+        .to_string(),
+    );
+    more.push('\n');
+    let answered = dir.join("answered.jsonl");
+    std::fs::write(&answered, more).unwrap();
+    import(&db, &answered, t("2026-12-10T12:01:00Z"));
+    d.tick(&templates(), &Silent, t("2026-12-10T12:05:00Z"))
+        .unwrap();
+    let c = &sessions(&d)[0];
+    assert_eq!(c.state, CheckInState::Closed);
+    assert_eq!(c.note.as_deref(), Some("closed by itself"));
+
+    // Codex goes on working after it asks: its turn closed, and the question still waits.
+    import(
+        &db,
+        &fixture("codex-question.jsonl"),
+        t("2026-12-11T15:21:00Z"),
+    );
+    d.tick(&templates(), &Silent, t("2026-12-11T17:00:00Z"))
+        .unwrap();
+    let open: Vec<String> = sessions(&d)
+        .into_iter()
+        .filter(|c| c.state == CheckInState::Open)
+        .map(|c| c.text)
+        .collect();
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(
+        open[0].contains("“Who pays the return postage?”"),
+        "{open:?}"
+    );
+}
