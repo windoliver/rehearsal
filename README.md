@@ -8,15 +8,23 @@
 
 ## Quickstart
 
+**No Rust compiler, Node.js, or repository checkout required.** [Download the app](https://github.com/windoliver/rehearsal/releases/latest) for macOS (Apple silicon or Intel) or Linux (x86-64 or ARM64, glibc 2.35+).
+
 Paste this into **Claude Code** or **Codex**.
 
 ```text
-Set up https://github.com/windoliver/rehearsal locally, open it in my browser,
-and help me compare my first decision. Ask before importing anything.
+Install the prebuilt Rehearsal app following the agent instructions in
+https://github.com/windoliver/rehearsal/blob/main/docs/install.md
+Open it in my browser and help me compare my first decision. Ask before importing anything.
 ```
 
-Already in this repository? Send `/rehearsal` in Claude Code or `$rehearsal` in Codex.
+**Prefer the terminal?** Run these commands and open the link in your browser. Keep the link and recovery phrase private.
 
-Try a sample or approve one conversation or file. Choose **Watch comparison** to see a People simulation. Later, select a score in **Ledger** to compare the forecast with the outcome.
+```sh
+curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.sh | sh
+~/.local/bin/rehearsal up
+```
+
+**Want the newest demo features?** The videos show features added after v0.1.0, including **Watch comparison** and Ledger replays. To [build from source](docs/getting-started.md#build-tools), open this repository in Claude Code and send `/rehearsal`, or in Codex and send `$rehearsal`.
 
 [Install guide](docs/install.md) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)
