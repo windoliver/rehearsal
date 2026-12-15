@@ -672,7 +672,7 @@ export function LiveCompare({ id }: { id: string }) {
                 {v.gaps?.map((g) => (
                   <details key={g.other} className="comparison-gap">
                     <summary>
-                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">Still need outcomes for one or both choices</b>}
+                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">Untested</b>}
                     </summary>
                     {explain(g.why) ?? "Both choices have a settled record."}
                   </details>

@@ -70,6 +70,19 @@ test.describe("every panel renders filled, empty, loading and failed from fixtur
   });
 });
 
+// UI audit: an empty panel said it was empty twice, and World gave the same instruction
+// above and below the map.
+test("a screen says each thing once", async ({ page }) => {
+  await open(page, "/ledger", "empty");
+  const chart = panel(page, "ledger", "reliability");
+  await expect(chart.locator("[data-empty]")).toHaveText("Nothing to plot until forecasts are scored.");
+  await expect(chart.locator("h2 span")).toHaveCount(0);
+  await open(page, "/world");
+  const map = page.getByRole("region", { name: "Knowledge map" });
+  await expect(map).toContainText("Choose a group, then an entity");
+  await expect(map).not.toContainText("Choose a group to see what is inside");
+});
+
 test.describe("every row of “Where each feature lives” has its panel", () => {
   const FEATURES: Array<[string, string, string, string, RegExp[]]> = [
     ["Situations, choices, a pick or the reason there is none", "/today", "today", "situations", [/Atlas migration will miss/, /Ahead · no pick over B/, /Renew/]],

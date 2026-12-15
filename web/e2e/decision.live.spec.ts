@@ -236,7 +236,10 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "today");
   await link(page, "Compare choices").first().click();
   await expect(page.locator("main")).toContainText("80% interval", { timeout: 180000 });
-  await expect(page.locator(".comparison-gap").first()).toContainText("Still need outcomes for one or both choices", { timeout: 180000 });
+  const gap = page.locator(".comparison-gap").first();
+  await expect(gap.locator(".tag")).toHaveText("Untested", { timeout: 180000 });
+  await gap.locator("summary").click();
+  await expect(gap).toContainText("no settled record yet for choices of type");
   await expect(
     page
       .locator(".cmp tr")
@@ -349,7 +352,9 @@ test("World reviews recalled statements as drafts before use", async ({ page, ch
   await methods.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(methods).toContainText("Choice · Send now · People");
   await page.goto(new URL("/world/person/ann", page.url()).href);
-  await expect(page.locator("main")).toContainText("0 untested");
+  // No forecast about Ann went untested, so her beliefs say nothing about it.
+  await expect(page.locator('[data-panel="entity.beliefs"]')).toHaveAttribute("data-state", /filled|empty/);
+  await expect(page.locator("main")).not.toContainText("untested.");
   await expect(page.locator("main")).not.toContainText("A choice you passed over cited these rows");
   await page.getByText("How this is modeled", { exact: true }).click();
   await expect(page.getByLabel("Review with")).toContainText("Offer two dates.");
