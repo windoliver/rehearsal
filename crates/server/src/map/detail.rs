@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::join::Part;
 use super::records::{self, Places};
-use super::{CAPS, Known, Model, Node, plain, rank, seen_together, when};
+use super::{CAPS, Common, Known, Link, Model, Node, plain, rank, when};
 use crate::Shared;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -24,7 +24,8 @@ pub struct Entity {
     /// Why it ranks where it does, in counts.
     pub why: String,
     pub details: Details,
-    /// Those waiting for you first, then those seen together, then the links you confirmed.
+    /// Those waiting for you first, then those seen together, then the links you confirmed,
+    /// then those with only something in common.
     pub links: Vec<Linked>,
     /// Its newest records.
     pub recent: Vec<Recent>,
@@ -86,8 +87,16 @@ pub struct Linked {
     pub strength: Option<String>,
     pub since: String,
     pub records: usize,
+    pub common: Option<Common>,
     /// The filters in the address keep it.
     pub drawn: bool,
+}
+
+impl Linked {
+    /// The records that name both ends, then those that hold what the two have in common.
+    pub(super) fn weight(&self) -> (usize, usize) {
+        (self.records, self.common.as_ref().map_or(0, |c| c.records))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -128,7 +137,7 @@ pub(super) fn excerpt(raw: &str, n: usize) -> String {
     s
 }
 
-fn sentence(s: &str) -> String {
+pub(super) fn sentence(s: &str) -> String {
     let mut chars = s.chars();
     chars
         .next()
@@ -297,68 +306,41 @@ impl<'a> Model<'a> {
     }
 
     pub(super) fn links_of(&self, i: &Intake<'_>, id: &str) -> Vec<Linked> {
-        let end = |other: &str| {
+        let linked = |l: &Link| {
+            let other = if l.to == id { &l.from } else { &l.to };
             let p = &i.profiles[other];
-            (
-                p.name.clone(),
-                super::kind_name(p.entity.kind.as_str()).to_owned(),
-            )
+            Linked {
+                id: other.clone(),
+                name: p.name.clone(),
+                kind: super::kind_name(p.entity.kind.as_str()).to_owned(),
+                relation: l.kind.clone(),
+                label: l.label.clone(),
+                about: l.about.clone(),
+                incoming: l.known != Known::Observed && l.to == id,
+                known: l.known,
+                direction: l.direction.clone(),
+                strength: l.strength.clone(),
+                since: l.since.clone(),
+                records: l.records,
+                common: l.common.clone(),
+                drawn: l.drawn,
+            }
         };
-        let mut out: Vec<Linked> = self
-            .map
-            .links
-            .iter()
+        let listed = self.map.links.iter();
+        let mut out: Vec<Linked> = listed
             .filter(|l| l.from == id || l.to == id)
-            .map(|l| {
-                let incoming = l.known != Known::Observed && l.to == id;
-                let other = if l.to == id { &l.from } else { &l.to };
-                let (name, kind) = end(other);
-                Linked {
-                    id: other.clone(),
-                    name,
-                    kind,
-                    relation: l.kind.clone(),
-                    label: l.label.clone(),
-                    about: l.about.clone(),
-                    incoming,
-                    known: l.known,
-                    direction: l.direction.clone(),
-                    strength: l.strength.clone(),
-                    since: l.since.clone(),
-                    records: l.records,
-                    drawn: l.drawn,
-                }
-            })
+            .map(linked)
             .collect();
         // The whole map leaves some pairs out. Here there is one side, so each of them has
         // room.
-        for (a, b) in self.unlisted.iter().filter(|(a, b)| *a == id || *b == id) {
-            let other = if *a == id { b } else { a };
-            let (name, kind) = end(other);
-            let pair = &self.pairs[&(*a, *b)];
-            out.push(Linked {
-                id: (*other).to_owned(),
-                name,
-                kind,
-                relation: super::SEEN.into(),
-                label: seen_together(pair.records),
-                about: super::SEEN_ABOUT.into(),
-                incoming: false,
-                known: Known::Observed,
-                direction: None,
-                strength: None,
-                since: pair.since.to_string(),
-                records: pair.records,
-                drawn: self
-                    .filter
-                    .keeps([a, b], Known::Observed, super::SEEN, None),
-            });
-        }
+        let unlisted = self.unlisted.iter().filter(|(a, b)| *a == id || *b == id);
+        out.extend(unlisted.map(|(a, b)| linked(&self.seen(a, b))));
         // Links you stated keep the order you made them in.
-        out.sort_by_key(|l| match l.known {
-            Known::Assumed => (0, String::new()),
-            Known::Observed => (1, l.id.clone()),
-            Known::Confirmed => (2, String::new()),
+        out.sort_by_key(|l| match (l.known, l.records) {
+            (Known::Assumed, _) => (0, String::new()),
+            (Known::Confirmed, _) => (2, String::new()),
+            (Known::Observed, 0) => (3, l.id.clone()),
+            (Known::Observed, _) => (1, l.id.clone()),
         });
         out
     }

@@ -126,6 +126,13 @@ fn found(v: &Value) -> String {
     out
 }
 
+/// How many records are behind a link: those with both ends, and those that hold what the
+/// two have in common.
+fn behind(v: &Value) -> String {
+    let count = |v: &Value| v["records"].as_u64().unwrap_or_default();
+    records(&json!({"records": count(v) + count(&v["common"])}))
+}
+
 fn tie(v: &Value) -> String {
     let arrow = match text(v, "known") {
         "confirmed" => "→",
@@ -138,7 +145,7 @@ fn tie(v: &Value) -> String {
         named(&v["from"]),
         named(&v["to"]),
         text(v, "known"),
-        records(v)
+        behind(v)
     )
 }
 

@@ -25,9 +25,9 @@ export interface MapCaps {
   topics: Count;
   /** Of each type of what is attached to an expanded entity. */
   attached: Count;
-  /** The most entities on one record that links each pair of them. */
+  /** The most entities on one record, or with one thing in common, that links each pair of them. */
   crowd: Count;
-  /** Pairs seen together in `links`. */
+  /** Pairs seen in records in `links`. */
   pairs: Count;
 }
 
@@ -103,14 +103,22 @@ export interface GraphNode {
 }
 
 /**
- * How a link is known. You confirmed it, or both ends are on the same records and
- * nothing more is claimed, or it is a draft you have neither confirmed nor ignored.
- * Only confirmed links reach a simulation.
+ * How a link is known. You confirmed it, or both ends are on the same records or their
+ * records hold the same thing, and nothing more is claimed, or it is a draft you have
+ * neither confirmed nor ignored. Only confirmed links reach a simulation.
  */
 export type Known = "confirmed" | "observed" | "assumed";
 
 /** How strong you said a link is. */
 export type Strength = "weak" | "medium" | "strong";
+
+/** What other records of two entities both hold: a file, a link address, a channel or a meeting series. */
+export interface Common {
+  /** In words: "same channel in 3 records". */
+  label: Text;
+  /** The records that hold it, without those that name both. */
+  records: Count;
+}
 
 export interface GraphLink {
   from: Text;
@@ -123,17 +131,20 @@ export interface GraphLink {
   known: Known;
   direction: "up" | "down" | null;
   strength: Strength | null;
-  /** When it began: the time you gave, the first record with both, or when you drafted it. */
+  /** When it began: the time you gave, the first record with both, when both were first on
+   * what they have in common, or when you drafted it. */
   since: Text;
   /** Records that name both ends. */
   records: Count;
+  /** With no record that names both, this is what links them. */
+  common: Common | null;
   /** The filters in the address keep it. Without any, every link is drawn. */
   drawn: boolean;
 }
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 5;
+  version: 6;
   /** The graph in words, for a screen reader. */
   description: Text;
   /** Prefer active entities, then the last exchange, then the newest record. */
@@ -141,13 +152,13 @@ export interface Graph {
   caps: MapCaps;
   groups: GraphGroup[];
   nodes: GraphNode[];
-  /** Every confirmed link, then every assumed one, then the pairs with the most records together. */
+  /** Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common. */
   links: GraphLink[];
   /** The kinds of link there are, for a filter to name. */
   relations: Text[];
   /** Links the filters in the address leave undrawn, in `links` or not. */
   hidden: Count;
-  /** The other pairs seen together. The card of each end still lists them. */
+  /** The other pairs seen in records. The card of each end still lists them. */
   unlisted: Count;
   /** Those you exchange messages with, most messages first. */
   contacts: Text[];
@@ -198,7 +209,7 @@ export interface GraphEntity {
   /** Why it ranks where it does, in counts: "3 of 40. 2 outgoing links." */
   why: Text;
   details: Details;
-  /** Those waiting for you first, then those seen together, then the links you confirmed. */
+  /** Those waiting for you first, then those seen together, then the links you confirmed, then those with only something in common. */
   links: Linked[];
   recent: { at: At; direction: string; source: string; title: string; body: string }[];
   topics: { name: string; count: number }[];
@@ -244,7 +255,7 @@ export interface Tie extends Omit<GraphLink, "from" | "to" | "kind" | "drawn"> {
 
 /** Worth a look, and not a fact. */
 export interface Lead {
-  lead: "missing_link" | "not_in_world" | "much_depends";
+  lead: "missing_link" | "not_in_world" | "much_depends" | "should_talk";
   entities: Named[];
   /** What is not in World yet, in the words of the records. */
   name: Text | null;
@@ -286,7 +297,7 @@ export interface Passage {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 5;
+  version: 6;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;

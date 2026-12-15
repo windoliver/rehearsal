@@ -440,6 +440,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 }
 .led th.num, .led td.p { text-align: right; font-variant-numeric: tabular-nums; }
 .led tr.was td { color: var(--ink-2); }
+.led tr[aria-current] td { background: var(--accent-wash); }
+.led tr[aria-current] td:first-child { box-shadow: inset 3px 0 var(--accent); }
 .led td small { display: block; font-weight: 400; color: var(--ink-2); font-size: var(--t-s); margin-top: 3px; }
 .res { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
 .res svg { width: 13px; height: 13px; }

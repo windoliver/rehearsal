@@ -20,7 +20,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "strength" => json!({"type":"string","enum":["weak","medium","strong"]}),
                 "direction" => json!({"type":"string","enum":["in","out","up","down"]}),
                 "lead" => {
-                    json!({"type":"string","enum":["missing_link","not_in_world","much_depends"]})
+                    json!({"type":"string","enum":["missing_link","not_in_world","much_depends","should_talk"]})
                 }
                 _ => json!({"type":"string"}),
             }
