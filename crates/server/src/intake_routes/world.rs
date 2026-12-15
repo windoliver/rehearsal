@@ -2,6 +2,7 @@
 use crate::remember::Door;
 use crate::{Shared, map::filter::Filter, views::Panel};
 use anyhow::Result;
+use intake::alike::{Alike, Choice};
 use intake::{Intake, Mode, questions};
 use kernel::nouns::Time;
 use kernel::schema::{Grounding, Target};
@@ -18,6 +19,31 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
             })
         }),
     }
+}
+
+/// Drafts as a client reviews them: each with the entities it may already be (#186). Any
+/// row with the `id` of a draft that waits will do, whoever drafted it.
+pub(super) fn reviewed(i: &Intake, mut rows: Vec<Value>) -> Result<Vec<Value>> {
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let pairs = i.alike(&i.waiting()?)?;
+    for row in &mut rows {
+        let own = pairs
+            .iter()
+            .filter(|p| p.draft.as_deref() == row["id"].as_str());
+        let alike: Vec<_> = own.map(|p| pair(p, json!(p))).collect();
+        if !alike.is_empty() {
+            row["alike"] = json!(alike);
+        }
+    }
+    Ok(rows)
+}
+
+fn pair(p: &Alike, mut row: Value) -> Value {
+    row["detail"] = json!(p.detail());
+    row["actions"] = json!(Choice::ALL.map(Choice::label));
+    row
 }
 
 pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> Result<Value> {
@@ -82,7 +108,12 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let mut items = vec![];
     let mut held = vec![];
     let mut unclassified = vec![];
+    let alike = i.alike(&i.adds(&proposals))?;
     for d in proposals {
+        // It is listed with the entity it may be.
+        if alike.iter().any(|p| p.draft.as_ref() == Some(&d.id)) {
+            continue;
+        }
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
         if d.held_back {
             item["detail"] = json!(format!("{} · {} messages", d.input.sentence, d.count));
@@ -105,13 +136,21 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let targets = i.identifier_targets()?;
     let identifiers = i.identifier_suggestions(&records, &targets)?;
     let mut merges = vec![];
+    for p in &alike {
+        let name = format!("{} and {}", p.name, p.other_name);
+        merges.push(pair(p, json!({"id":p.id,"name":name})));
+    }
     for m in i.merges()? {
+        if alike.iter().any(|p| p.id == m.id) {
+            continue;
+        }
         let (Some(a), Some(b)) = (i.profiles.get(&m.from), i.profiles.get(&m.into)) else {
             continue;
         };
         merges.push(json!({"id":m.id,"name":format!("{} and {}",a.name,b.name),"detail":m.signals.join(" · "),"actions":if m.active{vec!["Undo merge"]}else{vec!["Merge","Keep apart"]}}));
     }
-    let drafts: Vec<_> = i.drafts()?.into_iter().filter(|d| d.count == 0).collect();
+    let drafts = i.drafts()?.into_iter().filter(|d| d.count == 0);
+    let drafts = reviewed(i, drafts.map(|d| json!(d)).collect())?;
     let prompts: BTreeMap<_, _> = [
         Mode::Kind,
         Mode::Thing,

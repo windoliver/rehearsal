@@ -81,7 +81,9 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
     navigate(params.size ? "/world?" + params : "/world");
   }
   const words = query.trim().toLowerCase();
-  const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(words));
+  const says = (text: string) => text.toLowerCase().includes(words);
+  const called = (n: GraphNode) => n.also?.find(says);
+  const matches = graph.nodes.filter((n) => says(n.name + " " + n.kind) || called(n));
   function toggleQuiet() {
     if (showQuiet) {
       params.delete("quiet");
@@ -176,7 +178,7 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
             {matches.slice(0, graph.caps.results).map((n) => (
               <button key={n.id} aria-label={"Show " + n.name} aria-description={quietLabel(n)}
                 onMouseDown={(e) => e.preventDefault()} onClick={() => visit(n.id)}>
-                {n.name} <small>{n.kind}{n.state === "quiet" && " · " + quietLabel(n)}</small>
+                {n.name} <small>{n.kind}{!says(n.name) && called(n) && " · also called " + called(n)}{n.state === "quiet" && " · " + quietLabel(n)}</small>
               </button>
             ))}
             {matches.length > graph.caps.results && <small>Showing {graph.caps.results} of {matches.length}. Narrow your search.</small>}
