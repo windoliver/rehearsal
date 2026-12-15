@@ -16,12 +16,12 @@ use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
 use kernel::schema::Schema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use store::Db;
 
 pub use files::{Link, Profile, Statement};
 pub use interview::{Interview, Mode, questions};
-pub use records::{IgnoredLeads, Merge, Naming, correspondent, naming_prompt, sources};
+pub use records::{Merge, Naming, correspondent, naming_prompt, sources};
 
 pub struct Intake<'a> {
     db: &'a Db,
@@ -39,9 +39,6 @@ pub struct Draft {
     pub unclassified: bool,
     #[serde(default)]
     pub sources: Vec<String>,
-    /// The exact records counted this time. Evidence is projected, never saved in Proposed.
-    #[serde(skip)]
-    pub records: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -107,17 +104,7 @@ impl Intake<'_> {
 
     /// Carry the source restrictions across edits. A source tag supplied by
     /// the client can add restrictions but cannot drop one from a record.
-    pub fn revise(&self, input: Interview, replace: Option<&str>) -> Result<Draft> {
-        self.revise_with_sources(input, replace, vec![])
-    }
-
-    /// A new lead can come from several sources, including ones kept on this machine.
-    pub fn revise_with_sources(
-        &self,
-        mut input: Interview,
-        replace: Option<&str>,
-        mut sources: Vec<String>,
-    ) -> Result<Draft> {
+    pub fn revise(&self, mut input: Interview, replace: Option<&str>) -> Result<Draft> {
         ensure!(
             input.mode != Mode::Record,
             "Only observed records can be counted"
@@ -138,18 +125,12 @@ impl Intake<'_> {
         }
         input.check(self)?;
         let id = digest(&("interview", &input, self.now, log.len()));
-        if let Some(prev) = prior {
-            sources.extend(prev.sources.iter().cloned());
-            sources.sort();
-            sources.dedup();
-        }
         let d = Draft {
             id,
             input,
             count: 0,
             unclassified: false,
-            sources,
-            records: vec![],
+            sources: prior.map(|d| d.sources.clone()).unwrap_or_default(),
         };
         self.append(&d.id, Some(d.clone()), "propose")?;
         if let Some(prev) = prior {
@@ -158,10 +139,14 @@ impl Intake<'_> {
         Ok(d)
     }
 
-    /// A Discover lead has no saved draft. Remember just its stable key like any
-    /// other ignored proposal. The caller checks the lead against the current map.
+    /// What you confirmed, replaced or ignored. It is not proposed again.
+    pub fn past_drafts(&self) -> Result<BTreeSet<String>> {
+        let log = self.log()?.into_iter();
+        Ok(log.filter(|(_, d)| d.is_none()).map(|(id, _)| id).collect())
+    }
+
+    /// Ignore a lead of the map. It is counted on each read, so no draft of it is here.
     pub fn ignore_lead(&self, id: &str) -> Result<()> {
-        ensure!(id.starts_with("discover-"), "Not a Discover lead");
         self.append(id, None, "ignore")
     }
 

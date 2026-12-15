@@ -196,7 +196,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the map opens: the last exchange, or with none the newest record."
+          "description": "Prefer active entities, then the last exchange, then the newest record."
         },
         "caps": {
           "$ref": "#/definitions/MapCaps"
@@ -420,7 +420,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record. Empty if it has none."
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
         "sources": {
           "type": "array",
@@ -792,12 +792,6 @@
     "Found": {
       "type": "object",
       "properties": {
-        "leads": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Discovery"
-          }
-        },
         "items": {
           "type": "array",
           "items": {
@@ -817,16 +811,105 @@
             "$ref": "#/definitions/Proposal"
           },
           "description": "Things that fit no kind."
+        },
+        "leads": {
+          "type": "object",
+          "properties": {
+            "missing_link": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "not_in_world": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "much_depends": {
+              "$ref": "#/definitions/LeadList"
+            }
+          },
+          "required": [
+            "missing_link",
+            "not_in_world",
+            "much_depends"
+          ],
+          "additionalProperties": false,
+          "description": "Recurring names are in `items`, so `not_in_world` has the subjects and files."
         }
       },
       "required": [
         "items",
         "merges",
-        "unclassified"
+        "unclassified",
+        "leads"
       ],
       "additionalProperties": false
     },
-    "Discovery": {
+    "Proposal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        },
+        "detail": {
+          "$ref": "#/definitions/Text"
+        },
+        "badge": {
+          "$ref": "#/definitions/StateBadge"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "LeadList": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "first": {
+          "type": "number",
+          "description": "How many to draw before \"Show all\".",
+          "minimum": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FoundLead"
+          },
+          "description": "The most important ones first."
+        }
+      },
+      "required": [
+        "total",
+        "first",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "FoundLead": {
       "type": "object",
       "properties": {
         "lead": {
@@ -877,17 +960,13 @@
               },
               "source": {
                 "type": "string"
-              },
-              "title": {
-                "type": "string"
               }
             },
             "required": [
               "id",
               "at",
               "kind",
-              "source",
-              "title"
+              "source"
             ],
             "additionalProperties": false
           },
@@ -895,12 +974,6 @@
         },
         "id": {
           "$ref": "#/definitions/Text"
-        },
-        "dependencies": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Text"
-          }
         }
       },
       "required": [
@@ -913,7 +986,7 @@
         "why"
       ],
       "additionalProperties": false,
-      "description": "A map lead on this machine, with the titles of its records and the links behind it."
+      "description": "A lead the map counts (issue 170). Its `id` opens its records, and Ignore takes it."
     },
     "Named": {
       "type": "object",
@@ -935,46 +1008,6 @@
       ],
       "additionalProperties": false,
       "description": "An entity by name, where an answer points to it."
-    },
-    "Proposal": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/Text"
-        },
-        "identifier": {
-          "type": "string"
-        },
-        "sources": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "name": {
-          "$ref": "#/definitions/Text"
-        },
-        "kind": {
-          "$ref": "#/definitions/Text"
-        },
-        "detail": {
-          "$ref": "#/definitions/Text"
-        },
-        "badge": {
-          "$ref": "#/definitions/StateBadge"
-        },
-        "actions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/Text"
-          }
-        }
-      },
-      "required": [
-        "name",
-        "detail"
-      ],
-      "additionalProperties": false
     },
     "Panel<Packs>": {
       "anyOf": [

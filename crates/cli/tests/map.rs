@@ -604,7 +604,6 @@ fn leads_are_counts_with_the_records_behind_them() {
     assert_eq!(ids(&found[0]["entities"]), ["dan", "pia"]);
     assert_eq!(found[0]["count"], 3);
     let behind = found[0]["records"].as_array().unwrap();
-    assert!(behind.iter().all(|r| r.get("title").is_none()));
     let days: Vec<_> = behind.iter().map(|r| r["at"].as_str().unwrap()).collect();
     assert_eq!(days, ["2026-11-22", "2026-11-21", "2026-11-20"]);
     let a = leads("not_in_world");
@@ -619,27 +618,6 @@ fn leads_are_counts_with_the_records_behind_them() {
     let a = leads("much_depends");
     assert_eq!(a["matched"], 1);
     assert_eq!(ids(&a["leads"][0]["entities"]), ["kestrel"]);
-    // Discover uses the same ranking, but shows the records on this machine,
-    // including the unconfirmed name in the private source.
-    let (_, world) = w.http("GET", "/view/world", None);
-    let rows = world["panels"]["found"]["data"]["leads"]
-        .as_array()
-        .unwrap();
-    assert_eq!(rows[0]["lead"], "much_depends");
-    assert_eq!(rows[1]["lead"], "missing_link");
-    assert_eq!(rows[1]["records"][0]["title"], "Project Lantern");
-    assert_eq!(rows[2]["name"], "Project Lantern");
-    assert_eq!(rows[3]["name"], "bo@example.invalid");
-    assert_eq!(rows[3]["records"].as_array().unwrap().len(), 2);
-    for row in &rows[2..] {
-        let (code, reply) = w.http(
-            "POST",
-            "/intake",
-            Some(&json!({"action":"ignore","id":row["id"]})),
-        );
-        assert_eq!(code, 200, "{reply}");
-    }
-    assert_eq!(leads("not_in_world")["matched"], 0);
 
     // Confirm the link, and the lead is gone.
     let body = json!({"action":"draft","input":{"mode":"link","name":"works with","sentence":"works with","kind":"","answers":["up","medium"],"from":"dan","to":"pia"}});
@@ -652,6 +630,15 @@ fn leads_are_counts_with_the_records_behind_them() {
     );
     assert_eq!(code, 200, "{v}");
     assert_eq!(leads("missing_link")["matched"], 0);
+
+    // Ignore one in World, and no door gives it (issue 170).
+    let (_, world) = w.http("GET", "/view/world", None);
+    let rests = &world["panels"]["found"]["data"]["leads"]["much_depends"];
+    assert_eq!(rests["items"][0]["why"], a["leads"][0]["why"]);
+    let ignore = json!({"action":"ignore","id":rests["items"][0]["id"]});
+    let (code, v) = w.http("POST", "/intake", Some(&ignore));
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(leads("much_depends")["matched"], 0);
 }
 
 /// #189. Count open items once, in the same direction as `items`.

@@ -37,20 +37,35 @@ export interface Proposal {
   actions?: Text[];
 }
 
-/** A map lead on this machine, with the titles of its records and the links behind it. */
-export interface Discovery extends Lead {
+/** A lead the map counts (issue 170). Its `id` opens its records, and Ignore takes it. */
+export interface FoundLead extends Lead {
   id: Text;
-  dependencies?: Text[];
-  records: { id: Text; at: Text; kind: Text; source: string; title: string }[];
+}
+
+export interface LeadList {
+  /**
+   * @minimum 0
+   * @TJS-type integer
+   */
+  total: number;
+  /**
+   * How many to draw before "Show all".
+   * @minimum 1
+   * @TJS-type integer
+   */
+  first: number;
+  /** The most important ones first. */
+  items: FoundLead[];
 }
 
 export interface Found {
-  leads?: Discovery[];
   items: Proposal[];
   /** Merge proposals: the same thing twice. */
   merges: Proposal[];
   /** Things that fit no kind. */
   unclassified: Proposal[];
+  /** Recurring names are in `items`, so `not_in_world` has the subjects and files. */
+  leads: Record<Lead["lead"], LeadList>;
 }
 
 export interface Pack {

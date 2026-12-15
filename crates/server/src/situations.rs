@@ -17,10 +17,15 @@
 //! - `GET /triggers`, and `POST /triggers/{trigger}/on` to switch one on (Build 2).
 //! - The scheduled job `situations`, every 30 minutes in the sync stage, right after the
 //!   sync: the same pass, and the new situations' choices played.
+//! - After a burst of agent hand-offs, one rule-only pass within five seconds (#188).
 //!
 //! Your takes, dismissals, descriptions and switches are stored as observed events from
 //! "you, in the app". Nothing here sends anything to anyone: a choice is a description of
 //! what you could do.
+
+mod handoff;
+
+pub(crate) use handoff::{Handoffs, handed_in};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path as FolderPath, PathBuf};
@@ -123,10 +128,11 @@ async fn body<T: serde::de::DeserializeOwned>(request: Request) -> Result<T, Res
 
 /// The world and the trigger templates of the data folder's packs. A trigger template
 /// that does not load is left out.
-fn setup(db: &Db) -> Result<(World, Vec<triggers::Template>), String> {
-    let world = wire::world(db)?;
+fn setup(db: &Db, now: Time) -> Result<(World, Vec<triggers::Template>), String> {
+    let mut world = wire::world(db)?;
     let packs = wire::packs(db.root())?;
-    let (templates, _) = triggers::load(&packs);
+    let templates = intake::methods::decision_templates(db, now, &mut world, packs)
+        .map_err(|e| e.to_string())?;
     Ok((world, templates))
 }
 
@@ -147,12 +153,13 @@ pub(crate) fn writing(root: &FolderPath) -> Arc<Mutex<()>> {
 
 /// Run `f` on the advisor over this data folder, holding its lock.
 fn with_advisor<T>(
-    db: &Db,
+    shared: &Shared,
     f: impl FnOnce(&Advisor<'_>) -> Result<T, Error>,
 ) -> Result<T, Response> {
+    let db = shared.db();
     let lock = writing(db.root());
     let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
-    let (world, templates) = setup(db).map_err(internal)?;
+    let (world, templates) = setup(db, shared.now()).map_err(internal)?;
     let advisor = Advisor::new(db, &world, templates).map_err(error)?;
     f(&advisor).map_err(error)
 }
@@ -181,11 +188,11 @@ fn sync_if_stale<W: Wire>(shared: &Shared) -> Result<Option<serde_json::Value>, 
 }
 
 /// The run sets of situations still being simulated.
-fn raised_jobs(db: &Db) -> Result<Vec<String>, Response> {
-    if !situations::present(db).map_err(error)? {
+fn raised_jobs(shared: &Shared) -> Result<Vec<String>, Response> {
+    if !situations::present(shared.db()).map_err(error)? {
         return Ok(Vec::new());
     }
-    with_advisor(db, |a| {
+    with_advisor(shared, |a| {
         Ok(a.pending()?
             .into_iter()
             .filter(|s| s.state == Standing::Raised)
@@ -244,33 +251,33 @@ fn play(shared: &Shared, jobs: Vec<String>) -> mpsc::Receiver<()> {
                 serde_json::json!({ "job": job, "state": state }),
             );
         }
-        let shown = with_advisor(shared.db(), |a| a.pass(shared.now()));
-        if let Ok(passed) = shown {
-            publish(&shared, &passed);
-        }
+        let _ = with_advisor(&shared, |a| pass(&shared, a));
         let _ = done.send(());
     });
     ended
 }
 
-/// What a pass did, on the event stream: ids and counts, never what a record said.
-fn publish(shared: &Shared, passed: &Passed) {
-    if passed == &Passed::default() {
-        return;
+/// Called under the situations lock. A manual pass can get there before the timer.
+/// An ask alone changes Today even if no situation has reached its trigger yet.
+fn pass(shared: &Shared, advisor: &Advisor<'_>) -> Result<Passed, Error> {
+    let records = shared.handoffs().begin();
+    let passed = advisor.pass(shared.now())?;
+    shared.handoffs().finish(records);
+    if records != 0 || passed != Passed::default() {
+        // Only ids and counts, never record text or the details of a problem.
+        let mut data = serde_json::json!({
+            "raised": passed.raised, "shown": passed.shown,
+            "acted": passed.acted, "asked": passed.asked,
+            "closed": passed.closed, "expired": passed.expired,
+            "dropped": passed.dropped, "released": passed.released,
+        });
+        if records != 0 {
+            data["records"] = records.into();
+            data["model_reads"] = "next_scheduled_run".into();
+        }
+        shared.events().publish("situations", data);
     }
-    shared.events().publish(
-        "situations",
-        serde_json::json!({
-            "raised": passed.raised,
-            "shown": passed.shown,
-            "acted": passed.acted,
-            "asked": passed.asked,
-            "closed": passed.closed,
-            "expired": passed.expired,
-            "dropped": passed.dropped,
-            "released": passed.released,
-        }),
-    );
+    Ok(passed)
 }
 
 /// What `POST /recommend` reads.
@@ -312,9 +319,9 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
             ));
         }
         let synced = sync_if_stale::<W>(shared)?;
-        let now = shared.now();
-        let (passed, described) = with_advisor(shared.db(), |a| {
-            let passed = a.pass(now)?;
+        let (passed, described) = with_advisor(shared, |a| {
+            let passed = pass(shared, a)?;
+            let now = shared.now();
             let described = match &b.text {
                 Some(words) if !b.candidates.is_empty() => {
                     Some(a.describe_candidates(words, &b.candidates, now)?.id)
@@ -324,14 +331,13 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
             };
             Ok((passed, described))
         })?;
-        publish(shared, &passed);
-        let jobs = raised_jobs(shared.db())?;
+        let jobs = raised_jobs(shared)?;
         if !jobs.is_empty() {
             let ended = play(shared, jobs);
             let _ = ended.recv_timeout(Duration::from_millis(b.wait_ms));
         }
         let now = shared.now();
-        let cards = with_advisor(shared.db(), |a| a.cards(now))?;
+        let cards = with_advisor(shared, |a| a.cards(now))?;
         Ok(Json(serde_json::json!({
             "synced": synced,
             "raised": passed.raised,
@@ -351,7 +357,7 @@ async fn list(State(shared): State<Shared>) -> Response {
             return Ok(Json(serde_json::json!({ "situations": [] })).into_response());
         }
         let now = shared.now();
-        let cards = with_advisor(shared.db(), |a| a.cards(now))?;
+        let cards = with_advisor(shared, |a| a.cards(now))?;
         Ok(Json(serde_json::json!({ "situations": cards })).into_response())
     })
     .await
@@ -364,7 +370,7 @@ async fn one(State(shared): State<Shared>, Path(id): Path<String>) -> Response {
             return Err(error(Error::NotFound(id)));
         }
         let now = shared.now();
-        let card = with_advisor(shared.db(), |a| a.card(&id, now))?;
+        let card = with_advisor(shared, |a| a.card(&id, now))?;
         Ok(Json(card).into_response())
     })
     .await
@@ -384,7 +390,7 @@ async fn take(State(shared): State<Shared>, Path(id): Path<String>, request: Req
     };
     blocking(shared, move |shared| {
         let now = shared.now();
-        let card = with_advisor(shared.db(), |a| {
+        let card = with_advisor(shared, |a| {
             a.take(&id, &b.choice, now)?;
             a.card(&id, now)
         })?;
@@ -408,7 +414,7 @@ async fn dismiss(
     }
     blocking(shared, move |shared| {
         let now = shared.now();
-        let card = with_advisor(shared.db(), |a| {
+        let card = with_advisor(shared, |a| {
             a.dismiss(&id, now)?;
             a.card(&id, now)
         })?;
@@ -431,11 +437,11 @@ async fn weigh(State(shared): State<Shared>, Path(id): Path<String>, request: Re
     };
     blocking(shared, move |shared| {
         let now = shared.now();
-        let s = with_advisor(shared.db(), |a| a.weigh(&id, b.weights, now))?;
+        let s = with_advisor(shared, |a| a.weigh(&id, b.weights, now))?;
         if let Some(job) = s.job {
             play(shared, vec![job]);
         }
-        let card = with_advisor(shared.db(), |a| a.card(&id, now))?;
+        let card = with_advisor(shared, |a| a.card(&id, now))?;
         Ok(Json(card).into_response())
     })
     .await
@@ -457,7 +463,7 @@ async fn plan(State(shared): State<Shared>, Path(id): Path<String>, request: Req
     };
     blocking(shared, move |shared| {
         let now = shared.now();
-        let plan = with_advisor(shared.db(), |a| a.plan(&id, b.cue, &b.ask, b.expires, now))?;
+        let plan = with_advisor(shared, |a| a.plan(&id, b.cue, &b.ask, b.expires, now))?;
         Ok(Json(plan).into_response())
     })
     .await
@@ -467,7 +473,7 @@ async fn plan(State(shared): State<Shared>, Path(id): Path<String>, request: Req
 async fn list_triggers(State(shared): State<Shared>) -> Response {
     blocking(shared, |shared| {
         if !situations::present(shared.db()).map_err(error)? {
-            let (_, templates) = setup(shared.db()).map_err(internal)?;
+            let (_, templates) = setup(shared.db(), shared.now()).map_err(internal)?;
             let names: Vec<_> = templates
                 .iter()
                 .map(|t| serde_json::json!({"trigger": t.trigger, "mode": "active"}))
@@ -475,7 +481,7 @@ async fn list_triggers(State(shared): State<Shared>) -> Response {
             return Ok(Json(serde_json::json!({ "triggers": names })).into_response());
         }
         let now = shared.now();
-        let states = with_advisor(shared.db(), |a| a.triggers(now))?;
+        let states = with_advisor(shared, |a| a.triggers(now))?;
         Ok(Json(serde_json::json!({ "triggers": states })).into_response())
     })
     .await
@@ -492,7 +498,7 @@ async fn switch_on(
     }
     blocking(shared, move |shared| {
         let now = shared.now();
-        let state = with_advisor(shared.db(), |a| a.switch_on(&trigger, now))?;
+        let state = with_advisor(shared, |a| a.switch_on(&trigger, now))?;
         Ok(Json(state).into_response())
     })
     .await
@@ -500,7 +506,7 @@ async fn switch_on(
 
 /// The scheduled job: the pass, then the new situations' choices played and shown.
 fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
-    let (world, templates) = setup(cx.db)?;
+    let (world, templates) = setup(cx.db, cx.now)?;
     let advisor = Advisor::new(cx.db, &world, templates).map_err(|e| e.to_string())?;
     let lock = writing(cx.db.root());
     let (passed, pending) = {
@@ -517,7 +523,11 @@ fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
         let Some(_claim) = Working::claim(cx.db.root().to_path_buf(), &job) else {
             continue;
         };
-        runner.work(&job, || cx.now).map_err(|e| e.to_string())?;
+        crate::simulate::play(cx, &runner, &job)?;
+        if cx.stopping() {
+            // The next start's pass shows what was played, and plays the rest.
+            return Ok(());
+        }
         played = true;
     }
     if played || !passed.raised.is_empty() {

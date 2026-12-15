@@ -119,7 +119,6 @@ enum Action {
     Draft {
         input: Interview,
         replace: Option<String>,
-        lead: Option<String>,
     },
     List,
     Confirm {
@@ -179,17 +178,8 @@ fn change<D: crate::remember::Door>(
                 return Ok(out);
             }
         }
-        Action::Draft {
-            input,
-            replace,
-            lead,
-        } => {
-            let sources = lead
-                .as_deref()
-                .map(|id| world::lead_sources(s, i, id))
-                .transpose()?
-                .unwrap_or_default();
-            out = json!(i.revise_with_sources(input, replace.as_deref(), sources)?);
+        Action::Draft { input, replace } => {
+            out = json!(i.revise(input, replace.as_deref())?);
         }
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
@@ -201,11 +191,14 @@ fn change<D: crate::remember::Door>(
                 out["entity"] = json!(entity);
             }
         }
-        Action::Ignore { id } if id.starts_with("discover-") => {
-            world::lead_sources(s, i, &id)?;
-            i.ignore_lead(&id)?;
+        Action::Ignore { id } => {
+            let records = i.records()?;
+            if crate::map::read(s, i, &records)?.is_lead(s, i, &id)? {
+                i.ignore_lead(&id)?;
+            } else {
+                i.ignore(&id)?;
+            }
         }
-        Action::Ignore { id } => i.ignore(&id)?,
         Action::Merge { id } => {
             i.merge(&id)?;
         }

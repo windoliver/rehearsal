@@ -2,6 +2,9 @@
 //! invented worlds: the `_toy` pack, the shipped delivery, money and people packs, and a
 //! pack this file writes for itself.
 
+#[path = "fixtures/history.rs"]
+#[allow(dead_code)]
+mod history;
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -644,6 +647,149 @@ fn a_receipt_a_balance_and_a_message_count_alike() {
     w.running.stop();
 }
 
+/// #169: the test server's clock reads 1 December, independent of the machine's date.
+#[test]
+fn quiet_after_sixty_days_and_the_map_opens_on_an_active_entity() {
+    let w = World::new(
+        "map-quiet",
+        &["people", "_toy"],
+        &[],
+        &[
+            (
+                "lee",
+                "people/person",
+                &[("email", "lee@example.invalid")],
+                &[],
+            ),
+            ("tank", "_toy/tank", &[("tag", "A")], &[]),
+            ("empty", "_toy/tank", &[("tag", "B")], &[]),
+        ],
+    );
+    w.message(
+        "2026-10-02T09:00:00Z",
+        "lee@example.invalid",
+        &["sam@example.invalid"],
+        "Plans",
+    );
+    w.saw(
+        "_toy/level",
+        "2026-10-03T09:00:00Z",
+        &["tank"],
+        &[("litres", "1")],
+    );
+    // A future reading is already on file. It has not happened yet.
+    w.saw(
+        "_toy/level",
+        "2026-12-02T09:00:00Z",
+        &["empty"],
+        &[("litres", "2")],
+    );
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "quiet");
+    assert_eq!(node(&map, "tank")["state"], "active");
+    assert_eq!(
+        map["start"], "tank",
+        "a quiet exchange cannot take first place"
+    );
+    assert_eq!(node(&map, "empty")["state"], "quiet");
+    assert_eq!(node(&map, "empty")["last"], "");
+    assert_eq!(node(&map, "empty")["totals"]["records"], 1);
+    w.message(
+        LATELY,
+        "lee@example.invalid",
+        &["sam@example.invalid"],
+        "New plans",
+    );
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "active");
+    assert_eq!(map["start"], "lee");
+    w.running.stop();
+}
+
+#[test]
+fn open_decisions_requests_and_forecasts_keep_otherwise_quiet_entities_active() {
+    let w = World::new(
+        "map-open",
+        &["people"],
+        &[],
+        &[
+            (
+                "kim",
+                "people/person",
+                &[("email", "kim@example.invalid")],
+                &[],
+            ),
+            (
+                "lee",
+                "people/person",
+                &[("email", "lee@example.invalid")],
+                &[],
+            ),
+            (
+                "jo",
+                "people/person",
+                &[("email", "jo@example.invalid")],
+                &[],
+            ),
+            (
+                "reader99999",
+                "people/person",
+                &[("email", "reader@example.invalid")],
+                &[],
+            ),
+        ],
+    );
+    let s = w.running.shared();
+    let now = s.now();
+    let world = wire::world(s.db()).unwrap();
+    let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![]).unwrap();
+    let decision = advisor
+        .describe_candidates("Who can review?", &["lee".into(), "kim".into()], now)
+        .unwrap();
+    history::newest(s.db(), now);
+    let mut event = Event::draft(
+        "message",
+        now,
+        vec![],
+        BTreeMap::from([("sender_id".into(), Field::Text("jo@example.invalid".into()))]),
+    );
+    event.id = "ask".into();
+    let record = commitments::records::Record::of(1, event);
+    let items = commitments::Commitments::open(s.db()).unwrap();
+    let ask = items
+        .asked(
+            &record,
+            "Please reply.",
+            "Reply",
+            1.,
+            "local",
+            &commitments::NoPeople,
+            now,
+        )
+        .unwrap();
+    let map = w.map();
+    for (id, signal) in [
+        ("lee", "decisions"),
+        ("kim", "decisions"),
+        ("jo", "promises"),
+        ("reader99999", "forecasts"),
+    ] {
+        let n = node(&map, id);
+        assert_eq!(n["totals"]["records"], 0, "{id}");
+        assert_eq!(n["totals"][signal], 1, "{id}");
+        assert_eq!(n["state"], "active", "{id}");
+    }
+    advisor.dismiss(&decision.id, now).unwrap();
+    drop(advisor);
+    items.dismiss(&ask, &commitments::NoPeople, now).unwrap();
+    let map = w.map();
+    assert_eq!(node(&map, "lee")["state"], "quiet");
+    assert_eq!(node(&map, "kim")["state"], "quiet");
+    assert_eq!(node(&map, "jo")["state"], "quiet");
+    assert_eq!(map["start"], "reader99999");
+    w.running.stop();
+}
+
 /// The records listed for an entity are the ones its node counts, and the places they
 /// name are read from any type of record (#166).
 #[test]
@@ -726,7 +872,7 @@ fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
             "1 of 4. 21 records in 30 days.",
             "2 of 4. 1 record in 30 days.",
             "3 of 4. 1 record in 30 days.",
-            "4 of 4. Nothing open, no link points to it and no recent record.",
+            "4 of 4. No open items, counted links or recent records.",
         ]
     );
     w.running.stop();
@@ -835,6 +981,53 @@ fn a_reading_of_a_record_is_not_counted_as_another_record() {
     assert_eq!(
         sent["count"], 1,
         "the event its kind declares is still counted"
+    );
+    w.running.stop();
+}
+
+fn hypothesis_case() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../integrations/examples/hypothesis-world.json"
+    ))
+    .unwrap()
+}
+
+/// Issue 199: both sides of the case bear on the hypothesis, even though its
+/// arrows point out to the sources.
+#[test]
+fn a_hypothesis_ranks_above_its_supporting_and_challenging_sources() {
+    let w = World::new("map-evidence", &[], &[], &[]);
+    w.post(json!({"action":"import", "world":hypothesis_case(), "apply":true}));
+
+    let hypothesis = w.card("one-device");
+    assert_eq!(hypothesis["why"], "1 of 3. 2 links to evidence.");
+    // Medium support and strong challenge both add weight.
+    assert_eq!(hypothesis["node"]["score"], 5);
+    for id in ["design-talk", "pilot-report"] {
+        let source = w.card(id);
+        assert_eq!(source["node"]["totals"]["links"], 1);
+        assert_eq!(source["node"]["score"], 0);
+        assert!(!source["why"].as_str().unwrap().contains("points to it"));
+    }
+    w.running.stop();
+}
+
+#[test]
+fn a_dependency_and_a_link_to_evidence_count_at_opposite_ends() {
+    let w = World::new("map-mixed-links", &[], &[], &[]);
+    let mut case = hypothesis_case();
+    case["links"] = json!([
+        {"from":"one-device","to":"pilot-report","label":"Depends on",
+         "sentence":"The pilot tested the battery.","direction":"down","strength":"weak"},
+        {"from":"pilot-report","to":"design-talk","label":" supported by ",
+         "sentence":"The talk described the same design.","direction":"up","strength":"weak"}
+    ]);
+    w.post(json!({"action":"import", "world":case, "apply":true}));
+    let report = w.card("pilot-report");
+    assert_eq!(report["node"]["score"], 2);
+    assert_eq!(
+        report["why"],
+        "1 of 3. 1 link points to it. 1 link to evidence."
     );
     w.running.stop();
 }
@@ -959,182 +1152,6 @@ fn world_of(name: &str, ids: &[(String, String)]) -> World {
         .map(|((id, _), k)| (id.as_str(), "people/person", &k[..], &[][..]))
         .collect();
     World::new(name, &["people"], &[], &things)
-}
-
-impl World {
-    fn discover(&self) -> Vec<Value> {
-        self.get("/view/world")["panels"]["found"]["data"]["leads"]
-            .as_array()
-            .expect("Discover in Found in your records")
-            .clone()
-    }
-}
-
-#[test]
-fn discover_five_shared_records_make_one_lead_until_the_link_is_confirmed() {
-    let w = world_of("discover-link", &people(2));
-    for _ in 0..5 {
-        w.message(
-            LATELY,
-            "p000@example.invalid",
-            &["p001@example.invalid"],
-            "",
-        );
-    }
-    let leads = w.discover();
-    assert_eq!(leads.len(), 1);
-    let pair = &leads[0];
-    assert_eq!(pair["lead"], "missing_link");
-    assert_eq!(pair["count"], 5);
-    assert_eq!(pair["records"].as_array().unwrap().len(), 5);
-    assert_eq!(pair["entities"][0]["id"], "p000");
-    assert_eq!(pair["entities"][1]["id"], "p001");
-    let draft = w.post(
-        json!({"action":"draft","input":{"mode":"link","name":"Reviews",
-        "from":"p001","to":"p000","sentence":"Reviews the survey.","answers":["up","medium"]}}),
-    );
-    assert_eq!(w.discover(), leads, "a draft changes no relation");
-    w.post(json!({"action":"confirm","id":draft["id"]}));
-    assert!(
-        w.discover().is_empty(),
-        "a link in either direction resolves it"
-    );
-    w.running.stop();
-}
-
-#[test]
-fn discover_counts_each_record_once_and_remembers_ignored_leads() {
-    let w = world_of("discover-counts", &people(2));
-    let add = |automatic| {
-        w.saw(
-            "message",
-            LATELY,
-            &["p000", "p001"],
-            &[
-                ("automated", automatic),
-                ("subject", "Re: River survey"),
-                (
-                    "attachments",
-                    r#"[{"name":"Depth.csv"},{"name":"depth.csv"},{"name":"P000"}]"#,
-                ),
-                ("source", "private"),
-                ("body_text", "Do not use the body as evidence text."),
-            ],
-        )
-    };
-    let machine = add("true");
-    add("false");
-    add("false");
-    assert!(w.discover().is_empty());
-    add("false");
-    let leads = w.discover();
-    assert_eq!(leads.len(), 3, "{leads:?}");
-    assert_eq!(leads[0]["lead"], "missing_link");
-    assert_eq!(leads[1]["name"], "Depth.csv");
-    assert_eq!(leads[2]["name"], "River survey");
-    for lead in leads {
-        assert_eq!(lead["count"], 3);
-        let records = lead["records"].as_array().unwrap();
-        assert_eq!(records.len(), 3);
-        assert!(
-            records
-                .iter()
-                .all(|r| r["id"] != machine && r["source"] == "private")
-        );
-        assert!(!lead.to_string().contains("evidence text"));
-        w.post(json!({"action":"ignore","id":lead["id"]}));
-    }
-    add("false");
-    assert!(w.discover().is_empty(), "a new count cannot undo Ignore");
-
-    let address = "cedar@example.invalid";
-    for _ in 0..3 {
-        w.message(LATELY, address, &["sam@example.invalid"], address);
-    }
-    let leads = w.discover();
-    assert_eq!(leads.len(), 1);
-    assert_eq!(leads[0]["name"], address);
-    w.post(json!({"action":"ignore","id":leads[0]["id"]}));
-    assert!(
-        w.discover().is_empty(),
-        "an ignored sender cannot come back as a subject"
-    );
-    w.running.stop();
-}
-
-#[test]
-fn discover_keeps_the_sources_of_a_drafted_subject_after_review() {
-    let w = world_of("discover-subject", &[]);
-    for n in 0..5 {
-        w.saw(
-            "message",
-            LATELY,
-            &[],
-            &[
-                ("subject", "Harbour plans"),
-                ("source", if n == 0 { "private" } else { "mail" }),
-            ],
-        );
-    }
-    let lead = &w.discover()[0];
-    let input = json!({"mode":"thing","name":"Harbour plans","kind":"project",
-        "sentence":"A survey.","answers":["Review","Weather","When will it finish?","mail"]});
-    let d = w.post(json!({"action":"draft","input":input,"lead":lead["id"]}));
-    let d = w.post(json!({"action":"draft","input":input,"replace":d["id"]}));
-    assert_eq!(d["sources"], json!(["mail", "private"]));
-    assert_eq!(w.map()["nodes"], json!([]));
-    w.post(json!({"action":"confirm","id":d["id"]}));
-    assert!(w.discover().is_empty());
-    assert_eq!(w.map()["nodes"][0]["name"], "Harbour plans");
-    w.running.stop();
-}
-
-#[test]
-fn discover_shows_what_depends_on_a_card_until_there_is_a_new_statement() {
-    let w = world_of("discover-depends", &people(4));
-    for id in ["p001", "p002", "p003"] {
-        let d = w.post(
-            json!({"action":"draft","input":{"mode":"link","name":"Needs",
-            "from":id,"to":"p000","sentence":"Needs a review.","answers":["up","medium"]}}),
-        );
-        w.post(json!({"action":"confirm","id":d["id"]}));
-    }
-    let record = w.message(
-        LATELY,
-        "p000@example.invalid",
-        &["p001@example.invalid"],
-        "Review",
-    );
-    w.saw(
-        "message",
-        LATELY,
-        &["p000", "p001"],
-        &[("automated", "true")],
-    );
-    // The app clock is December 1. A statement on September 2 is exactly 90 days old.
-    memory::Memory::open(w.running.shared().db())
-        .unwrap()
-        .state(
-            &memory::Claim {
-                about: "p000".into(),
-                situation: "asked about shipping".into(),
-                behaviour: "replies the next day".into(),
-            },
-            t("2026-09-02T09:00:00Z"),
-        )
-        .unwrap();
-    let leads = w.discover();
-    assert_eq!(leads.len(), 1);
-    let lead = &leads[0];
-    assert_eq!(lead["lead"], "much_depends");
-    assert!(lead["why"].as_str().unwrap().contains("2026-09-02"));
-    assert_eq!(lead["dependencies"].as_array().unwrap().len(), 3);
-    assert_eq!(lead["count"], 3);
-    assert_eq!(lead["records"].as_array().unwrap().len(), 1);
-    assert_eq!(lead["records"][0]["id"], record);
-    w.post(json!({"action":"observe","entity":"p000","when":"asked for a review","then":"replied within a day"}));
-    assert!(w.discover().is_empty());
-    w.running.stop();
 }
 
 /// The total of statements is the length of the list on the card: what stands in memory,

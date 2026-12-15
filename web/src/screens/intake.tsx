@@ -55,10 +55,7 @@ export function useIntake() {
 }
 
 type Act = ReturnType<typeof useIntake>["act"];
-export type Start = {
-  draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode;
-  lead?: string; from?: string; to?: string;
-};
+export type Start = { draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode; from?: string; to?: string; lead?: string };
 
 export function Interview({
   intake,
@@ -101,7 +98,7 @@ export function Interview({
       to: field("to"),
       answers: prompts[mode].map((_, i) => field("answer" + i)),
     };
-    if (await act("draft", { input: entry, replace: start?.draft?.id ?? start?.id, lead: start?.lead })) open();
+    if (await act("draft", { input: entry, replace: start?.draft?.id ?? start?.id })) open();
   }
   if (start)
     return (

@@ -45,7 +45,7 @@ pub struct Merge {
 #[derive(Default)]
 struct Count {
     name: String,
-    counted: Vec<String>,
+    n: usize,
     sources: BTreeSet<String>,
     records: BTreeMap<String, String>,
     messages: usize,
@@ -73,35 +73,7 @@ pub fn correspondent(e: &Event) -> Option<String> {
     (recipients.len() == 1).then(|| recipients.pop_first().unwrap())
 }
 
-fn recurring(category: &str, key: &str) -> String {
-    digest(&("recurring", category, key))
-}
-
-/// A dismissed name can also be the subject or file name on those records.
-pub struct IgnoredLeads(BTreeSet<String>);
-
-impl IgnoredLeads {
-    pub fn contains(&self, id: &str, name: Option<&str>) -> bool {
-        self.0.contains(id)
-            || name.is_some_and(|name| {
-                let key = handle(name);
-                ["person", "name", "merchant"]
-                    .iter()
-                    .any(|category| self.0.contains(&recurring(category, &key)))
-            })
-    }
-}
-
 impl Intake<'_> {
-    pub fn ignored_leads(&self) -> Result<IgnoredLeads> {
-        let dismissed = self
-            .log()?
-            .into_iter()
-            .filter_map(|(id, draft)| draft.is_none().then_some(id))
-            .collect();
-        Ok(IgnoredLeads(dismissed))
-    }
-
     pub fn records(&self) -> Result<Vec<Event>> {
         let log = self.db.read(
             LogId::Observed,
@@ -173,7 +145,7 @@ impl Intake<'_> {
                         ("person", speaker.key),
                         Count {
                             name: speaker.name.into(),
-                            counted: vec![e.id.to_string()],
+                            n: 1,
                             turns: speaker.turns.len(),
                             sources: sources.clone(),
                             ..Count::default()
@@ -215,7 +187,7 @@ impl Intake<'_> {
                     .entry((kind, normalized))
                     .or_insert_with(Count::default);
                 c.name = name.trim().into();
-                c.counted.push(e.id.to_string());
+                c.n += 1;
                 c.messages += usize::from(key == "contact");
                 for source in &sources {
                     c.records
@@ -228,9 +200,8 @@ impl Intake<'_> {
         let log = self.log()?;
         let mut out = vec![];
         for ((category, key), c) in counts {
-            let id = recurring(category, &key);
-            let n = c.counted.len();
-            if (n < 2 && c.turns < 2) || matches!(log.get(&id), Some(None)) {
+            let id = digest(&("recurring", category, &key));
+            if (c.n < 2 && c.turns < 2) || matches!(log.get(&id), Some(None)) {
                 continue;
             }
             let kind = self.schema.kinds.values().find(|d| {
@@ -244,10 +215,10 @@ impl Intake<'_> {
             let mut display = c.name.clone();
             let mut sentence = if c.turns > 0 {
                 format!("{} turns · speaker in this transcript only", c.turns)
-            } else if c.messages == n {
-                format!("{n} messages")
+            } else if c.messages == c.n {
+                format!("{} messages", c.n)
             } else {
-                format!("Recurring {category} in {n} records")
+                format!("Recurring {category} in {} records", c.n)
             };
             if !c.records.is_empty() {
                 let mut request = Request::new(naming_prompt().name, 0);
@@ -276,8 +247,7 @@ impl Intake<'_> {
             let d = Draft {
                 id,
                 input,
-                count: n,
-                records: c.counted,
+                count: c.n,
                 unclassified: kind.is_none(),
                 sources: c.sources.into_iter().collect(),
             };

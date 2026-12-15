@@ -1,11 +1,12 @@
 import { KnowledgeMap } from "./KnowledgeMap";
+import { quietLabel } from "./EntityDetails";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
-import type { Found, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
+import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
-import { Discover } from "./Discover";
 import { Interview, useIntake, type Start } from "./intake";
+import { Leads, useLook } from "./Leads";
 import { Link } from "../app/Link";
 import { navigate } from "../app/router";
 import { isLive, pick, served, useView } from "../data/source";
@@ -15,7 +16,7 @@ import { Panel } from "../parts/Panel";
 import { GroundingBadge, StateBadge, TierBadge } from "../parts/Badge";
 import { ItemList } from "../parts/Lists";
 
-const NW = 130, NH = 40, PX = 45;
+const NW = 130, PX = 45;
 
 /** The links you confirmed. The grid draws no pair that was only seen together. */
 const confirmed = (g: Graph) => g.links.filter((l) => l.known === "confirmed");
@@ -46,6 +47,7 @@ function WorldGraph({ g }: { g: Graph }) {
   }, []);
   const links = confirmed(g);
   const nodes = live ? layoutGraph(g, narrow) : g.nodes;
+  const NH = nodes.some((n) => n.state === "quiet") ? 54 : 40;
   const DX = live ? 235 : 200;
   const DY = live ? 112 : 85;
   const PY = live && links.length ? 51 : 20;
@@ -106,9 +108,9 @@ function WorldGraph({ g }: { g: Graph }) {
           );
         })}
         {[...at.values()].map(({ x, y, n }) => (
-          <a key={n.id} href={live ? `/world/${n.kind}/${n.id}` : undefined} aria-label={live ? n.name : undefined}>
+          <a key={n.id} href={live ? `/world/${n.kind}/${n.id}` : undefined} aria-label={live ? n.name : undefined} aria-description={quietLabel(n)}>
           {live && <title>{n.name} · {n.kind}</title>}
-          <g data-node={n.id} data-scored={String(n.scored)}>
+          <g data-node={n.id} data-scored={String(n.scored)} data-quiet={n.state === "quiet" || undefined}>
             <rect className={`wn${n.you ? " wn-a" : ""}${n.scored ? "" : " wn-d"}`} x={x} y={y} width={NW} height={NH} rx={6} />
             <text className="wt" x={x + NW / 2} y={y + 18} textAnchor="middle">
               {live && n.name.length > 18 ? n.name.slice(0, 17) + "…" : n.name}
@@ -116,6 +118,7 @@ function WorldGraph({ g }: { g: Graph }) {
             <text className="wk" x={x + NW / 2} y={y + 32} textAnchor="middle">
               {live && n.kind.length > 10 && !n.scored ? `${n.kind.slice(0, 9)}… · assumed` : n.scored ? n.kind : `${n.kind} · assumed`}
             </text>
+            {n.state === "quiet" && <text className="wk" x={x + NW / 2} y={y + 46} textAnchor="middle">{quietLabel(n)}</text>}
           </g>
           </a>
         ))}
@@ -131,27 +134,37 @@ function WorldGraph({ g }: { g: Graph }) {
   );
 }
 
-function Proposals({ items, decide }: { items: Proposal[]; decide: (item: Proposal, label: string) => void }) {
+type Decide = (item: Proposal, label: string) => void;
+
+function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look: boolean }) {
+  const { button, behind } = useLook(it.id ?? "", it.name);
   return (
-    <div className="prop">
-      {items.map((it) => (
-        <div key={it.id ?? it.name}>
-          <span>
-            <b>{shortLabel(it.name)}</b>
-            {it.kind && ` · ${it.kind === "people/person" ? "person" : it.kind}`}
-            {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
-            <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
-          </span>
-          {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
-            <span className="actions">{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
-          ) : it.actions ? <Buttons labels={it.actions} /> : null}
-        </div>
-      ))}
+    <div>
+      <span>
+        <b>{shortLabel(it.name)}</b>
+        {it.kind && ` · ${it.kind === "people/person" ? "person" : it.kind}`}
+        {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
+        <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
+      </span>
+      {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
+        <span className="actions">{look && button}{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
+      ) : it.actions ? <Buttons labels={it.actions} /> : null}
+      {behind}
     </div>
   );
 }
 
-const nothingFound = (d: Found) => !d.leads?.length && !d.items.length && !d.merges.length && !d.unclassified.length;
+/** `look`: a row opens the records behind it. */
+function Proposals({ items, decide, look = false }: { items: Proposal[]; decide: Decide; look?: boolean }) {
+  return (
+    <div className="prop">
+      {items.map((it) => <ProposalRow key={it.id ?? it.name} it={it} decide={decide} look={look} />)}
+    </div>
+  );
+}
+
+const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
+const foundIn = (d: Found) => d.items.length + d.merges.length + d.unclassified.length + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -195,7 +208,7 @@ export function World({ which }: { which: string }) {
     <Panel id="world.intake" title={guided ? "Add a person" : "Intake"} note="Drafts stay out of forecasts" panel={intake} isEmpty={() => false} empty="">
       {(d) => <>
         {start && notice}
-        <Interview key={start?.draft?.id ?? start?.lead ?? start?.id ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
+        <Interview key={start?.draft?.id ?? start?.id ?? start?.lead ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
           kinds={kinds.status === "ready" ? kinds.data.items.map((kind) => kind.name) : []}
           intake={d} start={start} open={open} act={act} busy={busy}
           onConfirmed={(mode) => {
@@ -208,21 +221,26 @@ export function World({ which }: { which: string }) {
     </Panel>
   );
   const found = p((v) => v.panels.found);
-  const hasProposals = found.status !== "ready" || !nothingFound(found.data);
+  const hasProposals = found.status !== "ready" || foundIn(found.data) > 0;
+  const leading = {
+    nodes: graph.status === "ready" ? graph.data.nodes : [],
+    busy,
+    ignore: (l: FoundLead) => void act("ignore", { id: l.id }),
+    draft: ({ id, name, entities }: FoundLead) =>
+      open(name ? { mode: "thing", name, lead: id } : { mode: "link", from: entities[0].id, to: entities[1].id, lead: id }),
+  };
   const proposals = (
-    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={nothingFound} empty="Nothing new found in your records.">
+    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
       {(d) => {
-        // A recurring name already has a proposal. Keep its actions on the same row.
-        const leads = d.leads ?? [];
-        const shown = new Set(leads.map((l) => l.id));
-        const other = (p: Proposal) => !p.id || !shown.has(p.id);
-        const items = d.items.filter(other), unclassified = d.unclassified.filter(other);
-        const byId = new Map([...d.items, ...d.unclassified].flatMap((p) => p.id ? [[p.id, p] as const] : []));
+        const names = d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
         return (
           <>
-            {leads.length > 0 && <Discover leads={leads} proposals={byId} open={open} decide={decide}
-              ignore={(id) => void act("ignore", { id })} busy={busy} />}
-            {items.length > 0 && <Proposals decide={decide} items={items} />}
+            {/* With no lead there is one list of names, and it needs no heading. */}
+            {leadsOf(d) === 0 ? names : <>
+              <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length} {...leading}>{names}</Leads>
+              <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
+              <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
+            </>}
             {d.merges.length > 0 && (
               <>
                 <div className="hr" />
@@ -230,11 +248,11 @@ export function World({ which }: { which: string }) {
                 <Proposals decide={decide} items={d.merges} />
               </>
             )}
-            {unclassified.length > 0 && (
+            {d.unclassified.length > 0 && (
               <>
                 <div className="hr" />
                 <h3 className="ai-h">Fits no kind</h3>
-                <Proposals decide={decide} items={unclassified} />
+                <Proposals decide={decide} items={d.unclassified} look />
               </>
             )}
           </>
@@ -295,8 +313,11 @@ export function World({ which }: { which: string }) {
           note={live ? "Select a node to show details" : "solid box: scored or exact · dashed box: assumed, not scored yet"}
           panel={graph} isEmpty={(d) => d.nodes.length === 0}
           empty={live && new URLSearchParams(location.search).has("focus") ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
-          {(d) => live && served("entity") && (hasBehaviour || d.nodes.some((n) => n.totals.records > 0) || /[?&](focus|ask)=/.test(location.search))
-            ? <KnowledgeMap graph={d} /> : <WorldGraph g={d} />}
+          {(d) => {
+            if (!live || !served("entity")) return <WorldGraph g={d} />;
+            const grid = !hasBehaviour && !d.nodes.some((n) => n.totals.records > 0) && !/[?&](focus|ask|me)\b/.test(location.search);
+            return <KnowledgeMap graph={d} Grid={grid ? WorldGraph : undefined} />;
+          }}
         </Panel>
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&
           graph.status === "ready" && graph.data.nodes.length === 0 && !hasProposals && interview}

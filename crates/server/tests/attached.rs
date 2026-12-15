@@ -385,6 +385,10 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
         column(group(&card, "links"), "label"),
         ["Reviews · up strong"; 3]
     );
+    // #169. All 150 stronger links are quiet. Apply the filter before the window.
+    let active = &group(&card, "links")["active"];
+    assert_eq!(active["total"], COLLEAGUES);
+    assert_eq!(column(active, "known"), ["observed"; 3]);
     assert_eq!(sorted("topics"), "most records first");
     assert_eq!(group(&card, "topics")["items"][0]["name"], "Venue");
     assert_eq!(group(&card, "topics")["items"][0]["count"], 100);
@@ -415,6 +419,9 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
     let page =
         |kind: &str, n: usize| read(file, &format!("/view/entity/maya/attached/{kind}?page={n}"));
     let per = map["caps"]["page"].as_u64().unwrap() as usize;
+    let last_active = page("links", 3);
+    assert_eq!(last_active["active"]["total"], COLLEAGUES);
+    assert_eq!(column(&last_active["active"], "known"), ["observed"; 10]);
     for (kind, key) in [("topics", "name"), ("links", "id")] {
         let total = group(&card, kind)["total"].as_u64().unwrap() as usize;
         let (mut seen, mut n) = (Vec::new(), 1);

@@ -105,7 +105,7 @@ pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Leads,
         name: "leads",
-        about: "Worth a look, not facts. `lead` is missing_link, not_in_world or much_depends.",
+        about: "Worth a look, not facts. `lead` is missing_link, not_in_world or much_depends. One you ignored or drafted is left out.",
         needs: &[],
         takes: &["lead", "kind", "group", "limit"],
     },
@@ -279,16 +279,6 @@ pub struct Named {
     pub id: String,
     pub name: String,
     pub kind: String,
-}
-
-impl From<&Node> for Named {
-    fn from(n: &Node) -> Self {
-        Self {
-            id: n.id.clone(),
-            name: n.name.clone(),
-            kind: n.kind.clone(),
-        }
-    }
 }
 
 /// An entity as a row of an answer.
@@ -505,7 +495,12 @@ impl<'m> Asked<'m, '_> {
     }
 
     fn named(&self, id: &str) -> Named {
-        self.nodes[id].into()
+        let n = self.nodes[id];
+        Named {
+            id: n.id.clone(),
+            name: n.name.clone(),
+            kind: n.kind.clone(),
+        }
     }
 
     fn found(&self, n: &Node, matched_on: Vec<&'static str>) -> Found {
@@ -832,27 +827,21 @@ impl<'m> Asked<'m, '_> {
 
     fn leads(&self) -> Result<Answer> {
         let mut out = self.blank("Worth a look. Not a fact.".into(), None, None);
-        let mut found = self
-            .model
-            .leads(self.s, self.i, &self.i.current_counts()?)?;
+        let mut found = self.model.leads(self.s, self.i)?;
         found.retain(|l| {
-            let some = |f: &dyn Fn(&Node) -> bool| {
-                l.row.entities.iter().any(|e| f(self.nodes[e.id.as_str()]))
-            };
-            self.ask.lead.is_none_or(|lead| lead == l.row.lead)
+            let some = |f: &dyn Fn(&Node) -> bool| l.ends.iter().any(|id| f(self.nodes[&**id]));
+            self.ask.lead.is_none_or(|lead| lead == l.kind)
                 && (self.ask.kind.is_none() || some(&|n| self.in_kind(n)))
                 && (self.ask.group.is_none() || some(&|n| self.in_group(n)))
         });
         out.matched = found.len();
         if self.door == Door::Agent {
-            found.retain(|l| !l.local && !l.row.entities.iter().any(|e| self.kept(&e.id)));
+            found.retain(|l| !l.local && !l.ends.iter().any(|id| self.kept(id)));
         }
         out.withheld = out.matched - found.len();
-        out.leads = found
-            .into_iter()
-            .take(self.limit(CAPS.results))
-            .map(leads::Discovery::answer)
-            .collect();
+        found.truncate(self.limit(CAPS.results));
+        let leads = found.into_iter().map(|l| l.lead(|id| self.named(id)));
+        out.leads = leads.collect();
         Ok(out)
     }
 

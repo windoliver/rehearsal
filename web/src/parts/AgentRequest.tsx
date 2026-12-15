@@ -11,7 +11,7 @@ const requests = {
   evidence:
     "Help me test one hypothesis in Rehearsal. Find a dated source that could change the conclusion. Use only approved public sources, an excerpt or one selected record. Check the folder and scope before reading. Show the alternative explanation, citation and remaining uncertainty. Ask before importing anything.",
   method:
-    "Help me review a guide in Rehearsal. Check my goal and the file I approve. Extract up to seven useful ideas with exact supporting passages. Map them to assumptions, possible choices, triggers or measurable outcomes. Show what is missing and leave the proposals for me to review. Never infer personal traits from a guide.",
+    "Help me review a guide in Rehearsal. Check my goal and the file I approve. Extract up to seven useful ideas per section, 200 total. Include each chapter and section heading and the exact visible passage. Map ideas to assumptions, possible choices, triggers or measurable outcomes. Measures need a count or resolution rule. Skip quiz questions. Show what is missing and leave proposals for me to review. Never infer personal traits from a guide.",
   intake:
     "Help me compare my first decision in Rehearsal. Ask before importing anything. Start with this chat if it contains relevant user messages. Preview just my words. Ask before reading any saved session or connected thread. Otherwise offer one Gmail, Outlook or Slack thread, a file or a sample. Show the proposed map, assumptions and one comparison. Ask for another source only if it could change the answer. Run after I confirm.",
   monitor:

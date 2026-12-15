@@ -1,19 +1,22 @@
 //! What in the records is worth a look (the Discover list of issue 170). Each lead is a
 //! count over stored data, with the records behind it. No model is called, and nothing is
-//! confirmed, linked or merged.
+//! confirmed, linked or merged. World, the CLI and the agent tools list the same ones.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use anyhow::Result;
-use intake::{Draft, Intake};
+use anyhow::{Context, Result};
+use intake::{Intake, Mode};
 use kernel::ledger::digest;
-use kernel::nouns::{BeliefState, Event};
+use kernel::nouns::{Event, Time, Value};
 use serde::{Deserialize, Serialize};
 
 use super::ask::Named;
-use super::{CAPS, Known, Model, day, quiet_before};
+use super::detail::{recent, subject};
+use super::join::Part;
+use super::records::{Page, attached, files, is_copy};
+use super::{CAPS, Known, Model, day, quiet_before, rank};
 use crate::Shared;
-use crate::intake_routes::{access, card};
+use crate::intake_routes::access;
 
 /// Records that make a pair, or a subject, worth a look.
 const TOGETHER: usize = 3;
@@ -21,13 +24,15 @@ const RECURS: usize = 3;
 /// Links and open items that rest on an entity, and the days its last statement may be old.
 const RESTS: usize = 3;
 const STALE_AFTER: i64 = 90;
+/// Rows of one kind that World draws before "Show all".
+const FIRST: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Two entities keep turning up on the same records, and you confirmed no link.
     MissingLink,
-    /// A name or a subject keeps turning up, and no entity has it.
+    /// A name, a subject or a file keeps turning up, and no entity has it.
     NotInWorld,
     /// Much rests on an entity you have said nothing about lately.
     MuchDepends,
@@ -46,7 +51,7 @@ pub struct Lead {
     pub records: Vec<Behind>,
 }
 
-/// A record behind a lead. Its title stays on this machine.
+/// A record behind a lead. Its text stays in the store.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Behind {
     pub id: String,
@@ -54,94 +59,152 @@ pub struct Behind {
     /// The type of the record.
     pub kind: String,
     pub source: String,
-    /// A title is text from a record. Only World receives it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
 }
 
-/// The full evidence and review actions stay on this machine. The map query
-/// returns just the Lead, with its usual cap on records and no record text.
-#[derive(Serialize)]
-pub(crate) struct Discovery {
+/// The leads of one kind as World lists them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct List {
+    pub total: usize,
+    /// How many to draw before "Show all".
+    pub first: usize,
+    /// The most important [`CAPS`]`.results` of them.
+    pub items: Vec<Row>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Row {
+    /// What opens its records, and what Ignore takes.
     pub id: String,
     #[serde(flatten)]
-    pub row: Lead,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    dependencies: Vec<String>,
-    #[serde(skip)]
+    pub lead: Lead,
+}
+
+/// The Discover list. A recurring name is a proposal World already has, so it is not here.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Discover {
+    pub missing_link: List,
+    pub not_in_world: List,
+    pub much_depends: List,
+}
+
+pub(super) struct Found<'a> {
+    /// Holds no count: more of the same records do not bring back a lead you ignored.
+    pub id: String,
+    pub kind: Kind,
+    pub ends: Vec<String>,
+    pub name: Option<String>,
+    pub count: usize,
+    pub why: String,
+    /// Newest first.
+    pub records: Vec<&'a Event>,
+    /// A record behind it may not leave this machine.
     pub local: bool,
-    #[serde(skip)]
-    pub sources: BTreeSet<String>,
 }
 
-pub(super) fn behind(records: Vec<&Event>) -> Vec<Behind> {
-    evidence(records, false)
+/// The newest records behind a lead, as an answer gives them.
+pub(super) fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
+    records.sort_by_key(|e| std::cmp::Reverse(e.at));
+    let row = |e: &Event| Behind {
+        id: e.id.to_string(),
+        at: day(e.at),
+        kind: e.kind.to_string(),
+        source: intake::sources(e).into_iter().next().unwrap_or_default(),
+    };
+    records.into_iter().take(CAPS.records).map(row).collect()
 }
 
-fn evidence(mut records: Vec<&Event>, local: bool) -> Vec<Behind> {
-    records.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
-    if !local {
-        records.truncate(CAPS.records);
+impl Found<'_> {
+    pub(super) fn lead(self, named: impl Fn(&str) -> Named) -> Lead {
+        Lead {
+            lead: self.kind,
+            entities: self.ends.iter().map(|id| named(id)).collect(),
+            name: self.name,
+            count: self.count,
+            why: self.why,
+            records: behind(self.records),
+        }
     }
-    records
-        .into_iter()
-        .map(|e| Behind {
-            id: e.id.to_string(),
-            at: day(e.at),
-            kind: e.kind.to_string(),
-            source: intake::sources(e).into_iter().next().unwrap_or_default(),
-            title: local.then(|| {
-                if e.kind.as_str() == advisor::situations::DESCRIBED_EVENT {
-                    super::detail::excerpt(super::detail::text(e, "words"), 100)
-                } else {
-                    super::detail::subject(e)
-                }
-            }),
-        })
+}
+
+/// Whether `text` holds `name` as whole words: "delivery" does not hold "eli".
+fn holds(text: &str, name: &str) -> bool {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    text.match_indices(name).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + name.len()..]);
+        !word(before.chars().next_back()) && !word(after.chars().next())
+    })
+}
+
+/// What a record may name someone by: a speaker, who it was with, or a short field.
+fn names(e: &Event) -> BTreeSet<String> {
+    let fields = e.fields.values().filter_map(Value::as_text);
+    let speakers = intake::transcript::speakers(e);
+    fields
+        .filter(|text| text.len() <= 320)
+        .map(str::to_owned)
+        .chain(intake::correspondent(e))
+        .chain(speakers.into_iter().map(|speaker| speaker.key))
+        .map(|name| privacy::handle(&name))
         .collect()
 }
 
-impl Discovery {
-    fn new(
-        kind: Kind,
-        ends: Vec<Named>,
-        name: Option<String>,
-        count: usize,
-        why: String,
-        records: Vec<&Event>,
-    ) -> Self {
-        // Changing a count, a label or the order of the records cannot undo Ignore.
-        let ids: Vec<_> = ends.iter().map(|e| &e.id).collect();
-        let key = name.as_deref().map(privacy::handle);
-        let id = format!("discover-{}", digest(&(kind, ids, key)));
-        Self {
-            id,
-            row: Lead {
-                lead: kind,
-                entities: ends,
-                name,
-                count,
-                why,
-                records: evidence(records, true),
-            },
-            dependencies: vec![],
-            local: false,
-            sources: BTreeSet::new(),
-        }
+impl<'a> Model<'a> {
+    /// Every lead you have not ignored, the most important first.
+    pub(super) fn leads(&self, s: &Shared, i: &Intake<'_>) -> Result<Vec<Found<'a>>> {
+        let own = self.lead_records(s)?;
+        let mut out = self.recurring_names(s, i, &own)?;
+        out.extend(self.counted(s, i, &own)?);
+        Ok(self.in_order(out))
     }
 
-    pub(super) fn answer(self) -> Lead {
-        let mut row = self.row;
-        row.records.truncate(CAPS.records);
-        for r in &mut row.records {
-            r.title = None;
+    /// The same leads by kind, without the names World proposes itself.
+    pub fn discover(&self, s: &Shared, i: &Intake<'_>) -> Result<Discover> {
+        let mut kinds: [Vec<Found>; 3] = Default::default();
+        for lead in self.in_order(self.counted(s, i, &self.lead_records(s)?)?) {
+            kinds[lead.kind as usize].push(lead);
         }
-        row
+        let named = |id: &str| {
+            let p = &i.profiles[id];
+            Named {
+                id: id.to_owned(),
+                name: p.name.clone(),
+                kind: crate::intake_routes::kind_name(p.entity.kind.as_str()).to_owned(),
+            }
+        };
+        let [missing_link, not_in_world, much_depends] = kinds.map(|leads| List {
+            total: leads.len(),
+            first: FIRST,
+            items: leads
+                .into_iter()
+                .take(CAPS.results)
+                .map(|l| Row {
+                    id: l.id.clone(),
+                    lead: l.lead(named),
+                })
+                .collect(),
+        });
+        Ok(Discover {
+            missing_link,
+            not_in_world,
+            much_depends,
+        })
     }
-}
 
-impl Model<'_> {
-    /// Only original records count. A machine's messages are no evidence of a tie.
+    pub fn is_lead(&self, s: &Shared, i: &Intake<'_>, id: &str) -> Result<bool> {
+        Ok(self.leads(s, i)?.iter().any(|l| l.id == id))
+    }
+
+    /// One page of the records behind a lead, from 1.
+    pub fn behind(&self, s: &Shared, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
+        let lead = self.leads(s, i)?.into_iter().find(|l| l.id == id);
+        let lead = lead.context("This lead is no longer there")?;
+        Page::of(&lead.records, page, |e| {
+            recent(i, e, &Part::Named, subject(e)).into_iter().next()
+        })
+    }
+
+    /// Only original records count. What a machine sent shows no tie between people, and
+    /// no subject of yours.
     pub(super) fn lead_records(&self, s: &Shared) -> Result<Vec<usize>> {
         let automated = commitments::records::automated(s.db())?;
         Ok((0..self.records.len())
@@ -152,59 +215,44 @@ impl Model<'_> {
             .collect())
     }
 
-    pub(crate) fn leads(
-        &self,
-        s: &Shared,
-        i: &Intake<'_>,
-        drafts: &[Draft],
-    ) -> Result<Vec<Discovery>> {
-        let own = self.lead_records(s)?;
-        let nodes: HashMap<_, _> = self.map.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-        let by_id: HashMap<_, _> = own
-            .iter()
-            .map(|&n| {
-                let e = &self.records[n];
-                (e.id.as_str(), e)
-            })
-            .collect();
-        let named = |id: &str| Named::from(nodes[id]);
-        let mut out = self.missing_links(&own, named);
-        out.extend(self.not_in_world(i, &own, drafts, &by_id));
-        out.extend(self.much_depends(s, i, &own, named)?);
-        let ignored = i.ignored_leads()?;
-        out.retain(|l| !ignored.contains(&l.id, l.row.name.as_deref()));
-        // An open item's source may have no direct mention of the entity.
-        // Check every record before reducing the answer to its newest few.
-        let stay = access::Stay::read(s)?;
-        for l in &mut out {
-            let records = l.row.records.iter().map(|r| by_id[r.id.as_str()]);
-            l.sources = stay.sources(records);
-            l.local = !l.row.records.is_empty() && stay.here(&l.sources);
+    fn in_order(&self, mut leads: Vec<Found<'a>>) -> Vec<Found<'a>> {
+        let score = |id: &String| rank::score(&self.standing[id].0);
+        let weight = |l: &Found| (l.ends.iter().map(score).max().unwrap_or(0), l.count);
+        for lead in &mut leads {
+            lead.records
+                .sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
         }
-        let score = |l: &Lead| {
-            l.entities
-                .iter()
-                .map(|e| nodes[e.id.as_str()].score)
-                .max()
-                .unwrap_or(0)
-        };
-        out.sort_by(|a, b| {
-            let (a, b) = (&a.row, &b.row);
-            (score(b), b.count)
-                .cmp(&(score(a), a.count))
-                .then_with(|| a.name.cmp(&b.name))
-                .then_with(|| {
-                    a.entities
-                        .iter()
-                        .map(|e| &e.id)
-                        .cmp(b.entities.iter().map(|e| &e.id))
-                })
+        leads.sort_by(|a, b| {
+            weight(b)
+                .cmp(&weight(a))
+                .then_with(|| (&a.name, &a.ends).cmp(&(&b.name, &b.ends)))
         });
+        leads
+    }
+
+    /// All but the recurring names. One you ignored is left out, and so is one that a draft
+    /// of yours already covers, until you discard the draft.
+    fn counted(&self, s: &Shared, i: &Intake<'_>, own: &[usize]) -> Result<Vec<Found<'a>>> {
+        let drafts = i.drafts()?.into_iter().filter(|d| d.count == 0);
+        let (links, things): (Vec<_>, Vec<_>) =
+            drafts.map(|d| d.input).partition(|d| d.mode == Mode::Link);
+        let root = |id: &String| i.merged.get(id).unwrap_or(id).clone();
+        let links = links.iter().map(|d| (root(&d.from), root(&d.to))).collect();
+        let things = things.iter().filter(|d| d.mode != Mode::Kind);
+        let known = i.profiles.values().map(|p| &p.name);
+        let known = known.chain(things.map(|d| &d.name));
+        let known = known.map(|name| name.trim().to_lowercase());
+        let known: Vec<String> = known.filter(|name| !name.is_empty()).collect();
+        let mut out = self.missing_links(own, &links);
+        out.extend(self.not_in_world(s, own, &known)?);
+        out.extend(self.much_depends(s, own)?);
+        let past = i.past_drafts()?;
+        out.retain(|l| !past.contains(&l.id));
         Ok(out)
     }
 
-    fn missing_links(&self, own: &[usize], named: impl Fn(&str) -> Named) -> Vec<Discovery> {
-        let mut pairs: BTreeMap<(&str, &str), Vec<&Event>> = BTreeMap::new();
+    fn missing_links(&self, own: &[usize], drafted: &BTreeSet<(String, String)>) -> Vec<Found<'a>> {
+        let mut pairs: BTreeMap<(&str, &str), Vec<&'a Event>> = BTreeMap::new();
         for n in own {
             let ids: Vec<&str> = self.names(*n).collect();
             if ids.len() > CAPS.crowd {
@@ -217,214 +265,168 @@ impl Model<'_> {
                 }
             }
         }
-        for l in &self.map.links {
-            if l.known == Known::Confirmed {
-                pairs.remove(&(l.from.as_str(), l.to.as_str()));
-                pairs.remove(&(l.to.as_str(), l.from.as_str()));
-            }
+        let confirmed = self.map.links.iter();
+        let confirmed = confirmed.filter(|l| l.known == Known::Confirmed);
+        let linked = confirmed.map(|l| (&l.from, &l.to));
+        for (a, b) in linked.chain(drafted.iter().map(|(a, b)| (a, b))) {
+            pairs.remove(&(a.as_str(), b.as_str()));
+            pairs.remove(&(b.as_str(), a.as_str()));
         }
         pairs
             .into_iter()
             .filter(|(_, shared)| shared.len() >= TOGETHER)
-            .map(|((a, b), shared)| {
-                Discovery::new(
-                    Kind::MissingLink,
-                    vec![named(a), named(b)],
-                    None,
-                    shared.len(),
-                    format!(
-                        "On {} records together, with no confirmed link.",
-                        shared.len()
-                    ),
-                    shared,
-                )
+            .map(|((a, b), shared)| Found {
+                id: digest(&("lead", Kind::MissingLink, a, b)),
+                kind: Kind::MissingLink,
+                ends: vec![a.to_owned(), b.to_owned()],
+                name: None,
+                count: shared.len(),
+                why: format!("On {} records together, with no link.", shared.len()),
+                records: shared,
+                local: false,
             })
             .collect()
     }
 
-    fn not_in_world(
-        &self,
-        i: &Intake<'_>,
-        own: &[usize],
-        drafts: &[Draft],
-        by_id: &HashMap<&str, &Event>,
-    ) -> Vec<Discovery> {
-        let mut out = vec![];
-        let mut add = |name: String, why: String, records: Vec<&Event>, draft: Option<&Draft>| {
-            let mut found = Discovery::new(
-                Kind::NotInWorld,
-                vec![],
-                Some(name),
-                records.len(),
-                why,
-                records,
-            );
-            if let Some(d) = draft {
-                found.id.clone_from(&d.id);
+    /// The names World already offers to add.
+    fn recurring_names(&self, s: &Shared, i: &Intake<'_>, own: &[usize]) -> Result<Vec<Found<'a>>> {
+        let stay = access::Stay::read(s)?;
+        let mut named: HashMap<String, Vec<&'a Event>> = HashMap::new();
+        for n in own {
+            for name in names(&self.records[*n]) {
+                named.entry(name).or_default().push(&self.records[*n]);
             }
-            out.push(found);
-        };
-        // Use the exact records intake counted. A handle in an unrelated field
-        // (or in a message body) is not another occurrence.
-        let mut known: BTreeSet<_> = i
-            .profiles
-            .values()
-            .flat_map(|p| p.entity.keys.values().chain([&p.name]))
-            .map(|name| privacy::handle(name))
-            .collect();
-        for d in drafts {
-            let records: Vec<_> = d
-                .records
-                .iter()
-                .filter_map(|id| by_id.get(id.as_str()).copied())
-                .collect();
-            // Multiple turns of a speaker in a single transcript remain an intake
-            // proposal, not a recurring name across records.
-            if records.len() < 2 {
-                continue;
-            }
-            known.insert(privacy::handle(&d.input.from));
-            add(
-                d.input.from.clone(),
-                format!(
-                    "A name in {} records. No entity has this name.",
-                    records.len()
-                ),
-                records,
-                Some(d),
-            );
         }
-        let mut subjects: BTreeMap<String, (String, Vec<&Event>)> = BTreeMap::new();
-        for &n in own {
-            let e = &self.records[n];
-            let mut seen = BTreeSet::new();
-            let names = std::iter::once(super::detail::subject(e)).chain(super::records::files(e));
-            for name in names {
-                let key = privacy::handle(&name);
-                if key.is_empty() || known.contains(&key) || !seen.insert(key.clone()) {
-                    continue;
+        let drafts = i.current_counts()?.into_iter();
+        Ok(drafts
+            .map(|draft| {
+                let records = named.get(&privacy::handle(&draft.input.from));
+                let records = records.cloned().unwrap_or_default();
+                Found {
+                    id: draft.id,
+                    kind: Kind::NotInWorld,
+                    ends: vec![],
+                    name: Some(draft.input.name),
+                    count: draft.count,
+                    why: format!("{}. No entity has this name.", draft.input.sentence),
+                    local: records.is_empty() || stay.here(&records),
+                    records,
                 }
-                subjects
-                    .entry(key)
-                    .or_insert_with(|| (name, vec![]))
-                    .1
-                    .push(e);
-            }
-        }
-        for (subject, records) in subjects.into_values() {
-            if records.len() >= RECURS {
-                let why = format!(
-                    "A subject or file in {} records. No entity matches it.",
-                    records.len()
-                );
-                add(subject, why, records, None);
-            }
-        }
-        out
+            })
+            .collect())
     }
 
-    fn much_depends(
-        &self,
-        s: &Shared,
-        i: &Intake<'_>,
-        own: &[usize],
-        named: impl Fn(&str) -> Named,
-    ) -> Result<Vec<Discovery>> {
-        let now = s.now();
-        let cutoff = quiet_before(now, STALE_AFTER);
-        let memory = memory::Memory::open(s.db())?;
+    /// The subjects and files that recur. `known` are the names of what World has.
+    fn not_in_world(&self, s: &Shared, own: &[usize], known: &[String]) -> Result<Vec<Found<'a>>> {
+        #[derive(Default)]
+        struct Term<'a> {
+            name: String,
+            file: bool,
+            records: Vec<&'a Event>,
+        }
+        let stay = access::Stay::read(s)?;
+        // A file counts on the records it was sent with, and its copy is not one more.
+        let sent = attached(self.records);
+        let mut terms: BTreeMap<String, Term> = BTreeMap::new();
+        for e in own.iter().map(|n| &self.records[*n]) {
+            if is_copy(e, &sent) {
+                continue;
+            }
+            let said = [(subject(e), false)].into_iter();
+            // A file named like the subject is the same thing on the same record.
+            let mut here: BTreeMap<String, (String, bool)> = BTreeMap::new();
+            for (name, file) in said.chain(files(e).map(|name| (name, true))) {
+                if !name.is_empty() {
+                    let words = name.to_lowercase();
+                    here.entry(words).or_insert((name, false)).1 |= file;
+                }
+            }
+            for (words, (name, file)) in here {
+                let term = terms.entry(words).or_default();
+                if term.name.is_empty() {
+                    term.name = name;
+                }
+                term.file |= file;
+                term.records.push(e);
+            }
+        }
         let mut out = vec![];
+        for (words, term) in terms {
+            let has = |name: &String| holds(&words, name) || holds(name, &words);
+            let n = term.records.len();
+            if n < RECURS || known.iter().any(has) {
+                continue;
+            }
+            let what = if term.file {
+                "A file in"
+            } else {
+                "The subject of"
+            };
+            out.push(Found {
+                id: digest(&("lead", Kind::NotInWorld, &words)),
+                kind: Kind::NotInWorld,
+                ends: vec![],
+                name: Some(term.name),
+                count: n,
+                why: format!("{what} {n} records. No entity matches it."),
+                local: stay.here(&term.records),
+                records: term.records,
+            });
+        }
+        Ok(out)
+    }
+
+    fn much_depends(&self, s: &Shared, own: &[usize]) -> Result<Vec<Found<'a>>> {
+        let mut said: BTreeMap<String, Time> = BTreeMap::new();
+        for b in super::open_beliefs(s, s.now())? {
+            let last = said.entry(b.about.to_string()).or_insert(b.valid_from);
+            *last = (*last).max(b.valid_from);
+        }
+        let cutoff = quiet_before(s.now(), STALE_AFTER);
+        let mut out: BTreeMap<&str, Found> = BTreeMap::new();
         for (id, (signals, _)) in &self.standing {
             let open = signals.decisions + signals.promises + signals.forecasts;
             let count = signals.pointing + open;
-            if count < RESTS {
-                continue;
-            }
-            // The same dates as the card, including an edited estimate or a new
-            // observation. Changing a link alone never refreshes a statement.
-            let p = &i.profiles[id];
-            let beliefs = memory.beliefs(&p.entity.id, now)?;
-            let last = beliefs
-                .iter()
-                .filter(|b| b.belief.state != BeliefState::Closed)
-                .map(|b| day(b.last_seen.unwrap_or(b.belief.valid_from)))
-                .chain(card::stated_on(s, p)?.into_values())
-                .max();
-            if last.as_ref().is_some_and(|last| *last > cutoff) {
+            let last = said.get(id).map(|t| day(*t));
+            if count < RESTS || last.as_ref().is_some_and(|last| *last > cutoff) {
                 continue;
             }
             let last = last.map_or("It has no statement.".to_owned(), |last| {
-                format!("Its last statement was on {last}, at least {STALE_AFTER} days ago.")
+                format!("Its last statement is from {last}.")
             });
-            let links: Vec<_> = self
-                .map
-                .links
-                .iter()
-                .filter(|l| l.known == Known::Confirmed && l.depends && l.to == *id)
-                .collect();
-            let ends: BTreeSet<_> = links.iter().map(|l| l.from.as_str()).collect();
-            let items = self.open_records.get(id.as_str());
-            let records = own
-                .iter()
-                .copied()
-                .filter_map(|n| {
-                    let e = &self.records[n];
-                    let parties = &self.parties[n];
-                    let shared = parties.contains_key(id.as_str())
-                        && parties.keys().any(|k| ends.contains(k));
-                    (shared || items.is_some_and(|ids| ids.contains(e.id.as_str()))).then_some(e)
-                })
-                .collect();
-            let why = format!("{count} links and open items rest on it. {last}");
-            let mut found = Discovery::new(
-                Kind::MuchDepends,
-                vec![named(id)],
-                None,
+            let lead = Found {
+                id: digest(&("lead", Kind::MuchDepends, id)),
+                kind: Kind::MuchDepends,
+                ends: vec![id.clone()],
+                name: None,
                 count,
-                why,
-                records,
-            );
-            found.dependencies = links
-                .iter()
-                .map(|l| {
-                    format!(
-                        "{} · {} · since {}",
-                        named(&l.from).name,
-                        l.label,
-                        &l.since[..10]
-                    )
-                })
-                .collect();
-            for (n, one, many) in [
-                (signals.decisions, "decision", "decisions"),
-                (
-                    signals.promises,
-                    "request or promise",
-                    "requests or promises",
-                ),
-                (signals.forecasts, "forecast", "forecasts"),
-            ] {
-                if n > 0 {
-                    let what = if n == 1 { one } else { many };
-                    found.dependencies.push(format!("{n} open {what}"));
+                why: format!("{} {last}", rank::resting(signals).join(" ")),
+                records: vec![],
+                local: false,
+            };
+            out.insert(id, lead);
+        }
+        for n in own {
+            for id in self.names(*n) {
+                if let Some(lead) = out.get_mut(id) {
+                    lead.records.push(&self.records[*n]);
                 }
             }
-            out.push(found);
         }
-        Ok(out)
+        Ok(out.into_values().collect())
     }
 
     /// The subjects of each entity's records.
     pub(super) fn subjects(&self) -> BTreeMap<&str, BTreeSet<String>> {
         let mut out: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for (e, parties) in self.records.iter().zip(&self.parties) {
-            let subject = super::detail::subject(e);
-            if subject.is_empty() || self.source_of(e).is_some() {
+            let title = subject(e);
+            if title.is_empty() || self.source_of(e).is_some() {
                 continue;
             }
             for (id, part) in parties {
                 if part.exchange(e) {
-                    out.entry(id).or_default().insert(subject.clone());
+                    out.entry(id).or_default().insert(title.clone());
                 }
             }
         }

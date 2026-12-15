@@ -1,7 +1,7 @@
 //! The World graph, the kind list, record counts and the intake panel.
 use crate::remember::Door;
 use crate::{Shared, views::Panel};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use intake::{Intake, Mode, questions};
 use kernel::nouns::Time;
 use kernel::schema::{Grounding, Target};
@@ -20,25 +20,11 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
     }
 }
 
-/// Recheck the current lead before accepting an action on it. Its evidence
-/// (including sources that must stay local) never comes from the browser.
-pub(super) fn lead_sources(s: &Shared, i: &Intake<'_>, id: &str) -> Result<Vec<String>> {
-    let records = i.records()?;
-    let model = crate::map::read(s, i, &records)?;
-    let lead = model
-        .leads(s, i, &i.current_counts()?)?
-        .into_iter()
-        .find(|l| l.id == id)
-        .context("This lead changed. Review the current records.")?;
-    Ok(lead.sources.into_iter().collect())
-}
-
 pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     let db = s.db();
     let records = i.records()?;
     let model = crate::map::read(s, i, &records)?;
-    let proposals = proposals::<D>(s, i)?;
-    let leads = model.leads(s, i, &proposals)?;
+    let leads = model.discover(s, i)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
     let mut kinds = vec![];
@@ -92,7 +78,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     }
     let mut items = vec![];
     let mut unclassified = vec![];
-    for d in proposals {
+    for d in proposals::<D>(s, i)? {
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
         if d.unclassified {
             item["actions"] = json!(["Define a kind", "Ignore"]);
@@ -148,7 +134,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
-            "found":Panel::ready(json!({"leads":leads,"items":items,"merges":merges,"unclassified":unclassified})),
+            "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified,"leads":leads})),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),

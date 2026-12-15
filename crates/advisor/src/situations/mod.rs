@@ -468,11 +468,25 @@ impl<'a> Advisor<'a> {
         passed: &mut Passed,
     ) -> Result<()> {
         for mut s in self.pending()? {
+            self.retitle(&mut s)?;
             self.show(&mut s, ledger, now, passed)?;
             self.read_messages(&mut s, events, now, passed)?;
             self.check_closed(&mut s, events, read_to, now, passed)?;
             self.check_held(&mut s, now, passed)?;
             self.check_deadline(&mut s, now, passed)?;
+        }
+        Ok(())
+    }
+
+    /// An open situation takes its trigger's current title, so a title a pack has
+    /// corrected does not stay wrong until the decision closes.
+    fn retitle(&self, s: &mut Situation) -> Result<()> {
+        let title = self
+            .template(&s.trigger)
+            .map_or_else(|| capital(&s.text), |t| t.text.clone());
+        if s.text != title {
+            s.text = title;
+            self.save(s)?;
         }
         Ok(())
     }
@@ -596,7 +610,7 @@ impl<'a> Advisor<'a> {
         let event = self.append_action(DESCRIBED_EVENT, Vec::new(), fields, now, now)?;
         self.raise(Raise {
             trigger: DESCRIBED,
-            text: words.to_owned(),
+            text: capital(words),
             choices: &ids,
             weights: &weights,
             decide_within,
@@ -691,17 +705,21 @@ impl<'a> Advisor<'a> {
             format!("{}-runs-{}", s.id, n + 1)
         };
         let weights = ranked(self.world, s);
-        // A candidate held back is not played, so never ranked.
+        // Keep held-back candidates and unfinished moves on the card.
+        // Neither participates in forecasts or rankings.
         let played: Vec<&Drafted> = s
             .choices
             .iter()
+            .filter(|c| !c.opens.is_empty())
             .filter(|c| c.candidate.as_ref().is_none_or(|c| c.held_back.is_none()))
             .collect();
         if played.is_empty() {
-            s.note = Some(
+            s.note = Some(if s.choices.iter().any(|c| c.candidate.is_some()) {
                 "no candidate has a record of their own, so none is played and nothing is ranked"
-                    .into(),
-            );
+                    .into()
+            } else {
+                "no choice opens a question, so nothing is forecast".into()
+            });
             return;
         }
         // When a single common outcome defines success, its share and interval
@@ -1288,6 +1306,14 @@ fn named(world: &World, words: &str) -> Result<EntityId> {
                 .join(" and ")
         ))),
     }
+}
+
+/// A title from your own words: the first letter made capital.
+fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn boundary(text: &str, i: usize) -> bool {

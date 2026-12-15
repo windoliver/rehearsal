@@ -45,9 +45,8 @@ pub struct Map {
     pub version: u32,
     /// The entities and their confirmed links in words, for a screen reader.
     pub description: String,
-    /// Where the map opens: the entity you last exchanged something with. With no
-    /// exchange, the one with the newest record, so a log that writes itself every day
-    /// does not take the place of what you are part of.
+    /// Prefer an active entity, then the last exchange, then the newest record.
+    /// If all are quiet this gives the starting point when they are shown.
     pub start: Option<String>,
     pub caps: Caps,
     /// Each kind with an entity, or the group a pack puts it in, by its id.
@@ -148,7 +147,7 @@ pub struct Node {
     /// From 0 to 100, by [`rank::score`].
     pub score: u8,
     pub totals: Totals,
-    /// The day of its last record. Empty if it has none.
+    /// The day of its last record as of the app's clock. Empty if it has none yet.
     pub last: String,
     pub sources: BTreeSet<String>,
     /// The part of the open total you owe, and the day you last exchanged something.
@@ -208,10 +207,31 @@ pub struct Link {
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
-    /// What it points to matters more for it. Every confirmed link does, unless a pack says
-    /// which of its relations mean "depends on".
+    /// Which end counts toward rank. The stored arrow stays the same.
     #[serde(skip)]
-    pub depends: bool,
+    credit: Credit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Credit {
+    /// A dependency counts toward what the link points to.
+    Dependency,
+    /// Support and challenge both count toward the claim that cites the evidence.
+    Evidence,
+    /// Observed pairs and relations excluded by the pack.
+    None,
+}
+
+impl Credit {
+    fn for_label(label: &str) -> Self {
+        let label = label.trim();
+        if label.eq_ignore_ascii_case("Supported by") || label.eq_ignore_ascii_case("Challenged by")
+        {
+            Self::Evidence
+        } else {
+            Self::Dependency
+        }
+    }
 }
 
 /// What the records say of one entity.
@@ -248,8 +268,6 @@ pub struct Model<'a> {
     unlisted: Vec<(&'a str, &'a str)>,
     /// What the packs say about the map.
     tuning: Tuning,
-    /// Source records of the open decisions, requests and promises on each card.
-    open_records: BTreeMap<&'a str, BTreeSet<String>>,
     /// What each score counts, and its place among them all, from 1.
     standing: BTreeMap<String, (rank::Signals, usize)>,
 }
@@ -316,7 +334,6 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         unlisted: vec![],
         tuning: Tuning::read(s.root(), &i.schema)?,
         standing: BTreeMap::new(),
-        open_records: BTreeMap::new(),
     };
     model.fold_readings();
     let mut tallies = model.tally(now);
@@ -336,7 +353,7 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         }
     }
     count_statements(s, i, &mut tallies, now)?;
-    count_open(s, i, &join, &mut tallies, &mut model.open_records, now)?;
+    count_open(s, i, &join, &mut tallies, now)?;
     let local = access::local(s, i, records, |n| model.names(n).collect())?;
     model.nodes(i, tallies, &local, now);
     Ok(model)
@@ -400,10 +417,11 @@ impl<'a> Model<'a> {
                     Part::Named => {}
                 }
                 t.recent += usize::from(e.at > lately && e.at <= now);
-                if on > t.last {
+                // A future event stays on file but does not count as past activity.
+                if e.at <= now && on > t.last {
                     t.last.clone_from(&on);
                 }
-                if *part != Part::Named && on > t.exchanged {
+                if e.at <= now && *part != Part::Named && on > t.exchanged {
                     t.exchanged.clone_from(&on);
                 }
                 t.sources.extend(sources.iter().cloned());
@@ -457,11 +475,12 @@ impl<'a> Model<'a> {
             strength: None,
             since: String::new(),
             records: 0,
-            depends: true,
+            credit: Credit::None,
         };
         for (from, p) in &i.profiles {
             for l in &p.links {
                 let link = Link {
+                    credit: Credit::for_label(&l.label),
                     kind: l.label.clone(),
                     label: format!("{} · {} {}", l.label, l.direction, l.strength),
                     direction: Some(l.direction.clone()),
@@ -485,7 +504,11 @@ impl<'a> Model<'a> {
                 },
                 kind,
                 since: r.since.to_string(),
-                depends: self.tuning.depends(&r.kind),
+                credit: if self.tuning.depends(&r.kind) {
+                    Credit::Dependency
+                } else {
+                    Credit::None
+                },
                 ..blank.clone()
             };
             add(r.from.as_str(), r.to.as_str(), link);
@@ -525,7 +548,7 @@ impl<'a> Model<'a> {
                 strength: None,
                 since: p.since.to_string(),
                 records: p.records,
-                depends: false,
+                credit: Credit::None,
             })
             .collect();
         self.unlisted = rest.into_iter().map(|(ends, _)| *ends).collect();
@@ -539,14 +562,23 @@ impl<'a> Model<'a> {
         local: &BTreeSet<String>,
         now: Time,
     ) {
-        let mut pointed: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
+        let mut credited: BTreeMap<&str, rank::Signals> = BTreeMap::new();
         let mut words = vec![];
         let confirmed = |l: &&Link| l.known == Known::Confirmed;
         for l in self.map.links.iter().filter(confirmed) {
-            if l.depends {
-                let (links, weight) = pointed.entry(&l.to).or_default();
-                *links += 1;
-                *weight += rank::weight(l.strength.as_deref());
+            let weight = rank::weight(l.strength.as_deref());
+            match l.credit {
+                Credit::Dependency => {
+                    let s = credited.entry(&l.to).or_default();
+                    s.pointing += 1;
+                    s.links += weight;
+                }
+                Credit::Evidence => {
+                    let s = credited.entry(&l.from).or_default();
+                    s.evidence += 1;
+                    s.links += weight;
+                }
+                Credit::None => {}
             }
             let name = |id: &str| i.profiles[id].name.as_str();
             words.push(format!("{} → {} ({})", name(&l.from), name(&l.to), l.label));
@@ -593,18 +625,16 @@ impl<'a> Model<'a> {
                 State::Quiet => g.quiet += 1,
             }
             // The first by id among those with the newest day.
-            let newest = (t.exchanged.clone(), t.last.clone());
+            let newest = (state == State::Active, t.exchanged.clone(), t.last.clone());
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }
-            let (pointing, links) = pointed.get(id.as_str()).copied().unwrap_or_default();
             let signals = rank::Signals {
                 decisions: t.totals.decisions,
                 promises: t.totals.promises,
-                pointing,
-                links,
                 forecasts: t.totals.forecasts,
                 records: t.recent,
+                ..credited.remove(id.as_str()).unwrap_or_default()
             };
             nodes.push(Node {
                 id: id.clone(),
@@ -707,23 +737,15 @@ fn count_open<'a>(
     i: &Intake<'_>,
     join: &Join<'a>,
     tallies: &mut BTreeMap<&'a str, Tally>,
-    records: &mut BTreeMap<&'a str, BTreeSet<String>>,
     now: Time,
 ) -> Result<()> {
-    for (id, open) in decisions(s, i, join, now)? {
+    for (id, _) in decisions(s, i, join, now)? {
         tallies.entry(id).or_default().totals.decisions += 1;
-        if let Some(record) = open.raised_by {
-            records.entry(id).or_default().insert(record.to_string());
-        }
     }
     for (id, item) in promises(s, join)? {
         let tally = tallies.entry(id).or_default();
         tally.totals.promises += 1;
         tally.you_owe += usize::from(item.owner.is_you());
-        records
-            .entry(id)
-            .or_default()
-            .insert(item.record.to_string());
     }
     for (id, _) in forecasts(&Ledger::read(s.db(), now)?, join) {
         tallies.entry(id).or_default().totals.forecasts += 1;
@@ -731,7 +753,8 @@ fn count_open<'a>(
     Ok(())
 }
 
-/// Every open decision, with the entity it is about.
+/// A comparison can name several candidates. Its subject is the first one.
+/// Count each decision once per entity, even after a merge.
 fn decisions<'a>(
     s: &Shared,
     i: &Intake<'_>,
@@ -743,11 +766,23 @@ fn decisions<'a>(
     }
     let world = i.world();
     let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
-    let all = advisor.situations()?.into_iter();
-    Ok(all
+    let mut open = vec![];
+    for decision in advisor
+        .situations()?
+        .into_iter()
         .filter(|x| waiting(x, now))
-        .filter_map(|x| Some((join.entity(x.subject.as_str())?, x)))
-        .collect())
+    {
+        let choices = decision
+            .choices
+            .iter()
+            .map(|c| c.subject(&decision.subject));
+        let ids: BTreeSet<_> = std::iter::once(&decision.subject)
+            .chain(choices)
+            .filter_map(|id| join.entity(id.as_str()))
+            .collect();
+        open.extend(ids.into_iter().map(|id| (id, decision.clone())));
+    }
+    Ok(open)
 }
 
 /// Every open request and promise between you and an entity, with that entity.

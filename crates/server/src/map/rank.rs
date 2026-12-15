@@ -16,7 +16,9 @@ pub struct Signals {
     pub promises: usize,
     /// Confirmed links that point to it and mean it is depended on.
     pub pointing: usize,
-    /// The same links by strength: a strong one counts 1, a weak one a third.
+    /// Confirmed links from it to supporting or challenging evidence.
+    pub evidence: usize,
+    /// Both kinds of link by strength: a strong one counts 1, a weak one a third.
     pub links: f64,
     /// Open forecasts about it.
     pub forecasts: usize,
@@ -57,39 +59,73 @@ pub fn score(s: &Signals) -> u8 {
     }
 }
 
-/// Why it ranks where it does, in counts. A signal with nothing in it is left out.
-pub fn why(s: &Signals, place: usize, of: usize) -> String {
-    let some = |n: usize, one: &str, many: &str| match n {
+/// A signal in words. One with nothing in it has none.
+fn some(n: usize, one: &str, many: &str) -> Option<String> {
+    match n {
         0 => None,
         1 => Some(format!("1 {one}.")),
         n => Some(format!("{n} {many}.")),
-    };
-    let signals = [
-        some(
-            s.decisions,
-            "open decision about it",
-            "open decisions about it",
+    }
+}
+
+/// Each signal in words, in the order [`why`] gives them, and whether it rests on the
+/// entity. Its links to evidence go from it, and its records are only activity.
+fn signals(s: &Signals) -> [(bool, Option<String>); 6] {
+    [
+        (
+            true,
+            some(
+                s.decisions,
+                "open decision about it",
+                "open decisions about it",
+            ),
         ),
-        some(
-            s.promises,
-            "open request or promise with it",
-            "open requests and promises with it",
+        (
+            true,
+            some(
+                s.promises,
+                "open request or promise with it",
+                "open requests and promises with it",
+            ),
         ),
-        some(s.pointing, "link points to it", "links point to it"),
-        some(
-            s.forecasts,
-            "open forecast about it",
-            "open forecasts about it",
+        (
+            true,
+            some(s.pointing, "link points to it", "links point to it"),
         ),
-        some(
-            s.records,
-            &format!("record in {RECENT} days"),
-            &format!("records in {RECENT} days"),
+        (
+            false,
+            some(s.evidence, "link to evidence", "links to evidence"),
         ),
-    ];
-    let counted: Vec<String> = signals.into_iter().flatten().collect();
+        (
+            true,
+            some(
+                s.forecasts,
+                "open forecast about it",
+                "open forecasts about it",
+            ),
+        ),
+        (
+            false,
+            some(
+                s.records,
+                &format!("record in {RECENT} days"),
+                &format!("records in {RECENT} days"),
+            ),
+        ),
+    ]
+}
+
+/// What rests on it, in counts: what is open about it, and the links that point to it.
+pub fn resting(s: &Signals) -> Vec<String> {
+    let rests = signals(s).into_iter().filter(|(rests, _)| *rests);
+    rests.filter_map(|(_, words)| words).collect()
+}
+
+/// Why it ranks where it does, in counts. A signal with nothing in it is left out.
+pub fn why(s: &Signals, place: usize, of: usize) -> String {
+    let counted: Vec<String> = signals(s).into_iter().filter_map(|(_, w)| w).collect();
     let counted = if counted.is_empty() {
-        "Nothing open, no link points to it and no recent record.".to_owned()
+        "No open items, counted links or recent records.".to_owned()
     } else {
         counted.join(" ")
     };
@@ -105,6 +141,7 @@ mod tests {
             decisions: open,
             promises: 0,
             pointing: 0,
+            evidence: 0,
             links,
             forecasts,
             records,
@@ -147,5 +184,28 @@ mod tests {
         ] {
             assert!(top <= 40, "{top}");
         }
+    }
+
+    #[test]
+    fn links_to_evidence_and_records_rank_it_but_rest_on_nothing() {
+        let s = Signals {
+            decisions: 0,
+            promises: 0,
+            pointing: 3,
+            evidence: 2,
+            links: 5.,
+            forecasts: 1,
+            records: 4,
+        };
+        assert_eq!(
+            resting(&s),
+            ["3 links point to it.", "1 open forecast about it."]
+        );
+        assert_eq!(
+            why(&s, 1, 2),
+            format!(
+                "1 of 2. 3 links point to it. 2 links to evidence. 1 open forecast about it. 4 records in {RECENT} days."
+            )
+        );
     }
 }
