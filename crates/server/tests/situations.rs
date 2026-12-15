@@ -390,226 +390,12 @@ fn the_scheduled_pass_raises_and_shows_situations_after_the_sync() {
     );
 }
 
-#[path = "../../learn/tests/support/mod.rs"]
-mod history;
-
-// #191. Exercise the real unanswered ask, a separate decision about the same
-// kind, and the money pack. A hidden checkbox alone must not authorize a use.
-#[test]
-fn claims_follow_the_reviewed_tie_on_compare_and_take() {
-    use advisor::{situations::Advisor, triggers};
-    use intake::methods::{Library, Origin, Source};
-    use kernel::nouns::EntityId;
-
-    let clock = clock();
-    let now = clock.now();
-    let root = people_folder("method-ties", now);
-    let money = pack().with_file_name("money");
-    copy_dir(&money, &root.join("packs/money"));
-    let db = Db::open(&root).unwrap();
-    let pack = load_pack(&money, &[]).unwrap();
-    for kind in pack.schema.kinds.values() {
-        db.put_kind(kind, now).unwrap();
-    }
-    let account = EntityId::new("everyday");
-    db.put_entity(&load_fixtures(&pack).unwrap().world.entities[&account], now)
-        .unwrap();
-
-    let world = wire::world(&db).unwrap();
-    let advisor =
-        Advisor::new(&db, &world, triggers::load(&wire::packs(&root).unwrap()).0).unwrap();
-    let ask = advisor.pass(now).unwrap().raised.remove(0);
-    let trigger = "people/unanswered_ask-v1";
-    assert_eq!(advisor.situation(&ask).unwrap().trigger, trigger);
-    let budget = advisor
-        .describe("Check the balance?", Some(&account), now)
-        .unwrap();
-    let maya = advisor
-        .describe("Ask Maya?", Some(&EntityId::new("maya")), now)
-        .unwrap();
-    let server = start(options(&root, &clock).routes(vec![
-        server::core_routes(),
-        server::decision::routes::<advisor::rehearse::Unwired>(),
-    ]));
-    let file = server.info();
-    let compare = |id: &str| {
-        let (code, view) = read(file, &format!("/view/compare/{id}"));
-        assert_eq!(code, 200, "{view}");
-        view["methods"].as_array().unwrap().clone()
-    };
-    let lib = Library::new(&db, now);
-    let rows = lib
-        .draft(Source {
-            origin: Origin::Given,
-            name: "Review notes".into(),
-            text: "Claim: A quick reply helps.\nClaim: Dates help.\nMove: Ask for details.".into(),
-        })
-        .unwrap();
-    let claim = &rows[0].id;
-    let note = &rows[1].id;
-    let accept = |id: &str, tie: Value| {
-        post(
-            file,
-            &format!("/methods/{id}"),
-            &json!({"accept":true,"tie":tie}),
-        )
-        .0
-    };
-    let retie =
-        |id: &str, tie: Value| post(file, &format!("/methods/{id}/tie"), &json!({"tie":tie})).0;
-    let tied = json!({"type":"trigger","id":trigger});
-    assert_eq!(accept(claim, tied.clone()), 200);
-    assert_eq!(accept(note, Value::Null), 200);
-    let guidance = compare(&ask);
-    assert_eq!(guidance.len(), 1, "{guidance:?}");
-    assert_eq!(guidance[0]["id"], *claim);
-    assert_eq!(guidance[0]["choices"].as_array().unwrap().len(), 3);
-    assert!(compare(&budget.id).is_empty());
-    assert!(compare(&maya.id).is_empty());
-    assert_eq!(accept(&rows[2].id, tied), 400);
-    assert_eq!(retie(note, json!({"type":"person","id":"everyday"})), 400);
-    assert_eq!(retie(note, json!({"type":"trigger","id":"made/up"})), 400);
-    assert_eq!(
-        post(file, &format!("/methods/{claim}/tie"), &json!({})).0,
-        422
-    );
-    assert_eq!(retie(note, json!({"type":"person","id":"maya"})), 200);
-    assert_eq!(compare(&maya.id)[0]["id"], *note);
-    assert_eq!(compare(&ask).len(), 1);
-    let candidates = advisor
-        .describe_candidates(
-            "Who should review the draft?",
-            &[EntityId::new("tomas"), EntityId::new("maya")],
-            now,
-        )
-        .unwrap();
-    let guidance = compare(&candidates.id);
-    assert_eq!(guidance.len(), 1);
-    assert_eq!(guidance[0]["id"], *note);
-    assert_eq!(
-        guidance[0]["choices"],
-        json!(["people/person_ask_them@maya"])
-    );
-
-    assert_eq!(
-        retie(claim, json!({"type":"kind","id":"money/account"})),
-        200
-    );
-    assert_eq!(compare(&budget.id)[0]["id"], *claim);
-    assert!(compare(&ask).is_empty());
-    let (code, error) = post(
-        file,
-        &format!("/decision/{ask}/take"),
-        &json!({
-            "choice":"people/person_send_now", "methods":[claim]
-        }),
-    );
-    assert_eq!(code, 400);
-    assert_eq!(error["error"], "This guidance no longer applies");
-    assert_eq!(
-        retie(
-            claim,
-            json!({"type":"question","id":"people/replies_within-v1"})
-        ),
-        200
-    );
-    assert_eq!(compare(&ask)[0]["id"], *claim);
-    assert!(compare(&budget.id).is_empty());
-    // The timing question is shown as a spread, only on the active choices.
-    assert_eq!(
-        retie(
-            claim,
-            json!({"type":"question","id":"people/reply_after-v1"})
-        ),
-        200
-    );
-    assert_eq!(
-        compare(&ask)[0]["choices"],
-        json!(["people/person_send_now", "people/person_ask_them"])
-    );
-    assert_eq!(retie(claim, Value::Null), 200);
-    assert!(compare(&ask).is_empty());
-}
-
-#[test]
-fn comparison_orders_guidance_by_net_help_including_negative_records() {
-    use advisor::{situations::Advisor, triggers};
-    use intake::methods::{Library, Origin, Source};
-    use scoring::ledger::PAST_FREQUENCY;
-    let clock = clock();
-    let now = clock.now();
-    let root = people_folder("method-order", now);
-    let db = Db::open(&root).unwrap();
-    let world = wire::world(&db).unwrap();
-    let advisor =
-        Advisor::new(&db, &world, triggers::load(&wire::packs(&root).unwrap()).0).unwrap();
-    let ask = advisor.pass(now).unwrap().raised.remove(0);
-    let server = start(options(&root, &clock).routes(vec![
-        server::core_routes(),
-        server::decision::routes::<advisor::rehearse::Unwired>(),
-    ]));
-    let file = server.info();
-    let lib = Library::new(&db, now);
-    let rows = lib
-        .draft(Source {
-            origin: Origin::Given,
-            name: "Trial".into(),
-            text: "Claim: More context helps.\nClaim: Dates help.\nClaim: Shorter asks help."
-                .into(),
-        })
-        .unwrap();
-    for row in &rows {
-        assert_eq!(
-            post(
-                file,
-                &format!("/methods/{}", row.id),
-                &json!({"accept":true,"tie":{"type":"kind","id":"people/person"}})
-            )
-            .0,
-            200
-        );
-    }
-    // The first and last each helped once, but the first also harmed twice.
-    for i in 1..=3 {
-        let f = history::forecast(
-            history::REPLY,
-            "tomas",
-            now.plus(history::days(-i)),
-            now,
-            history::yes_no(0.5),
-            vec![],
-        );
-        lib.used(&rows[0].id, &f.id).unwrap();
-        if i == 1 {
-            lib.used(&rows[2].id, &f.id).unwrap();
-        }
-        history::append(
-            &db,
-            now,
-            history::scored(
-                &f,
-                history::yes(),
-                now,
-                if i == 1 { 0.1 } else { 0.6 },
-                &[(PAST_FREQUENCY, 0.4)],
-            ),
-        );
-    }
-    let (code, view) = read(file, &format!("/view/compare/{ask}"));
-    assert_eq!(code, 200, "{view}");
-    let ids: Vec<_> = view["methods"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| m["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, [&rows[2].id, &rows[1].id, &rows[0].id]);
-}
-
 // #192. Drafting is local, installing is explicit, and a choice with no
 // effect must not take the place of "do nothing" or suppress the other runs.
 #[test]
 fn a_reviewed_move_needs_an_installed_pack_and_an_effect_to_earn_credit() {
+    #[path = "../../learn/tests/support/mod.rs"]
+    mod history;
     use scoring::ledger::PAST_FREQUENCY;
 
     let clock = clock();
@@ -759,4 +545,219 @@ fn a_reviewed_move_needs_an_installed_pack_and_an_effect_to_earn_credit() {
             .iter()
             .any(|c| c["choice"] == key)
     );
+}
+
+// #191. Exercise the real unanswered ask, a separate decision about the same
+// kind, and the money pack. A hidden checkbox alone must not authorize a use.
+#[test]
+fn claims_follow_the_reviewed_tie_on_compare_and_take() {
+    use advisor::{situations::Advisor, triggers};
+    use intake::methods::{Library, Origin, Source};
+    use kernel::nouns::EntityId;
+
+    let clock = clock();
+    let now = clock.now();
+    let root = people_folder("method-ties", now);
+    let money = pack().with_file_name("money");
+    copy_dir(&money, &root.join("packs/money"));
+    let db = Db::open(&root).unwrap();
+    let pack = load_pack(&money, &[]).unwrap();
+    for kind in pack.schema.kinds.values() {
+        db.put_kind(kind, now).unwrap();
+    }
+    let account = EntityId::new("everyday");
+    db.put_entity(&load_fixtures(&pack).unwrap().world.entities[&account], now)
+        .unwrap();
+
+    let world = wire::world(&db).unwrap();
+    let advisor =
+        Advisor::new(&db, &world, triggers::load(&wire::packs(&root).unwrap()).0).unwrap();
+    let ask = advisor.pass(now).unwrap().raised.remove(0);
+    let trigger = "people/unanswered_ask-v1";
+    assert_eq!(advisor.situation(&ask).unwrap().trigger, trigger);
+    let budget = advisor
+        .describe("Check the balance?", Some(&account), now)
+        .unwrap();
+    let maya = advisor
+        .describe("Ask Maya?", Some(&EntityId::new("maya")), now)
+        .unwrap();
+    let server = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
+    let file = server.info();
+    let compare = |id: &str| {
+        let (code, view) = read(file, &format!("/view/compare/{id}"));
+        assert_eq!(code, 200, "{view}");
+        view["methods"].as_array().unwrap().clone()
+    };
+    let lib = Library::new(&db, now);
+    let rows = lib
+        .draft(Source {
+            origin: Origin::Given,
+            name: "Review notes".into(),
+            text: "Claim: A quick reply helps.\nClaim: Dates help.\nMove: Ask for details.".into(),
+        })
+        .unwrap();
+    let claim = &rows[0].id;
+    let note = &rows[1].id;
+    let accept = |id: &str, tie: Value| {
+        post(
+            file,
+            &format!("/methods/{id}"),
+            &json!({"accept":true,"tie":tie}),
+        )
+        .0
+    };
+    let retie =
+        |id: &str, tie: Value| post(file, &format!("/methods/{id}/tie"), &json!({"tie":tie})).0;
+    let tied = json!({"type":"trigger","id":trigger});
+    assert_eq!(accept(claim, tied.clone()), 200);
+    assert_eq!(accept(note, Value::Null), 200);
+    let guidance = compare(&ask);
+    assert_eq!(guidance.len(), 1, "{guidance:?}");
+    assert_eq!(guidance[0]["id"], *claim);
+    assert_eq!(guidance[0]["choices"].as_array().unwrap().len(), 3);
+    assert!(compare(&budget.id).is_empty());
+    assert!(compare(&maya.id).is_empty());
+    assert_eq!(accept(&rows[2].id, tied), 400);
+    assert_eq!(retie(note, json!({"type":"person","id":"everyday"})), 400);
+    assert_eq!(retie(note, json!({"type":"trigger","id":"made/up"})), 400);
+    assert_eq!(
+        post(file, &format!("/methods/{claim}/tie"), &json!({})).0,
+        422
+    );
+    assert_eq!(retie(note, json!({"type":"person","id":"maya"})), 200);
+    assert_eq!(compare(&maya.id)[0]["id"], *note);
+    assert_eq!(compare(&ask).len(), 1);
+    let candidates = advisor
+        .describe_candidates(
+            "Who should review the draft?",
+            &[EntityId::new("tomas"), EntityId::new("maya")],
+            now,
+        )
+        .unwrap();
+    let guidance = compare(&candidates.id);
+    assert_eq!(guidance.len(), 1);
+    assert_eq!(guidance[0]["id"], *note);
+    assert_eq!(
+        guidance[0]["choices"],
+        json!(["people/person_ask_them@maya"])
+    );
+
+    assert_eq!(
+        retie(claim, json!({"type":"kind","id":"money/account"})),
+        200
+    );
+    assert_eq!(compare(&budget.id)[0]["id"], *claim);
+    assert!(compare(&ask).is_empty());
+    let (code, error) = post(
+        file,
+        &format!("/decision/{ask}/take"),
+        &json!({
+            "choice":"people/person_send_now", "methods":[claim]
+        }),
+    );
+    assert_eq!(code, 400);
+    assert_eq!(error["error"], "This guidance no longer applies");
+    assert_eq!(
+        retie(
+            claim,
+            json!({"type":"question","id":"people/replies_within-v1"})
+        ),
+        200
+    );
+    assert_eq!(compare(&ask)[0]["id"], *claim);
+    assert!(compare(&budget.id).is_empty());
+    // The timing question is shown as a spread, only on the active choices.
+    assert_eq!(
+        retie(
+            claim,
+            json!({"type":"question","id":"people/reply_after-v1"})
+        ),
+        200
+    );
+    assert_eq!(
+        compare(&ask)[0]["choices"],
+        json!(["people/person_send_now", "people/person_ask_them"])
+    );
+    assert_eq!(retie(claim, Value::Null), 200);
+    assert!(compare(&ask).is_empty());
+}
+
+#[test]
+fn comparison_orders_guidance_by_net_help_including_negative_records() {
+    #[path = "../../learn/tests/support/mod.rs"]
+    mod history;
+    use advisor::{situations::Advisor, triggers};
+    use intake::methods::{Library, Origin, Source};
+    use scoring::ledger::PAST_FREQUENCY;
+    let clock = clock();
+    let now = clock.now();
+    let root = people_folder("method-order", now);
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor =
+        Advisor::new(&db, &world, triggers::load(&wire::packs(&root).unwrap()).0).unwrap();
+    let ask = advisor.pass(now).unwrap().raised.remove(0);
+    let server = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
+    let file = server.info();
+    let lib = Library::new(&db, now);
+    let rows = lib
+        .draft(Source {
+            origin: Origin::Given,
+            name: "Trial".into(),
+            text: "Claim: More context helps.\nClaim: Dates help.\nClaim: Shorter asks help."
+                .into(),
+        })
+        .unwrap();
+    for row in &rows {
+        assert_eq!(
+            post(
+                file,
+                &format!("/methods/{}", row.id),
+                &json!({"accept":true,"tie":{"type":"kind","id":"people/person"}})
+            )
+            .0,
+            200
+        );
+    }
+    // The first and last each helped once, but the first also harmed twice.
+    for i in 1..=3 {
+        let f = history::forecast(
+            history::REPLY,
+            "tomas",
+            now.plus(history::days(-i)),
+            now,
+            history::yes_no(0.5),
+            vec![],
+        );
+        lib.used(&rows[0].id, &f.id).unwrap();
+        if i == 1 {
+            lib.used(&rows[2].id, &f.id).unwrap();
+        }
+        history::append(
+            &db,
+            now,
+            history::scored(
+                &f,
+                history::yes(),
+                now,
+                if i == 1 { 0.1 } else { 0.6 },
+                &[(PAST_FREQUENCY, 0.4)],
+            ),
+        );
+    }
+    let (code, view) = read(file, &format!("/view/compare/{ask}"));
+    assert_eq!(code, 200, "{view}");
+    let ids: Vec<_> = view["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [&rows[2].id, &rows[1].id, &rows[0].id]);
 }
