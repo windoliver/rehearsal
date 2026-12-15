@@ -402,7 +402,7 @@ export function World({ which }: { which: string }) {
           empty={live && new URLSearchParams(location.search).has("focus") ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
           {(d) => {
             if (!live || !served("entity")) return <WorldGraph g={d} />;
-            const grid = !hasBehaviour && !d.nodes.some((n) => n.totals.records > 0) && !/[?&](focus|ask|me)\b/.test(location.search);
+            const grid = !hasBehaviour && !d.nodes.some((n) => n.totals.records > 0) && !/[?&](focus|ask|me|guides)\b/.test(location.search);
             return <KnowledgeMap graph={d} Grid={grid ? WorldGraph : undefined} />;
           }}
         </Panel>

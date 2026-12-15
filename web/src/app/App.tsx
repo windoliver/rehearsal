@@ -199,7 +199,7 @@ export function App() {
   const which = variant(loc.search);
   // The map owns its selection and its filters. Other route changes still reset the screen.
   const params = new URLSearchParams(loc.search);
-  if (route.screen === "world") for (const name of ["focus", "me", "quiet", ...FILTERS]) params.delete(name);
+  if (route.screen === "world") for (const name of ["focus", "me", "quiet", "guides", ...FILTERS]) params.delete(name);
   return (
     <TipProvider>
       <div className="app" data-screen={route.screen}>
