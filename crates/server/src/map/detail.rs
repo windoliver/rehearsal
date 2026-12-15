@@ -231,7 +231,6 @@ impl<'a> Model<'a> {
     pub fn entity(&self, s: &Shared, i: &Intake<'_>, id: &str) -> Result<Entity> {
         let node = self.map.nodes.iter().find(|n| n.id == id);
         let node = node.context("No such entity")?.clone();
-        let mut topics: BTreeMap<String, usize> = BTreeMap::new();
         let mut newest: Vec<(&Event, Recent)> = vec![];
         let mut happened: BTreeMap<&EventType, (usize, Time)> = BTreeMap::new();
         let mut mine: Vec<Event> = vec![];
@@ -254,11 +253,7 @@ impl<'a> Model<'a> {
             if self.source_of(e).is_some() || !part.exchange(e) {
                 continue;
             }
-            let title = subject(e);
-            if !title.is_empty() {
-                *topics.entry(title.clone()).or_default() += 1;
-            }
-            for item in recent(i, e, part, title) {
+            for item in recent(i, e, part, subject(e)) {
                 let at = newest.partition_point(|(prior, _)| prior.at >= e.at);
                 newest.insert(at, (e, item));
                 newest.truncate(CAPS.records);
@@ -268,11 +263,7 @@ impl<'a> Model<'a> {
             [latest, before, ..] => response(before.0, latest.0),
             _ => None,
         };
-        let mut topics: Vec<Topic> = topics
-            .into_iter()
-            .map(|(name, count)| Topic { name, count })
-            .collect();
-        topics.sort_by_key(|t| std::cmp::Reverse(t.count));
+        let mut topics = self.topics_of(id);
         topics.truncate(CAPS.topics);
         let (signals, place) = &self.standing[id];
         Ok(Entity {
@@ -285,6 +276,23 @@ impl<'a> Model<'a> {
             topics,
             observation,
         })
+    }
+
+    /// The subjects of its exchanges, most used first.
+    pub(super) fn topics_of(&self, id: &str) -> Vec<Topic> {
+        let mut topics: BTreeMap<String, usize> = BTreeMap::new();
+        for (e, part) in self.records_of(id, None) {
+            let title = subject(e);
+            if part.exchange(e) && !title.is_empty() {
+                *topics.entry(title).or_default() += 1;
+            }
+        }
+        let mut topics: Vec<Topic> = topics
+            .into_iter()
+            .map(|(name, count)| Topic { name, count })
+            .collect();
+        topics.sort_by_key(|t| std::cmp::Reverse(t.count));
+        topics
     }
 
     pub(super) fn links_of(&self, i: &Intake<'_>, id: &str) -> Vec<Linked> {

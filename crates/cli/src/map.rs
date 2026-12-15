@@ -11,7 +11,7 @@ pub fn module() -> CommandModule {
         name: "map",
         commands: vec![Command {
             name: "map",
-            about: "map find|about|links|path|top|quiet|leads … [--json]   Ask what is in World and how it is linked",
+            about: "map find|about|links|path|top|quiet|leads|both-ways|passes-through … [--json]   Ask what is in World and how it is linked",
             hidden: false,
             run: |ctx, args| finish(map(ctx, args)),
         }],
@@ -24,7 +24,8 @@ fn usage() -> String {
         let takes: String = s.takes.iter().map(|n| format!(" [--{n} …]")).collect();
         format!(
             "  rehearsal map {}{needs}{takes} [--json]\n      {}",
-            s.name, s.about
+            s.name.replace('_', "-"),
+            s.about
         )
     };
     let lines: Vec<String> = SHAPES.iter().map(line).collect();
@@ -34,7 +35,8 @@ fn usage() -> String {
 fn map(ctx: &Context, args: &[String]) -> Result<()> {
     let shape = args
         .first()
-        .and_then(|name| SHAPES.iter().find(|s| s.name == name))
+        .and_then(|name| Question::named(name))
+        .map(Question::shape)
         .with_context(usage)?;
     let (ask, as_json) = read(shape, &args[1..])?;
     let answer = post(ctx, &format!("/map/{}", shape.name), json!(ask))?;
@@ -195,6 +197,52 @@ fn words(a: &Value) -> String {
         let ends: Vec<String> = rows(x, "entities").map(named).collect();
         let name = x["name"].as_str().map_or(ends.join(" and "), str::to_owned);
         out.push_str(&format!("  {name}\n    {}\n", text(x, "why")));
+    }
+    for x in rows(a, "both_ways") {
+        let last = match text(x, "last_exchange") {
+            "" => "none recorded",
+            day => day,
+        };
+        let mark = if x["one_way"] == true {
+            " · One way"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "  {} · You owe {} · They owe {} · Last exchange {last}{mark}\n",
+            named(&x["entity"]),
+            x["you_owe"],
+            x["owed_to_you"]
+        ));
+    }
+    for x in rows(a, "passes_through") {
+        let count = &x["count"];
+        let unit = if count == 1 { "pair" } else { "pairs" };
+        out.push_str(&format!("  {} · {count} {unit}\n", named(&x["via"])));
+        for pair in rows(x, "pairs") {
+            out.push_str(&format!(
+                "    {} and {} share no record.\n",
+                named(&pair[0]["entity"]),
+                named(&pair[1]["entity"])
+            ));
+            for side in pair.as_array().into_iter().flatten() {
+                let n = &side["count"];
+                let unit = if n == 1 { "record" } else { "records" };
+                out.push_str(&format!(
+                    "      With {} · {n} shared {unit}\n",
+                    text(&side["entity"], "name")
+                ));
+                for e in rows(side, "records") {
+                    out.push_str(&format!(
+                        "        {} · {} · {} · {}\n",
+                        text(e, "at"),
+                        text(e, "kind"),
+                        text(e, "source"),
+                        text(e, "id")
+                    ));
+                }
+            }
+        }
     }
     for x in rows(a, "candidates") {
         out.push_str(&format!("  {}\n", named(x)));

@@ -2,7 +2,8 @@
 //! recommendations" defaults): a choice played forward many times.
 //!
 //! - [`Ask`]: what to simulate: a subject, its choices, and as of when. Choosing what to
-//!   simulate is package 4.2's; this takes the choices as given.
+//!   simulate is package 4.2's; this takes the choices as given. Choices that ask
+//!   different people name each one, as a [`Candidate`].
 //! - [`Plan`]: the frame, the filled choices, the questions each opens that a run can
 //!   answer, the question and outcome that rank the choices, and the weakest input.
 //! - [`Runner`]: plays the plan as a job in the job table of package 1.4, one run per
@@ -99,6 +100,32 @@ pub struct Ask {
     pub seed: u64,
     #[serde(default)]
     pub runs: Runs,
+    /// When the choices ask different people (issue #134): for each choice, in order, the
+    /// person it is for and the reply rate their runs play at. Empty: every choice is for
+    /// the subject.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<Candidate>,
+}
+
+/// The person one choice asks, and the rate their runs play at: the share of the asks
+/// you sent them that they answered inside the window. A run asks only that person, so
+/// the reply behaviour's `chance` is set to it in that choice's runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Candidate {
+    pub subject: EntityId,
+    pub rate: f64,
+}
+
+/// The name of a choice that asks one candidate: `template@person`.
+pub fn candidate_choice(template: &ChoiceTemplateId, subject: &EntityId) -> ChoiceTemplateId {
+    ChoiceTemplateId::new(format!("{template}@{subject}"))
+}
+
+/// The template a candidate's choice fills, from its name; `None` for any other choice.
+pub fn candidate_template(choice: &ChoiceTemplateId) -> Option<ChoiceTemplateId> {
+    let (template, _) = choice.as_str().split_once('@')?;
+    Some(ChoiceTemplateId::new(template))
 }
 
 /// How many runs per choice: `first` before the first look, and at most `max`.

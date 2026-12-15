@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 3,
+          "const": 4,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -196,7 +196,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the map opens: the last exchange, or with none the newest record."
+          "description": "Prefer active entities, then the last exchange, then the newest record."
         },
         "caps": {
           "$ref": "#/definitions/MapCaps"
@@ -292,7 +292,7 @@
         "page": {
           "type": "number",
           "minimum": 0,
-          "description": "Rows on a page of its statements, links or records."
+          "description": "Rows on a page of anything attached to it."
         },
         "records": {
           "type": "number",
@@ -301,6 +301,11 @@
         "topics": {
           "type": "number",
           "minimum": 0
+        },
+        "attached": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of each type of what is attached to an expanded entity."
         },
         "crowd": {
           "type": "number",
@@ -323,6 +328,7 @@
         "page",
         "records",
         "topics",
+        "attached",
         "crowd",
         "pairs"
       ],
@@ -428,7 +434,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record. Empty if it has none."
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
         "sources": {
           "type": "array",

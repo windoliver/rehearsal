@@ -4,7 +4,10 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
-    map::filter::{self, Filter},
+    map::{
+        Wanted,
+        filter::{self, Filter},
+    },
     views::{Figure, Panel},
 };
 use anyhow::{Context, Result, ensure};
@@ -57,6 +60,12 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
         id
     );
     Ok(Access::LocalOnly(url.parse()?))
+}
+
+/// The page a query asks for: `page=N`, from 1.
+pub(super) fn page(query: Option<&str>) -> Result<usize> {
+    let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
+    page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))
 }
 
 /// One page of the records behind an entity, newest first. `query` is `page=N`, from 1, and
@@ -181,7 +190,10 @@ pub(super) fn view(
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
-    overview["statements"] = json!(statements(&card, &stated_on(s, p)?));
+    let statements = statements(&card, &stated_on(s, p)?);
+    let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
+    overview["attached"] = json!(attached);
+    overview["statements"] = json!(statements);
     if let Some(range) = &p.range {
         overview["estimate"] = json!(range);
     }
@@ -228,6 +240,23 @@ pub(super) fn view(
     }
     card["overview"] = overview;
     Ok(card)
+}
+
+/// One page of one type of what is attached to it, under the total the map shows.
+pub(super) fn attached(
+    s: &Shared,
+    i: &Intake,
+    query: &str,
+    items: ContextItems,
+    page: &Wanted,
+) -> Result<Value> {
+    let p = resolve(i, query)?;
+    let records = i.records()?;
+    let card = base(s, i, p, items, &records)?;
+    let statements = statements(&card, &stated_on(s, p)?);
+    let model = crate::map::read(s, i, &records)?;
+    let mut found = model.attached(s, i, p.entity.id.as_str(), &statements, Some(page))?;
+    Ok(json!(found.remove(0)))
 }
 
 /// The day you stated each part you did: that of the oldest version since which it has

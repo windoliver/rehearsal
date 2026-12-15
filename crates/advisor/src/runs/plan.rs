@@ -7,7 +7,7 @@ use forms::voice::{NORMAL_TIERS, NORMAL_WORDINGS, VOICE, WIDER_TIERS, WORDINGS};
 use gateway::Tier;
 use kernel::engine::{Frame, World};
 use kernel::ledger::SetupKey;
-use kernel::nouns::{BehaviourId, Choice, QuestionTemplateId, Time, Value};
+use kernel::nouns::{BehaviourId, Choice, ChoiceTemplateId, QuestionTemplateId, Time, Value};
 use kernel::questions::{AnswerShape, Question};
 use kernel::schema::{AssumedRange, Grounding};
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,12 @@ impl Timing {
         Some(Self {
             delay,
             unit: def.params.get("unit")?.as_text()?.to_owned(),
-            chance: def.params.get("chance").and_then(Value::as_number),
+            // Candidates each play at their own record's rate: none starts at the pack's.
+            chance: if ask.candidates.is_empty() {
+                def.params.get("chance").and_then(Value::as_number)
+            } else {
+                None
+            },
         })
     }
 }
@@ -138,24 +143,38 @@ impl Plan {
         if ask.as_of > now {
             return bad("the as-of time is after now".into());
         }
+        if !ask.candidates.is_empty() && ask.candidates.len() != ask.choices.len() {
+            return bad("each choice names the person it asks, or none does".into());
+        }
+        if ask
+            .candidates
+            .iter()
+            .any(|c| !(0.0..=1.0).contains(&c.rate))
+        {
+            return bad("a reply rate is a share from 0 to 1".into());
+        }
         let schema = &world.schema;
         let mut choices = Vec::new();
         let mut questions = Vec::new();
         let mut unread = BTreeSet::new();
-        for id in &ask.choices {
+        for (i, id) in ask.choices.iter().enumerate() {
+            let who = ask.candidates.get(i).map_or(&ask.subject, |c| &c.subject);
+            let Some(entity) = world.entities.get(who) else {
+                return bad(format!("{who} is not in the world"));
+            };
             let Some(template) = schema.choices.get(id) else {
                 return bad(format!("no choice {id}"));
             };
-            if template.for_kind != subject.kind {
-                return bad(format!("{id} is not a choice for one {}", subject.kind));
+            if template.for_kind != entity.kind {
+                return bad(format!("{id} is not a choice for one {}", entity.kind));
             }
-            choices.push(template.fill(ask.subject.clone()));
+            choices.push(template.fill(who.clone()));
             let mut opened = Vec::new();
             for q in &template.opens {
                 let Some(qt) = schema.questions.get(q) else {
                     return bad(format!("{id} opens {q}, which no pack declares"));
                 };
-                let question = qt.fill(ask.subject.clone(), ask.as_of, Vec::new());
+                let question = qt.fill(who.clone(), ask.as_of, Vec::new());
                 if question.predicate_observer().is_some() {
                     opened.push(question);
                 } else {
@@ -269,6 +288,40 @@ impl Plan {
             }
         }
         world
+    }
+
+    /// The world choice `i` plays in, in a variant: when the choice asks a candidate, the
+    /// `chance` of each behaviour of their kind that the lead depends on is their reply
+    /// rate. A run asks only that candidate, so no one else's reply is changed by it.
+    pub fn world_for(&self, base: &World, variant: Variant, i: usize) -> World {
+        let mut world = self.world(base, variant);
+        let Some(c) = self.ask.candidates.get(i) else {
+            return world;
+        };
+        let Some(kind) = world.entities.get(&c.subject).map(|e| e.kind.clone()) else {
+            return world;
+        };
+        for b in &self.frame.setup.behaviours {
+            if let Some(def) = world.schema.behaviours.get_mut(&b.behaviour)
+                && def.kind == kind
+                && def.params.contains_key("chance")
+            {
+                def.params
+                    .insert("chance".to_owned(), Value::Number(c.rate));
+            }
+        }
+        world
+    }
+
+    /// What choice `i` is called in what the run set shows: its template, or
+    /// `template@person` when the choices ask different people.
+    pub fn name(&self, i: usize) -> ChoiceTemplateId {
+        let c = &self.choices[i];
+        if self.ask.candidates.is_empty() {
+            c.template.clone()
+        } else {
+            super::candidate_choice(&c.template, &c.subject)
+        }
     }
 
     /// The variants this plan plays: the base, and both ends of the weakest input.

@@ -4,7 +4,12 @@ pub(crate) mod access;
 pub(crate) mod card;
 mod world;
 
-use crate::{Route, RouteModule, Shared, context_items::ContextItems, map::filter::Filter, wire};
+use crate::{
+    Route, RouteModule, Shared,
+    context_items::ContextItems,
+    map::{Wanted, filter::Filter},
+    wire,
+};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -34,6 +39,7 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
     let base = Routes::default();
     let world = base.clone();
     let card = base.clone();
+    let attached = base.clone();
     let records = base.clone();
     let context = base.clone();
     RouteModule {
@@ -49,6 +55,15 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                 move |State(s), Path(id): Path<String>, RawQuery(query)| {
                     card.run(s, move |s, i| {
                         card::view(s, i, &id, Filter::of(query.as_deref())?, items)
+                    })
+                },
+            ),
+            Route::get(
+                "/view/entity/{entity}/attached/{kind}",
+                move |State(s), Path((id, kind)): Path<(String, String)>, RawQuery(query)| {
+                    attached.run(s, move |s, i| {
+                        let page = card::page(query.as_deref())?;
+                        card::attached(s, i, &id, items, &Wanted { kind, page })
                     })
                 },
             ),

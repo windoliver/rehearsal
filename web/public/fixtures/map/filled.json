@@ -1,7 +1,7 @@
 {
   "status": "ready",
   "data": {
-    "version": 3,
+    "version": 4,
     "ask": "top",
     "asked": "Most important now · kind person",
     "matched": 2,
@@ -61,6 +61,8 @@
     "links": [],
     "paths": [],
     "leads": [],
+    "both_ways": [],
+    "passes_through": [],
     "candidates": [],
     "note": null,
     "address": "http://127.0.0.1:4317/world?ask=top&kind=person"

@@ -18,8 +18,8 @@ function filtersOf(search: string): URLSearchParams {
 
 /** Another place on the map, with the filters kept. */
 export function mapUrl(search: string, at: string): string {
-  const kept = filtersOf(search).toString();
-  return "/world?" + at + (kept && "&" + kept);
+  const kept = [at, filtersOf(search).toString()].filter(Boolean).join("&");
+  return kept ? "/world?" + kept : "/world";
 }
 
 /** What a view of the map adds to its address to mark the links that are drawn. */

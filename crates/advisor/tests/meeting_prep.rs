@@ -12,6 +12,7 @@ mod support;
 
 use advisor::delivery::{
     CheckIn, CheckInKind, CheckInState, Config, Delivery, Nudge, NudgeKind, NudgeState, Silent,
+    clock,
 };
 use advisor::situations::Advisor;
 use commitments::extract::FoundKind;
@@ -95,33 +96,44 @@ fn meeting(
     attendees: &[&str],
     changed: Time,
 ) -> Event {
-    let text = |s: &str| Value::Text(s.to_owned());
     store(
         db,
-        Event {
-            id: EventId::new(id),
-            kind: EventType::new("event"),
-            at: changed,
-            recorded_at: changed,
-            entities: Vec::new(),
-            fields: [
-                ("sender_id", text(organiser)),
-                ("title", text(title)),
-                ("start", text(&start.to_string())),
-                ("end", text(&start.plus(Span(3_600)).to_string())),
-                ("all_day", Value::Bool(false)),
-                ("attendees", text(&serde_json::json!(attendees).to_string())),
-                ("responses", text("{}")),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-            content_key: None,
-            supersedes: None,
-            deleted: false,
-            erased: false,
-        },
+        meeting_record(id, title, start, organiser, attendees, changed),
     )
+}
+
+fn meeting_record(
+    id: &str,
+    title: &str,
+    start: Time,
+    organiser: &str,
+    attendees: &[&str],
+    changed: Time,
+) -> Event {
+    let text = |s: &str| Value::Text(s.to_owned());
+    Event {
+        id: EventId::new(id),
+        kind: EventType::new("event"),
+        at: changed,
+        recorded_at: changed,
+        entities: Vec::new(),
+        fields: [
+            ("sender_id", text(organiser)),
+            ("title", text(title)),
+            ("start", text(&start.to_string())),
+            ("end", text(&start.plus(Span(3_600)).to_string())),
+            ("all_day", Value::Bool(false)),
+            ("attendees", text(&serde_json::json!(attendees).to_string())),
+            ("responses", text("{}")),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect(),
+        content_key: None,
+        supersedes: None,
+        deleted: false,
+        erased: false,
+    }
 }
 
 /// A new version of a calendar record with `status`, as a changed invite is stored.
@@ -648,5 +660,390 @@ fn a_cancelled_meeting_delivers_nothing() {
     assert!(
         board.check_ins.iter().all(|b| b.id != c.id),
         "it leaves the check-ins on Today: {board:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A repeating meeting: each sitting of it is a meeting of its own.
+
+/// A calendar record as an importer stores it: "Weekly planning" with Tomas, whose ask of
+/// 3 March is open, so every sitting has something to list. `native` is the id its
+/// source gives it.
+fn planning(db: &Db, id: &str, native: &str, start: &str, more: &[(&str, &str)]) -> Event {
+    store(db, planning_record(id, native, start, more))
+}
+
+fn planning_record(id: &str, native: &str, start: &str, more: &[(&str, &str)]) -> Event {
+    let mut e = meeting_record(
+        id,
+        "Weekly planning",
+        t(start),
+        MAYA,
+        &[YOU, TOMAS],
+        raised(),
+    );
+    let seen = serde_json::json!([{"source": "cal", "account_id": YOU, "native_id": native}]);
+    e.fields
+        .insert("seen_via".into(), Value::Text(seen.to_string()));
+    for (name, value) in more {
+        e.fields
+            .insert((*name).into(), Value::Text((*value).into()));
+    }
+    e
+}
+
+/// The next version of `of`, with `more` fields changed.
+fn changed(db: &Db, of: &Event, id: &str, at: Time, more: &[(&str, &str)]) -> Event {
+    let mut e = of.clone();
+    e.id = EventId::new(id);
+    e.at = at;
+    e.supersedes = Some(of.id.clone());
+    for (name, value) in more {
+        e.fields
+            .insert((*name).into(), Value::Text((*value).into()));
+    }
+    store(db, e)
+}
+
+/// Run every batch after `from` up to `to`, and give the start of each meeting prepared
+/// in them, in the order they were.
+fn prepared(d: &Delivery<'_>, from: &str, to: &str) -> Vec<String> {
+    let known: Vec<String> = before_meetings(d).into_iter().map(|c| c.id).collect();
+    let config = utc();
+    let mut at = t(from);
+    while let Some(slot) = clock::next_slot(&config.zone, &config.batch_times, at) {
+        if slot > t(to) {
+            break;
+        }
+        d.tick(&templates(), &Silent, slot).unwrap();
+        at = slot;
+    }
+    let mut made: Vec<(Time, Time)> = before_meetings(d)
+        .into_iter()
+        .filter(|c| !known.contains(&c.id))
+        .map(|c| (c.fires_at, c.due))
+        .collect();
+    made.sort();
+    for (slot, start) in &made {
+        assert_eq!(
+            clock::last_slot(&config.zone, &config.batch_times, Time(start.0 - 1)),
+            Some(*slot),
+            "each in the batch before it"
+        );
+    }
+    made.into_iter().map(|(_, s)| s.to_string()).collect()
+}
+
+const WEEKLY: (&str, &str) = ("recurrence", "FREQ=WEEKLY;BYDAY=MO");
+const LONDON: (&str, &str) = ("time_zone", "Europe/London");
+const IN_SERIES: (&str, &str) = ("series_id", "weekly");
+
+/// A weekly meeting is prepared before each sitting, at 15:00 in London whatever the
+/// clocks there do. The sitting taken out of its rule, the one cancelled and the one
+/// deleted at its source are not; the one moved to Tuesday is prepared before Tuesday's
+/// start and not before Monday's.
+#[test]
+fn each_sitting_of_a_weekly_meeting_is_prepared_but_none_that_is_excluded_or_cancelled() {
+    let db = fresh("sittings-weekly");
+    let world = people();
+    planning(
+        &db,
+        "series",
+        "weekly",
+        "2026-03-02T15:00:00Z",
+        &[WEEKLY, LONDON, ("exdates", r#"["2026-03-23T15:00:00Z"]"#)],
+    );
+    planning(
+        &db,
+        "cancelled",
+        "weekly 0330",
+        "2026-03-30T14:00:00Z",
+        &[
+            IN_SERIES,
+            ("original_start", "2026-03-30T14:00:00Z"),
+            ("status", "cancelled"),
+        ],
+    );
+    planning(
+        &db,
+        "moved",
+        "weekly 0406",
+        "2026-04-07T10:00:00Z",
+        &[IN_SERIES, ("original_start", "2026-04-06T14:00:00Z")],
+    );
+    // Deleted at its source and never held, as ingest stores it.
+    let mut gone = planning_record(
+        "gone",
+        "weekly 0413",
+        "2026-04-13T14:00:00Z",
+        &[IN_SERIES, ("original_start", "2026-04-13T14:00:00Z")],
+    );
+    gone.deleted = true;
+    store(&db, gone);
+
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    assert_eq!(
+        prepared(&d, "2026-03-14T00:00:00Z", "2026-04-28T00:00:00Z"),
+        [
+            "2026-03-16T15:00:00Z",
+            "2026-04-07T10:00:00Z",
+            "2026-04-20T14:00:00Z",
+            "2026-04-27T14:00:00Z",
+        ]
+    );
+}
+
+/// The rule repeats in the zone of the meeting, not of the machine. Monday at 09:00 in
+/// Auckland is Sunday evening here, and an hour later once Auckland's summer time ends.
+#[test]
+fn a_meeting_repeats_in_its_own_time_zone() {
+    let db = fresh("sittings-zone");
+    let world = people();
+    planning(
+        &db,
+        "series",
+        "weekly",
+        "2026-03-01T20:00:00Z",
+        &[
+            ("recurrence", r#"["RRULE:FREQ=WEEKLY;BYDAY=MO"]"#),
+            ("time_zone", "Pacific/Auckland"),
+            ("exdates", r#"["2026-03-29T20:00:00Z"]"#),
+        ],
+    );
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    assert_eq!(
+        prepared(&d, "2026-03-14T00:00:00Z", "2026-04-06T00:00:00Z"),
+        [
+            "2026-03-15T20:00:00Z",
+            "2026-03-22T20:00:00Z",
+            "2026-04-05T21:00:00Z",
+        ]
+    );
+}
+
+/// With no `exdates`, the source did not say which sittings are off. Then only the first
+/// start is prepared, as no later one can be told from a cancelled one.
+#[test]
+fn a_series_whose_exceptions_are_not_known_is_prepared_at_its_first_start_only() {
+    let db = fresh("sittings-unknown");
+    let world = people();
+    planning(
+        &db,
+        "series",
+        "weekly",
+        "2026-03-16T15:00:00Z",
+        &[WEEKLY, LONDON],
+    );
+    // One like it says they are known, so this test does not pass on nothing at all.
+    planning(
+        &db,
+        "known",
+        "other",
+        "2026-03-17T15:00:00Z",
+        &[WEEKLY, LONDON, ("exdates", "[]")],
+    );
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    assert_eq!(
+        prepared(&d, "2026-03-14T00:00:00Z", "2026-03-31T00:00:00Z"),
+        [
+            "2026-03-16T15:00:00Z",
+            "2026-03-17T15:00:00Z",
+            "2026-03-23T15:00:00Z",
+            "2026-03-30T14:00:00Z",
+        ]
+    );
+}
+
+/// Once the series is cancelled or deleted, none of its sittings is prepared, nor one that
+/// was moved.
+#[test]
+fn a_cancelled_or_deleted_series_prepares_no_sitting() {
+    let world = people();
+    for how in ["cancelled", "deleted"] {
+        let db = fresh(&format!("sittings-series-{how}"));
+        let series = planning(
+            &db,
+            "series",
+            "weekly",
+            "2026-03-02T15:00:00Z",
+            &[WEEKLY, LONDON, ("exdates", "[]")],
+        );
+        planning(
+            &db,
+            "moved",
+            "weekly 0330",
+            "2026-03-31T10:00:00Z",
+            &[IN_SERIES, ("original_start", "2026-03-30T14:00:00Z")],
+        );
+        let d = Delivery::new(&db, &world, utc()).unwrap();
+        assert_eq!(
+            prepared(&d, "2026-03-14T00:00:00Z", "2026-03-17T00:00:00Z"),
+            ["2026-03-16T15:00:00Z"]
+        );
+        let at = t("2026-03-18T09:00:00Z");
+        if how == "cancelled" {
+            with_status(&db, &series, "series-2", "cancelled", at);
+        } else {
+            deleted(&db, &series, "series-2", at);
+        }
+        assert!(
+            prepared(&d, "2026-03-18T09:00:00Z", "2026-04-07T00:00:00Z").is_empty(),
+            "{how}"
+        );
+    }
+}
+
+/// A check-in is of one sitting. A change to the series that leaves the sitting where it
+/// is leaves the check-in open; the sitting moved closes it, and it is prepared again at
+/// its new time.
+#[test]
+fn a_check_in_follows_its_sitting_not_the_version_of_its_series() {
+    let db = fresh("sittings-follow");
+    let world = people();
+    let series = planning(
+        &db,
+        "series",
+        "weekly",
+        "2026-03-02T15:00:00Z",
+        &[WEEKLY, LONDON, ("exdates", "[]")],
+    );
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    assert_eq!(
+        prepared(&d, "2026-03-14T00:00:00Z", "2026-03-16T13:00:00Z"),
+        ["2026-03-16T15:00:00Z"]
+    );
+    let [c] = before_meetings(&d).try_into().unwrap();
+
+    changed(
+        &db,
+        &series,
+        "series-2",
+        t("2026-03-16T13:10:00Z"),
+        &[("exdates", r#"["2026-03-23T15:00:00Z"]"#)],
+    );
+    d.tick(&templates(), &Silent, t("2026-03-16T13:15:00Z"))
+        .unwrap();
+    assert_eq!(
+        d.check_in(&c.id).unwrap().state,
+        CheckInState::Open,
+        "the sitting is still on"
+    );
+
+    let room = planning(
+        &db,
+        "room",
+        "weekly 0316",
+        "2026-03-16T15:00:00Z",
+        &[
+            IN_SERIES,
+            ("original_start", "2026-03-16T15:00:00Z"),
+            ("location", "Room 4"),
+        ],
+    );
+    d.tick(&templates(), &Silent, t("2026-03-16T13:20:00Z"))
+        .unwrap();
+    assert_eq!(
+        d.check_in(&c.id).unwrap().state,
+        CheckInState::Open,
+        "changed in place, the sitting has a record of its own and is still on"
+    );
+
+    changed(
+        &db,
+        &room,
+        "moved",
+        t("2026-03-16T13:21:00Z"),
+        &[("start", "2026-03-17T10:00:00Z")],
+    );
+    d.tick(&templates(), &Silent, t("2026-03-16T13:25:00Z"))
+        .unwrap();
+    let closed = d.check_in(&c.id).unwrap();
+    assert_eq!(closed.state, CheckInState::Closed);
+    assert_eq!(
+        closed.note.as_deref(),
+        Some("the meeting was cancelled or moved")
+    );
+    assert_eq!(
+        prepared(&d, "2026-03-16T13:25:00Z", "2026-03-24T00:00:00Z"),
+        ["2026-03-17T10:00:00Z"],
+        "once at its new time, and not the sitting taken out since"
+    );
+}
+
+/// A sitting that was moved and then cancelled can come back as a day taken out of its
+/// series, with no word on the record of its own: a calendar file leaves that out, and so
+/// does Microsoft. It is off.
+#[test]
+fn a_moved_sitting_then_taken_out_of_its_series_is_off() {
+    let db = fresh("sittings-moved-out");
+    let world = people();
+    let series = planning(
+        &db,
+        "series",
+        "weekly",
+        "2026-03-02T15:00:00Z",
+        &[WEEKLY, LONDON, ("exdates", "[]")],
+    );
+    for (id, original, start) in [
+        ("moved", "2026-03-23T15:00:00Z", "2026-03-24T10:00:00Z"),
+        ("kept", "2026-03-30T14:00:00Z", "2026-03-31T10:00:00Z"),
+    ] {
+        planning(
+            &db,
+            id,
+            id,
+            start,
+            &[IN_SERIES, ("original_start", original)],
+        );
+    }
+    changed(
+        &db,
+        &series,
+        "series-2",
+        t("2026-03-13T10:00:00Z"),
+        &[("exdates", r#"["2026-03-23"]"#)],
+    );
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    assert_eq!(
+        prepared(&d, "2026-03-14T00:00:00Z", "2026-04-01T00:00:00Z"),
+        ["2026-03-16T15:00:00Z", "2026-03-31T10:00:00Z"]
+    );
+}
+
+/// A changed sitting stored before it named its series is placed by its source's id for
+/// it: the series' and then the start, as a calendar file and Google both write it.
+#[test]
+fn a_sitting_stored_before_it_named_its_series_still_stands_in_for_it() {
+    let db = fresh("sittings-earlier");
+    let world = people();
+    planning(
+        &db,
+        "series",
+        "weekly",
+        "2026-03-02T15:00:00Z",
+        &[WEEKLY, LONDON, ("exdates", "[]")],
+    );
+    planning(
+        &db,
+        "cancelled",
+        "weekly 20260330T150000",
+        "2026-03-30T14:00:00Z",
+        &[("status", "cancelled")],
+    );
+    planning(
+        &db,
+        "moved",
+        "weekly_20260406T140000Z",
+        "2026-04-07T10:00:00Z",
+        &[],
+    );
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    assert_eq!(
+        prepared(&d, "2026-03-22T00:00:00Z", "2026-04-14T00:00:00Z"),
+        [
+            "2026-03-23T15:00:00Z",
+            "2026-04-07T10:00:00Z",
+            "2026-04-13T14:00:00Z",
+        ]
     );
 }

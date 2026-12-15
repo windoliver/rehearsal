@@ -65,6 +65,9 @@ fn meeting() -> Event {
             attendees: vec![ME.into()],
             responses: BTreeMap::new(),
             recurrence: None,
+            exdates: None,
+            time_zone: None,
+            sitting: None,
             status: None,
         }),
     };

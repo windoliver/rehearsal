@@ -88,6 +88,7 @@ export type TodayData = Base & {
     questions?: Record<string, string>;
   };
   sync?: string;
+  pendingRecords: number;
   board: {
     daily_limit: number;
     today: Nudge[];
@@ -343,7 +344,12 @@ export function LiveToday() {
             {cards.length === 0 && held.length > 0
               ? "You can compare choices even when a recommendation is held back."
               : `${cards.length} to decide · ${held.length} held back · ${v.items.you_owe.length + v.items.owed_to_you.length} open action items.`}{" "}
-            {v.sync && "Last sync " + v.sync + ". "}
+            {v.pendingRecords > 0 ? (
+              <span role="status">
+                {v.pendingRecords} {v.pendingRecords === 1 ? "record" : "records"} waiting to be read.{" "}
+                Model reads, if enabled, wait for the next scheduled run.{" "}
+              </span>
+            ) : v.sync && "Last sync " + v.sync + ". "}
             {(!v.sync || !v.people.length) && <Link href="/sources">Add a source</Link>}
           </>
         )

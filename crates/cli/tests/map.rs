@@ -3,6 +3,7 @@
 //! answers must be the same. The address of each answer is then opened as the screen
 //! opens it, and its count must be the same too.
 
+use commitments::{Commitments, NoPeople, records::Record};
 use intake::Intake;
 use kernel::api::{LogId, Row, Store};
 use kernel::nouns::{Event, Relation, Time, Value as Field};
@@ -66,6 +67,10 @@ fn link(to: &str, label: &str, direction: &str, strength: &str, since: &str) -> 
 impl World {
     /// People who buy from suppliers, one of whom is kept on this machine.
     fn new() -> World {
+        Self::with_people(&[])
+    }
+
+    fn with_people(extra: &[(&str, &str)]) -> World {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("data");
         let db = Db::create(&root).unwrap();
@@ -130,6 +135,9 @@ impl World {
         put("pia", "Pia Holm", json!([]), None);
         put("rowan-1", "Rowan Vale", json!([]), None);
         put("rowan-2", "Rowan Vale", json!([]), None);
+        for (id, name) in extra {
+            put(id, name, json!([]), None);
+        }
         drop(i);
         let w = World {
             _dir: dir,
@@ -207,7 +215,14 @@ impl World {
         self
     }
 
-    fn saw(&self, db: &Db, kind: &str, on: &str, names: &[&str], fields: &[(&str, Field)]) {
+    fn saw(
+        &self,
+        db: &Db,
+        kind: &str,
+        on: &str,
+        names: &[&str],
+        fields: &[(&str, Field)],
+    ) -> Event {
         let n = self.next.get();
         self.next.set(n + 1);
         let mut e = Event::draft(
@@ -222,8 +237,9 @@ impl World {
         e.id = format!("rec-{n:03}").as_str().into();
         e.recorded_at = t(NOW);
         e.content_key = Some(e.id.to_string());
-        db.append(LogId::Observed, t(NOW), &[Row::Event(e)], None)
+        db.append(LogId::Observed, t(NOW), &[Row::Event(e.clone())], None)
             .unwrap();
+        e
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -236,7 +252,7 @@ impl World {
         subject: &str,
         source: &str,
         automated: bool,
-    ) {
+    ) -> Event {
         let address = |who: &str| format!("{who}@example.invalid");
         let to: Vec<String> = to.iter().map(|who| address(who)).collect();
         let text = |s: &str| Field::Text(s.to_owned());
@@ -247,14 +263,14 @@ impl World {
             &[],
             &[
                 ("sender_id", text(&address(from))),
-                ("recipients", text(&json!(to).to_string())),
+                ("recipients", text(&json!({"to": to, "cc": []}).to_string())),
                 ("is_from_self", Field::Bool(from == "sam")),
                 ("automated", Field::Bool(automated)),
                 ("subject", text(subject)),
                 ("body_text", text(BODY)),
                 ("source", text(source)),
             ],
-        );
+        )
     }
 
     fn cli(&self, args: &[&str]) -> Output {
@@ -320,7 +336,7 @@ impl World {
         let out = self.cli(&typed);
         assert!(out.status.success(), "{out:?}");
         let said: Value = serde_json::from_slice(&out.stdout).unwrap();
-        let tool = self.tool(&format!("map_{question}"), &fields);
+        let tool = self.tool(&format!("map_{}", question.replace('-', "_")), &fields);
         assert_ne!(tool["isError"], true, "{tool}");
         let (code, route) = self.http("POST", &format!("/map/{question}"), Some(&fields));
         assert_eq!(code, 200, "{route}");
@@ -736,6 +752,131 @@ fn leads_are_counts_with_the_records_behind_them() {
     assert_eq!(leads("missing_link")["matched"], 0);
 }
 
+/// #189. Count open items once, in the same direction as `items`.
+#[test]
+fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
+    let w = World::new();
+    let db = w.running.as_ref().unwrap().shared().db();
+    let items = Commitments::open(db).unwrap();
+    let ask = |from, to, what: &str, confidence| {
+        let e = w.message(db, "2026-11-26", from, &[to], what, "mail", false);
+        let record = Record::of(w.next.get() as i64, e);
+        items
+            .asked(&record, BODY, what, confidence, "rule", &NoPeople, t(NOW))
+            .unwrap()
+    };
+    ask("maya", "sam", "check the map", 1.);
+    ask("maya", "sam", "check the dates", 1.);
+    let dan = ask("sam", "dan", "check the cost", 1.);
+    ask("dan", "sam", "tentative", 0.6);
+    // A later copy names Dan without an exchange. Maya writes again.
+    w.message(
+        db,
+        "2026-11-27",
+        "maya",
+        &["sam", "dan"],
+        "A copy",
+        "mail",
+        false,
+    );
+    let both = || w.ask(&["both-ways"], json!({}));
+    let a = both();
+    assert_eq!(a["matched"], 2);
+    let rows = &a["both_ways"];
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    for (n, id, mine, theirs, day, one_way) in [
+        (0, "maya", 2, 0, "2026-11-27", false),
+        (1, "dan", 0, 1, "2026-11-26", true),
+    ] {
+        assert_eq!(rows[n]["entity"]["id"], id);
+        assert_eq!(rows[n]["you_owe"], mine);
+        assert_eq!(rows[n]["owed_to_you"], theirs);
+        assert_eq!(rows[n]["last_exchange"], day);
+        assert_eq!(rows[n]["one_way"], one_way);
+    }
+    let limited = w.ask(&["both-ways", "--limit", "1"], json!({"limit":1}));
+    assert_eq!(limited["matched"], 2);
+    assert_eq!(limited["both_ways"], json!([rows[0]]));
+    let words = String::from_utf8(w.cli(&["map", "both-ways"]).stdout).unwrap();
+    assert!(
+        words.contains("You owe 2") && words.contains("They owe 1") && words.contains("One way"),
+        "{words}"
+    );
+
+    ask("dan", "sam", "send the price list", 1.);
+    assert!(
+        both()["both_ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["one_way"] == false)
+    );
+    items.dismiss(&dan, &NoPeople, t(NOW)).unwrap();
+    ask("noor", "sam", "private request", 1.);
+    let a = both();
+    assert_eq!(a["withheld"], 1);
+    assert!(!a.to_string().contains("noor"));
+    let local = w.open(a["address"].as_str().unwrap());
+    assert!(local.to_string().contains("Noor Aziz"));
+    assert!(
+        local["both_ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["owed_to_you"] == 0)
+    );
+}
+
+/// #189. Repeated exchanges supply evidence for one pair. A direct record closes it.
+#[test]
+fn passes_through_is_a_lead_with_records_on_both_sides() {
+    let w = World::with_people(&[("ann", "Ann"), ("cal", "Cal"), ("tomas", "Tomas")]);
+    let db = w.running.as_ref().unwrap().shared().db();
+    let write = |from, to, day| w.message(db, day, from, &[to], "Survey", "mail", false);
+    let first = write("ann", "tomas", "2026-11-21");
+    let second = write("tomas", "ann", "2026-11-25");
+    let other = write("cal", "tomas", "2026-11-24");
+    w.saw(
+        db,
+        "delivery/received",
+        "2026-11-26",
+        &["kestrel", "tomas"],
+        &[],
+    );
+    let through = || w.ask(&["passes-through"], json!({}));
+    let a = through();
+    assert_eq!(a["matched"], 1, "{a}");
+    assert!(a["note"].as_str().unwrap().contains("lead"));
+    let lead = &a["passes_through"][0];
+    assert_eq!(lead["via"]["id"], "tomas");
+    assert_eq!(lead["count"], 1);
+    let pair = &lead["pairs"][0];
+    assert_eq!(pair[0]["entity"]["id"], "ann");
+    assert_eq!(pair[0]["count"], 2);
+    assert_eq!(
+        ids(&pair[0]["records"]),
+        [second.id.as_str(), first.id.as_str()]
+    );
+    assert_eq!(pair[1]["entity"]["id"], "cal");
+    assert_eq!(ids(&pair[1]["records"]), [other.id.as_str()]);
+    let words = String::from_utf8(w.cli(&["map", "passes-through"]).stdout).unwrap();
+    for part in ["Tomas", "Ann", "Cal", "1 pair", "lead", other.id.as_str()] {
+        assert!(words.contains(part), "{words}");
+    }
+    write("ann", "cal", "2026-11-27");
+    assert_eq!(through()["matched"], 0);
+
+    // Even a local-only end of the pair keeps the lead and its evidence here.
+    let hidden = write("noor", "tomas", "2026-11-28");
+    let a = through();
+    assert_eq!(a["withheld"], 1);
+    assert_eq!(a["passes_through"], json!([]));
+    assert!(!a.to_string().contains(hidden.id.as_str()));
+    let local = w.open(a["address"].as_str().unwrap());
+    assert_eq!(local["passes_through"][0]["count"], 2);
+    assert!(local.to_string().contains("Noor Aziz"));
+}
+
 /// A name is never guessed.
 #[test]
 fn a_near_name_or_a_shared_one_gives_the_candidates() {
@@ -868,6 +1009,8 @@ fn a_question_only_reads() {
             ("top", json!({})),
             ("quiet", json!({})),
             ("leads", json!({})),
+            ("both-ways", json!({})),
+            ("passes-through", json!({})),
         ] {
             w.ask(
                 &match question {

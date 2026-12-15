@@ -3,9 +3,8 @@
 //! directions, and open situations where raising it at the meeting is a choice.
 //!
 //! - A meeting is a calendar record (type `event`) at its latest version: not deleted,
-//!   not cancelled, not all day, and starting after now. A repeating event is read at its
-//!   first start; its later sittings are not expanded, because the importers keep no
-//!   exceptions to its rule, so a cancelled sitting could not be told apart.
+//!   not cancelled, not all day, and starting after now. Each sitting of a repeating one
+//!   is a meeting of its own ([`super::sittings`]).
 //! - The people in it are its organiser and its attendees whose address is one of a
 //!   person's keys. Its series is the entity its title is a key of, such as the meeting
 //!   whose `series` is "weekly planning".
@@ -31,6 +30,7 @@ use scoring::observe::{Handles, handle};
 use serde::{Deserialize, Serialize};
 
 use super::checkins::{CheckIn, CheckInKind, Moved};
+use super::sittings::Calendar;
 use super::{Delivery, clock, tables};
 use crate::situations::asks::{ANSWERED, ASKED_YOU};
 use crate::situations::{Advisor, Error, Result, Situation, State, display_name};
@@ -143,13 +143,24 @@ impl Meeting {
 
 /// A calendar record read as a meeting: its title, start, and the addresses of the
 /// people in it, organiser first. None if it is not one, or is cancelled.
-struct OnCalendar {
+pub(super) struct OnCalendar {
     title: String,
-    start: Time,
+    pub(super) start: Time,
     addresses: Vec<String>,
 }
 
-fn on_calendar(e: &Event) -> Option<OnCalendar> {
+/// Whether a calendar record says it is cancelled.
+pub(super) fn cancelled(e: &Event) -> bool {
+    e.fields
+        .get("status")
+        .and_then(Value::as_text)
+        .is_some_and(|s| {
+            let s = handle(s);
+            s == "cancelled" || s == "canceled"
+        })
+}
+
+pub(super) fn on_calendar(e: &Event) -> Option<OnCalendar> {
     if e.kind.as_str() != CALENDAR || e.deleted || e.erased {
         return None;
     }
@@ -157,10 +168,7 @@ fn on_calendar(e: &Event) -> Option<OnCalendar> {
     if e.fields.get("all_day") == Some(&Value::Bool(true)) {
         return None;
     }
-    if text("status").is_some_and(|s| {
-        let s = handle(s);
-        s == "cancelled" || s == "canceled"
-    }) {
+    if cancelled(e) {
         return None;
     }
     let start = Time::parse(text("start")?).ok()?;
@@ -177,19 +185,6 @@ fn on_calendar(e: &Event) -> Option<OnCalendar> {
     })
 }
 
-/// The calendar record `c` prepares for, as it stands: none once it is cancelled,
-/// deleted or replaced, or when it has moved.
-pub(super) fn still_on(c: &CheckIn, events: &[Event]) -> bool {
-    let Some(m) = &c.meeting else {
-        return false;
-    };
-    events
-        .iter()
-        .find(|e| e.id == m.event)
-        .and_then(on_calendar)
-        .is_some_and(|o| o.start == m.start)
-}
-
 fn store(e: impl std::fmt::Display) -> Error {
     Error::Store(e.to_string())
 }
@@ -200,29 +195,34 @@ impl<'a> Delivery<'a> {
     pub(super) fn before_meeting(
         &self,
         advisor: &Advisor<'_>,
+        calendar: &Calendar<'_>,
         events: &[Event],
         now: Time,
         moved: &mut Moved,
     ) -> Result<()> {
         let zone = &self.config().zone;
+        let batch_times = &self.config().batch_times;
         let last_batch = tables::last_batch(self.db())?;
         let mut read: Option<Open<'a>> = None;
-        for e in events {
-            let Some(m) = on_calendar(e) else {
+        // A later sitting has another batch before it.
+        let Some(next_batch) = clock::next_slot(zone, batch_times, now) else {
+            return Ok(());
+        };
+        for sitting in calendar.between(now, next_batch) {
+            let Some(m) = on_calendar(sitting.event) else {
                 continue;
             };
-            if m.start <= now {
-                continue;
-            }
-            let Some(slot) =
-                clock::last_slot(zone, &self.config().batch_times, Time(m.start.0 - 1))
-            else {
+            let m = OnCalendar {
+                start: sitting.start,
+                ..m
+            };
+            let Some(slot) = clock::last_slot(zone, batch_times, Time(m.start.0 - 1)) else {
                 continue;
             };
             if now < slot || last_batch.is_some_and(|b| b >= slot) {
                 continue;
             }
-            let key = format!("before_meeting:{}", e.id);
+            let key = sitting.key;
             if tables::has_key(self.db(), &key)? {
                 continue;
             }
@@ -230,7 +230,7 @@ impl<'a> Delivery<'a> {
                 read = Some(self.open(advisor, events, now)?);
             }
             let open = read.as_ref().expect("read above");
-            let meeting = self.prepare(open, e, m)?;
+            let meeting = self.prepare(open, sitting.event, m)?;
             if meeting.is_empty() {
                 continue;
             }

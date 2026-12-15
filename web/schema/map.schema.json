@@ -101,7 +101,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 3,
+          "const": 4,
           "description": "The version of the model it was read from."
         },
         "ask": {
@@ -113,7 +113,9 @@
             "path",
             "top",
             "quiet",
-            "leads"
+            "leads",
+            "both_ways",
+            "passes_through"
           ]
         },
         "asked": {
@@ -234,6 +236,18 @@
             "$ref": "#/definitions/Lead"
           }
         },
+        "both_ways": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BothWays"
+          }
+        },
+        "passes_through": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Passage"
+          }
+        },
         "candidates": {
           "type": "array",
           "items": {
@@ -269,6 +283,8 @@
         "links",
         "paths",
         "leads",
+        "both_ways",
+        "passes_through",
         "candidates",
         "note",
         "address"
@@ -293,7 +309,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record. Empty if it has none."
+          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
         "score": {
           "type": "number",
@@ -695,6 +711,115 @@
       ],
       "additionalProperties": false,
       "description": "Worth a look, and not a fact."
+    },
+    "BothWays": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "$ref": "#/definitions/Named"
+        },
+        "you_owe": {
+          "type": "number",
+          "minimum": 0
+        },
+        "owed_to_you": {
+          "type": "number",
+          "minimum": 0
+        },
+        "last_exchange": {
+          "type": "string"
+        },
+        "one_way": {
+          "type": "boolean",
+          "description": "You are waiting on them and they have no open ask of you."
+        }
+      },
+      "required": [
+        "entity",
+        "you_owe",
+        "owed_to_you",
+        "last_exchange",
+        "one_way"
+      ],
+      "additionalProperties": false,
+      "description": "Open asks in either direction, with the day of the last exchange if known."
+    },
+    "Passage": {
+      "type": "object",
+      "properties": {
+        "via": {
+          "$ref": "#/definitions/Named"
+        },
+        "count": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/SharedWith"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      },
+      "required": [
+        "via",
+        "count",
+        "pairs"
+      ],
+      "additionalProperties": false,
+      "description": "A lead. Count distinct pairs who share no record, with examples from each side."
+    },
+    "SharedWith": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "$ref": "#/definitions/Named"
+        },
+        "count": {
+          "type": "number",
+          "minimum": 0
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The newest records behind it."
+        }
+      },
+      "required": [
+        "entity",
+        "count",
+        "records"
+      ],
+      "additionalProperties": false,
+      "description": "Someone on records with the same intermediary."
     }
   },
   "$id": "map.schema.json",
