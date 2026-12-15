@@ -389,6 +389,13 @@
         "name": {
           "$ref": "#/definitions/Text"
         },
+        "also": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The names of what was merged into it. A search finds it by these too."
+        },
         "kind": {
           "$ref": "#/definitions/Text",
           "description": "The kind without its pack's prefix, as the address of a card has it."
@@ -975,7 +982,7 @@
           "items": {
             "$ref": "#/definitions/Proposal"
           },
-          "description": "Merge proposals: the same thing twice."
+          "description": "The same thing twice: merge proposals, and names that are alike."
         },
         "unclassified": {
           "type": "array",
@@ -1441,6 +1448,13 @@
         "id": {
           "$ref": "#/definitions/Text"
         },
+        "alike": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Alike"
+          },
+          "description": "The entities this draft may already be. It waits for a choice on each."
+        },
         "input": {
           "type": "object",
           "properties": {
@@ -1507,6 +1521,53 @@
         "sources"
       ],
       "additionalProperties": false
+    },
+    "Alike": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "draft": {
+          "$ref": "#/definitions/Text"
+        },
+        "entity": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "other": {
+          "$ref": "#/definitions/Text"
+        },
+        "other_name": {
+          "$ref": "#/definitions/Text"
+        },
+        "why": {
+          "$ref": "#/definitions/Text"
+        },
+        "detail": {
+          "$ref": "#/definitions/Text"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "entity",
+        "name",
+        "other",
+        "other_name",
+        "why",
+        "detail",
+        "actions"
+      ],
+      "additionalProperties": false,
+      "description": "Two names that may be one thing, with the choices you have."
     },
     "InterviewMode": {
       "type": "string",

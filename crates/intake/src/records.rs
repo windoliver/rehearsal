@@ -313,13 +313,15 @@ impl Intake<'_> {
     }
 
     pub(crate) fn refresh_merges(&mut self) -> Result<()> {
-        self.merged = self.db.read_sql(|c| {
+        let rows: Vec<(String, String, i64)> = self.db.read_sql(|c| {
             c.prepare(
-                "SELECT from_entity,into_entity FROM ingest_merges WHERE unmerged_at IS NULL",
+                "SELECT from_entity,into_entity,merged_at FROM ingest_merges WHERE unmerged_at IS NULL",
             )?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect()
         })?;
+        self.merged_at = rows.iter().map(|r| (r.0.clone(), Time(r.2))).collect();
+        self.merged = rows.into_iter().map(|r| (r.0, r.1)).collect();
         Ok(())
     }
 
@@ -410,7 +412,7 @@ impl Intake<'_> {
                 if !contacts(&left, &right).is_disjoint(&contacts(&right, &left)) {
                     signals.insert("shared thread participants".into());
                 }
-                let id = digest(&("merge", from, into));
+                let id = crate::alike::pair_id(from, into);
                 if signals.len() >= 2 && !log.contains_key(&id) {
                     out.push(Merge {
                         id,
@@ -432,25 +434,27 @@ impl Intake<'_> {
             .into_iter()
             .find(|m| !m.active && m.id == id)
             .context("No matching pair with two signals")?;
-        let from = EntityId::new(&m.from);
-        let into = EntityId::new(&m.into);
+        let signals: Vec<_> = m.signals.iter().map(String::as_str).collect();
+        let merged = self.join(&m.from, &m.into, &signals)?;
+        self.append(id, None, "merge")?;
+        Ok(merged)
+    }
+
+    /// Make one entity of two. The records of both stay as they are.
+    pub(crate) fn join(&mut self, from: &str, into: &str, signals: &[&str]) -> Result<String> {
+        self.joinable(from, into)?;
+        let entity = EntityId::new(from);
         let links = Identities::open(self.db)?;
-        if links.handles_of(&from)?.is_empty() && links.entity_of(&m.from)?.is_none() {
-            links.link(&m.from, &from, &["entity id"], self.now)?;
+        if links.handles_of(&entity)?.is_empty() && links.entity_of(from)?.is_none() {
+            links.link(from, &entity, &["entity id"], self.now)?;
         }
-        let merged = links.merge(
-            &from,
-            &into,
-            &m.signals.iter().map(String::as_str).collect::<Vec<_>>(),
-            self.now,
-        )?;
+        let merged = links.merge(&entity, &EntityId::new(into), signals, self.now)?;
         self.refresh_merges()?;
-        let mut alias = self.profiles[&m.from].entity.clone();
+        let mut alias = self.profiles[from].entity.clone();
         alias.keys.clear();
         self.db.put_entity(&alias, self.now)?;
         self.db
-            .put_entity(&self.world().entities[&into], self.now)?;
-        self.append(id, None, "merge")?;
+            .put_entity(&self.world().entities[&into.into()], self.now)?;
         Ok(merged.0)
     }
 
@@ -462,8 +466,11 @@ impl Intake<'_> {
             .context("No active merge")?;
         Identities::open(self.db)?.unmerge(&MergeId(m.id), self.now)?;
         self.refresh_merges()?;
-        for id in [&m.from, &m.into] {
-            self.db.put_entity(&self.profiles[id].entity, self.now)?;
+        // The one that kept the name may have others still.
+        let world = self.world();
+        for id in [m.from, m.into] {
+            self.db
+                .put_entity(&world.entities[&id.as_str().into()], self.now)?;
         }
         Ok(())
     }

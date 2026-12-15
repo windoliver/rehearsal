@@ -18,7 +18,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "intake",
-                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity or link",
+                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity or link",
                 hidden: false,
                 run: |ctx, args| finish(interview(ctx, args)),
             },
@@ -111,6 +111,34 @@ fn show_identifiers(row: &Value) {
     }
 }
 
+/// A pair of names with each choice as the file takes it, or the choice it has.
+fn show_duplicate(row: &Value) {
+    let text = |key: &str| row[key].as_str().unwrap_or_default();
+    if let Some(choice) = row["choice"].as_str() {
+        return println!("{choice}  {}  {}", text("name"), text("other_name"));
+    }
+    println!(
+        "{} may be {}\n  {}",
+        text("name"),
+        text("other_name"),
+        text("detail")
+    );
+    for (label, entry) in row["choices"].as_object().into_iter().flatten() {
+        println!("  {label}: {entry}");
+    }
+    println!("  Add one of these to \"duplicates\" in the file before using --apply.");
+}
+
+/// The words for a choice, as you type them and as the server takes them.
+fn chosen(words: &str) -> Option<&'static str> {
+    match words.to_lowercase().replace(['-', '_'], " ").trim() {
+        "same" | "same thing" => Some("same"),
+        "part of" => Some("part_of"),
+        "different" => Some("different"),
+        _ => None,
+    }
+}
+
 fn interview(ctx: &Context, args: &[String]) -> Result<()> {
     let call = |v| post(ctx, "/intake", v);
     let as_json = args.last().is_some_and(|a| a == "--json");
@@ -200,6 +228,9 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
                             .context("Invalid import response")?
                     );
                 }
+                for row in plan["duplicates"].as_array().into_iter().flatten() {
+                    show_duplicate(row);
+                }
             }
             return Ok(());
         }
@@ -208,7 +239,16 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
             let drafts = drafts.as_array().context("Missing drafts")?;
             if as_json {
                 // Match the terminal's disclosure. Never serialize interview answers here.
-                let rows:Vec<_>= drafts.iter().map(|d|json!({"id":d["id"],"name":d["input"]["name"],"sentence":d["input"]["sentence"]})).collect();
+                let rows: Vec<_> = drafts
+                    .iter()
+                    .map(|d| {
+                        let mut row = json!({"id":d["id"],"name":d["input"]["name"],"sentence":d["input"]["sentence"]});
+                        if d["alike"].is_array() {
+                            row["alike"] = d["alike"].clone();
+                        }
+                        row
+                    })
+                    .collect();
                 println!("{}", serde_json::to_string(&rows)?);
                 return Ok(());
             }
@@ -219,6 +259,23 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
                     d["input"]["name"].as_str().unwrap_or_default(),
                     d["input"]["sentence"].as_str().unwrap_or_default()
                 );
+                for pair in d["alike"].as_array().into_iter().flatten() {
+                    println!(
+                        "  May be {}. {}\n  Choose: rehearsal intake same|part-of|different {}",
+                        pair["other_name"].as_str().unwrap_or_default(),
+                        pair["detail"].as_str().unwrap_or_default(),
+                        pair["id"].as_str().unwrap_or_default()
+                    );
+                }
+            }
+            return Ok(());
+        }
+        [cmd, id] if chosen(cmd).is_some() => {
+            let result = call(json!({"action":"settle","id":id,"choice":chosen(cmd)}))?;
+            if as_json {
+                println!("{result}");
+            } else {
+                println!("{}", result["message"].as_str().unwrap_or_default());
             }
             return Ok(());
         }
@@ -233,7 +290,7 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         }
         [] if !as_json => {}
         _ => anyhow::bail!(
-            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]"
+            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]"
         ),
     }
     let sentence = ask("Describe it in one sentence.")?;
@@ -298,6 +355,28 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
     };
     match choice.as_str() {
         "yes" | "y" => {
+            let mut confirmed = false;
+            for pair in d["alike"].as_array().into_iter().flatten() {
+                println!(
+                    "{name} may be {}. {}",
+                    pair["other_name"].as_str().unwrap_or_default(),
+                    pair["detail"].as_str().unwrap_or_default()
+                );
+                let choice = loop {
+                    if let Some(c) = chosen(&ask("Same thing, part of or different?")?) {
+                        break c;
+                    }
+                };
+                let result = call(json!({"action":"settle","id":pair["id"],"choice":choice}))?;
+                println!("{}", result["message"].as_str().unwrap_or_default());
+                confirmed |= choice != "different";
+                if choice == "same" {
+                    break;
+                }
+            }
+            if confirmed {
+                return Ok(());
+            }
             let result = call(json!({"action":"confirm","id":d["id"]}))?;
             println!("Confirmed {name}.");
             if let Some(entity) = result["entity"].as_str() {
