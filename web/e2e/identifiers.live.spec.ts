@@ -43,7 +43,8 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
     await page.goto(world);
     const detail = page.getByRole("region", { name: "Selected context" });
     await expect(detail).toContainText("0 records");
-    expect(map("quiet")).toBe(1);
+    // It has no record yet, and it was added just now (#169).
+    expect(map("quiet")).toBe(0);
     expect(note()[0]).toMatchObject({ name: "Other", lines: [{ part: "next" }] });
     const found = page.locator('[data-panel="world.found"] .identifier-review');
     for (const [label, count] of [["Chat channel · C-harbor", 5], ["Meeting series · " + title + " sync", 3]] as const) {
