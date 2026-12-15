@@ -1,0 +1,141 @@
+.story-scene {
+  isolation: isolate;
+  position: relative;
+  aspect-ratio: 3.3;
+  container-type: inline-size;
+  overflow: hidden;
+  margin: 0 0 var(--sp-6);
+  background: var(--story-night);
+  border-radius: 9px;
+  color: var(--story-type);
+}
+.story-backdrop, .story-scene svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.story-backdrop { object-fit: cover; image-rendering: pixelated; z-index: -2; }
+.story-scene[data-place="city"] { aspect-ratio: 3; }
+.story-scene[data-place="field"]::after {
+  content: "";
+  position: absolute;
+  inset: auto auto 0 0;
+  width: 19%;
+  height: 18%;
+  background: url("/pixel/platform.svg") left bottom / 100% 100% no-repeat;
+  z-index: -1;
+}
+.story-actor {
+  position: absolute;
+  left: 13%;
+  bottom: 5.5%;
+  width: min(25cqw, 192px);
+  aspect-ratio: 1;
+  transform: translateX(-50%);
+  overflow: hidden;
+}
+.story-actor::before {
+  content: "";
+  position: absolute;
+  inset: 87% 29% 3%;
+  border-radius: 50%;
+  background: var(--story-veil);
+}
+.story-actor img {
+  position: absolute;
+  width: 400%;
+  height: 200%;
+  max-width: none;
+  image-rendering: pixelated;
+}
+.story-actor[data-actor="you"] { left: 87%; }
+.story-actor[data-actor="you"] img { top: -100%; }
+.story-actor[data-actor="operator"] { left: 9%; bottom: 9%; width: min(19cqw, 128px); }
+.story-scene[data-place="city"] svg { transform: scaleX(-1); }
+.story-ends {
+  position: absolute;
+  inset: auto 0 1%;
+  display: grid;
+  grid-template-columns: 26% 26%;
+  justify-content: space-between;
+  justify-items: center;
+  text-align: center;
+  font: 600 clamp(9px, 1.9cqw, 13px)/1.4 var(--f-display);
+}
+.story-scene[data-place="field"] .story-ends { grid-template-columns: 18% 18%; }
+.story-ends span:not(:empty) {
+  padding-inline: 1.5cqw;
+  border-radius: 4px;
+  background: var(--story-veil);
+}
+.chat-window { max-height: clamp(260px, 40vh, 440px); overflow-y: auto; }
+.chat-window:has(.conversation-turn) { padding: 1px 5px; }
+.story-title {
+  position: absolute;
+  inset: 11% 19% auto;
+  text-align: center;
+  font: 600 clamp(10px, 2.45cqw, 17px)/1.15 var(--f-display);
+  text-shadow: 0 1px 5px var(--story-shade);
+}
+.story-star { fill: var(--story-star); opacity: .74; }
+.story-trail { fill: none; stroke: var(--story-trail); stroke-width: 2; stroke-dasharray: 4 6; }
+.story-packet { transform: translate(488px,110px); }
+.story-scene[data-phase="outbound"] .story-packet { transform: translate(300px,75px); }
+.story-scene[data-phase="outbound"] .story-trail { opacity: .58; }
+.story-scene[data-phase="reply"] .story-packet { transform: translate(112px,110px); }
+.reply-lights {
+  position: absolute;
+  inset: 34% 25% auto;
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 1cqw;
+  padding: 1.6cqw;
+  background: var(--story-veil);
+  border: 1px solid var(--story-rim);
+  border-radius: 1.5cqw;
+}
+.reply-lights i {
+  aspect-ratio: 1;
+  background: var(--signal);
+  box-shadow: inset 0 -.5cqw var(--story-depth);
+  border-radius: .3cqw;
+}
+.reply-lights [data-sample="failed"] { border: 1px dashed var(--story-empty); }
+.run-matrix { margin-block: 8px; max-width: 300px; }
+.run-matrix > div { display: grid; grid-template-columns: repeat(20, 1fr); gap: 2px; }
+.run-matrix i { aspect-ratio: 1; border-radius: 1px; background: var(--rule-2); }
+.run-matrix [data-result="hit"] { background: var(--s1); }
+.run-matrix small { display: block; margin-top: 5px; color: var(--ink); font-size: var(--t-s); }
+@media (prefers-reduced-motion: no-preference) {
+  .story-actor[data-acting="true"] img { animation: speak .88s steps(4) 2; }
+  .story-actor[data-acting="false"] img { animation: blink 2.9s step-end; }
+  .story-star { animation: glint 1.6s var(--start) ease-in-out 2; }
+  .story-packet { animation: across 1.1s steps(42) both; }
+  .story-scene[data-phase="reply"] .story-packet { animation-direction: reverse; }
+  .story-scene[data-phase="outbound"] .story-packet { animation-name: depart; }
+  .story-scene[data-phase="arrived"] .story-packet { animation-name: receive; }
+  .reply-lights i, .run-matrix i { animation: illuminate .2s var(--start) ease-out backwards; }
+}
+@keyframes speak { to { transform: translateX(-100%); } }
+@keyframes blink { 72% { transform: translateX(-75%); } 76% { transform: none; } }
+@keyframes glint { 0%, 100% { opacity: .45; } 55% { opacity: 1; } }
+@keyframes across {
+  0% { transform: translate(112px,110px); }
+  25% { transform: translate(206px,84px); }
+  50% { transform: translate(300px,75px); }
+  75% { transform: translate(394px,84px); }
+  100% { transform: translate(488px,110px); }
+}
+@keyframes depart {
+  0% { transform: translate(112px,110px); }
+  50% { transform: translate(206px,84px); }
+  100% { transform: translate(300px,75px); }
+}
+@keyframes receive {
+  0% { transform: translate(300px,75px); }
+  50% { transform: translate(394px,84px); }
+  100% { transform: translate(488px,110px); }
+}
+@keyframes illuminate { from { opacity: .2; transform: scale(.42); } }

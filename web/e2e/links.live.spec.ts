@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const day = (at: string | Date) =>
@@ -30,7 +31,7 @@ async function shoot(page: Page, name: string) {
   if (!process.env.AGENT_SHOTS) return;
   await page.evaluate(() => document.fonts.ready);
   for (const theme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: theme });
+    await shotTheme(page, theme);
     await page.locator('[data-panel="world.graph"]').screenshot({ path: join(ROOT, `web/shots/live/links-${name}-${theme}.png`) });
   }
 }

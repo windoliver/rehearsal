@@ -80,14 +80,14 @@ impl Timing {
         grounding: Grounding,
         basis: String,
     ) -> Timing {
-        let delay = hours.map(|h| format!("{} hours", (h * 100.0).round() / 100.0));
+        let delay = hours.map(|h| Span((h * 3600.0).round() as i64));
         let mut summary = format!(
             "Reply within {} in {} of runs",
             span_words(within),
             percent(share)
         );
-        if let Some(d) = &delay {
-            summary.push_str(&format!(" · median among replies {d}"));
+        if let Some(d) = delay {
+            summary.push_str(&format!(" · median among replies {}", span_words(d)));
         }
         Timing {
             summary: Some(summary),
@@ -100,8 +100,8 @@ impl Timing {
                 None
             },
             within: span_words(within),
-            delay,
-            delay_seconds: hours.map(|h| (h * 3600.0).round() as i64),
+            delay: delay.map(span_words),
+            delay_seconds: delay.map(|d| d.0),
             behaviour: Some(behaviour),
             grounding: Some(grounding),
             basis,
@@ -172,13 +172,15 @@ pub(super) fn linked(
     ))
 }
 
-/// A span in words: about 50 min, about 3 h, about 2 days.
+/// A span in words: 50 minutes, about 3 hours, about 2 days. Compare writes its times in
+/// the same steps: `amount` in web/src/screens/decision/shared.tsx.
 pub fn span_words(span: Span) -> String {
     let s = span.0.max(0);
     if s < 90 * 60 {
-        format!("about {} min", ((s + 30) / 60).max(1))
+        let n = ((s + 30) / 60).max(1);
+        format!("{n} minute{}", if n == 1 { "" } else { "s" })
     } else if s < 36 * 3_600 {
-        format!("about {} h", (s + 1_800) / 3_600)
+        format!("about {} hours", (s + 1_800) / 3_600)
     } else {
         format!("about {} days", (s + 43_200) / 86_400)
     }
@@ -315,10 +317,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_approximate_reply_median_does_not_imply_minute_precision_for_long_waits() {
+        let measured = Timing::measured(
+            Span(172800),
+            0.6,
+            Some(6.05),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(measured.delay.as_deref(), Some("about 6 hours"));
+        assert_eq!(measured.delay_seconds, Some(21780));
+    }
+
+    #[test]
     fn spans_in_words() {
-        assert_eq!(span_words(Span(50 * 60)), "about 50 min");
-        assert_eq!(span_words(Span(20)), "about 1 min");
-        assert_eq!(span_words(Span(3 * 3_600 + 1_000)), "about 3 h");
+        assert_eq!(span_words(Span(50 * 60)), "50 minutes");
+        assert_eq!(span_words(Span(20)), "1 minute");
+        assert_eq!(span_words(Span(3 * 3_600 + 1_000)), "about 3 hours");
         assert_eq!(span_words(Span(2 * 86_400)), "about 2 days");
+    }
+
+    /// #204: the summary read "median among replies 6.05 hours".
+    #[test]
+    fn a_summary_says_the_median_in_words() {
+        let timing = Timing::measured(
+            WINDOW,
+            0.6,
+            Some(6.05),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(
+            timing.summary.as_deref(),
+            Some("Reply within about 2 days in 60% of runs · median among replies about 6 hours")
+        );
+        assert_eq!(timing.delay_seconds, Some(21_780));
     }
 }

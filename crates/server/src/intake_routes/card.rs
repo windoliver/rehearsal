@@ -49,7 +49,11 @@ fn resolve<'a>(i: &'a Intake, query: &str) -> Result<&'a Profile> {
 
 fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
     let id = &p.entity.id;
-    let local = super::access::local(s, i, &i.records()?, |_| vec![])?;
+    let records = i.records()?;
+    let index = i.record_index();
+    let local = super::access::local(s, i, &records, |n| {
+        index.named(&records[n]).into_iter().collect()
+    })?;
     if !local.contains(id.as_str()) {
         return Ok(Access::Text);
     }
@@ -63,7 +67,7 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
 }
 
 /// The page a query asks for: `page=N`, from 1.
-pub(super) fn page(query: Option<&str>) -> Result<usize> {
+pub(crate) fn page(query: Option<&str>) -> Result<usize> {
     let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
     page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))
 }
@@ -190,10 +194,14 @@ pub(super) fn view(
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
-    let statements = statements(&card, &stated_on(s, p)?);
+    let statements = statements(&card, &stated_on(s, p)?, p);
     let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
     overview["attached"] = json!(attached);
     overview["statements"] = json!(statements);
+    overview["identifiers"] = json!(p.identifiers);
+    if let Some(kind) = i.schema.kinds.get(&p.entity.kind) {
+        overview["identifierFields"] = json!(intake::identifiers::fields(kind).collect::<Vec<_>>());
+    }
     if let Some(range) = &p.range {
         overview["estimate"] = json!(range);
     }
@@ -236,7 +244,13 @@ pub(super) fn view(
             crate::decision::attention::list(s.db(), s.now(), Some(p.entity.id.as_str()), &[])?
                 .first()
     {
-        overview["update"] = json!(note);
+        if note.reviewed {
+            if let Some(recent) = overview["recent"].as_array_mut() {
+                recent.insert(0, note.reading());
+            }
+        } else {
+            overview["update"] = json!(note);
+        }
     }
     card["overview"] = overview;
     Ok(card)
@@ -254,7 +268,7 @@ pub(super) fn attached(
     let p = resolve(i, query)?;
     let records = i.records()?;
     let card = base(s, i, p, items, &records)?;
-    let statements = statements(&card, &stated_on(s, p)?);
+    let statements = statements(&card, &stated_on(s, p)?, p);
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
     let mut found = model.attached(s, i, p.entity.id.as_str(), &statements, Some(page))?;
@@ -303,7 +317,7 @@ fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
 /// Every statement the map counts for an entity: what memory holds about it, most
 /// confident first, then what you stated and what its kind models. A part its kind
 /// models is not from a day, so it has none.
-fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> {
+fn statements(card: &Value, stated_on: &BTreeMap<String, String>, p: &Profile) -> Vec<Value> {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let mut rows = list(&card["panels"]["beliefs"]["data"]["rows"]);
     rows.sort_by(|a, b| {
@@ -332,7 +346,12 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> 
             };
             json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
         });
-    held.chain(modelled).collect()
+    let identifiers = p.identifiers.iter().map(|entry| {
+        let k = &entry.key;
+        json!({"then":format!("{} · {}",k.field,k.value), "grounding":"assumed",
+            "at":day(entry.since), "basis":format!("Your statement · {}", k.source)})
+    });
+    held.chain(identifiers).chain(modelled).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<String>) -> Figure {

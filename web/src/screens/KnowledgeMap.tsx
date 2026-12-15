@@ -9,7 +9,7 @@ import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import type { Attached, EntityView, Graph, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
 import { attachment, Ring, stamp, visibleGroup, type Expanded } from "./Attached";
 import { recordName, sharedRecords, shortLabel } from "./Connections";
-import { AttachedEntity, EntityDetails, ReadEntity, quietLabel } from "./EntityDetails";
+import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import { AboutLink, arrow, FILTERS, Legend, LinkFilters, mapUrl, useDrawn, type Drawn } from "./links";
@@ -69,6 +69,13 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
   const visible = new Map(nodes.map((n) => [n.id, n]));
   // Drafts too. The grid keeps a hidden link's place, so it gets every one.
   const stated = graph.links.filter((l) => l.known !== "observed" && visible.has(l.from) && visible.has(l.to));
+  // "Model links" is the filter by how a link is known, with one press.
+  const models = params.get("known") !== "observed";
+  function toggleModels() {
+    if (models) params.set("known", "observed");
+    else params.delete("known");
+    navigate(params.size ? "/world?" + params : "/world");
+  }
   const words = query.trim().toLowerCase();
   const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(words));
   function toggleQuiet() {
@@ -136,6 +143,12 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
               </>}
             </div>
             {!mine && <LinkFilters graph={graph} />}
+            {!mine && stated.length > 0 && (
+              <button type="button" className="km-filter" data-tone="model" aria-pressed={models} onClick={toggleModels}
+                title="Show or hide the links you confirmed and your drafts">
+                Model links
+              </button>
+            )}
             <Legend drawn={drawn} />
           </>
         )}
@@ -287,6 +300,7 @@ type Pin = {
   icon?: Icon;
   caption?: string;
   compact?: string;
+  provenance?: string;
   /** The id of the entity it stands for. Choosing the pin expands it. */
   entity?: string;
   quiet?: string;
@@ -387,6 +401,12 @@ function MyConnections({ contacts, caps, hidden, onDraw }: {
   );
 }
 
+type Connection = Overview["links"][number];
+const linkKey = (link: Connection) => JSON.stringify([link.id, link.label, link.incoming, link.known, link.since]);
+/** What a link is, in a few words. Only a link you confirmed is a relation of the model. */
+const standing = (l: Connection) =>
+  l.known === "observed" ? "Shared evidence" : l.known === "assumed" ? "Assumed, not confirmed" : "Model assumption";
+
 function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPin }: {
   focus: GraphNode;
   visible: Map<string, GraphNode>;
@@ -397,6 +417,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   focusPin: boolean;
 }) {
   const drawn = useDrawn();
+  const board = useRef<HTMLDivElement>(null);
   const state = useView<EntityView>("entity/" + encodeURIComponent(focus.id), undefined, undefined, drawn);
   const [selection, select] = useState("focus");
   const [walking, walk] = useState(false);
@@ -408,9 +429,33 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   const v = state.view,
     o = v.overview;
   if (!o) return <Link href={cardUrl(focus)}>Open {focus.name}</Link>;
-  const links = o.links.filter((l) => l.drawn && visible.has(l.id));
+  const visibleConnections = o.links.filter((l) => visible.has(l.id));
   const name = shortLabel(focus.name);
   const totals = o.node.totals;
+  const links = visibleConnections.filter((l) => l.drawn);
+  // Keep the first landmark fixed. A selection outside the two slots takes the second one.
+  const visibleLinks = links.slice(0, caps.links);
+  const picked = links.find(l => linkKey(l) === selection);
+  if (picked && !visibleLinks.includes(picked)) visibleLinks[visibleLinks.length - 1] = picked;
+  const modelPart = (m: EntityView["modelled"][number], i: number) => (
+    <div className="km-meta" key={i}>
+      {partName(m.part)} · {m.grounding}
+    </div>
+  );
+  const connections = links.length > caps.links && (
+    <details className="km-index">
+      <summary>All {links.length} connections</summary>
+      {links.map(l => (
+        <button type="button" key={linkKey(l)} onClick={() => {
+          walk(false);
+          select(linkKey(l));
+          requestAnimationFrame(() => board.current?.querySelector<HTMLButtonElement>('.km-pin[aria-pressed=true]')?.focus());
+        }}>
+          <b>{l.name}</b> · {standing(l)} · {l.label}
+        </button>
+      ))}
+    </details>
+  );
   const beliefs = v.panels.beliefs.status === "ready" ? v.panels.beliefs.data.rows : [];
   const records = [...o.recent].reverse();
   const pins: Pin[] = [];
@@ -494,6 +539,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
     entity: focus.id,
     body: (
       <EntityDetails view={v} caps={caps}>
+        {connections}
         {o.topics.map((t) => (
           <p key={t.name}>
             <b>{t.name}</b> · {t.count}
@@ -510,11 +556,18 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
           <blockquote>
             {o.recent[0].body}
             <small>
-              {o.recent[0].source} · {o.recent[0].at.slice(0, 10)}
+              {o.recent[0].source} · {stamp(o.recent[0].at)}
             </small>
           </blockquote>
         )}
         {!o.recent.length && <p>{v.summary}</p>}
+        {v.modelled.slice(0, 2).map(modelPart)}
+        {v.modelled.length > 2 && (
+          <details>
+            <summary>{v.modelled.length - 2} more model {v.modelled.length === 3 ? "part" : "parts"}</summary>
+            {v.modelled.slice(2).map(modelPart)}
+          </details>
+        )}
       </EntityDetails>
     ),
   });
@@ -523,7 +576,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
     pins.push({
       id: "belief",
       title: "Statement",
-      caption: "Observation",
+      caption: b.evidence === "Your statement" ? "Your statement" : "Model claim",
       tone: "model",
       label: b.then,
       x: 48,
@@ -532,7 +585,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       symbol: "?",
       body: (
         <>
-          <h3>What the model believes</h3>
+          <h3>{beliefs.every(row => row.evidence === "Your statement") ? "What you told Rehearsal" : "Claims and evidence"}</h3>
           {beliefs.map((row, i) => (
             <div className="km-claim" key={row.id ?? i}>
               <small>
@@ -563,10 +616,9 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       ),
     });
   }
-  const linkId = (l: Linked) => ["link", l.known, l.relation, l.id, l.incoming, l.since].join(" ");
   /** `at` is the entity the link is listed under. `behind` lists its records at once. */
   const linkBody = (l: Linked, behind: boolean, at: { id: string; name: string } = focus) => (
-    <AboutLink key={linkId(l)} l={l} from={l.incoming ? l : at} to={l.incoming ? at : l} behind={behind}>
+    <AboutLink key={linkKey(l)} l={l} from={l.incoming ? l : at} to={l.incoming ? at : l} behind={behind}>
       <button className="btn" onClick={() => visit(l.id)}>
         Show {shortLabel(l.name)}
       </button>
@@ -574,10 +626,13 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   );
   // Keep a stable overview even when many people attend one meeting. Every
   // neighbour remains reachable from the selected link's list.
-  links.slice(0, caps.links).forEach((l, i) => {
+  visibleLinks.forEach((l, i) => {
     pins.push({
-      id: linkId(l),
+      id: linkKey(l),
       known: l.known,
+      provenance: l.known === "observed"
+        ? "Observed together · " + l.label + ". No influence is implied."
+        : standing(l) + " · " + l.label + (l.since ? " · since " + stamp(l.since) : ""),
       tone: l.known === "observed" ? "fact" : "model",
       title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,
       label: shortLabel(l.name),
@@ -590,18 +645,11 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       body: (
         <>
           {linkBody(l, true)}
+          {connections}
           {open?.id === l.id ? <AttachedEntity key={l.id} state={linked} caps={caps} /> : <ReadEntity key={l.id} id={l.id} caps={caps} />}
           <p>
             <Link href={cardUrl(l)}>Open {shortLabel(l.name)}’s card ↗</Link>
           </p>
-          {links.length > 1 && (
-            <details>
-              <summary>Other connections ({links.length - 1})</summary>
-              {links
-                .filter((link) => link !== l)
-                .map((link) => linkBody(link, false))}
-            </details>
-          )}
         </>
       ),
     });
@@ -717,7 +765,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   return (
     <>
       <div className="km-workspace">
-        <div className="km-board">
+        <div className="km-board" ref={board}>
           <MapDiagram
             pins={pins}
             active={shown === selected ? selected : undefined}
@@ -756,6 +804,8 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
               <>
                 <span>
                   {around ? `${around.label} is expanded. Escape or a click on the background folds it.` : `${pins.length} nodes · ${name}`}
+                  {links.length > caps.links && " · " + visibleLinks.length + " of " + links.length + " connections"}
+                  {visibleConnections.length > links.length && " · " + (visibleConnections.length - links.length) + " hidden"}
                 </span>
                 {pins.length > 1 && (
                   <button
@@ -773,7 +823,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
             )}
           </div>
         </div>
-        <section className="km-detail" aria-label="Selected context" aria-live="polite" data-tone={shown.tone}>
+        <section key={selection} className="km-detail" aria-label="Selected context" aria-live="polite" data-tone={shown.tone}>
           <small className="km-kicker">{shown.title}</small>
           {shown.body}
           <Link className="km-open" data-scored={String(focus.scored)} href={cardUrl(focus)}>
@@ -785,9 +835,10 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
         <div role="group" aria-label="Shared evidence" className="km-links">
           {shared.slice(0, caps.shared).map((l) => (
             <span key={l.id}>
-              {name} ↔ <Link href={"/world/" + l.kind + "/" + l.id}>{shortLabel(l.name)}</Link> · {sharedRecords(l.records)}
+              {name} ↔ <Link href={cardUrl(l)}>{shortLabel(l.name)}</Link> · {sharedRecords(l.records)}
             </span>
           ))}
+          {shared.length > caps.shared && <small>{caps.shared} of {shared.length} shared links · Select {name} for all connections.</small>}
         </div>
       )}
     </>
@@ -911,6 +962,8 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focu
                 type="button"
                 key={"edge" + p.id}
                 className="km-edge"
+                title={p.provenance}
+                aria-description={p.provenance}
                 aria-label={"Show " + p.relation + " · " + p.label}
                 onClick={() => choose(p.id)}
                 style={{ left: (48 + p.x) / 2 + "%", top: (48 + p.y) / 2 + "%" }}
@@ -927,7 +980,8 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focu
             style={{ left: p.x + "%", top: p.y + "%" }}
             data-tone={p.tone}
             data-quiet={p.quiet ? true : undefined}
-            aria-description={p.quiet}
+            title={p.provenance}
+            aria-description={[p.quiet, p.provenance].filter(Boolean).join(" ") || undefined}
             aria-label={p.title + " · " + p.label}
             aria-pressed={active === p}
             aria-expanded={p.entity && chooseEntity ? at === p : undefined}

@@ -63,7 +63,7 @@ export function AboutLink({ l, from, to, behind, children }: {
       {l.records === 0 ? (
         <p>No record names both.</p>
       ) : open ? (
-        <Records id={from.id} other={to.id} />
+        <Records of={"entity/" + encodeURIComponent(from.id)} other={to.id} />
       ) : (
         <p>
           <button type="button" className="btn" onClick={() => show(true)}>
@@ -126,7 +126,7 @@ export function LinkFilters({ graph }: { graph: Graph }) {
   if (!graph.links.length && !on.size) return null;
   const entities = [...graph.nodes].sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <div className="km-filter" role="group" aria-label="Links drawn">
+    <div className="km-link-filter" role="group" aria-label="Links drawn">
       <details>
         <summary>Filter links</summary>
         <div>

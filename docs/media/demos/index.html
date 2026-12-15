@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rehearsal · The Last Ark</title>
+<style>
+:root { color-scheme: dark; --gold:#ffcf83; --mint:#91f6cb; --pink:#ff9eba; --line:#473651; --soft:#c6b9d4 }
+* { box-sizing:border-box }
+body { margin:0 auto; max-width:1450px; padding:clamp(14px,3vw,44px); color:#fff5ee; background:radial-gradient(ellipse at 30% 0%,#2e1d3d,transparent 60%),#110d1b; font:16px/1.45 system-ui,sans-serif }
+header, .row { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap }
+header { padding:18px 20px; border:1px solid #856043; border-radius:10px; margin-bottom:24px;
+  background:linear-gradient(90deg,#140e1e 24%,transparent 78%),url("../last-ark/harbor.webp") right 53%/max(67%,510px) auto no-repeat,#140e1e }
+header a { padding:7px 10px; background:#140e1e; border-radius:6px }
+header div { display:flex; flex-wrap:wrap; gap:8px }
+@media(max-width:620px) { header { padding:14px 12px } header div { gap:4px } header a { padding:5px 7px } }
+header strong { display:flex; align-items:center; gap:10px; font-size:22px; letter-spacing:-.7px }
+svg { width:24px; color:var(--gold) }
+main { display:grid; grid-template-columns:minmax(0,1fr) 285px; align-items:start; gap:clamp(18px,3vw,36px) }
+article { min-width:0; container-type:inline-size }
+small, time { font:500 13px ui-monospace,monospace; color:var(--soft) }
+#group, h2 { font:600 13px ui-monospace,monospace; text-transform:uppercase; letter-spacing:.08em; color:var(--mint) }
+h2 { margin:0 0 12px }
+h1 { font-size:clamp(25px,3vw,40px); line-height:1.12; letter-spacing:-.04em; margin:10px 0 20px }
+video { box-shadow:0 0 0 1px #856043;display:block; width:100%; aspect-ratio:16/9; border-radius:12px; background:#0c0912; border:1px solid var(--line) }
+/* Keep the native controls below the entire frame, including its caption. */
+@supports (height:1cqw) {
+  video:not(:fullscreen) { height:calc(56.25cqw + 72px); object-fit:contain; object-position:center top }
+}
+a, button { color:inherit; font:inherit; text-decoration:none }
+a:hover, button:hover { background:#362940 }
+:focus-visible { outline:3px solid var(--pink); outline-offset:1px }
+nav a { display:grid; grid-template-columns:24px 1fr auto; align-items:center; gap:6px; padding:11px 9px; border-radius:8px; font-size:14px }
+nav a[aria-current], button[aria-current] { box-shadow:inset 3px 0 var(--gold); background:#372737; color:var(--gold) }
+nav a[aria-current] time, nav a[aria-current] small, button time { color:var(--gold) }
+#caption { margin:12px 0 0; color:#fff5ee; line-height:1.5; min-height:3em }
+#chapters { display:flex; flex-wrap:wrap; gap:7px }
+button { padding:10px; font-size:14px; border:1px solid var(--line); background:#21162c; border-radius:8px; cursor:pointer; text-align:left }
+button time { padding-right:8px }
+.row { margin:20px 0 12px }
+.row h2 { margin:0 }
+.row a, header a { color:var(--gold); text-decoration:underline; text-underline-offset:4px; font-size:14px }
+@media(max-width:860px) { main { grid-template-columns:1fr } nav { margin-top:14px } }
+@media(max-width:500px) { header { margin-bottom:16px; padding-bottom:12px } header small { display:none } h1 { margin-bottom:14px } }
+</style>
+<header>
+  <strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h6l7-8h5M9 12l7 8h5M18 1l3 3-3 3m0 10 3 3-3 3"/></svg>Rehearsal</strong>
+  <div><a href="../last-ark/film.mp4">Watch the film</a><a href="../last-ark/play.html">Try the story</a><a href="#stories">All 16 demos ↓</a></div>
+</header>
+<main>
+  <article>
+    <div id="group"></div>
+    <h1></h1>
+    <video controls playsinline preload="metadata" aria-label="Selected demo" aria-describedby="caption"></video>
+    <p id="caption"></p>
+    <div class="row"><h2>Jump to a step</h2><a id="download" download>Save MP4</a></div>
+    <div id="chapters"></div>
+  </article>
+  <nav id="stories" aria-label="Demos"><h2>16 demos · Sample data</h2></nav>
+</main>
+<script>
+// Each entry uses the time marks in the corresponding story transcript.
+const demos = {
+  order: ["Delivery", 34, "Order today or next week?", [
+    [0, "Intro", "The boxes have 14 days to arrive."],
+    [3, "The quote", "Kestrel quoted a lead time. Which plans get the boxes there in 14 days?"],
+    [7, "Order today", "Order today · 92.5% on time. The 80% interval runs from 87.5% to 97.5%."],
+    [11, "Wait a week", "Wait a week · 70% on time. The 80% interval runs from 60% to 80%."],
+    [15, "Ask first", "A question about lead time places no order."],
+    [18, "Skip", "Without an order there is no delivery in this model."],
+    [21, "Inspect", "Select the supplier inquiry and open its simulated runs."],
+    [25, "One run", "This run ends with a question. No shipment was scheduled."],
+    [29, "Takeaway", "One week changes the odds. Next week — 70% on time · Today — 92.5% on time · Ask only — No order placed. These are on-time shares in this simulation. Check the quote before ordering."]
+  ]],
+  thinking: ["Getting started", 29, "What if the estimate is wrong?", [
+    [0, "Intro", "One station. One deadline. Two estimates."],
+    [3, "Goal", "Can the station send its survey before the relay closes in six hours?"],
+    [7, "Assumption", "A transfer usually takes four hours. Signal quality varies."],
+    [11, "Simulation", "Each blue square is an on-time upload. Count 24 out of 40."],
+    [15, "Evidence", "A field log shows a seven-hour transfer. Was it typical?"],
+    [19, "Replay", "Try seven hours. Only 14 of 40 finish in time. Check the next log."],
+    [24, "Takeaway", "Ten fewer uploads arrive in time. 4 hours — 24 of 40 on time · 6 hours — Relay closes · 7 hours — 14 of 40 on time. One slow transfer is a clue. Check the next log before changing the estimate."]
+  ]],
+  map: ["Knowledge map", 46, "Why ask for just one section?", [
+    [0, "Intro", "Follow a connection back to Maya’s words."],
+    [3, "World", "Start with Maya. Blue nodes show observed records."],
+    [6, "Source", "Read the reply. Maya wants the survey one section at a time."],
+    [10, "Statement", "“Replied that afternoon” is an interpretation you can correct."],
+    [14, "Relationship", "Maya and Cedar share two records. The link’s strength is an assumption."],
+    [18, "Check the link", "Hide model links. The original message stays on the map."],
+    [22, "Decision", "Follow the link to the open question about section two."],
+    [25, "Results", "Both messages use the same reply model. Each gets 45% in this comparison."],
+    [29, "Comparison", "The two choices tie. How much does the model actually know?"],
+    [33, "Walkthrough", "Retrace the original request for a review of section one."],
+    [37, "Reply", "Maya’s wording tells you how to frame the next request."],
+    [41, "Takeaway", "One section at a time. Record — Maya’s message · Request — One section · Assumption — How she’ll respond. Her message supports a shorter request. It cannot tell you whether she’ll agree."]
+  ]],
+  review: ["Decision", 57, "Ask for a review or wait?", [
+    [0, "Intro", "A reply could still be a refusal."],
+    [3, "Question", "Should I ask Maya to review section two today?"],
+    [7, "Compare", "Both messages get replies in 45% of this sample. Waiting gets none."],
+    [11, "Watch", "Watch comparison follows the selected message. The green frame marks a simulation."],
+    [15, "Ranges", "The 80% interval is 35% to 55% for each message. A reply can be a refusal."],
+    [20, "No pick", "The leading options tied across all 40 paired runs. There is no scored history yet."],
+    [24, "Today", "The app holds back its recommendation until it can check past results."],
+    [28, "Assumption", "Check the starting reply rate and what counts as success."],
+    [32, "Draft", "Try asking for a review by Friday. Nothing goes out."],
+    [36, "Ask", "Check what Maya actually said about the river survey."],
+    [38, "Source", "She asked for one section at a time. Keep the draft specific."],
+    [44, "Choice", "Record the first option in this example. This sends no message."],
+    [48, "Ledger", "The forecast remains open until evidence arrives."],
+    [52, "Takeaway", "Two ways to ask. One model. Ask now — 45% reply · Ask first — 45% reply · Wait — 0% reply. The deadline matters. The model has no track record to justify a recommendation."]
+  ]],
+  chat: ["Conversation", 28, "Can we move the review?", [
+    [0, "Intro", "Practise two private turns with Ann."],
+    [3, "Draft", "Ask Ann for two more weeks. The character in headphones is you."],
+    [7, "First reply", "One simulated reply accepts the delay if the review stays on Friday."],
+    [11, "Follow-up", "Try Monday while the other samples finish. Nothing is sent."],
+    [15, "20 samples", "The first draft gets 4 refusals, 5 doubts, 1 neutral reply, 5 leaning yes and 5 yeses."],
+    [19, "Same chat", "Sample 1 needs Friday to move. In this turn, 10 of 20 lean yes or agree to Monday."],
+    [23, "Takeaway", "Monday depends on Friday. 3 — Refuse · 6 — Doubt or block · 1 — Neutral · 6 — Lean yes · 4 — Agree. Monday · 10 of 20 lean yes or agree. The other 10 range from a question to a refusal."]
+  ]],
+  personal: ["Your priorities", 53, "What needs my attention?", [
+    [0, "Intro", "Start with a month of your own messages."],
+    [3, "Activity", "This larger example adds six sent messages to the one in the Maya demo."],
+    [6, "Reasoning", "The bars count your messages. Missing sources can leave gaps."],
+    [10, "Priority", "Choose “Learn from my choices” to check your history."],
+    [14, "Follow-up", "Automatic mode can suggest the same follow-up. Check why it chose Maya."],
+    [18, "Connections", "Four people exchanged messages with you. Open one conversation."],
+    [22, "Maya", "One message went out. One came back. What did she ask for?"],
+    [25, "Evidence", "One section at a time. The 50% starting reply rate is an assumption."],
+    [29, "Goal", "Change the goal to plan a follow-up. Check the format and deadline."],
+    [33, "Compare", "Both options tie at 45%. The extra conversations were with other people."],
+    [37, "Decide", "Choose to ask what Maya thinks before deciding. Nothing is sent."],
+    [41, "Ledger", "The forecast stays open while you wait for an outcome."],
+    [44, "Feedback", "Today files your choice under Cedar. Return when you have a result."],
+    [48, "Takeaway", "Which step fits your goal? Activity — 7 sent messages · Priority — Plan a follow-up · Decision — Ask Maya first. Automatic priority can select a follow-up. Choose history to revisit a decision."]
+  ]],
+  watch: ["New evidence", 36, "Did the deadline change?", [
+    [0, "Intro", "Maya sends a smaller request with a new deadline."],
+    [3, "Sources", "One approved file supplies the first snapshot of a conversation."],
+    [7, "Scope", "An agent needs separate approval to refresh that file on a schedule."],
+    [11, "Today", "Leave Today open while the example replaces the local file."],
+    [15, "Alert", "A new message appears. Check what Maya changed."],
+    [18, "Evidence", "Maya now needs just the map by Thursday noon."],
+    [22, "Control", "Two snapshots processed. Stop the local reader in Sources."],
+    [26, "Stopped", "The reader is gone. Cancel scheduled exports with the agent as well."],
+    [31, "Takeaway", "Just the map, by Thursday noon. Source — Approved file · Change — A new message · Control — Stop watching. Check the original message before changing course. You control the refresh."]
+  ]],
+  supplier: ["Estimate correction", 32, "How long does packing take?", [
+    [0, "Intro", "A new reading disagrees with the estimate."],
+    [3, "Alert", "Dispatch reports 25 minutes per crate. The estimate was 20."],
+    [7, "Source", "Read the original note. Is this batch representative?"],
+    [11, "Review", "The new reading appears as a suggested value."],
+    [15, "Edit", "Try 24 minutes. Keep the existing range and confidence."],
+    [19, "History", "The model changes from 20 to 24. The original reading stays at 25."],
+    [23, "Today", "Check the revision on Today before using it in a decision."],
+    [27, "Takeaway", "The reading and the estimate differ. 20 min — Old estimate · 24 min — Revised estimate · 25 min — Reported reading. The dispatch record stays at 25 minutes. You can revisit the change history."]
+  ]],
+  field: ["World building", 40, "Does a signal check help?", [
+    [0, "Intro", "Link a field guide to a decision at Cedar Ridge."],
+    [3, "Station", "Cedar Ridge has six hours to upload its survey. Open the map."],
+    [7, "Connection", "A shared relay might add delay. That link is an assumption."],
+    [11, "Field guide", "Read the exact passage before deciding what the rule means."],
+    [15, "Method", "Link the signal check to a choice. Its claimed benefit stays open."],
+    [19, "Four choices", "Starting now leads after 80 pairs. Other runs test changed assumptions."],
+    [23, "Timing rule", "A check takes one hour. The model assumes no improvement in signal."],
+    [27, "Guidance", "Only the signal-check choice offers this passage."],
+    [31, "One run", "This check uses an hour. No receipt appears before the relay closes."],
+    [35, "Takeaway", "The check costs an hour. Start now — 71.3% on time · Check first — 46.3% on time · Wait 3 h — 37.5% on time. Starting now leads in this sample. A recommendation still needs scored history."]
+  ]],
+  relay: ["Run replay", 28, "Will the survey make it?", [
+    [0, "Intro", "Follow one upload across the mountains."],
+    [3, "Six hours", "The relay closes in six hours. Compare four upload plans."],
+    [7, "Every run", "Starting now made the deadline in 57 of 80 runs. Follow one blue square."],
+    [11, "One upload", "The operator starts the transfer. Follow the survey across the valley."],
+    [14, "Receipt", "The survey arrives 1 h 32 min after the upload starts, within the six-hour window."],
+    [18, "Replay", "Replaying the saved steps leaves the result unchanged."],
+    [23, "Takeaway", "This upload made it. Others missed. 6 hours — Relay window · 1 h 32 min — Upload time · 57 of 80 — On time in this set. One successful replay shows the steps. The whole set shows how often they worked."]
+  ]],
+  feedback: ["Feedback", 46, "What if the upload takes seven hours?", [
+    [0, "Intro", "A field log challenges a four-hour estimate."],
+    [3, "Cedar Ridge", "The crew needs to finish before the relay closes."],
+    [6, "First run", "The original comparison shows 71.3% on time when starting now."],
+    [10, "Assumption", "Check the starting estimate on the station’s card."],
+    [13, "New evidence", "The field log is saved as a document. This upload took seven hours."],
+    [17, "Today", "The new reading differs from the estimate. Open the change."],
+    [20, "Review", "One slow transfer could be unusual. Was it representative?"],
+    [24, "Correction", "For this exercise, save seven hours as the new best estimate."],
+    [27, "History", "The station’s change history preserves both values."],
+    [30, "New run", "With seven hours as the new estimate, starting now works in 35% of runs."],
+    [34, "Method", "Check the revised assumption behind the new comparison."],
+    [37, "Original run", "Reopen the first result. Its estimate is still four hours."],
+    [41, "Takeaway", "The old comparison stays intact. 4 hours — 71.3% on time · 7 hours — 35% on time · History — Both runs saved. The example reuses its random seed. The revised estimate changes the outcome."]
+  ]],
+  hypothesis: ["Competing evidence", 35, "Will two devices become one?", [
+    [0, "Intro", "A design talk and a pilot report disagree."],
+    [3, "Hypothesis", "Will Aster Audio combine a player and a recorder in one device?"],
+    [7, "Support", "Trace the supporting link to a design talk."],
+    [10, "Prototype", "A founder demonstrated both functions. A product launch is uncertain."],
+    [14, "Challenge", "A pilot report raises a concern about battery life."],
+    [18, "Evidence", "Read the failed test. Does it represent typical use?"],
+    [22, "Revise", "Weaken the link if the test was unusual. No probability is assigned."],
+    [26, "Next source", "Ask for a dated example that could change your conclusion."],
+    [30, "Takeaway", "A prototype leaves a question open. Support — Working prototype · Question — Product launch · Challenge — Battery life. Weigh the battery test against the demo. The model assigns no probability here."]
+  ]],
+  policy: ["Guidance", 50, "Should every request be short?", [
+    [0, "Intro", "Test a team rule against one person’s words."],
+    [3, "File", "Drop the team’s review policy into the inbox. Choose Methods."],
+    [6, "Drafts", "The file yields four proposed statements. Review them separately."],
+    [10, "Claim", "Do short requests really get answers sooner?"],
+    [14, "Source", "Accept the claim as an assumption and inspect its source passage."],
+    [18, "Profile", "Maya’s actual words are a separate piece of evidence."],
+    [22, "Edit", "Replace the general observation with her request for one section."],
+    [26, "History", "The earlier wording remains in the change history."],
+    [30, "Guidance", "Mark the policy that informed this decision."],
+    [34, "Method", "Check the assumptions and limits behind the comparison."],
+    [38, "Choice", "Confirm the chosen action with the guidance still selected."],
+    [41, "Ledger", "The choice is recorded. Its outcome is still unknown."],
+    [45, "Takeaway", "A guide can suggest a choice. Policy — Keep it short · Evidence — One section · Outcome — Still unknown. Keep Maya’s actual words separate from the policy. Check the outcome later."]
+  ]],
+  evidence: ["Forecast correction", 37, "Which reply came first?", [
+    [0, "Intro", "A second archive changes the timeline."],
+    [3, "Forecast", "Two reply windows are open. The saved estimate for Maya is 62%."],
+    [8, "First reply", "A second archive shows Maya replied after two hours."],
+    [13, "Correction", "An earlier copy says 15 minutes. Both count as yes. The score holds."],
+    [18, "Real life", "The green frame holds the original 62% forecast. Beside it, the corrected reply took 15 minutes."],
+    [23, "Score", "Both replies beat the deadline. The score stays at 0.14."],
+    [27, "Office", "Switch the scenery. The forecast and the recorded time stay the same. Save a local GIF."],
+    [32, "Takeaway", "The time changes. The score holds. First record — 2 hours · Correction — 15 minutes · Score — Unchanged. Both messages met the same one-day deadline, so the answer remains yes."]
+  ]],
+  calibration: ["Calibration", 23, "Can the average hide a change?", [
+    [0, "Intro", "180 forecasts. Three months of replies."],
+    [3, "September", "In one group of 30, the model expected 90% replies. It saw 60%."],
+    [8, "October", "The estimate improves to 59.4%. The observed rate remains 60%."],
+    [13, "November", "Only 30% reply. The overall average across groups is still 50%."],
+    [18, "Takeaway", "The average stayed at 50%. September — 60% replied · October — 60% replied · November — 30% replied. One group’s observed reply rate fell to 30% in November. Check the groups separately."]
+  ]],
+  money: ["Cash buffer", 30, "Could the balance dip below $6,000?", [
+    [0, "Intro", "Follow 500 simulated paths for each choice."],
+    [3, "Threshold", "The last balance was $6,845. Check the date before relying on these paths."],
+    [7, "Paths", "Each band shows the middle 80% of 500 paths over twelve months."],
+    [12, "Risk", "With $250 less spending each month, 55.2% of paths dip below $6,000."],
+    [17, "Method", "Ask first and wait use the same cash flows. Both end at a $4,014 median."],
+    [21, "Statement", "A later statement settles one question. Others remain open."],
+    [25, "Takeaway", "An ending balance can hide a dip. Spend less — 55.2% dip below · Ask first — 88.6% dip below · No change — 88.6% dip below. Asking alone changes no cash flows. The model checks for a dip every month."]
+  ]]
+};
+const nav = document.querySelector('nav');
+const video = document.querySelector('video');
+const chapters = document.querySelector('#chapters');
+const caption = document.querySelector('#caption');
+const title = document.querySelector('h1');
+const stamp = seconds => '0:' + String(seconds).padStart(2, '0');
+const number = n => String(n).padStart(2,'0');
+const names = Object.keys(demos);
+const links = names.map((name, i) => {
+  const [topic, length] = demos[name];
+  const link = document.createElement('a');
+  link.href = '#' + name;
+  link.innerHTML = '<small>' + number(i+1) + '</small>' + topic + '<time>' + stamp(length) + '</time>';
+  nav.append(link);
+  return link;
+});
+function select() {
+  const hash = location.hash.slice(1);
+  if (hash === 'stories' && video.hasAttribute('src')) return;
+  const i = Math.max(0, names.indexOf(hash));
+  const name = names[i];
+  const [topic, length, question, steps] = demos[name];
+  links.forEach(a => a.removeAttribute('aria-current'));
+  links[i].setAttribute('aria-current','page');
+  document.querySelector('#group').textContent = number(i+1) + ' / 16  ·  ' + topic + '  ·  ' + stamp(length);
+  title.textContent = question;
+  document.title = question + ' · Rehearsal';
+  video.setAttribute('aria-label', question);
+  video.src = name + '.mp4';
+  document.querySelector('#download').href = video.src;
+  chapters.replaceChildren();
+  for (const [seconds, label] of steps) {
+    const button = document.createElement('button');
+    button.innerHTML = '<time>' + stamp(seconds) + '</time>' + label;
+    button.onclick = () => {
+      video.currentTime = seconds;
+      video.play().catch(error => {
+        if (error.name !== 'AbortError') caption.textContent = 'Open the MP4 in a video player to watch this demo.';
+      });
+    };
+    chapters.append(button);
+  }
+  let last = -1;
+  function updateStep() {
+    const current = steps.findLastIndex(([t]) => t <= video.currentTime);
+    if (current === last || current < 0) return;
+    chapters.children[last]?.removeAttribute('aria-current');
+    last = current;
+    caption.textContent = steps[current][2];
+    chapters.children[current]?.setAttribute('aria-current','step');
+  }
+  video.ontimeupdate = updateStep;
+  updateStep();
+  if (hash !== 'stories') window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',select);
+select();
+</script>
+</html>

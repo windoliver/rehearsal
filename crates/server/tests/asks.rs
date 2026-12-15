@@ -75,9 +75,9 @@ impl Notify for Quiet {
 fn tick(root: &Path, now: Time) {
     let db = Db::open(root).unwrap();
     let pass = server::situations::jobs().jobs.remove(0);
-    (pass.run)(&JobContext { db: &db, now }).unwrap();
+    (pass.run)(&JobContext::new(&db, now)).unwrap();
     let deliver = server::delivery::jobs::<Quiet>().jobs.remove(0);
-    (deliver.run)(&JobContext { db: &db, now }).unwrap();
+    (deliver.run)(&JobContext::new(&db, now)).unwrap();
 }
 
 fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {

@@ -190,7 +190,7 @@ export interface Places {
 /** One entity's part of the map. */
 export interface GraphEntity {
   node: GraphNode;
-  /** Why it ranks where it does, in counts: "3 of 40. 2 links point to it." */
+  /** Why it ranks where it does, in counts: "3 of 40. 2 outgoing links." */
   why: Text;
   details: Details;
   /** Those waiting for you first, then those seen together, then the links you confirmed. */

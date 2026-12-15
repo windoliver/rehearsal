@@ -63,7 +63,7 @@ Open the link after **Open the screens** in your browser. It signs you in, so ke
 ## Use it with your agent
 
 - **Claude Code and Codex** can use the installed binary outside this repository. [Set up the plugin or the Codex skills](../integrations/README.md#the-plugin-and-the-codex-skills).
-- **The examples** need a copy of this repository but no build tools. From its root, run `REHEARSAL_BIN=rehearsal ./start demo`. The `map`, `case`, `field` and `updates` examples work the same way. `calibration` needs the [build tools](getting-started.md#build-tools).
+- **Try the examples without compiling.** Run `~/.local/bin/rehearsal --version` and download **Source code** from the [matching release tag](https://github.com/windoliver/rehearsal/releases). Unpack it and run `REHEARSAL_BIN="$HOME/.local/bin/rehearsal" ./start demo` in that folder. The `map`, `case`, `field` and `updates` examples work the same way. Files on `main` can require a newer binary. The calibration example and guided replays need the [build tools](getting-started.md#build-tools).
 
 ## Update or remove
 

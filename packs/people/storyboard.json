@@ -1,0 +1,15 @@
+{
+  "defaultSkin": "kingdom",
+  "scenes": ["record", "options", "rehearsal", "comparison", "assumption", "choice"],
+  "props": {
+    "people/person_send_now": "letter",
+    "people/person_ask_them": "bird",
+    "people/person_do_nothing": "clock",
+    "people/team_propose": "letter",
+    "people/team_ask_them": "bird",
+    "people/team_do_nothing": "clock",
+    "people/meeting_raise": "table",
+    "people/meeting_ask_them": "table",
+    "people/meeting_do_nothing": "clock"
+  }
+}

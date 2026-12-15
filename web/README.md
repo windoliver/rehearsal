@@ -1,5 +1,7 @@
 # Rehearsal screens
 
+Start UI changes with the [Last Ark design system](design-system.md). It includes the component preview, the meaning of the frames, and the checks for new stories.
+
 [Run the demo](../README.md#quickstart) to use the real app with invented data. [Open the seven stories](../docs/tour.html) from the checkout to explore screenshots and commands without installing anything.
 
 | Mode | What you see |
@@ -10,6 +12,16 @@
 Vite bundles scripts, styles and fonts into `dist/`. [The server build](../crates/server/build.rs) embeds the result, excluding fixtures. After changing a screen, build the web files first and then rebuild and restart the binary. All live page requests use the local server. Enabled connectors can read external services.
 
 On a new folder, **Today** opens with **What happened today?** Describe a conversation, an event or a decision in your own words and choose **Sort it**. [Rules in the browser](src/capture/sort.ts) sort it into people, projects and organizations, links and decisions, with no model and nothing sent. A pop-up asks only for what the words do not say. Review the four columns, then choose **Confirm and save** or **Save as drafts**. Later, **Describe a situation** opens the same box, with editable examples for a subject you choose. **Add a person** still opens the full interview in **World**. A held-back recommendation still lets you compare and practise. In **Sources**, the export picker uses the sender addresses you enter. Dropping or pasting into the Inbox shows a receipt. **Ledger → Export CSV** covers Ledger rows. [Full export and erasure](https://github.com/windoliver/rehearsal/issues/34) are separate.
+
+### Pixel characters
+
+The live app opens in Ark night. Use `/theme` for daylight. The harbor and the Timekeeper come from [The Last Ark](../docs/media/last-ark/README.md). A twelve-frame dial surrounds the portrait. Reduced motion holds a still frame.
+
+The [chat](../docs/media/demos/chat.md) and [field](../docs/media/demos/relay.md) scenes use three fictional characters. The artwork stays in [public/pixel](public/pixel/). Changing a model or importing a person's records never generates a portrait.
+
+The characters were drawn on a 64 × 64 pixel grid using the [CC0 conversation pose guide](https://github.com/cayden970207/nb3-pixel-character-craft/blob/8cacabad295844f3895642c331fbdcb8c5fbe552/mannequins/actions/uni_chat_skeleton.png) from **nb3-pixel-character-craft**. Its [sheet assembler](https://github.com/cayden970207/nb3-pixel-character-craft/blob/8cacabad295844f3895642c331fbdcb8c5fbe552/tools/assemble_sheet.py) mirrored and checked the frames with `studio_64` and `action2`. The tool is only needed to make new sheets.
+
+Each of the three actor sheets contains four right-facing poses across the top and their left-facing counterparts below. Keep the feet on row 58. [StoryScene](src/screens/decision/StoryScene.tsx) selects the active role. [The animation](src/styles/story-scene.css) plays each gesture twice and holds the first pose when reduced motion is enabled.
 
 ### First-use design and checks
 

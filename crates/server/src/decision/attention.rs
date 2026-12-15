@@ -20,9 +20,16 @@ pub(crate) struct Notice {
     source: Option<String>,
     #[serde(skip)]
     rank: u8,
+    #[serde(skip)]
+    pub(crate) reviewed: bool,
 }
 
 impl Notice {
+    pub(crate) fn reading(&self) -> serde_json::Value {
+        json!({"direction":"Measurement", "at":self.at, "title":"Recorded measurement",
+            "source":self.source, "body":self.detail})
+    }
+
     fn new(
         p: &Profile,
         at: Time,
@@ -47,6 +54,7 @@ impl Notice {
                 .into(),
             at,
             rank,
+            reviewed: false,
             reason: reason.into(),
             detail,
             sample: None,
@@ -69,18 +77,21 @@ pub(crate) fn difference(old: &Profile, p: &Profile) -> Option<String> {
     if let (Some(a), Some(b)) = (&old.range, &p.range)
         && a != b
     {
-        return Some(format!(
-            "{} · best {} → {} · range {}–{} → {}–{} · confidence {:.0}% → {:.0}%",
-            b.param,
-            a.best,
-            b.best,
-            a.low,
-            a.high,
-            b.low,
-            b.high,
-            100. * a.sure,
-            100. * b.sure
-        ));
+        let mut changes = vec![b.param.clone()];
+        if a.best != b.best {
+            changes.push(format!("best {} → {}", a.best, b.best));
+        }
+        if (a.low, a.high) != (b.low, b.high) {
+            changes.push(format!("range {}–{} → {}–{}", a.low, a.high, b.low, b.high));
+        }
+        if a.sure != b.sure {
+            changes.push(format!(
+                "confidence {}% → {}%",
+                a.sure * 100.,
+                b.sure * 100.
+            ));
+        }
+        return Some(changes.join(" · "));
     }
     if old.statements != p.statements || old.closed != p.closed {
         return Some(
@@ -319,7 +330,22 @@ pub(crate) fn list(
         }
         Ok(latest)
     })?;
-    out.extend(latest.into_values().filter(|n| !seen.contains(&n.token)));
+    for mut n in latest.into_values() {
+        n.reviewed = seen.contains(&n.token);
+        if n.reviewed {
+            let Some(value) = n.sample else { continue };
+            if focus.is_none() {
+                // Keep a single pending change, with the source value for comparison.
+                if let Some(change) = out.iter_mut().find(|c| c.entity == n.entity) {
+                    change.detail.push_str(&format!(" · recorded {value}"));
+                }
+                continue;
+            }
+        }
+        // On a card, reviewing a measurement retires its prompt, not the reading.
+        // Read it from the same bounded, current source versions on every request.
+        out.push(n);
+    }
     out.sort_by_key(|n| (n.rank, std::cmp::Reverse(n.at)));
     out.truncate(20);
     Ok(out)

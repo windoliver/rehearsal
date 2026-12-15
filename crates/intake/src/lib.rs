@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod files;
+pub mod identifiers;
 mod interview;
 pub mod methods;
 pub mod packs;
@@ -16,7 +17,7 @@ use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
 use kernel::schema::Schema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use store::Db;
 
 pub use files::{Link, Profile, Statement};
@@ -149,6 +150,17 @@ impl Intake<'_> {
             self.append(&prev.id, None, "replace")?;
         }
         Ok(d)
+    }
+
+    /// What you confirmed, replaced or ignored. It is not proposed again.
+    pub fn past_drafts(&self) -> Result<BTreeSet<String>> {
+        let log = self.log()?.into_iter();
+        Ok(log.filter(|(_, d)| d.is_none()).map(|(id, _)| id).collect())
+    }
+
+    /// Ignore a lead of the map. It is counted on each read, so no draft of it is here.
+    pub fn ignore_lead(&self, id: &str) -> Result<()> {
+        self.append(id, None, "ignore")
     }
 
     pub fn ignore(&self, id: &str) -> Result<()> {

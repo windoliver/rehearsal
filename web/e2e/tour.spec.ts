@@ -153,11 +153,12 @@ test("the cash replay distinguishes a median ending balance from a dip during th
   for (const [label, median, risk] of [
     ["Spend $250 less each month", "$7,041", "55.2%"],
     ["Ask first", "$4,014", "88.6%"],
-    ["Do nothing", "$4,204", "90%"],
+    ["Do nothing", "$4,014", "88.6%"],
   ]) {
     await choose.selectOption({ label });
     await expect(result).toContainText(median);
     await expect(result).toContainText(risk);
+    if (label === "Ask first") await expect(result).toContainText("no modeled effect");
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

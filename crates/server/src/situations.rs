@@ -27,7 +27,7 @@ mod handoff;
 
 pub(crate) use handoff::{Handoffs, handed_in};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path as FolderPath, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -46,7 +46,7 @@ use schedule::{JobContext, JobModule, JobSpec, Stage, cadence};
 use serde::Deserialize;
 use store::Db;
 
-use crate::simulate::{SYNC_AFTER, last_sync};
+use crate::simulate::{SYNC_AFTER, Working, last_sync};
 use crate::{Route, RouteModule, Shared, wire};
 
 /// The largest body the routes read.
@@ -151,6 +151,26 @@ pub(crate) fn writing(root: &FolderPath) -> Arc<Mutex<()>> {
         .clone()
 }
 
+// The launcher passes the sample's fresh folder and seed to just its server.
+// A seed alone, or a different data folder, must not affect a real decision.
+fn for_folder<'a>(
+    db: &'a Db,
+    world: &'a World,
+    templates: Vec<triggers::Template>,
+) -> Result<Advisor<'a>, Error> {
+    let advisor = Advisor::new(db, world, templates)?;
+    if let Some(root) = std::env::var_os("REHEARSAL_EXAMPLE_ROOT")
+        && let Ok(example) = std::fs::canonicalize(root)
+        && std::fs::canonicalize(db.root()).is_ok_and(|folder| folder == example)
+        && let Some(seed) = std::env::var("REHEARSAL_EXAMPLE_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+    {
+        return Ok(advisor.with_example_seed(seed));
+    }
+    Ok(advisor)
+}
+
 /// Run `f` on the advisor over this data folder, holding its lock.
 fn with_advisor<T>(
     shared: &Shared,
@@ -160,7 +180,7 @@ fn with_advisor<T>(
     let lock = writing(db.root());
     let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
     let (world, templates) = setup(db, shared.now()).map_err(internal)?;
-    let advisor = Advisor::new(db, &world, templates).map_err(error)?;
+    let advisor = for_folder(db, &world, templates).map_err(error)?;
     f(&advisor).map_err(error)
 }
 
@@ -199,32 +219,6 @@ fn raised_jobs(shared: &Shared) -> Result<Vec<String>, Response> {
             .filter_map(|s| s.job)
             .collect())
     })
-}
-
-/// Run sets this process plays for situations, by data folder and job: one worker each.
-/// The run set's own leases keep another worker from playing the same seed.
-static WORKING: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
-
-struct Working((PathBuf, String));
-
-impl Working {
-    fn claim(root: PathBuf, job: &str) -> Option<Working> {
-        let key = (root, job.to_owned());
-        let taken = WORKING
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(key.clone());
-        taken.then(|| Working(key))
-    }
-}
-
-impl Drop for Working {
-    fn drop(&mut self) {
-        WORKING
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&self.0);
-    }
 }
 
 /// Play these run sets on a worker thread, then show what they found. Returns a receiver
@@ -288,6 +282,8 @@ struct RecommendBody {
     text: Option<String>,
     #[serde(default)]
     about: Option<EntityId>,
+    #[serde(default)]
+    project: Option<EntityId>,
     /// Two to four people to put the ask in `text` to (issue #134).
     #[serde(default)]
     candidates: Vec<EntityId>,
@@ -306,6 +302,12 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
         Err(r) => return r,
     };
     blocking(shared, move |shared| {
+        if b.project.is_some() && b.about.is_none() {
+            return Err(refused(
+                StatusCode::BAD_REQUEST,
+                "A project needs a decision subject",
+            ));
+        }
         if b.about.is_some() && b.text.is_none() {
             return Err(refused(
                 StatusCode::BAD_REQUEST,
@@ -326,7 +328,10 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
                 Some(words) if !b.candidates.is_empty() => {
                     Some(a.describe_candidates(words, &b.candidates, now)?.id)
                 }
-                Some(words) => Some(a.describe(words, b.about.as_ref(), now)?.id),
+                Some(words) => Some(
+                    a.describe_in_project(words, b.about.as_ref(), b.project.as_ref(), now)?
+                        .id,
+                ),
                 None => None,
             };
             Ok((passed, described))
@@ -506,14 +511,15 @@ async fn switch_on(
 
 /// The scheduled job: the pass, then the new situations' choices played and shown.
 fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
-    let (world, templates) = setup(cx.db, cx.now)?;
-    let advisor = Advisor::new(cx.db, &world, templates).map_err(|e| e.to_string())?;
+    // Read the world and its pending situations under the same lock as
+    // /recommend. Never play a newly submitted decision in an older world.
     let lock = writing(cx.db.root());
-    let (passed, pending) = {
-        let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
-        let passed = advisor.pass(cx.now).map_err(|e| e.to_string())?;
-        (passed, advisor.pending().map_err(|e| e.to_string())?)
-    };
+    let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let (world, templates) = setup(cx.db, cx.now)?;
+    let advisor = for_folder(cx.db, &world, templates).map_err(|e| e.to_string())?;
+    let passed = advisor.pass(cx.now).map_err(|e| e.to_string())?;
+    let pending = advisor.pending().map_err(|e| e.to_string())?;
+    drop(guard);
     let runner = Runner::new(cx.db, &world).map_err(|e| e.to_string())?;
     let mut played = false;
     for s in pending {
@@ -523,7 +529,11 @@ fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
         let Some(_claim) = Working::claim(cx.db.root().to_path_buf(), &job) else {
             continue;
         };
-        runner.work(&job, || cx.now).map_err(|e| e.to_string())?;
+        crate::simulate::play(cx, &runner, &job)?;
+        if cx.stopping() {
+            // The next start's pass shows what was played, and plays the rest.
+            return Ok(());
+        }
         played = true;
     }
     if played || !passed.raised.is_empty() {

@@ -674,6 +674,12 @@
     "Kind": {
       "type": "object",
       "properties": {
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
         "about": {
           "type": "string"
         },
@@ -824,6 +830,21 @@
     "Found": {
       "type": "object",
       "properties": {
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IdentifierSuggestion"
+          }
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/Text"
+            }
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -843,12 +864,65 @@
             "$ref": "#/definitions/Proposal"
           },
           "description": "Things that fit no kind."
+        },
+        "leads": {
+          "type": "object",
+          "properties": {
+            "missing_link": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "not_in_world": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "much_depends": {
+              "$ref": "#/definitions/LeadList"
+            }
+          },
+          "required": [
+            "missing_link",
+            "not_in_world",
+            "much_depends"
+          ],
+          "additionalProperties": false,
+          "description": "Recurring names are in `items`, so `not_in_world` has the subjects and files."
         }
       },
       "required": [
         "items",
         "merges",
-        "unclassified"
+        "unclassified",
+        "leads"
+      ],
+      "additionalProperties": false
+    },
+    "IdentifierSuggestion": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "count": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "count",
+        "field",
+        "id",
+        "source",
+        "value"
       ],
       "additionalProperties": false
     },
@@ -891,6 +965,133 @@
         "detail"
       ],
       "additionalProperties": false
+    },
+    "LeadList": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "first": {
+          "type": "number",
+          "description": "How many to draw before \"Show all\".",
+          "minimum": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FoundLead"
+          },
+          "description": "The most important ones first."
+        }
+      },
+      "required": [
+        "total",
+        "first",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "FoundLead": {
+      "type": "object",
+      "properties": {
+        "lead": {
+          "type": "string",
+          "enum": [
+            "missing_link",
+            "not_in_world",
+            "much_depends"
+          ]
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Named"
+          }
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is not in World yet, in the words of the records."
+        },
+        "count": {
+          "type": "number",
+          "minimum": 0
+        },
+        "why": {
+          "$ref": "#/definitions/Text"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/Text"
+              },
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The newest records behind it."
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "count",
+        "entities",
+        "id",
+        "lead",
+        "name",
+        "records",
+        "why"
+      ],
+      "additionalProperties": false,
+      "description": "A lead the map counts (issue 170). Its `id` opens its records, and Ignore takes it."
+    },
+    "Named": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "An entity by name, where an answer points to it."
     },
     "Panel<Packs>": {
       "anyOf": [
@@ -1121,6 +1322,12 @@
                 "$ref": "#/definitions/Text"
               }
             },
+            "identifiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Identifier"
+              }
+            },
             "from": {
               "type": "string"
             },
@@ -1170,6 +1377,29 @@
         "person",
         "link"
       ]
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
     },
     "IntakeMessage": {
       "type": "object",

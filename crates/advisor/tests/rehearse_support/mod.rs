@@ -112,7 +112,20 @@ pub fn folder(name: &str) -> Arc<Db> {
 /// A copy of the template folder laid out for a server: the people pack in `packs/`, its
 /// kinds and the world's people in the store, and `settings.toml` as given.
 pub fn served(name: &str, settings: &str) -> PathBuf {
-    let root = folder(name).root().to_path_buf();
+    prepare_server(folder(name).root().to_path_buf(), settings)
+}
+
+/// Build an isolated replay at a chosen clock, including the fidelity check.
+pub fn served_at(name: &str, settings: &str, at: Time) -> PathBuf {
+    let db = Db::create(&scratch(name)).unwrap();
+    Fidelity::open(&db)
+        .unwrap()
+        .tick(&fixture("A"), at)
+        .unwrap();
+    prepare_server(db.root().to_path_buf(), settings)
+}
+
+fn prepare_server(root: PathBuf, settings: &str) -> PathBuf {
     copy_dir(&pack_dir(), &root.join("packs/people"));
     let db = Db::open(&root).unwrap();
     let pack = load_pack(&pack_dir(), &[]).expect("the people pack loads");

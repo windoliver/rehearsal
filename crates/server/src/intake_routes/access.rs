@@ -49,6 +49,9 @@ fn sources<'a>(
         from.entry(id)
             .or_default()
             .extend(p.sources.iter().cloned());
+        from.entry(id)
+            .or_default()
+            .extend(p.identifiers.iter().map(|entry| entry.key.source.clone()));
         for key in p.entity.keys.values() {
             handles.entry(privacy::handle(key)).or_default().insert(id);
         }
