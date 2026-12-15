@@ -72,8 +72,20 @@ pub(super) fn same(a: &str, b: &str) -> bool {
 impl Filter {
     /// The filter in an address.
     pub(crate) fn of(query: Option<&str>) -> Result<Filter> {
+        Self::of_fields(fields(query)?)
+    }
+
+    /// The filter in the address of one page of a list, which also says the page.
+    pub(crate) fn of_page(query: Option<&str>) -> Result<Filter> {
+        let fields = fields(query)?
+            .into_iter()
+            .filter(|(name, _)| name != "page");
+        Self::of_fields(fields.collect())
+    }
+
+    fn of_fields(fields: Vec<(String, String)>) -> Result<Filter> {
         let mut filter = serde_json::Map::new();
-        for (name, value) in fields(query)? {
+        for (name, value) in fields {
             ensure!(!value.trim().is_empty(), "Give `{name}` a value");
             ensure!(
                 filter.insert(name.clone(), json!(value)).is_none(),

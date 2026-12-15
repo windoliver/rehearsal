@@ -63,7 +63,8 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                 move |State(s), Path((id, kind)): Path<(String, String)>, RawQuery(query)| {
                     attached.run(s, move |s, i| {
                         let page = card::page(query.as_deref())?;
-                        card::attached(s, i, &id, items, &Wanted { kind, page })
+                        let filter = Filter::of_page(query.as_deref())?;
+                        card::attached(s, i, &id, filter, items, &Wanted { kind, page })
                     })
                 },
             ),

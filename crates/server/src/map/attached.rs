@@ -1,7 +1,8 @@
 //! What is attached to one entity, by type (issue 165): the total of each type, the order
 //! of its list, and the first few. The map draws these around the entity and reads the
 //! rest in pages. A total is the length of the whole list, counted before it is cut, and
-//! is the one on the entity's node.
+//! is the one on the entity's node. Links are those the map's filters draw (issue 168), so
+//! with a filter set their total can be less.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -120,6 +121,8 @@ impl<'a> Model<'a> {
                 "statements" => window.of(statements, Value::clone),
                 "links" => {
                     let mut links = self.links_of(i, id);
+                    // A list read in pages is filtered before it is cut.
+                    links.retain(|l| l.drawn);
                     links.sort_by_key(strongest_first);
                     let all = window.of(&links, |l| json!(l));
                     let quiet: HashSet<_> = self

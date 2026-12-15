@@ -247,6 +247,7 @@ pub(super) fn attached(
     s: &Shared,
     i: &Intake,
     query: &str,
+    filter: Filter,
     items: ContextItems,
     page: &Wanted,
 ) -> Result<Value> {
@@ -254,7 +255,8 @@ pub(super) fn attached(
     let records = i.records()?;
     let card = base(s, i, p, items, &records)?;
     let statements = statements(&card, &stated_on(s, p)?);
-    let model = crate::map::read(s, i, &records)?;
+    let mut model = crate::map::read(s, i, &records)?;
+    model.draw(i, filter);
     let mut found = model.attached(s, i, p.entity.id.as_str(), &statements, Some(page))?;
     Ok(json!(found.remove(0)))
 }

@@ -76,6 +76,9 @@ test("a link says what it is and how it is known, and the filters in the address
     const dashes = (known: string) =>
       map.locator(`.km-plane line[data-known="${known}"]`).evaluate((el) => getComputedStyle(el).strokeDasharray);
     const pin = (name: string) => map.locator(".km-pin").and(page.getByRole("button", { name, exact: true }));
+    // An expanded entity lists the links around it that are drawn.
+    const expand = (name: string) => map.locator(".km-pin[aria-expanded]").filter({ hasText: name }).click();
+    const around = (name: string) => map.getByRole("group", { name: "Attached to " + name }).locator('section[aria-label="Links"]');
 
     // The draft is dashed, and worded as a draft. No record names both its ends.
     await pin("Assumed · Plans · Cedar").focus();
@@ -87,6 +90,10 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(chosen).not.toContainText("Confirmed by you");
     expect(await dashes("assumed")).not.toBe("none");
     await shoot(page, "draft");
+    await expand("Maya");
+    await expect(around("Maya").locator(".km-row")).toHaveCount(3);
+    await expect(around("Maya").locator(".km-row", { hasText: "Cedar" })).toContainText("Draft · Plans");
+    await page.keyboard.press("Escape");
 
     // A link seen only in records is never worded as a relation.
     await page.getByRole("button", { name: "Show shared · Eli" }).or(pin("3 shared records · Eli")).first().click();
@@ -111,6 +118,11 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(legend).not.toContainText("Seen together");
     await expect(map.locator('.km-plane line[data-known="observed"]')).toHaveCount(0);
     await expect(map.getByRole("group", { name: "Shared evidence" })).not.toContainText("Eli");
+    await expand("Maya");
+    await expect(around("Maya").locator("header span")).toHaveText("2");
+    await expect(around("Maya").locator(".km-row")).toHaveCount(2);
+    await expect(around("Maya")).not.toContainText("Eli");
+    await page.keyboard.press("Escape");
     expect(await dashes("confirmed")).toBe("none");
     await pin("Reviews · Tomas").click();
     await expect(chosen).toContainText("Reviews · Pushes Tomas up. Strength: medium.");
@@ -127,6 +139,11 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(page).toHaveURL(/focus=tomas&quiet=1&known=confirmed%2Cassumed$/);
     await expect(filters.getByRole("status")).toHaveText("1 link hidden");
     await expect(map.locator('.km-plane line[data-known="confirmed"]')).toHaveCount(1);
+    // Maya, expanded from Tomas's map, is read with the same filters.
+    await expand("Maya");
+    await expect(around("Maya").locator(".km-row")).toHaveCount(2);
+    await expect(around("Maya")).not.toContainText("Eli");
+    await page.keyboard.press("Escape");
 
     // The other filters, each with the count the terminal gives.
     const total = matched();

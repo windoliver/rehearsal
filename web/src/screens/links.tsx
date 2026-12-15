@@ -22,9 +22,10 @@ export function mapUrl(search: string, at: string): string {
   return kept ? "/world?" + kept : "/world";
 }
 
-/** What a view of the map adds to its address to mark the links that are drawn. */
-export function useDrawn(): () => string {
-  const kept = filtersOf(useLocation().search).toString();
+/** What a view of the map adds to its address, after any `own` fields, to mark the links
+ * that are drawn. */
+export function useDrawn(own = ""): () => string {
+  const kept = [own, filtersOf(useLocation().search).toString()].filter(Boolean).join("&");
   return useCallback(() => kept && "?" + kept, [kept]);
 }
 

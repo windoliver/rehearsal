@@ -396,12 +396,13 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   onDraw: (drawn: Drawn[]) => void;
   focusPin: boolean;
 }) {
-  const state = useView<EntityView>("entity/" + encodeURIComponent(focus.id), undefined, undefined, useDrawn());
+  const drawn = useDrawn();
+  const state = useView<EntityView>("entity/" + encodeURIComponent(focus.id), undefined, undefined, drawn);
   const [selection, select] = useState("focus");
   const [walking, walk] = useState(false);
   // The expanded entity. One at a time: expanding another folds it.
   const [open, expand] = useState<{ pin: string; id: string } | null>(null);
-  const linked = useView<EntityView>("entity", open?.id, undefined, undefined, open !== null && open.id !== focus.id);
+  const linked = useView<EntityView>("entity/" + encodeURIComponent(open?.id ?? ""), undefined, undefined, drawn, open !== null && open.id !== focus.id);
   if (state.status === "loading") return <p role="status">Loading context…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const v = state.view,

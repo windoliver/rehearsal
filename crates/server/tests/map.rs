@@ -1305,6 +1305,15 @@ fn a_filter_marks_what_is_drawn_and_changes_nothing_else() {
                 || v.pointer("/overview/links").is_some()
         );
         undrawn(&mut v);
+        // What is attached is read in pages, so it lists only the links drawn. The next test
+        // holds that.
+        if let Some(groups) = v.pointer_mut("/overview/attached") {
+            for g in groups.as_array_mut().unwrap() {
+                if g["type"] == "links" {
+                    *g = Value::Null;
+                }
+            }
+        }
         v
     };
     for path in ["/view/world", "/view/entity/maya"] {
@@ -1876,6 +1885,55 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
 
 fn fields(v: &Value) -> Vec<&str> {
     v.as_object().unwrap().keys().map(String::as_str).collect()
+}
+
+/// The links around an expanded entity, and every page of them, are the ones the filter
+/// draws. Their count is of those too.
+#[test]
+fn what_is_attached_to_an_entity_lists_the_links_a_filter_draws() {
+    let w = linked("links-attached-filter");
+    let id = w.draft("maya", "dan", "Supports", "strong");
+    w.post(json!({"action":"confirm","id":id}));
+    w.draft("dan", "pat", "Trusts", "medium");
+    // Dan has one link of each kind: maya>dan confirmed, dan>pat assumed, dan-eli observed.
+    let ends = |items: &Value| {
+        let mut ids: Vec<String> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    for (query, expected) in [
+        ("", vec!["eli", "maya", "pat"]),
+        ("known=confirmed", vec!["maya"]),
+        ("known=assumed", vec!["pat"]),
+        ("known=observed", vec!["eli"]),
+        ("strength=strong", vec!["maya"]),
+        ("touches=pat", vec!["pat"]),
+    ] {
+        let entity = w.get(&format!("/view/entity/dan?{query}"))["overview"].clone();
+        let drawn: Vec<Value> = entity["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["drawn"] == true)
+            .cloned()
+            .collect();
+        assert_eq!(ends(&json!(drawn)), expected, "{query}");
+        let groups = entity["attached"].as_array().unwrap();
+        let card = groups.iter().find(|g| g["type"] == "links").unwrap();
+        assert_eq!(ends(&card["items"]), expected, "{query}");
+        assert_eq!(card["total"], expected.len(), "{query}");
+        let path = format!("/view/entity/dan/attached/links?page=1&{query}");
+        let (code, page) = send_json(w.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{path} {page}");
+        assert_eq!(ends(&page["items"]), expected, "{query}");
+        assert_eq!(page["total"], expected.len(), "{query}");
+    }
+    w.running.stop();
 }
 
 /// Readers rely on these names. Change one, and the version goes up with it.
