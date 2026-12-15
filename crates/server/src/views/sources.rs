@@ -289,6 +289,20 @@ fn how(methods: &[String]) -> (String, Option<String>) {
             "Handed in by a coding agent".into(),
             Some("no token stored here".into()),
         ),
+        // A pasted link, a coding session's log, and a note or a live connector read
+        // through `sources::live`.
+        (false, false) if methods.iter().any(|m| m == "upload") => (
+            "A public link you supplied".into(),
+            Some("fetched once".into()),
+        ),
+        (false, false) if methods.iter().any(|m| m == "session_log") => (
+            "A coding agent's session log".into(),
+            Some("read-only".into()),
+        ),
+        (false, false) if !methods.is_empty() => (
+            "A read-only connection".into(),
+            Some("reads, never sends".into()),
+        ),
         (false, false) => ("Nothing read yet".into(), None),
     }
 }
@@ -570,4 +584,20 @@ pub fn view(db: &Db, now: Time) -> Result<SourcesView, String> {
             never: Panel::ready(never(&scopes)),
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::how;
+
+    // A note an agent handed in, a pasted link and a live connector each showed "Nothing
+    // read yet" beside the records they brought in.
+    #[test]
+    fn a_source_that_read_records_never_says_nothing_was_read() {
+        for method in ["mcp", "upload", "api", "local_db", "bridge", "session_log"] {
+            let (said, _) = how(&[method.to_owned()]);
+            assert_ne!(said, "Nothing read yet", "{method}");
+        }
+        assert_eq!(how(&[]).0, "Nothing read yet");
+    }
 }

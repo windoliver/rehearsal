@@ -736,6 +736,17 @@ fn bins(sample: impl Iterator<Item = (f64, bool)>, percent: fn(f64) -> f64) -> V
         .collect()
 }
 
+/// How many forecasts the reliability chart has, in how many bins.
+fn scored(forecasts: usize, bins: usize) -> String {
+    format!(
+        "{} {}, {} {}",
+        format::count(forecasts),
+        if forecasts == 1 { "forecast" } else { "forecasts" },
+        bins,
+        if bins == 1 { "bin" } else { "bins" }
+    )
+}
+
 /// All current live outcomes of forecasts with two outcomes, independent of page
 /// and of the tiles' 30 days. Track only scored outcomes in the monthly view.
 fn reliability(ledger: &Ledger, live: &[usize]) -> Reliability {
@@ -772,12 +783,7 @@ fn reliability(ledger: &Ledger, live: &[usize]) -> Reliability {
     };
     Reliability {
         tracks,
-        note: format!(
-            "{} forecasts, {} {}",
-            format::count(n),
-            bins.len(),
-            if bins.len() == 1 { "bin" } else { "bins" }
-        ),
+        note: scored(n, bins.len()),
         caption: format!(
             "A point on the diagonal means that stated probability came true that often. \
              Bins: {} observed for {} stated.",
@@ -947,4 +953,16 @@ fn csv_lines(lines: Vec<Line>) -> String {
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scored;
+
+    // The asks walkthrough showed "1 forecasts, 1 bin" under Said versus happened.
+    #[test]
+    fn the_reliability_note_counts_one_forecast_and_one_bin_in_the_singular() {
+        assert_eq!(scored(1, 1), "1 forecast, 1 bin");
+        assert_eq!(scored(148, 5), "148 forecasts, 5 bins");
+    }
 }
