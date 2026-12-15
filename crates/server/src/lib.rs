@@ -51,6 +51,7 @@ pub mod context_items;
 pub mod decision;
 pub mod delivery;
 mod down;
+pub mod drafting;
 pub mod events;
 pub mod fidelity_routes;
 pub mod folder;

@@ -154,7 +154,7 @@ impl Intake<'_> {
                 continue;
             }
             let mut seen = BTreeSet::new();
-            let via = index::routes(e);
+            let via = routes(e);
             index.visit(
                 e,
                 |field| targets.contains_key(field),

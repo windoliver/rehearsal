@@ -18,7 +18,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "intake",
-                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity or link",
+                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | draft <things.json> [--json] | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity or link",
                 hidden: false,
                 run: |ctx, args| finish(interview(ctx, args)),
             },
@@ -111,6 +111,16 @@ fn show_identifiers(row: &Value) {
     }
 }
 
+fn read(file: &str) -> Result<Vec<u8>> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "Keep {file} under 1 MiB");
+    Ok(bytes)
+}
+
 /// A pair of names with each choice as the file takes it, or the choice it has.
 fn show_duplicate(row: &Value) {
     let text = |key: &str| row[key].as_str().unwrap_or_default();
@@ -148,14 +158,29 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         args
     };
     match args {
+        [cmd, file] if cmd == "draft" => {
+            let drafting: intake::things::Drafting = serde_json::from_slice(&read(file)?)?;
+            let mut body = json!(drafting);
+            body["action"] = json!("things");
+            let receipt = call(body)?;
+            if as_json {
+                println!("{receipt}");
+                return Ok(());
+            }
+            for (key, label) in [
+                ("drafted", "Draft"),
+                ("statuses", "Statement"),
+                ("skipped", "Skipped"),
+            ] {
+                for row in receipt[key].as_array().context("Invalid receipt")? {
+                    println!("{label}  {}", row.as_str().unwrap_or_default());
+                }
+            }
+            println!("Review them in World → Found in your records. Nothing has been added.");
+            return Ok(());
+        }
         [cmd, file, rest @ ..] if cmd == "import" && (rest.is_empty() || rest == ["--apply"]) => {
-            const LIMIT: u64 = 1024 * 1024;
-            let mut bytes = Vec::new();
-            std::fs::File::open(file)?
-                .take(LIMIT + 1)
-                .read_to_end(&mut bytes)?;
-            ensure!(bytes.len() as u64 <= LIMIT, "Keep a world file under 1 MiB");
-            let world: intake::world_import::WorldImport = serde_json::from_slice(&bytes)?;
+            let world: intake::world_import::WorldImport = serde_json::from_slice(&read(file)?)?;
             let apply = !rest.is_empty();
             let plan = call(json!({"action":"import","world":world,"apply":apply}))?;
             if as_json {
@@ -290,7 +315,7 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         }
         [] if !as_json => {}
         _ => anyhow::bail!(
-            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]"
+            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | draft <things.json> [--json] | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]"
         ),
     }
     let sentence = ask("Describe it in one sentence.")?;

@@ -251,7 +251,10 @@ impl Intake<'_> {
     /// Every entity that waits for your yes. A draft listed here is shown with the
     /// entities it may be, and a choice on that pair can add it.
     pub fn waiting(&self) -> Result<Vec<New>> {
-        Ok(self.adds(&self.drafts()?))
+        let mut new = self.adds(&self.drafts()?);
+        let offered = self.offered(&self.records()?)?;
+        new.extend(offered.things.iter().map(|t| t.adds()));
+        Ok(new)
     }
 
     /// The entities these drafts would add. A kind and a link are not compared.

@@ -333,6 +333,30 @@
             "additionalProperties": false
           }
         },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/At"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "at",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "What records said of it that you confirmed, the newest first (issue 184)."
+        },
         "statements": {
           "type": "array",
           "items": {

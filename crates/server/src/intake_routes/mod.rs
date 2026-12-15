@@ -137,6 +137,8 @@ enum Action {
         /// The lead it is drafted from.
         lead: Option<String>,
     },
+    /// Your agent's drafts of what stored records name.
+    Things(intake::things::Drafting),
     List,
     Confirm {
         id: String,
@@ -233,11 +235,14 @@ fn change<D: crate::remember::Door>(
             out = world::reviewed(i, vec![json!(draft)])?.remove(0);
             out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }
+        Action::Things(drafting) => out = json!(i.hand_in(drafting)?),
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
             let rows = pending.iter().map(|d| json!(d)).collect();
-            return Ok(json!(world::reviewed(i, rows)?));
+            let mut rows = world::reviewed(i, rows)?;
+            rows.extend(world::offered(s, i)?);
+            return Ok(json!(rows));
         }
         Action::Confirm { id } => {
             if let Some(entity) = i.confirm_with_entity(&id)? {

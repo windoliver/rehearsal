@@ -1,4 +1,4 @@
-import type { Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
+import type { At, Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
 import type { Graph, Lead } from "./map";
 
 /** How a part of a kind is modelled, with its grounding. */
@@ -73,7 +73,37 @@ export interface LeadList {
   items: FoundLead[];
 }
 
+/** A thing that two or more records name, drafted by an agent or a model (issue 184). */
+export interface DraftedThing {
+  id: Text;
+  name: Text;
+  kind: Text;
+  /** In the words of one of its records. */
+  summary: Text;
+  /**
+   * The records behind it.
+   * @minimum 2
+   * @TJS-type integer
+   */
+  count: number;
+  /** Adding it ties these to it. */
+  identifiers: Identifier[];
+}
+
+/** What a record said of an entity on its day, for you to confirm (issue 184). */
+export interface SaidStatus {
+  id: Text;
+  entity: Text;
+  name: Text;
+  status: Text;
+  at: At;
+  quote: Text;
+  source: string;
+}
+
 export interface Found {
+  things?: DraftedThing[];
+  statuses?: SaidStatus[];
   identifiers?: IdentifierSuggestion[];
   targets?: Record<string, Text[]>;
   items: Proposal[];

@@ -273,7 +273,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    pub(super) fn claimed(&self, k: &RecordIdentifier) -> bool {
+    pub(crate) fn claimed(&self, k: &RecordIdentifier) -> bool {
         self.owners
             .get(k.field.as_str())
             .and_then(|values| values.get(k.value.as_str()))

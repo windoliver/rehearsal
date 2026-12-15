@@ -69,6 +69,9 @@ pub struct Profile {
     pub prediction: Option<String>,
     #[serde(default)]
     pub statements: Vec<Statement>,
+    /// What records said of it, on the day they said it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<crate::things::Status>,
     /// Inferred rows closed on screen, kept by immutable belief id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<kernel::nouns::BeliefId>,
@@ -227,6 +230,7 @@ impl<'a> Intake<'a> {
     pub fn open(db: &'a Db, mut schema: Schema, now: Time) -> Result<Self> {
         Identities::open(db)?;
         db.write_sql(|tx| tx.execute_batch(TABLES))?;
+        db.write_sql(|tx| tx.execute_batch(crate::things::TABLES))?;
         let kinds: Vec<String> = db.read_sql(|c| {
             c.prepare(
                 "SELECT definition FROM kinds k

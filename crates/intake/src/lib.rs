@@ -10,6 +10,7 @@ pub mod methods;
 pub mod named;
 pub mod packs;
 mod records;
+pub mod things;
 pub mod transcript;
 pub mod world_import;
 
@@ -202,6 +203,9 @@ impl Intake<'_> {
     }
 
     pub fn ignore(&self, id: &str) -> Result<()> {
+        if self.ignore_offered(id)? {
+            return Ok(());
+        }
         ensure!(
             self.log()?.get(id).is_some_and(Option::is_some)
                 || self.merges()?.iter().any(|m| m.id == id),
@@ -216,11 +220,9 @@ impl Intake<'_> {
 
     /// A proposal hash is not the id accepted by recommend or simulate.
     pub fn confirm_with_entity(&mut self, id: &str) -> Result<Option<String>> {
-        let d = self
-            .log()?
-            .remove(id)
-            .flatten()
-            .ok_or_else(|| anyhow::anyhow!("No such pending draft"))?;
+        let Some(d) = self.log()?.remove(id).flatten() else {
+            return self.confirm_offered(id);
+        };
         if d.count > 0 {
             ensure!(
                 self.current_counts()?
