@@ -468,11 +468,25 @@ impl<'a> Advisor<'a> {
         passed: &mut Passed,
     ) -> Result<()> {
         for mut s in self.pending()? {
+            self.retitle(&mut s)?;
             self.show(&mut s, ledger, now, passed)?;
             self.read_messages(&mut s, events, now, passed)?;
             self.check_closed(&mut s, events, read_to, now, passed)?;
             self.check_held(&mut s, now, passed)?;
             self.check_deadline(&mut s, now, passed)?;
+        }
+        Ok(())
+    }
+
+    /// An open situation takes its trigger's current title, so a title a pack has
+    /// corrected does not stay wrong until the decision closes.
+    fn retitle(&self, s: &mut Situation) -> Result<()> {
+        let title = self
+            .template(&s.trigger)
+            .map_or_else(|| capital(&s.text), |t| t.text.clone());
+        if s.text != title {
+            s.text = title;
+            self.save(s)?;
         }
         Ok(())
     }
@@ -596,7 +610,7 @@ impl<'a> Advisor<'a> {
         let event = self.append_action(DESCRIBED_EVENT, Vec::new(), fields, now, now)?;
         self.raise(Raise {
             trigger: DESCRIBED,
-            text: words.to_owned(),
+            text: capital(words),
             choices: &ids,
             weights: &weights,
             decide_within,
@@ -1292,6 +1306,14 @@ fn named(world: &World, words: &str) -> Result<EntityId> {
                 .join(" and ")
         ))),
     }
+}
+
+/// A title from your own words: the first letter made capital.
+fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn boundary(text: &str, i: usize) -> bool {

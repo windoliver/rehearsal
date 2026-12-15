@@ -13,6 +13,8 @@ import {
   key,
   pretty,
   percent,
+  amount,
+  range,
   series,
   sentence,
   rationale,
@@ -99,7 +101,7 @@ function answers(q: Question, except?: string) {
     .join(" · ");
 }
 
-function Outcomes({ v }: { v: Comparison }) {
+export function Outcomes({ v }: { v: Comparison }) {
   const [expanded, show] = useState(false);
   const shown = v.shown!;
   const name = (id: string) => sentence(v.choices.find((c) => c.choice === id)?.about ?? pretty(id));
@@ -191,12 +193,8 @@ function Outcomes({ v }: { v: Comparison }) {
           if (!q.spread) return answers(q);
           return (
             <>
-              <b>
-                {number.format(q.spread.median)} {q.spread.unit}
-              </b>
-              <small>
-                80% interval · {number.format(q.spread.low)}–{number.format(q.spread.high)}
-              </small>
+              <b>{amount(q.spread.median, q.spread.unit)}</b>
+              <small>80% interval · {range(q.spread.low, q.spread.high, q.spread.unit)}</small>
             </>
           );
         });

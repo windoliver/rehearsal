@@ -2,7 +2,8 @@
 # from what past months did. The knots are the net flows between the eleven pairs of
 # month-end balances in fixtures/world.yaml, at the shares 0, 10%, 25%, 50%, 75%, 90%
 # and 100%, read linearly between them; drawn to the cent. A cut you chose is added to
-# each month's flow.
+# each month's flow. The knots are US dollars, so the flow is drawn in them: an account's
+# first balance has no currency before it to read.
 behaviour: money/net_flow-v1
 kind: money/account
 about: over the month after each balance, money in less money out is drawn from what its past months did, plus any cut you chose
@@ -12,6 +13,6 @@ form_version: "1"
 grounding: fitted
 backtest: fitted on the 11 monthly net flows of the fixtures; no refit of the amount form on your own statements yet
 on: [money/balance]
-reads: [currency, cut]
+reads: [cut]
 emits: [money/flow]
-params: {q0: "-1250.35", q10: "-1140.75", q25: "-780.45", q50: "-98.40", q75: "343.45", q90: "506.20", q100: "623.90", currency: currency, shift: cut}
+params: {q0: "-1250.35", q10: "-1140.75", q25: "-780.45", q50: "-98.40", q75: "343.45", q90: "506.20", q100: "623.90", currency: USD, shift: cut}

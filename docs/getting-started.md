@@ -37,6 +37,7 @@ Blue nodes show records and topics. Orange links show model assumptions. Green n
 
 > Show me what we know about Cedar Mill, what changed and what matters for the next delivery. Cite the sources, flag assumptions and suggest one next step. Skip simulation.
 
+- **World → Found in your records.** Besides recurring names, it lists two people or things on three or more records with no link, subjects and files that recur, and whatever much rests on with nothing said lately. Each is worth a look and is not a fact. **Look** opens the records behind it. Drafting adds nothing until you confirm.
 - **World → open a card.** Set **My goal** to change the advice. Open **How this is modeled** for the active method, inputs and limits. Correct a statement, estimate or outgoing connection from the card.
 - **Today → What changed.** In the sample folder, paste `Packing time: 25 minutes per crate` as a record in **Sources**. Review the proposed change from 20. Try a new record with 39 to see an alert outside the range. Acknowledging the alert leaves the estimate alone.
 - **World → Methods.** Give your agent an article or policy. Check the extracted points against their passages and edit the suggested mapping before accepting. In an eligible comparison, use **Change goal** to rerun the choices against a different outcome.

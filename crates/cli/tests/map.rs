@@ -633,6 +633,15 @@ fn leads_are_counts_with_the_records_behind_them() {
     );
     assert_eq!(code, 200, "{v}");
     assert_eq!(leads("missing_link")["matched"], 0);
+
+    // Ignore one in World, and no door gives it (issue 170).
+    let (_, world) = w.http("GET", "/view/world", None);
+    let rests = &world["panels"]["found"]["data"]["leads"]["much_depends"];
+    assert_eq!(rests["items"][0]["why"], a["leads"][0]["why"]);
+    let ignore = json!({"action":"ignore","id":rests["items"][0]["id"]});
+    let (code, v) = w.http("POST", "/intake", Some(&ignore));
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(leads("much_depends")["matched"], 0);
 }
 
 /// #189. Count open items once, in the same direction as `items`.
