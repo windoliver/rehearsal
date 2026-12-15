@@ -23,7 +23,9 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
 pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
     let db = s.db();
     let records = i.records()?;
-    let crate::map::Model { map, scored, .. } = crate::map::read(s, i, &records)?;
+    let model = crate::map::read(s, i, &records)?;
+    let leads = model.discover(s, i)?;
+    let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
     let mut kinds = vec![];
     let reads = last_reads(s, i)?;
@@ -132,7 +134,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
-            "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified})),
+            "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified,"leads":leads})),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),

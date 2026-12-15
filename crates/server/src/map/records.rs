@@ -2,7 +2,7 @@
 //! and links they name (issue 166). They are the records its node counts. A place is text
 //! from a record: nothing here opens, fetches or follows one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Context, Result, ensure};
 use intake::Intake;
@@ -21,6 +21,29 @@ pub struct Page {
     pub page: usize,
     pub pages: usize,
     pub items: Vec<Recent>,
+}
+
+impl Page {
+    /// Page `page` of these, from 1. Past the last one there is nothing.
+    pub(super) fn of<T>(
+        all: &[T],
+        page: usize,
+        row: impl Fn(&T) -> Option<Recent>,
+    ) -> Result<Page> {
+        ensure!(page > 0, "Pages start at 1");
+        let from = (page - 1).saturating_mul(CAPS.page);
+        Ok(Page {
+            total: all.len(),
+            page,
+            pages: all.len().div_ceil(CAPS.page),
+            items: all
+                .iter()
+                .skip(from)
+                .take(CAPS.page)
+                .filter_map(row)
+                .collect(),
+        })
+    }
 }
 
 /// Where to read more about an entity.
@@ -82,12 +105,29 @@ fn addresses(text: &str) -> Vec<&str> {
     out
 }
 
+fn attachments(e: &Event) -> Vec<serde_json::Value> {
+    serde_json::from_str(text(e, "attachments")).unwrap_or_default()
+}
+
+/// The files attached to these records. An import keeps one it can read as a document
+/// too, with the same `raw_ref`.
+pub(super) fn attached(records: &[Event]) -> HashSet<String> {
+    let files = records.iter().flat_map(attachments);
+    files
+        .filter_map(|a| a["raw_ref"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Whether a record is the document kept of one of these attached files.
+pub(super) fn is_copy(e: &Event, attached: &HashSet<String>) -> bool {
+    e.kind.as_str() == DOCUMENT && attached.contains(text(e, "raw_ref"))
+}
+
 /// The names of the files attached to a record, and its own if it is one.
-fn files(e: &Event) -> impl Iterator<Item = String> {
-    let attached = serde_json::from_str::<Vec<serde_json::Value>>(text(e, "attachments"));
-    let attached = attached.unwrap_or_default().into_iter();
+pub(super) fn files(e: &Event) -> impl Iterator<Item = String> {
     let own = (e.kind.as_str() == DOCUMENT).then(|| subject(e));
-    attached
+    attachments(e)
+        .into_iter()
         .filter_map(|a| a["name"].as_str().map(|name| excerpt(name, 200)))
         .chain(own)
         .filter(|name| !name.is_empty())
@@ -179,24 +219,14 @@ impl<'a> Model<'a> {
 
     /// One page of an entity's records, from 1. Past the last one there is nothing.
     pub fn page(&self, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
-        ensure!(page > 0, "Pages start at 1");
         self.map
             .nodes
             .iter()
             .find(|n| n.id == id)
             .context("No such entity")?;
         let mine = self.records_of(id);
-        let items = mine
-            .iter()
-            .skip((page - 1).saturating_mul(CAPS.page))
-            .take(CAPS.page)
-            .filter_map(|(e, part)| recent(i, e, part, subject(e)).into_iter().next())
-            .collect();
-        Ok(Page {
-            total: mine.len(),
-            page,
-            pages: mine.len().div_ceil(CAPS.page),
-            items,
+        Page::of(&mine, page, |(e, part)| {
+            recent(i, e, part, subject(e)).into_iter().next()
         })
     }
 }

@@ -60,7 +60,7 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
 }
 
 /// The page a query asks for: `page=N`, from 1.
-pub(super) fn page(query: Option<&str>) -> Result<usize> {
+pub(crate) fn page(query: Option<&str>) -> Result<usize> {
     let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
     page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))
 }
