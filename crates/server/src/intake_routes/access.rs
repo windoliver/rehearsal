@@ -126,14 +126,19 @@ impl Stay {
         })
     }
 
-    /// What these records say stays on this machine.
-    pub(crate) fn here(&self, records: &[&Event]) -> bool {
+    /// Every source of these records, with each other one a record also came by.
+    pub(crate) fn sources(&self, records: &[&Event]) -> BTreeSet<String> {
         let mut sources = BTreeSet::new();
         for e in records {
             sources.extend(intake::sources(e));
             sources.extend(self.via.get(e.id.as_str()).into_iter().flatten().cloned());
         }
-        self.rules.keep(&sources)
+        sources
+    }
+
+    /// What these records say stays on this machine.
+    pub(crate) fn here(&self, records: &[&Event]) -> bool {
+        self.rules.keep(&self.sources(records))
     }
 }
 

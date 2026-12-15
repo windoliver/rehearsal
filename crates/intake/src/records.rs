@@ -74,7 +74,21 @@ pub fn correspondent(e: &Event) -> Option<String> {
     (recipients.len() == 1).then(|| recipients.pop_first().unwrap())
 }
 
+/// The id of a name that recurs. It holds no count, so more records do not bring back one
+/// you ignored.
+fn recurring(category: &str, key: &str) -> String {
+    digest(&("recurring", category, key))
+}
+
 impl Intake<'_> {
+    /// Whether `name` is among these proposals, whichever way it recurs.
+    pub fn recurs_in(name: &str, proposals: &BTreeSet<String>) -> bool {
+        let key = handle(name);
+        ["person", "name", "merchant", "recipient"]
+            .iter()
+            .any(|category| proposals.contains(&recurring(category, &key)))
+    }
+
     pub fn records(&self) -> Result<Vec<Event>> {
         let log = self.db.read(
             LogId::Observed,
@@ -240,19 +254,19 @@ impl Intake<'_> {
             }
             let held_back = c.sent == c.n;
             // Keep earlier dismissals, including ones made before lists were held back.
-            let recurring = digest(&("recurring", category, &key));
-            if matches!(log.get(&recurring), Some(None)) {
+            let met = recurring(category, &key);
+            if matches!(log.get(&met), Some(None)) {
                 continue;
             }
             // A reply must not turn an outstanding "Add as team" into "Add person".
             let id = if held_back {
-                let id = digest(&("recurring", "recipient", &key));
+                let id = recurring("recipient", &key);
                 if matches!(log.get(&id), Some(None)) {
                     continue;
                 }
                 id
             } else {
-                recurring
+                met
             };
             let kind = self.schema.kinds.values().find(|d| {
                 let name = d.kind.as_str().split('/').next_back().unwrap_or_default();
