@@ -902,6 +902,72 @@ fn passes_through_is_a_lead_with_records_on_both_sides() {
     assert!(local.to_string().contains("Noor Aziz"));
 }
 
+/// Issue 187. Two people write about one document in two channels and never to each other.
+#[test]
+fn what_two_people_share_is_a_link_and_a_lead_until_one_writes_to_the_other() {
+    let w = World::with_people(&[("ann", "Ann"), ("cal", "Cal")]);
+    let db = w.running.as_ref().unwrap().shared().db();
+    let posts = |who: &str, on: &str, channel: &str, doc: &str, source: &str| {
+        let text = |s: &str| Field::Text(s.to_owned());
+        let said = format!("{BODY} https://docs.example.invalid/{doc}");
+        w.saw(
+            db,
+            "message",
+            on,
+            &[],
+            &[
+                ("sender_id", text(&format!("{who}@example.invalid"))),
+                ("recipients", text(r#"{"to":[],"cc":[]}"#)),
+                ("body_text", text(&said)),
+                ("channel_id", text(channel)),
+                ("source", text(source)),
+            ],
+        )
+    };
+    let first = posts("ann", "2026-11-20", "C-tide", "tide-plan", "work");
+    let second = posts("cal", "2026-11-23", "C-mill", "tide-plan", "work");
+
+    let links = || w.ask(&["links", "ann"], json!({"entity":"ann"}));
+    let a = links();
+    assert_eq!(ties(&a["links"]), ["ann>cal"], "{a}");
+    let link = &a["links"][0];
+    assert_eq!(link["known"], "observed");
+    assert_eq!(link["label"], "Same link in 2 records");
+    let words = String::from_utf8(w.cli(&["map", "links", "ann"]).stdout).unwrap();
+    assert!(
+        words.contains("Same link in 2 records · observed · 2 records\n"),
+        "{words}"
+    );
+
+    let leads = || {
+        let line = ["leads", "--lead", "should_talk"];
+        w.ask(&line, json!({"lead":"should_talk"}))
+    };
+    let a = leads();
+    assert_eq!(a["matched"], 1, "{a}");
+    assert_eq!(ids(&a["leads"][0]["entities"]), ["ann", "cal"]);
+    assert_eq!(
+        ids(&a["leads"][0]["records"]),
+        [second.id.as_str(), first.id.as_str()]
+    );
+    let words = String::from_utf8(w.cli(&["map", "leads"]).stdout).unwrap();
+    assert!(
+        words.contains("They share the link https://docs.example.invalid/tide-plan in 2 records. No record between them in 60 days."),
+        "{words}"
+    );
+
+    // What they share is in a source kept here, so the lead and its address are too.
+    w.message(db, "2026-11-24", "ann", &["cal"], "Hello", "mail", false);
+    assert_eq!(leads()["matched"], 0, "one message between them");
+    posts("ann", "2026-11-25", "C-tide", "key-list", "work");
+    posts("maya", "2026-11-26", "C-mill", "key-list", "private");
+    let a = leads();
+    assert_eq!((&a["matched"], &a["withheld"]), (&json!(1), &json!(1)));
+    assert!(!a.to_string().contains("key-list"), "{a}");
+    let local = w.open(a["address"].as_str().unwrap());
+    assert!(local.to_string().contains("key-list"));
+}
+
 /// A name is never guessed.
 #[test]
 fn a_near_name_or_a_shared_one_gives_the_candidates() {

@@ -634,7 +634,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       id: linkKey(l),
       known: l.known,
       provenance: l.known === "observed"
-        ? "Observed together · " + l.label + ". No influence is implied."
+        ? (l.records ? "Observed together · " : "Seen in records · ") + l.label + ". No influence is implied."
         : standing(l) + " · " + l.label + (l.since ? " · since " + date(since(l)) : ""),
       tone: l.known === "observed" ? "fact" : "model",
       title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,

@@ -8,7 +8,7 @@ use intake::Intake;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Known, Model, SEEN, rank};
+use super::{Known, Model, rank};
 
 /// The least strength a link may have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,7 +130,8 @@ impl Model<'_> {
             hidden += usize::from(!l.drawn);
         }
         for (a, b) in &self.unlisted {
-            hidden += usize::from(!filter.keeps([a, b], Known::Observed, SEEN, None));
+            let (kind, _) = self.shown(a, b);
+            hidden += usize::from(!filter.keeps([a, b], Known::Observed, kind, None));
         }
         self.map.hidden = hidden;
         self.filter = filter;
