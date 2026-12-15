@@ -1,7 +1,7 @@
 // A guide on the map (#193): its accepted points by chapter, each joined to the trigger,
 // choice, question or entity it is tied to. A filter turns it on. The server counts and
 // groups the points, and this only places them.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { kindIcon, Pixel } from "../parts/Pixel";
@@ -9,22 +9,26 @@ import type { GraphNode } from "../view";
 import { shortLabel } from "./Connections";
 import { counted, guideName, shortName, Uses, type Guide, type Library, type Statement, type Target } from "./decision/Library";
 import { sentence, useRemote } from "./decision/shared";
+import { markSize } from "./Importance";
 import { mapUrl, type Drawn } from "./links";
 import "../styles/guides.css";
 
 const STAGE = 414;
 const HEAD = 34, ROW = 32, GAP = 14, EDGE = 24;
 /** A pin with its name under it, from one centre to the next, and the space it needs at each end. */
-const STEP = 104, ABOVE = 34, BELOW = 80;
+const PIN = 46, STEP = 104, ABOVE = 34, BELOW = 80;
 
 /** Cards in the order of the text, and beside them what the points are tied to. Each goes as
- * near as it can to its points, so few lines cross and no two names overlap. */
-export function place(chapters: (string | null)[][]) {
+ * near as it can to its points, so few lines cross and no two names overlap. A mark larger
+ * than a pin has that much more room around it. */
+export function place(chapters: (string | null)[][], size: (key: string) => number = () => PIN) {
+  const more = (key: string) => Math.max(0, (size(key) - PIN) / 2);
+  const step = (a: string, b: string) => STEP + more(a) + more(b);
   const heights = chapters.map((points) => HEAD + ROW * points.length);
   const cards = heights.reduce((sum, h) => sum + h + GAP, -GAP);
   const rows = new Map<string, number[]>();
-  const wanted = new Set(chapters.flat().filter((t) => t !== null));
-  const height = Math.max(STAGE, cards + 2 * EDGE, ABOVE + BELOW + STEP * (wanted.size - 1));
+  const wanted = [...new Set(chapters.flat().filter((t) => t !== null))];
+  const height = Math.max(STAGE, cards + 2 * EDGE, ABOVE + BELOW + STEP * (wanted.length - 1) + wanted.reduce((sum, t) => sum + 2 * more(t), 0));
   let top = (height - cards) / 2;
   const tops = heights.map((h) => {
     const at = top;
@@ -37,8 +41,11 @@ export function place(chapters: (string | null)[][]) {
   const pins = [...rows]
     .map(([key, ys]) => ({ key, y: ys.reduce((a, b) => a + b, 0) / ys.length }))
     .sort((a, b) => a.y - b.y);
-  pins.forEach((pin, i) => (pin.y = Math.max(pin.y, i ? pins[i - 1].y + STEP : ABOVE)));
-  for (let i = pins.length - 1; i >= 0; i--) pins[i].y = Math.min(pins[i].y, i + 1 < pins.length ? pins[i + 1].y - STEP : height - BELOW);
+  pins.forEach((pin, i) => (pin.y = Math.max(pin.y, i ? pins[i - 1].y + step(pins[i - 1].key, pin.key) : ABOVE + more(pin.key))));
+  for (let i = pins.length - 1; i >= 0; i--) {
+    const { key, y } = pins[i];
+    pins[i].y = Math.min(y, i + 1 < pins.length ? pins[i + 1].y - step(key, pins[i + 1].key) : height - BELOW - more(key));
+  }
   return { height, cards: tops.map((top, i) => ({ top, height: heights[i] })), pins };
 }
 
@@ -110,7 +117,11 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
     const tie = tieOf(s);
     return tie ? tie.title + " · " + tie.name : "All decisions";
   };
-  const layout = place(chapters.map((c) => c.points.map((s) => (s.target ? keyOf(s.target) : null))));
+  const sizeOf = (key: string) => {
+    const node = ties.get(key)?.node;
+    return node ? markSize(node.score) : PIN;
+  };
+  const layout = place(chapters.map((c) => c.points.map((s) => (s.target ? keyOf(s.target) : null))), sizeOf);
   const middle = Math.min(layout.height / 2, STAGE / 2);
   const point = points.find((s) => s.id === selection);
   const tie = ties.get(selection);
@@ -173,10 +184,10 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
                   <span className="km-label" title={t.name}>{t.name}<small>{t.title}</small></span>
                 </>
               );
-              const same = { className: "km-pin km-tie", style: { left: "86%", top: y }, "aria-label": t.title + " · " + t.name };
+              const same = { className: "km-pin km-tie", style: { left: "86%", top: y, "--size": sizeOf(key) + "px" } as CSSProperties, "aria-label": t.title + " · " + t.name };
               // An entity has its own place on the map.
               return t.node ? (
-                <Link key={key} {...same} data-tone="entity" title={"Show " + t.name + " on the map"} href={mapUrl(search, "focus=" + encodeURIComponent(t.node.id))}>{body}</Link>
+                <Link key={key} {...same} data-tone="entity" data-score={t.node.score} title={"Show " + t.name + " on the map"} href={mapUrl(search, "focus=" + encodeURIComponent(t.node.id))}>{body}</Link>
               ) : (
                 <button key={key} type="button" {...same} data-tone="run" aria-pressed={selection === key} onClick={() => select(key)}>{body}</button>
               );

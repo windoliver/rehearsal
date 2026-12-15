@@ -335,12 +335,13 @@ impl<'a> Model<'a> {
         // room.
         let unlisted = self.unlisted.iter().filter(|(a, b)| *a == id || *b == id);
         out.extend(unlisted.map(|(a, b)| linked(&self.seen(a, b))));
-        // Links you stated keep the order you made them in.
+        // Links you stated keep the order you made them in. Of those only seen, the ones to
+        // what matters most lead, because the screen draws the first few.
         out.sort_by_key(|l| match (l.known, l.records) {
-            (Known::Assumed, _) => (0, String::new()),
-            (Known::Confirmed, _) => (2, String::new()),
-            (Known::Observed, 0) => (3, l.id.clone()),
-            (Known::Observed, _) => (1, l.id.clone()),
+            (Known::Assumed, _) => (0, 0),
+            (Known::Confirmed, _) => (2, 0),
+            (Known::Observed, 0) => (3, self.standing[&l.id].1),
+            (Known::Observed, _) => (1, self.standing[&l.id].1),
         });
         out
     }

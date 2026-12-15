@@ -91,6 +91,8 @@ export interface GraphNode {
    * @TJS-type integer
    */
   score: number;
+  /** Its place among them all by that score, from 1. */
+  place: Count;
   totals: Totals;
   /** When its last record is dated (`At`), as of the app's clock. Empty if it has none yet. */
   last: string;
@@ -144,6 +146,19 @@ export interface GraphLink {
   drawn: boolean;
 }
 
+/** How the score works: what it counts and what it does not say. The server writes it. */
+export interface Importance {
+  about: Text;
+  signals: {
+    counts: Text;
+    /** The most it adds to the score. */
+    worth: Count;
+    /** What it takes to add all of that. */
+    full: Text;
+  }[];
+  limits: Text[];
+}
+
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
   version: 6;
@@ -152,6 +167,7 @@ export interface Graph {
   /** Prefer active entities, then the last exchange, then the newest record. */
   start: Text | null;
   caps: MapCaps;
+  importance: Importance;
   groups: GraphGroup[];
   nodes: GraphNode[];
   /** Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common. */
