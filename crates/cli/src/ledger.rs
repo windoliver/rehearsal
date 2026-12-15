@@ -5,6 +5,7 @@
 use std::process::{Command as Process, ExitCode, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use advisor::rehearse::range_words;
 use kernel::nouns::Time;
 use serde_json::Value;
 use server::ServerFile;
@@ -80,18 +81,21 @@ fn words(v: &Value) -> String {
         .map_or_else(|| part(v), |parts| parts.iter().map(part).collect())
 }
 
-/// What a row said: `62%`, or `3–5 days`.
+/// What a row said: `62%`, `900–1200 USD`, or a time as the screen writes it, such as
+/// `21 minutes to 17 hours 13 minutes`.
 fn said(row: &Value) -> String {
     let s = &row["said"];
     match text(s, "shape") {
         "outcomes" => format!("{}%", s["p"].as_f64().unwrap_or(0.0)),
         "decimal" => format!("{}–{} {}", text(s, "lo"), text(s, "hi"), text(s, "unit")),
-        _ => format!(
-            "{}–{} {}",
-            s["lo"].as_f64().unwrap_or(0.0),
-            s["hi"].as_f64().unwrap_or(0.0),
-            text(s, "unit")
-        ),
+        _ => {
+            let (lo, hi, unit) = (
+                s["lo"].as_f64().unwrap_or(0.0),
+                s["hi"].as_f64().unwrap_or(0.0),
+                text(s, "unit"),
+            );
+            range_words(lo, hi, unit).unwrap_or_else(|| format!("{lo}–{hi} {unit}"))
+        }
     }
 }
 

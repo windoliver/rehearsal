@@ -146,6 +146,13 @@ it("a clear simulated lead with no verdict or track record explains why it canno
   expect(story.scenes.at(-1)?.caption).toMatch(/no past results|no scored history/i);
 });
 
+// #218. A story opened from a reply-time score said "0.34305 to 17.2167 hours".
+it("writes a range of time in words, and any other unit as it was sent", () => {
+  const said = { shape: "number" as const, lo: 0.34305, hi: 17.2167 };
+  expect(formatSaid({ ...said, unit: "hours" })).toBe("21 minutes to 17 hours 13 minutes");
+  expect(formatSaid({ ...said, unit: "litres" })).toBe("0.34305 to 17.2167 litres");
+});
+
 it("shows dollar forecasts and scores to cents, keeping exact decimals until display", () => {
   const said = { shape: "decimal" as const, unit: "USD", lo: "6845.3", hi: "6845.30" };
   expect.soft(formatSaid(said)).toBe("$6,845.30");

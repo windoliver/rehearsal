@@ -14,11 +14,13 @@ import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
 import { Rich } from "../parts/Rich";
 import { currencyFormat, moneyRange } from "../parts/money";
+import { isTime, range } from "./decision/shared";
 
-/** What a forecast said, in its answer shape: a probability, or a range. */
+/** What a forecast said, in its answer shape: a probability, or a range. A time is in words. */
 function said(s: Said) {
   if (s.shape === "outcomes") return `${s.p}%`;
   if (s.shape === "decimal") return moneyRange(s.lo, s.hi, s.unit);
+  if (isTime(s.unit)) return range(s.lo, s.hi, s.unit);
   return s.lo === s.hi ? `${s.lo} ${s.unit}` : `${s.lo} to ${s.hi} ${s.unit}`;
 }
 

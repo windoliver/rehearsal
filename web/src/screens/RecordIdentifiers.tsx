@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { GraphNode, Identifier, IdentifierSuggestion, Overview } from "../view";
 import type { useIntake } from "./intake";
 import { day } from "../time";
+import { useLook } from "./Leads";
 
 type Actions = Pick<ReturnType<typeof useIntake>, "act" | "busy">;
 
@@ -63,6 +64,7 @@ export function SuggestIdentifier({ suggestion, targets, act, busy }: {
   const { field, value, count, source, account_id, id } = suggestion;
   const [entity, select] = useState("");
   const label = fieldName(field);
+  const { button, behind } = useLook(id, [label, value, source, account_id].filter(Boolean).join(" · "));
   return (
     <form className="interview identifier-review" onSubmit={(e) => {
       e.preventDefault();
@@ -79,9 +81,11 @@ export function SuggestIdentifier({ suggestion, targets, act, busy }: {
         </select>
       </label>
       <div className="actions">
+        {button}
         <button className="btn btn-p" disabled={busy || !entity}>Confirm identifier</button>
         <button type="button" className="btn btn-s" disabled={busy} onClick={() => act("dismiss", { id })}>Ignore</button>
       </div>
+      {behind}
     </form>
   );
 }
