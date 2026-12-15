@@ -215,13 +215,14 @@ fn change<D: crate::remember::Door>(
         }
         Action::Draft { input, replace } => {
             let draft = i.revise(input, replace.as_deref())?;
-            out = world::reviewed(i, std::slice::from_ref(&draft))?.remove(0);
+            out = world::reviewed(i, vec![json!(draft)])?.remove(0);
             out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
-            return Ok(json!(world::reviewed(i, &pending)?));
+            let rows = pending.iter().map(|d| json!(d)).collect();
+            return Ok(json!(world::reviewed(i, rows)?));
         }
         Action::Confirm { id } => {
             if let Some(entity) = i.confirm_with_entity(&id)? {

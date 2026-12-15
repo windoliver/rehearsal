@@ -2728,6 +2728,7 @@ fn the_same_thing_under_two_names_has_the_records_of_both_until_undone() {
         card["node"]["totals"]["statements"]
     );
     assert_eq!(w.card("Harbor%20billing")["node"]["id"], LONG);
+    assert_eq!(w.map()["nodes"][0]["also"], json!(["Harbor billing"]));
     // A channel that came with the other name can be taken off this card.
     w.post(json!({"action":"untie","entity":LONG,"previous":keys[2]}));
     assert_eq!(w.page(LONG, 1)["total"], 3);
@@ -2757,7 +2758,7 @@ fn a_draft_from_records_is_shown_with_the_entity_it_may_already_be() {
             &[],
         )],
     );
-    for name in ["North Pier Supplies", "Kestrel Freight"] {
+    for name in ["North Pier Supplies", "Kestrel Freight", "Kestrel"] {
         for _ in 0..2 {
             w.saw("document", LATELY, &[], &[("counterparty", name)]);
         }
@@ -2769,7 +2770,11 @@ fn a_draft_from_records_is_shown_with_the_entity_it_may_already_be() {
         rows.map(|r| r["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&first["items"]), ["Kestrel Freight"], "{first}");
+    assert_eq!(
+        names(&first["items"]),
+        ["Kestrel", "Kestrel Freight"],
+        "{first}"
+    );
     assert_eq!(
         names(&first["merges"]),
         ["North Pier Supplies and North Pier"]
@@ -2786,15 +2791,17 @@ fn a_draft_from_records_is_shown_with_the_entity_it_may_already_be() {
     assert_eq!(alike.len(), 1);
     assert_eq!(alike[0]["alike"][0]["id"], pair["id"]);
     // Adding every draft of the kind leaves this one for its own choice.
-    let reviews = json!([first["items"][0]["review"]]);
+    // Two new names on the list that are alike are added, and asked about next.
+    let reviews = json!([first["items"][0]["review"], first["items"][1]["review"]]);
     w.post(
         json!({"action":"review","kind":"delivery/supplier","reviews":reviews,"decision":"add"}),
     );
-    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(found()["merges"].as_array().unwrap().len(), 2);
 
     w.post(json!({"action":"settle","id":pair["id"],"choice":"different"}));
     let after = found();
-    assert_eq!(after["merges"], json!([]));
+    assert_eq!(names(&after["merges"]), ["Kestrel Freight and Kestrel"]);
     assert_eq!(names(&after["items"]), ["North Pier Supplies"]);
     w.running.stop();
 }

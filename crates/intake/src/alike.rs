@@ -167,6 +167,7 @@ struct Named {
 }
 
 /// The names World has, without those that are never compared.
+#[derive(Default)]
 pub(crate) struct Names(Vec<Named>);
 
 impl Names {
@@ -227,10 +228,41 @@ fn like(n: &Named, among: &[Named]) -> Vec<Alike> {
         .collect()
 }
 
+/// An entity that a draft would add, whoever drafted it.
+#[derive(Clone, Debug)]
+pub struct New {
+    /// What you confirm to add it.
+    pub draft: String,
+    pub entity: String,
+    pub kind: KindId,
+    pub name: String,
+}
+
 impl Intake<'_> {
+    /// Every entity that waits for your yes. A draft listed here is shown with the
+    /// entities it may be, and a choice on that pair can add it.
+    pub fn waiting(&self) -> Result<Vec<New>> {
+        Ok(self.adds(&self.drafts()?))
+    }
+
+    /// The entities these drafts would add. A kind and a link are not compared.
+    pub fn adds(&self, drafts: &[Draft]) -> Vec<New> {
+        let things = drafts
+            .iter()
+            .filter(|d| !d.unclassified && !matches!(d.input.mode, Mode::Kind | Mode::Link));
+        things
+            .map(|d| New {
+                draft: d.id.clone(),
+                entity: d.input.entity_id(self),
+                kind: d.input.kind_id(self).as_str().into(),
+                name: d.input.name.clone(),
+            })
+            .collect()
+    }
+
     /// The pairs that wait for your choice: two entities, or a draft and an entity. A
     /// link you confirmed between two says they are two.
-    pub fn alike(&self, drafts: &[Draft]) -> Result<Vec<Alike>> {
+    pub fn alike(&self, drafts: &[New]) -> Result<Vec<Alike>> {
         let names = Names::of(self);
         let mut seen = self.past_drafts()?;
         let linked: BTreeSet<_> = self
@@ -256,14 +288,10 @@ impl Intake<'_> {
             }
         }
         for d in drafts {
-            if d.unclassified || matches!(d.input.mode, Mode::Kind | Mode::Link) {
-                continue;
-            }
-            let kind = d.input.kind_id(self).as_str().into();
-            let pairs = names.near(&d.input.entity_id(self), &kind, &d.input.name);
+            let pairs = names.near(&d.entity, &d.kind, &d.name);
             let waiting = pairs.into_iter().filter(|p| !seen.contains(&p.id));
             out.extend(waiting.map(|p| Alike {
-                draft: Some(d.id.clone()),
+                draft: Some(d.draft.clone()),
                 ..p
             }));
         }
@@ -273,24 +301,46 @@ impl Intake<'_> {
     /// Take your choice on a pair. The pair is worked out again, so a client names one
     /// and cannot supply one. The first two choices confirm a draft they are about.
     pub fn settle(&mut self, id: &str, choice: Choice) -> Result<()> {
-        let mut drafts = self.drafts()?;
-        let pair = self
-            .alike(&drafts)?
-            .into_iter()
+        let pairs = self.alike(&self.waiting()?)?;
+        let pair = pairs
+            .iter()
             .find(|p| p.id == id)
             .context("That pair is not waiting. Review the current ones.")?;
-        drafts.retain(|d| pair.draft.as_ref() == Some(&d.id));
         if choice != Choice::Different
-            && let Some(d) = drafts.pop()
+            && let Some(draft) = &pair.draft
         {
-            self.recount(&d)?;
-            self.confirm_draft(d)?;
+            // Another pair it makes is asked about next, once it is in World.
+            let own = pairs.iter().filter(|p| p.draft.as_ref() == Some(draft));
+            self.asked.extend(own.map(|p| p.id.clone()));
+            self.confirm_with_entity(draft)?;
         }
         let (entity, other) = pair.ends(choice);
-        self.decide(&pair, choice, entity, other)
+        self.choose(pair, choice, entity, other)
     }
 
-    pub(crate) fn decide(
+    /// The last check before any new entity is saved, so no way of drafting one can add
+    /// it past a choice that waits for you.
+    pub(crate) fn ask_first(&self, entity: &str, kind: &KindId, name: &str) -> Result<()> {
+        if is_person(kind) {
+            return Ok(());
+        }
+        let mut near = Names::of(self).near(entity, kind, name);
+        near.retain(|p| !self.asked.contains(&p.id));
+        if near.is_empty() {
+            return Ok(());
+        }
+        let past = self.past_drafts()?;
+        if let Some(pair) = near.iter().find(|p| !past.contains(&p.id)) {
+            anyhow::bail!(
+                "{} may be {}. Choose Same thing, Part of or Different first",
+                pair.name,
+                pair.other_name
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn choose(
         &mut self,
         pair: &Alike,
         choice: Choice,

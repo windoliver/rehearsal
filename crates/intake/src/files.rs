@@ -248,6 +248,7 @@ impl<'a> Intake<'a> {
             profiles: BTreeMap::new(),
             merged: BTreeMap::new(),
             merged_at: BTreeMap::new(),
+            asked: BTreeSet::new(),
         };
         i.refresh_merges()?;
         let rows: Vec<(String, String, String, String)> = db.read_sql(|c| {
@@ -440,6 +441,10 @@ impl<'a> Intake<'a> {
     }
 
     pub fn save_profile(&mut self, p: Profile) -> Result<()> {
+        let id = p.entity.id.as_str();
+        if !self.profiles.contains_key(id) {
+            self.ask_first(id, &p.entity.kind, &p.name)?;
+        }
         self.apply_profile(p, None)
     }
     fn apply_profile(&mut self, p: Profile, file: Option<String>) -> Result<()> {

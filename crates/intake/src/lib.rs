@@ -33,6 +33,8 @@ pub struct Intake<'a> {
     pub merged: BTreeMap<String, String>,
     /// When each of those was merged.
     merged_at: BTreeMap<String, Time>,
+    /// Pairs you were asked about before an entity is saved. Your choice is kept after it.
+    asked: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -211,32 +213,15 @@ impl Intake<'_> {
             .remove(id)
             .flatten()
             .ok_or_else(|| anyhow::anyhow!("No such pending draft"))?;
-        if let Some(pair) = self
-            .alike(std::slice::from_ref(&d))?
-            .iter()
-            .find(|p| p.draft.is_some())
-        {
-            anyhow::bail!(
-                "{} may be {}. Choose Same thing, Part of or Different first",
-                pair.name,
-                pair.other_name
-            );
-        }
-        self.recount(&d)?;
-        self.confirm_draft(d)
-    }
-
-    /// A draft counted from records is confirmed only as it was reviewed.
-    fn recount(&self, d: &Draft) -> Result<()> {
-        ensure!(
-            d.count == 0
-                || self
-                    .current_counts()?
+        if d.count > 0 {
+            ensure!(
+                self.current_counts()?
                     .iter()
                     .any(|found| d.matches_count(found)),
-            CHANGED
-        );
-        Ok(())
+                CHANGED
+            );
+        }
+        self.confirm_draft(d)
     }
 
     fn confirm_draft(&mut self, d: Draft) -> Result<Option<String>> {
@@ -257,7 +242,7 @@ impl Intake<'_> {
         let counts = self.current_counts()?;
         // Each of these has a choice of its own.
         let alike: BTreeSet<_> = self
-            .alike(&counts)?
+            .alike(&self.adds(&counts))?
             .into_iter()
             .filter_map(|p| p.draft)
             .collect();
@@ -280,6 +265,13 @@ impl Intake<'_> {
         if matches!(decision, Decision::Add) {
             for d in &drafts {
                 d.input.check(self)?;
+            }
+            // Two new ones on one list are both added, and World asks about them next.
+            let mut names = alike::Names::default();
+            for new in self.adds(&drafts) {
+                let near = names.near(&new.entity, &new.kind, &new.name);
+                self.asked.extend(near.into_iter().map(|p| p.id));
+                names.add(&new.entity, &new.kind, &new.name);
             }
         }
         for d in drafts {

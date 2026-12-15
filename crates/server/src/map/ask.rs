@@ -676,9 +676,7 @@ impl<'m> Asked<'m, '_> {
                 continue;
             }
             let mut on = vec![];
-            // What was merged into it is found by the name it had too.
-            let mut also = self.i.merged.iter().filter(|(_, into)| into == id);
-            if holds(&n.name) || also.any(|(from, _)| holds(&self.i.profiles[from].name)) {
+            if holds(&n.name) || n.also.iter().any(|name| holds(name)) {
                 on.push("name");
             }
             if holds(&n.kind) {

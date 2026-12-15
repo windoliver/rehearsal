@@ -21,22 +21,23 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
     }
 }
 
-/// Drafts as a client reviews them: each with the entities it may already be (#186).
-pub(super) fn reviewed(i: &Intake, drafts: &[intake::Draft]) -> Result<Vec<Value>> {
-    if drafts.is_empty() {
-        return Ok(vec![]);
+/// Drafts as a client reviews them: each with the entities it may already be (#186). Any
+/// row with the `id` of a draft that waits will do, whoever drafted it.
+pub(super) fn reviewed(i: &Intake, mut rows: Vec<Value>) -> Result<Vec<Value>> {
+    if rows.is_empty() {
+        return Ok(rows);
     }
-    let pairs = i.alike(drafts)?;
-    let rows = drafts.iter().map(|d| {
-        let mut row = json!(d);
-        let own = pairs.iter().filter(|p| p.draft.as_ref() == Some(&d.id));
+    let pairs = i.alike(&i.waiting()?)?;
+    for row in &mut rows {
+        let own = pairs
+            .iter()
+            .filter(|p| p.draft.as_deref() == row["id"].as_str());
         let alike: Vec<_> = own.map(|p| pair(p, json!(p))).collect();
         if !alike.is_empty() {
             row["alike"] = json!(alike);
         }
-        row
-    });
-    Ok(rows.collect())
+    }
+    Ok(rows)
 }
 
 fn pair(p: &Alike, mut row: Value) -> Value {
@@ -107,7 +108,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let mut held = vec![];
     let mut unclassified = vec![];
     let counted = proposals::<D>(s, i)?;
-    let alike = i.alike(&counted)?;
+    let alike = i.alike(&i.adds(&counted))?;
     for d in counted {
         // It is listed with the entity it may be.
         if alike.iter().any(|p| p.draft.as_ref() == Some(&d.id)) {
@@ -148,7 +149,8 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
         };
         merges.push(json!({"id":m.id,"name":format!("{} and {}",a.name,b.name),"detail":m.signals.join(" · "),"actions":if m.active{vec!["Undo merge"]}else{vec!["Merge","Keep apart"]}}));
     }
-    let drafts: Vec<_> = i.drafts()?.into_iter().filter(|d| d.count == 0).collect();
+    let drafts = i.drafts()?.into_iter().filter(|d| d.count == 0);
+    let drafts = reviewed(i, drafts.map(|d| json!(d)).collect())?;
     let prompts: BTreeMap<_, _> = [
         Mode::Kind,
         Mode::Thing,
@@ -187,7 +189,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
             "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets})),
-            "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":reviewed(i, &drafts)?,"prompts":prompts,"folder":s.root().join("kinds")})),
+            "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),
     )

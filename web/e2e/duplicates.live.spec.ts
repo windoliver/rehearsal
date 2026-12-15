@@ -22,15 +22,15 @@ test("two names for one project wait for a choice, and a merge can be undone", a
   const intake = page.locator('[data-panel="world.intake"]');
   const press = (panel: typeof found, name: string) => panel.getByRole("button", { name, exact: true }).click();
   try {
-    draft("Harbor billing migration", "yes");
-    draft("Harbor billing", "keep");
+    draft("Harbor billing", "yes");
+    draft("Harbor billing migration", "keep");
     // Two cards you wrote by hand are compared as well.
     for (const [id, name] of [["kestrel", "Kestrel"], ["kestrel-dashboard", "Kestrel dashboard"]])
       writeFileSync(join(data, "kinds", id + ".yaml"), `name: ${name}\nentity:\n  id: ${id}\n  kind: work/project\n`);
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     await page.goto(new URL("/world", page.url()).href);
 
-    await expect(intake).toContainText("Harbor billing may be Harbor billing migration.");
+    await expect(intake).toContainText("Harbor billing migration may be Harbor billing.");
     await expect(intake.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0);
     await expect(found).toContainText("Kestrel dashboard and Kestrel");
     for (const panel of [intake, found])
@@ -54,11 +54,14 @@ test("two names for one project wait for a choice, and a merge can be undone", a
     expect(JSON.stringify(links)).toContain("part of");
 
     await press(intake, "Same thing");
-    await expect(found).toContainText("Harbor billing and Harbor billing migration");
-    expect(await nodes()).toEqual(["Harbor billing migration", "Kestrel", "Kestrel dashboard"]);
-    await page.goto(new URL("/world/project/harbor-billing-migration", page.url()).href);
+    await expect(found).toContainText("Harbor billing migration and Harbor billing");
+    expect(await nodes()).toEqual(["Harbor billing", "Kestrel", "Kestrel dashboard"]);
+    // Only the other name says "migration".
+    await page.getByRole("searchbox", { name: "Find an entity" }).fill("migration");
+    await expect(page.getByRole("button", { name: "Show Harbor billing", exact: true })).toContainText("also called Harbor billing migration");
+    await page.goto(new URL("/world/project/harbor-billing", page.url()).href);
     const identifiers = page.getByRole("region", { name: "Record identifiers" });
-    await expect(identifiers).toContainText("Also called · Harbor billing");
+    await expect(identifiers).toContainText("Also called · Harbor billing migration");
     await expect(identifiers).toContainText("No record joins by a name");
     await expect(identifiers.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
     if (shots) await identifiers.screenshot({ path: join(shots, "card.png") });

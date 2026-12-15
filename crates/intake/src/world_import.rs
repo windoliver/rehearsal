@@ -290,6 +290,7 @@ impl Intake<'_> {
             profiles: self.profiles.clone(),
             merged: self.merged.clone(),
             merged_at: self.merged_at.clone(),
+            asked: BTreeSet::new(),
         };
         let identities = ingest::Identities::open(self.db)?;
         let mut handles = BTreeSet::new();
@@ -428,6 +429,7 @@ impl Intake<'_> {
             }
             *chosen = Some((choice, entity, other));
         }
+        let asked: Vec<_> = pairs.iter().map(|(pair, _)| pair.id.clone()).collect();
         // A name that is another one's needs no second choice, nor does an earlier pair.
         let settled = self.past_drafts()?;
         pairs.retain(|(pair, chosen)| {
@@ -445,9 +447,10 @@ impl Intake<'_> {
                     pair.other_name
                 );
             }
+            self.asked.extend(asked);
             for input in rows {
                 let draft = self.propose(input)?;
-                self.confirm_draft(draft)?;
+                self.confirm(&draft.id)?;
             }
             for id in touched {
                 let mut p = self.profiles[id].clone();
@@ -456,7 +459,7 @@ impl Intake<'_> {
             }
             for (pair, chosen) in &pairs {
                 if let Some((choice, entity, other)) = chosen {
-                    self.decide(pair, *choice, entity, other)?;
+                    self.choose(pair, *choice, entity, other)?;
                 }
             }
         }

@@ -140,6 +140,9 @@ pub enum State {
 pub struct Node {
     pub id: String,
     pub name: String,
+    /// The names of what was merged into it. A search finds it by these too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     /// The kind without its pack's prefix, as the address of a card has it.
     pub kind: String,
     /// The id of its group.
@@ -772,6 +775,12 @@ impl<'a> Model<'a> {
             nodes.push(Node {
                 id: id.clone(),
                 name: p.name.clone(),
+                also: i
+                    .merged
+                    .iter()
+                    .filter(|(_, into)| *into == id)
+                    .filter_map(|(from, _)| Some(i.profiles.get(from)?.name.clone()))
+                    .collect(),
                 kind,
                 group,
                 col: n % 4,

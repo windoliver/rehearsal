@@ -1,8 +1,8 @@
 //! Issue 186: two names for one thing are shown as a pair, and nothing joins them but
 //! your choice. Real store and real intake. All names are invented.
-use intake::alike::{Choice, alike};
+use intake::alike::{Choice, New, alike};
 use intake::world_import::WorldImport;
-use intake::{Intake, Interview};
+use intake::{Intake, Interview, Profile};
 use kernel::nouns::Time;
 use kernel::schema::Schema;
 use serde_json::{Value, json};
@@ -251,7 +251,7 @@ fn a_draft_waits_for_the_choice_and_each_choice_settles_it() {
         let db = Db::create(dir.path()).unwrap();
         let mut i = harbor(&db);
         let draft = i.propose(input()).unwrap();
-        let pairs = i.alike(&i.drafts().unwrap()).unwrap();
+        let pairs = i.alike(&i.waiting().unwrap()).unwrap();
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].draft.as_ref(), Some(&draft.id));
         assert!(i.confirm(&draft.id).is_err());
@@ -267,6 +267,100 @@ fn a_draft_waits_for_the_choice_and_each_choice_settles_it() {
             i.confirm(&draft.id).unwrap();
             assert_eq!(i.world().entities.len(), 2);
         }
-        assert!(i.alike(&i.drafts().unwrap()).unwrap().is_empty());
+        assert!(i.alike(&i.waiting().unwrap()).unwrap().is_empty());
     }
+}
+
+/// Another package can draft its own way (#184), so the check is not on one kind of draft:
+/// what would be added is shown as a pair, and it is not saved before you choose.
+#[test]
+fn an_entity_from_any_draft_is_shown_and_is_not_saved_past_the_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    let mut i = harbor(&db);
+    let kind = i.profiles[LONG].entity.kind.clone();
+    let card = |id: &str, name: &str| -> Profile {
+        serde_json::from_value(json!({"name":name,
+            "entity":{"id":id,"kind":kind,"keys":{},"stated":{}}}))
+        .unwrap()
+    };
+    let new = |id: &str, name: &str| New {
+        draft: format!("draft-{id}"),
+        entity: id.into(),
+        kind: kind.clone(),
+        name: name.into(),
+    };
+    let drafts = [new(SHORT, "Harbor billing"), new("kestrel", "Kestrel")];
+    let pairs = i.alike(&drafts).unwrap();
+    assert_eq!(pairs.len(), 1, "{pairs:?}");
+    assert_eq!(pairs[0].draft.as_deref(), Some("draft-harbor-billing"));
+    assert_eq!(pairs[0].other, LONG);
+
+    let refused = i.save_profile(card(SHORT, "Harbor billing")).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("Choose Same thing, Part of or Different"),
+        "{refused}"
+    );
+    assert!(!i.profiles.contains_key(SHORT));
+    i.save_profile(card("kestrel", "Kestrel")).unwrap();
+
+    // A card that is in World already can be changed while its pair waits.
+    let file = dir.path().join("kinds/kestrel-dashboard.yaml");
+    let by_hand =
+        format!("name: Kestrel dashboard\nentity:\n  id: kestrel-dashboard\n  kind: {kind}\n");
+    std::fs::write(file, by_hand).unwrap();
+    let mut i = open(&db, 200);
+    assert_eq!(i.alike(&[]).unwrap().len(), 1);
+    let mut changed = i.profiles["kestrel-dashboard"].clone();
+    changed.description = "Where the numbers are read.".into();
+    i.save_profile(changed).unwrap();
+}
+
+/// A draft that may be either of two is added by the first choice, and the other pair is
+/// asked about next.
+#[test]
+fn a_draft_like_two_entities_is_asked_about_one_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    let mut i = harbor(&db);
+    let survey = [thing("project", "Harbor billing survey")];
+    i.import_world(world(&survey, json!([])), true).unwrap();
+    i.propose(
+        serde_json::from_value(json!({"mode":"thing","name":"Harbor billing","kind":"project",
+            "sentence":"A short name in chat.","answers":["It ships","Review","Will it ship?","Plan"]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let pairs = i.alike(&i.waiting().unwrap()).unwrap();
+    assert_eq!(pairs.len(), 2);
+    i.settle(&pairs[0].id, Choice::PartOf).unwrap();
+    assert!(i.profiles.contains_key(SHORT));
+    let left = i.alike(&i.waiting().unwrap()).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!((&left[0].id, &left[0].draft), (&pairs[1].id, &None));
+}
+
+/// One answer is enough to apply a file: a name that became another's is not refused for
+/// the second entity it is like. World asks about those two next.
+#[test]
+fn a_file_merges_a_name_that_is_like_two_entities_with_one_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    let mut i = harbor(&db);
+    let survey = [thing("project", "Harbor billing survey")];
+    i.import_world(world(&survey, json!([])), true).unwrap();
+
+    let same = json!([{"entity":SHORT,"same_as":LONG}]);
+    let short = [thing("project", "Harbor billing")];
+    i.import_world(world(&short, same), true).unwrap();
+    assert_eq!(i.merged[SHORT], LONG);
+    assert_eq!(i.world().entities.len(), 2);
+    let left = i.alike(&[]).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(
+        [&left[0].entity, &left[0].other].contains(&&"harbor-billing-survey".to_owned()),
+        "{left:?}"
+    );
 }
