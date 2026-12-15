@@ -72,6 +72,18 @@ pub struct Place {
     pub records: usize,
 }
 
+/// The names of the pictures sent with a record.
+pub(super) fn images(e: &Event) -> HashSet<String> {
+    let picture = |a: &serde_json::Value| {
+        let media = a["media_type"].as_str().unwrap_or_default();
+        media.starts_with("image/")
+    };
+    let pictures = attachments(e).into_iter().filter(picture);
+    pictures
+        .filter_map(|a| Some(a["name"].as_str()?.trim().to_owned()))
+        .collect()
+}
+
 fn attachments(e: &Event) -> Vec<serde_json::Value> {
     serde_json::from_str(text(e, "attachments")).unwrap_or_default()
 }
@@ -155,21 +167,31 @@ pub(super) fn places(records: &[(&Event, &Part<'_>)]) -> Places {
 
 impl<'a> Model<'a> {
     /// The records an entity's node counts, newest first. With another entity, those a link
-    /// between the two counts: the ones that name both.
+    /// between the two counts: the ones that name both, and the ones of either that hold
+    /// what the two have in common.
     pub(super) fn records_of(&self, id: &str, with: Option<&str>) -> Vec<(&'a Event, &Part<'a>)> {
+        let common = with.and_then(|with| self.both(id, with));
+        let part = |n: usize| {
+            let mine = self.parties[n].get(id);
+            let theirs = with.map(|with| self.parties[n].get(with));
+            match theirs {
+                Some(theirs) if common.is_some_and(|c| c.records.contains(&n)) => mine.or(theirs),
+                Some(theirs) => theirs.and(mine),
+                None => mine,
+            }
+        };
         let mut mine: Vec<_> = self
             .records
             .iter()
-            .zip(&self.parties)
-            .filter(|(_, parties)| with.is_none_or(|with| parties.contains_key(with)))
-            .filter_map(|(e, parties)| Some((e, parties.get(id)?)))
+            .enumerate()
+            .filter_map(|(n, e)| Some((e, part(n)?)))
             .filter(|(e, _)| self.source_of(e).is_none())
             .collect();
         mine.sort_by(|(a, _), (b, _)| (b.at, &b.id).cmp(&(a.at, &a.id)));
         mine
     }
 
-    /// One page of an entity's records, or of those it shares with another, from 1. Past
+    /// One page of an entity's records, or of those behind a link to another, from 1. Past
     /// the last one there is nothing.
     pub fn page(&self, i: &Intake<'_>, id: &str, with: Option<&str>, page: usize) -> Result<Page> {
         ensure!(page > 0, "Pages start at 1");

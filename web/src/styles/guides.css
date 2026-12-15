@@ -1,0 +1,42 @@
+/* A guide on the map (#193). GuideMap.tsx sets the place and the height of each card and pin. */
+.km-search .km-guides { display: inline-flex; flex-wrap: nowrap; gap: 7px; margin: 0; color: var(--ink); font-weight: 500; cursor: pointer; }
+.km-search .km-guides input { width: 32px; border: none; border-radius: 12px; padding: 3px; background: var(--ink-2); color: var(--surface); }
+.km-search .km-guides input:checked { background: var(--accent); color: var(--accent-ink); }
+.km-guide-pick { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: var(--t-sm); color: var(--ink-2); }
+.km-guide-pick select {
+  max-width: 100%; min-width: 0; border: 1px solid var(--rule-2); border-radius: var(--r); padding: 6px 9px;
+  font: inherit; background: var(--surface); color: var(--ink);
+}
+/* A long guide scrolls inside the board. The panel beside it is as tall as the board. */
+.km-guided .km-plane { max-height: 560px; overflow: auto; }
+.km-guided .km-detail { height: 0; max-height: none; }
+.km-guided .km-group { left: 26%; width: 42%; }
+.km-guided .km-group header { height: 33px; }
+.km-guided .km-group header span { font: 400 var(--t-xs)/1 var(--f-body); color: var(--ink-2); }
+.km-guided .km-row { height: 32px; }
+.km-guided .km-row em { display: none; }
+.km-guided .km-detail .km-row { height: auto; min-height: 36px; padding: 8px 4px; white-space: normal; }
+.km-guided .km-pin.km-tie, .km-guided .km-pin.km-tie .km-dot { width: 46px; height: 46px; }
+.km-guided .km-tie .pixel { width: 27px; height: 27px; }
+.km-guided a.km-pin { text-decoration: none; }
+.km-guided .km-label { max-width: min(17cqw, 150px); text-align: center; }
+.km-guided .km-label small { color: var(--ink-2); }
+@container map (max-width: 805px) {
+  .km-guided .km-detail { height: auto; }
+  .km-guided .km-label { max-width: 26cqw; }
+}
+/* On a phone the lines go, and each point names what it is tied to. */
+@container map (max-width: 520px) {
+  .km-guided .km-plane { max-height: none; }
+  .km-guided .km-stage { height: auto !important; display: grid; gap: 10px; padding: 12px; }
+  .km-guided .km-stage > svg { display: none; }
+  .km-guided .km-group { width: auto; height: auto !important; }
+  .km-guided .km-group header { height: auto; min-height: 33px; white-space: normal; }
+  .km-guided .km-row { height: auto; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 8px; padding: 9px; min-height: 44px; white-space: normal; }
+  .km-guided .km-row em { display: block; grid-column: 2 / -1; font-style: normal; font-size: var(--t-xs); color: var(--ink-2); }
+  .km-guided .km-row em::before { content: "→ "; }
+  .km-guided .km-row small { max-width: none; }
+  .km-guided .km-pin.km-pin[data-tone] { position: static; transform: none; display: flex; align-items: center; gap: 14px; width: auto; height: auto; min-height: 48px; }
+  .km-guided .km-pin.km-pin[data-tone] .km-dot { flex: none; width: 37px; height: 37px; }
+  .km-guided .km-label { position: static; max-width: none; white-space: normal; text-align: left; font-size: var(--t-sm); }
+}

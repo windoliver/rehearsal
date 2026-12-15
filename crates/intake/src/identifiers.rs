@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod index;
 use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
 use anyhow::{Context, Result, ensure};
-pub use index::{Index, addresses, files, links, supported};
+pub use index::{Index, What, addresses, chat_thread, files, links, routes, supported};
 use ingest::Senders;
 use kernel::{
     ledger::digest,

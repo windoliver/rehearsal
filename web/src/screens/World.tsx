@@ -318,6 +318,7 @@ export function World({ which }: { which: string }) {
             {leadsOf(d) === 0 ? names : <>
               <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length} {...leading}>{names}</Leads>
               <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
+              <Leads title="Should talk" list={d.leads.should_talk} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
             </>}
             {!!d.held?.length && <>
@@ -403,7 +404,7 @@ export function World({ which }: { which: string }) {
           empty={live && new URLSearchParams(location.search).has("focus") ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
           {(d) => {
             if (!live || !served("entity")) return <WorldGraph g={d} />;
-            const grid = !hasBehaviour && !d.nodes.some((n) => n.totals.records > 0) && !/[?&](focus|ask|me)\b/.test(location.search);
+            const grid = !hasBehaviour && !d.nodes.some((n) => n.totals.records > 0) && !/[?&](focus|ask|me|guides)\b/.test(location.search);
             return <KnowledgeMap graph={d} Grid={grid ? WorldGraph : undefined} />;
           }}
         </Panel>

@@ -224,6 +224,12 @@ fn validate(name: &str, view: &Value) {
     }
 }
 
+/// One field of each row of a page.
+fn column<'m>(page: &'m Value, field: &str) -> Vec<&'m str> {
+    let rows = page["items"].as_array().unwrap().iter();
+    rows.map(|r| r[field].as_str().unwrap()).collect()
+}
+
 fn node<'m>(map: &'m Value, id: &str) -> &'m Value {
     let nodes = map["nodes"].as_array().unwrap();
     nodes
@@ -1444,7 +1450,7 @@ fn a_drafted_link_is_assumed_until_you_confirm_or_ignore_it() {
         **draft,
         json!({"from":"maya","to":"dan","kind":"Supports","label":"Supports · up strong",
             "about":"Pushes dan up. Strength: strong.","known":"assumed","direction":"up",
-            "strength":"strong","since":"2026-12-01T09:00:00Z","records":2,"drawn":true})
+            "strength":"strong","since":"2026-12-01T09:00:00Z","records":2,"common":null,"drawn":true})
     );
     let seen = both.iter().find(|l| l["known"] == "observed").unwrap();
     assert_eq!(seen["kind"], "Seen together");
@@ -2197,7 +2203,7 @@ fn what_is_attached_to_an_entity_lists_the_links_a_filter_draws() {
 
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_five_of_the_model_has_this_shape() {
+fn version_six_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -2235,7 +2241,7 @@ fn version_five_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        5,
+        6,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -2322,6 +2328,7 @@ fn version_five_of_the_model_has_this_shape() {
             "link",
             vec![
                 "about",
+                "common",
                 "direction",
                 "drawn",
                 "from",
@@ -2803,5 +2810,274 @@ fn a_draft_from_records_is_shown_with_the_entity_it_may_already_be() {
     let after = found();
     assert_eq!(names(&after["merges"]), ["Kestrel Freight and Kestrel"]);
     assert_eq!(names(&after["items"]), ["North Pier Supplies"]);
+    w.running.stop();
+}
+
+/// #187, points 1 and 2: two entities with no record between them whose records hold the
+/// same channel, series, file or address are linked by that. The link is only observed,
+/// and says what it is, how many records are behind it and which.
+#[test]
+fn what_the_records_of_two_entities_both_hold_links_them() {
+    const DOC: &str = "https://docs.example.invalid/d/harbour-plan";
+    let names = [
+        "maya", "dan", "eli", "pia", "noor", "rowan", "tomas", "wren",
+    ];
+    let mut things: Vec<(String, String)> = names
+        .iter()
+        .map(|n| ((*n).to_owned(), format!("{n}@example.invalid")))
+        .collect();
+    things.sort();
+    let keys: Vec<[(&str, &str); 1]> = things
+        .iter()
+        .map(|(_, a)| [("email", a.as_str())])
+        .collect();
+    let mut all: Vec<Thing> = things
+        .iter()
+        .zip(&keys)
+        .map(|((id, _), k)| (id.as_str(), "people/person", &k[..], &[][..]))
+        .collect();
+    all.push(("berth-4", "harbour/berth", &[], &[]));
+    let w = World::new("map-common", &["people"], HARBOUR, &all);
+    let chat = |at: &str, from: &str, source: &str, body: &str| {
+        w.saw(
+            "message",
+            at,
+            &[],
+            &[
+                ("sender_id", &format!("{from}@example.invalid")),
+                ("is_from_self", "false"),
+                ("channel_id", "C-tide"),
+                ("thread_id", &format!("{from}-{at}")),
+                ("body_text", body),
+                ("source", source),
+            ],
+        );
+    };
+    chat(
+        "2026-11-10T10:00:00Z",
+        "maya",
+        "chat",
+        "High water at noon.",
+    );
+    chat("2026-11-11T10:00:00Z", "maya", "chat", "And at midnight.");
+    chat("2026-11-12T10:00:00Z", "dan", "chat", "The buoy is back.");
+    // The same name in another chat tool is another channel.
+    chat(LATELY, "tomas", "other-chat", "An invented line.");
+    // One document, named by a message and by an event of a pack.
+    let dates = format!("The dates are in {DOC}.");
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("sender_id", "wren@example.invalid"),
+            ("recipients", r#"["sam@example.invalid"]"#),
+            ("is_from_self", "false"),
+            ("body_text", &dates),
+            ("source", "mail"),
+        ],
+    );
+    w.saw("harbour/moored", LATELY, &["berth-4"], &[("url", DOC)]);
+    // What a machine sent shows no tie.
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("sender_id", "robot@example.invalid"),
+            ("recipients", r#"["tomas@example.invalid"]"#),
+            ("is_from_self", "false"),
+            ("automated", "true"),
+            ("body_text", &dates),
+            ("source", "mail"),
+        ],
+    );
+    // Two sittings of one series, with one of them at each.
+    for who in ["eli", "pia"] {
+        let there = json!([format!("{who}@example.invalid")]).to_string();
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[
+                ("title", "Harbour sync"),
+                ("attendees", &there),
+                ("source", "calendar"),
+            ],
+        );
+    }
+    for who in ["noor", "rowan"] {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[
+                ("sender_id", &format!("{who}@example.invalid")),
+                ("recipients", r#"["sam@example.invalid"]"#),
+                ("is_from_self", "false"),
+                ("subject", who),
+                (
+                    "attachments",
+                    r#"[{"name":"depths.csv","media_type":"text/csv","raw_ref":"blob://1"},{"name":"logo.png","media_type":"image/png","raw_ref":"blob://2"}]"#,
+                ),
+                ("source", "mail"),
+            ],
+        );
+    }
+
+    let behind = |a: &str, b: &str| w.records(a, &format!("with={b}"));
+    let map = w.map();
+    assert_eq!(
+        map["links"].as_array().unwrap().len(),
+        4,
+        "{}",
+        map["links"]
+    );
+    for (a, b, records, label) in [
+        ("maya", "dan", 3, "Same channel in 3 records"),
+        ("wren", "berth-4", 2, "Same link in 2 records"),
+        ("eli", "pia", 2, "Same meeting series in 2 records"),
+        ("noor", "rowan", 2, "Same file in 2 records"),
+    ] {
+        let found = links(&map, a, b);
+        assert_eq!(found.len(), 1, "{a} {b}");
+        let l = found[0];
+        assert_eq!(l["label"], label);
+        assert_eq!(
+            (&l["known"], &l["kind"], &l["strength"], &l["records"]),
+            (
+                &json!("observed"),
+                &json!("In common"),
+                &Value::Null,
+                &json!(0)
+            )
+        );
+        assert_eq!(l["common"]["records"], records);
+        assert_eq!(behind(a, b)["total"], records);
+        assert_eq!(behind(b, a)["total"], records);
+        for id in [a, b] {
+            let card = w.card(id);
+            assert_eq!(card["links"].as_array().unwrap().len(), 1);
+            assert_eq!(card["links"][0]["label"], label);
+        }
+    }
+    // It began when the second of them was there too.
+    assert_eq!(
+        links(&map, "maya", "dan")[0]["since"],
+        "2026-11-12T10:00:00Z"
+    );
+    assert_eq!(
+        column(&behind("maya", "dan"), "at"),
+        [
+            "2026-11-12T10:00:00Z",
+            "2026-11-11T10:00:00Z",
+            "2026-11-10T10:00:00Z"
+        ]
+    );
+    assert_eq!(node(&map, "tomas")["totals"]["links"], 0);
+    let summary = w.get("/view/world")["summary"].clone();
+    assert!(
+        summary.as_str().unwrap().contains("0 relations"),
+        "{summary}"
+    );
+
+    // Once a record names both, they are linked by it, and the one link says the rest.
+    w.message(
+        LATELY,
+        "sam@example.invalid",
+        &["maya@example.invalid", "dan@example.invalid"],
+        "Plan",
+    );
+    let map = w.map();
+    let found = links(&map, "maya", "dan");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (&found[0]["kind"], &found[0]["label"], &found[0]["records"]),
+        (
+            &json!("Seen together"),
+            &json!("1 shared record · same channel in 3 more"),
+            &json!(1)
+        )
+    );
+    assert_eq!(behind("maya", "dan")["total"], 4);
+
+    // A link you confirm stays the only one, in your words.
+    let draft = w.draft("maya", "dan", "Supports", "strong");
+    let map = w.map();
+    let found = links(&map, "maya", "dan");
+    let known: Vec<_> = found.iter().map(|l| &l["known"]).collect();
+    assert_eq!(known, ["assumed", "observed"]);
+    w.post(json!({"action":"confirm","id":draft}));
+    let map = w.map();
+    let found = links(&map, "maya", "dan");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (&found[0]["known"], &found[0]["label"], &found[0]["common"]),
+        (
+            &json!("confirmed"),
+            &json!("Supports · up strong"),
+            &json!({"records":3,"label":"same channel in 3 more"})
+        )
+    );
+    let draft = w.draft("noor", "rowan", "Supports", "strong");
+    w.post(json!({"action":"confirm","id":draft}));
+    let map = w.map();
+    let found = links(&map, "noor", "rowan");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0]["common"],
+        json!({"records":2,"label":"same file in 2 records"})
+    );
+    w.running.stop();
+}
+
+/// #187: what a crowd has in common ties no two of them, as with a record that names one.
+#[test]
+fn a_series_a_crowd_is_in_links_no_pair() {
+    let ids = people(13);
+    let w = world_of("map-common-crowd", &ids);
+    let sitting = |who: &str| {
+        let there = json!([who]).to_string();
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[("title", "All hands"), ("attendees", &there)],
+        );
+    };
+    for (_, address) in &ids[..12] {
+        sitting(address);
+    }
+    assert_eq!(w.map()["links"].as_array().unwrap().len(), 66);
+    sitting(&ids[12].1);
+    assert_eq!(w.map()["links"], json!([]));
+    w.running.stop();
+}
+
+/// #187 with #168: a pair the map has no room for is still counted by what links it.
+#[test]
+fn pairs_with_only_something_in_common_are_filtered_and_counted_as_that() {
+    let ids = people(96);
+    let w = world_of("map-common-many", &ids);
+    for (n, (_, address)) in ids.iter().enumerate() {
+        let there = json!([address]).to_string();
+        let title = format!("Sitting {}", n / 12);
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[("title", &title), ("attendees", &there)],
+        );
+    }
+    let hidden = |filter: &str| {
+        let map = w.get(&format!("/view/world{filter}"))["panels"]["graph"]["data"].clone();
+        assert_eq!(map["links"].as_array().unwrap().len(), 500);
+        assert_eq!(map["unlisted"], 28);
+        assert_eq!(map["relations"], json!(["In common"]));
+        map["hidden"].clone()
+    };
+    assert_eq!(hidden(""), 0);
+    assert_eq!(hidden("?relation=In%20common"), 0);
+    assert_eq!(hidden("?relation=Seen%20together"), 528);
     w.running.stop();
 }

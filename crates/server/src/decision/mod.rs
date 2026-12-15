@@ -2,6 +2,7 @@
 //! decision as the commands. Only the fields used by these screens leave here.
 pub(crate) mod attention;
 pub(crate) mod feedback;
+mod guides;
 mod methods;
 mod personal;
 pub(crate) mod runs;

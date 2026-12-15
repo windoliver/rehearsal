@@ -25,7 +25,7 @@ use advisor::rehearse::amount_words;
 use advisor::situations::display_name;
 use kernel::engine::World;
 use kernel::ledger::{Loss, Resolved};
-use kernel::nouns::{EntityId, QuestionTemplateId, Time, Value};
+use kernel::nouns::{EntityId, ForecastId, QuestionTemplateId, Time, Value};
 use kernel::questions::{AnswerShape, Distribution, Question};
 use scoring::ledger::{
     GLOBAL_BASE_RATE, LAST_OUTCOME, Ledger, PAST_FREQUENCY, Settlement, best, binary, void_named,
@@ -452,7 +452,8 @@ fn best_note(best: &Option<(String, Loss)>) -> Option<String> {
 /// Expand only the selected forecast groups, newest first. Corrections and
 /// replaced resolutions are adjacent and never consume a separate page slot.
 fn lines(
-    history: &History,
+    ledger: &Ledger,
+    shown: &[bool],
     groups: &[usize],
     db: &Db,
     now: Time,
@@ -462,7 +463,6 @@ fn lines(
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let ledger = &history.ledger;
     let times = citation_times(db, ledger, groups)?;
     let changes =
         crate::decision::feedback::changes(db, ledger, groups, now).map_err(|e| e.to_string())?;
@@ -482,7 +482,7 @@ fn lines(
         };
         // This is the forecast's calibration threshold, not a log of what
         // Compare displayed or whether the advisor recommended an action.
-        let context = (!history.shown[index]
+        let context = (shown.get(index) == Some(&false)
             && matches!(f.distribution, Distribution::Outcomes(_)))
         .then(|| "No single outcome cleared the confidence threshold when saved".to_owned());
         let (said_view, p) = said(&f.distribution, &question.answer);
@@ -589,6 +589,49 @@ fn lines(
         }
     }
     Ok(out)
+}
+
+/// A forecast's row as it stands now, and the address that opens the Ledger at it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Placed {
+    pub address: String,
+    pub row: LedgerRow,
+}
+
+/// The rows of these forecasts, by forecast. A page counts from the oldest forecast, so an
+/// address keeps leading to its row as the Ledger grows. The note on the confidence
+/// threshold is left to the Ledger: it takes a pass over the whole history.
+pub(crate) fn placed(
+    db: &Db,
+    ledger: &Ledger,
+    ids: &BTreeSet<&ForecastId>,
+    world: &World,
+    now: Time,
+) -> Result<BTreeMap<String, Placed>, String> {
+    let live = history::live(ledger);
+    let mut groups = vec![];
+    let mut addresses = BTreeMap::new();
+    for (newer, &index) in live.iter().rev().enumerate() {
+        let id = &ledger.forecasts()[index].id;
+        if ids.contains(id) {
+            let through = live.len() - newer / PAGE_SIZE * PAGE_SIZE;
+            addresses.insert(
+                id.to_string(),
+                format!("/ledger?through={through}&row={index}"),
+            );
+            groups.push(index);
+        }
+    }
+    let names = Names { world: Some(world) };
+    Ok(lines(ledger, &[], &groups, db, now, true, &names)?
+        .into_iter()
+        .filter(|line| line.kind != "superseded")
+        .filter_map(|line| {
+            let address = addresses.remove(&line.forecast)?;
+            let row = line.row;
+            Some((line.forecast, Placed { address, row }))
+        })
+        .collect())
 }
 
 fn noted(what: &str, at: Time) -> Words {
@@ -779,7 +822,8 @@ impl Cache {
         let names = Names {
             world: world.as_ref(),
         };
-        let lines = lines(&history, groups, db, now, page.is_some(), &names)?;
+        let (ledger, shown) = (&history.ledger, &history.shown);
+        let lines = lines(ledger, shown, groups, db, now, page.is_some(), &names)?;
         let forecasts = Forecasts {
             guidance: if page.is_some() {
                 guidance::for_page(db, now, &history, groups)?
@@ -857,7 +901,8 @@ impl Cache {
         let names = Names {
             world: world.as_ref(),
         };
-        let lines = lines(&history, &history.live, db, now, false, &names)?;
+        let (ledger, shown) = (&history.ledger, &history.shown);
+        let lines = lines(ledger, shown, &history.live, db, now, false, &names)?;
         Ok(csv_lines(lines))
     }
 }
