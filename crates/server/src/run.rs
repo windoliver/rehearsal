@@ -242,6 +242,7 @@ impl Bound {
             info: info.clone(),
             db: self.db,
             events: Events::default(),
+            handoffs: Default::default(),
             settings: RwLock::new(live),
             clock: self.clock,
             scheduler: self.scheduler,
@@ -340,12 +341,16 @@ fn serve(
     stopped.store(true, Ordering::SeqCst);
 }
 
-/// Each tick: read settings if the file changed, then run each due job once.
+/// Each tick: read settings if the file changed, then run each due job once. The lock is
+/// held until this ends, so once the server is asked to stop no other job starts.
 fn ticker(shared: Shared, stop: mpsc::Receiver<()>, tick: Duration) {
     loop {
         shared.check_settings();
         let now = shared.now();
-        match shared.scheduler().run_due(shared.db(), now) {
+        let ran = shared
+            .scheduler()
+            .run_due_until(shared.db(), now, &|| shared.is_stopping());
+        match ran {
             Ok(ran) => {
                 for ran in ran {
                     shared.events().publish("job", job_event(&ran));
@@ -502,6 +507,7 @@ struct Inner {
     info: ServerFile,
     db: Db,
     events: Events,
+    handoffs: crate::situations::Handoffs,
     settings: RwLock<Live>,
     clock: Arc<dyn Clock>,
     scheduler: Scheduler,
@@ -529,6 +535,10 @@ impl Shared {
 
     pub fn events(&self) -> &Events {
         &self.0.events
+    }
+
+    pub(crate) fn handoffs(&self) -> &crate::situations::Handoffs {
+        &self.0.handoffs
     }
 
     pub fn now(&self) -> Time {
@@ -594,6 +604,11 @@ impl Shared {
             }
             running
         });
+    }
+
+    /// The server has been asked to stop, however it was asked.
+    fn is_stopping(&self) -> bool {
+        *self.0.stop.borrow() != Stop::Run
     }
 
     /// Resolves once the server is asked to stop, however it is asked.

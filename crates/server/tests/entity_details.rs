@@ -107,7 +107,7 @@ fn hand_in(file: &ServerFile, records: Value) {
 fn pass(root: &Path, now: Time) {
     let db = Db::open(root).unwrap();
     let job = server::situations::jobs().jobs.remove(0);
-    (job.run)(&JobContext { db: &db, now }).unwrap();
+    (job.run)(&JobContext::new(&db, now)).unwrap();
 }
 
 /// Lists a promise found in the stored record whose text is `sentence`, and confirms it.

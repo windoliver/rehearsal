@@ -208,10 +208,31 @@ pub struct Link {
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
-    /// What it points to matters more for it. Every confirmed link does, unless a pack says
-    /// which of its relations mean "depends on".
+    /// Which end counts toward rank. The stored arrow stays the same.
     #[serde(skip)]
-    pub depends: bool,
+    credit: Credit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Credit {
+    /// A dependency counts toward what the link points to.
+    Dependency,
+    /// Support and challenge both count toward the claim that cites the evidence.
+    Evidence,
+    /// Observed pairs and relations excluded by the pack.
+    None,
+}
+
+impl Credit {
+    fn for_label(label: &str) -> Self {
+        let label = label.trim();
+        if label.eq_ignore_ascii_case("Supported by") || label.eq_ignore_ascii_case("Challenged by")
+        {
+            Self::Evidence
+        } else {
+            Self::Dependency
+        }
+    }
 }
 
 /// What the records say of one entity.
@@ -477,11 +498,12 @@ impl<'a> Model<'a> {
             strength: None,
             since: String::new(),
             records: 0,
-            depends: true,
+            credit: Credit::None,
         };
         for (from, p) in &i.profiles {
             for l in &p.links {
                 let link = Link {
+                    credit: Credit::for_label(&l.label),
                     kind: l.label.clone(),
                     label: format!("{} · {} {}", l.label, l.direction, l.strength),
                     direction: Some(l.direction.clone()),
@@ -505,7 +527,11 @@ impl<'a> Model<'a> {
                 },
                 kind,
                 since: r.since.to_string(),
-                depends: self.tuning.depends(&r.kind),
+                credit: if self.tuning.depends(&r.kind) {
+                    Credit::Dependency
+                } else {
+                    Credit::None
+                },
                 ..blank.clone()
             };
             add(r.from.as_str(), r.to.as_str(), link);
@@ -545,7 +571,7 @@ impl<'a> Model<'a> {
                 strength: None,
                 since: p.since.to_string(),
                 records: p.records,
-                depends: false,
+                credit: Credit::None,
             })
             .collect();
         self.unlisted = rest.into_iter().map(|(ends, _)| *ends).collect();
@@ -559,14 +585,23 @@ impl<'a> Model<'a> {
         local: &BTreeSet<String>,
         now: Time,
     ) {
-        let mut pointed: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
+        let mut credited: BTreeMap<&str, rank::Signals> = BTreeMap::new();
         let mut words = vec![];
         let confirmed = |l: &&Link| l.known == Known::Confirmed;
         for l in self.map.links.iter().filter(confirmed) {
-            if l.depends {
-                let (links, weight) = pointed.entry(&l.to).or_default();
-                *links += 1;
-                *weight += rank::weight(l.strength.as_deref());
+            let weight = rank::weight(l.strength.as_deref());
+            match l.credit {
+                Credit::Dependency => {
+                    let s = credited.entry(&l.to).or_default();
+                    s.pointing += 1;
+                    s.links += weight;
+                }
+                Credit::Evidence => {
+                    let s = credited.entry(&l.from).or_default();
+                    s.evidence += 1;
+                    s.links += weight;
+                }
+                Credit::None => {}
             }
             let name = |id: &str| i.profiles[id].name.as_str();
             words.push(format!("{} → {} ({})", name(&l.from), name(&l.to), l.label));
@@ -621,14 +656,12 @@ impl<'a> Model<'a> {
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }
-            let (pointing, links) = pointed.get(id.as_str()).copied().unwrap_or_default();
             let signals = rank::Signals {
                 decisions: t.totals.decisions,
                 promises: t.totals.promises,
-                pointing,
-                links,
                 forecasts: t.totals.forecasts,
                 records: t.recent,
+                ..credited.remove(id.as_str()).unwrap_or_default()
             };
             nodes.push(Node {
                 id: id.clone(),
