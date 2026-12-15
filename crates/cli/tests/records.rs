@@ -189,8 +189,14 @@ fn sync_finds_asks_even_when_no_source_reads_by_itself() {
         assert!(start.elapsed().as_secs() < 30, "waiting for the first tick");
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/tests/fixtures/mail/asks.mbox");
+    // The server runs on the real clock, and mail two weeks old is not read for an ask.
+    let sent = "Mon, 30 Nov 2026";
+    let mail = include_str!("../../server/tests/fixtures/mail/asks.mbox");
+    assert!(mail.contains(sent), "the fixture's date changed");
+    let yesterday = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24);
+    let yesterday = yesterday.strftime("%a, %d %b %Y").to_string();
+    let path = root.with_extension("mbox");
+    fs::write(&path, mail.replace(sent, &yesterday)).unwrap();
     ok(rehearsal(
         root,
         &["add", path.to_str().unwrap(), "--me", "sam@example.invalid"],
