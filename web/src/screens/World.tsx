@@ -1,8 +1,9 @@
 import { KnowledgeMap } from "./KnowledgeMap";
 import { shortLabel } from "./Connections";
+import { AboutLink, Legend, LinkFilters, useDrawn, type Drawn } from "./links";
 import { Methods } from "./decision/Library";
 import type { Graph, Panel as PanelState, Proposal, WorldView } from "../view";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { AddPack } from "./AddPack";
 import { Interview, useIntake, type Start } from "./intake";
 import { Link } from "../app/Link";
@@ -16,8 +17,10 @@ import { ItemList } from "../parts/Lists";
 
 const NW = 130, NH = 40, PX = 45;
 
-/** The links you confirmed. The grid draws no pair that was only seen together. */
+/** The links you confirmed. */
 const confirmed = (g: Graph) => g.links.filter((l) => l.known === "confirmed");
+/** The links you stated, drafts too. The grid draws no pair that was only seen together. */
+const stated = (g: Graph) => g.links.filter((l) => l.known !== "observed");
 
 /** Use the existing grid slots, placing connected nodes in edge order.
  * Keep shared endpoints once and fill the remaining slots with isolated nodes. */
@@ -43,7 +46,10 @@ function WorldGraph({ g }: { g: Graph }) {
     phone.addEventListener("change", update);
     return () => phone.removeEventListener("change", update);
   }, []);
-  const links = confirmed(g);
+  // A hidden link keeps its place, so a filter never moves what is still drawn.
+  const links = stated(g);
+  const shown = links.filter((l) => l.drawn);
+  const [chosen, choose] = useState<string>();
   const nodes = live ? layoutGraph(g, narrow) : g.nodes;
   const DX = live ? 235 : 200;
   const DY = live ? 112 : 85;
@@ -52,8 +58,15 @@ function WorldGraph({ g }: { g: Graph }) {
   const rowsN = Math.max(...nodes.map((n) => n.row)) + 1;
   const W = PX * 2 + DX * (cols - 1) + NW, H = PY * 2 + DY * (rowsN - 1) + NH;
   const at = new Map(nodes.map((n) => [n.id, { x: PX + n.col * DX, y: PY + n.row * DY, n }]));
+  const linkId = (l: Graph["links"][number]) => [l.known, l.from, l.kind, l.to, l.since].join(" ");
+  const open = live ? shown.find((l) => linkId(l) === chosen) : undefined;
+  const ends = open && { from: at.get(open.from)?.n, to: at.get(open.to)?.n };
   return (
     <>
+    {live && links.length > 0 && <div className="km-search">
+      <LinkFilters graph={g} />
+      <Legend drawn={[...nodes.map((n): Drawn => (n.scored ? "scored" : "unscored")), ...shown.map((l) => l.known)]} />
+    </div>}
     <div className="wg-scroll" tabIndex={0} role="region" aria-label="Entities and relations">
       <svg className="wg" style={live ? { width: W, minWidth: W, margin: "auto" } : undefined} viewBox={`0 0 ${W} ${H}`} role={live ? "group" : "img"} aria-label={g.description}>
         <defs>
@@ -63,7 +76,7 @@ function WorldGraph({ g }: { g: Graph }) {
         </defs>
         {links.map((e, index) => {
           const a = at.get(e.from), b = at.get(e.to);
-          if (!a || !b) return null;
+          if (!a || !b || !e.drawn) return null;
           let d: string, lx: number, ly: number, anchor: "start" | "middle";
           const vertical = live && a.n.col === b.n.col && Math.abs(a.n.row - b.n.row) > 1;
           if (vertical) {
@@ -95,8 +108,21 @@ function WorldGraph({ g }: { g: Graph }) {
             [lx, ly, anchor] = [(x1 + x2) / 2 + 8, (y1 + y2) / 2, "start"];
           }
           const label = live ? e.kind : e.label;
+          const pick = () => choose(chosen === linkId(e) ? undefined : linkId(e));
           return (
-            <g key={`${e.from}-${e.to}-${index}`}>
+            <g key={`${e.from}-${e.to}-${index}`} data-known={e.known} {...(live && {
+              role: "button",
+              tabIndex: 0,
+              "aria-label": `${a.n.name} → ${b.n.name} · ${e.label}${e.known === "assumed" ? " · assumed, not confirmed" : ""}`,
+              "aria-pressed": chosen === linkId(e),
+              onClick: pick,
+              onKeyDown: (key: KeyboardEvent) => {
+                if (key.key !== "Enter" && key.key !== " ") return;
+                key.preventDefault();
+                pick();
+              },
+            })}>
+              {live && <path className="we-hit" d={d} />}
               <path className="we" d={d} markerEnd="url(#arrow)" />
               <text className="wl" x={lx} y={ly} textAnchor={anchor} transform={vertical ? `rotate(-90 ${lx} ${ly})` : undefined}>
                 {live && label.length > 14 ? label.slice(0, 13) + "…" : label}
@@ -120,10 +146,14 @@ function WorldGraph({ g }: { g: Graph }) {
         ))}
       </svg>
     </div>
-      {live && links.length > 0 && <div className="src relation-list">{links.map((e, index) => {
+      {open && ends?.from && ends.to && <div className="km-detail" data-link-details>
+        <AboutLink key={linkId(open)} l={{ ...open, relation: open.kind }} from={ends.from} to={ends.to} behind />
+      </div>}
+      {live && shown.length > 0 && <div className="src relation-list">{shown.map((e, index) => {
         const a = at.get(e.from)?.n, b = at.get(e.to)?.n;
         return a && b && <div key={index}>
           <Link href={`/world/${a.kind}/${a.id}`}>{a.name}</Link> → <Link href={`/world/${b.kind}/${b.id}`}>{b.name}</Link> · {e.label}
+          {e.known === "assumed" && " · assumed, not confirmed"}
         </div>;
       })}</div>}
     </>
@@ -169,7 +199,8 @@ export function World({ which }: { which: string }) {
     const action = label === "Add" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
     void act(action, { id: item.id });
   }
-  const vs = useView<WorldView>("world", undefined, which);
+  const drawn = useDrawn();
+  const vs = useView<WorldView>("world", undefined, which, live ? drawn : undefined);
   const p = <T,>(f: (v: WorldView) => PanelState<T>) => pick(vs, f);
   const graph = p((v) => v.panels.graph);
   const kinds = p((v) => v.panels.kinds);

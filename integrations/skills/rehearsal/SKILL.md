@@ -46,7 +46,7 @@ Each is `map <question>` in the CLI, with `--json` for the whole answer, and a `
 |---|---|
 | `map find <words>` | Entities whose name, kind, topics or statements hold the words. Message text is not searched. |
 | `map about <entity>` | Its state, last record, totals, why it ranks where it does, key statements and links. |
-| `map links <entity>` | Its links. Filter with `--relation`, `--kind`, `--known`, `--strength`, `--direction` and `--since`. |
+| `map links <entity>` | Its links. Filter with `--relation`, `--kind`, `--known`, `--strength`, `--direction` and `--since`. `--known` is `confirmed`, `observed` in records, or `assumed`: a draft nobody confirmed. Say which when you report a link. |
 | `map path <a> <b>` | The shortest chains of confirmed links between two entities. No path is an answer. |
 | `map top` | The most important entities now, and why. Filter with `--kind`, `--group`, `--state` and `--since`. |
 | `map quiet` | Entities with nothing open and no record in `--days`, 60 unless you say. |

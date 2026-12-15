@@ -4,6 +4,7 @@
 //! this machine, and an answer's address opens it.
 use crate::intake_routes::Routes;
 use crate::map::ask::{self, Ask, Door, Question, SHAPES};
+use crate::map::filter;
 use crate::{Route, RouteModule, Shared};
 use anyhow::{Context, Result};
 use axum::{
@@ -32,9 +33,7 @@ pub fn routes() -> RouteModule {
             ),
             Route::get("/view/map", move |State(s): State<Shared>, uri: Uri| {
                 screen.run(s, move |s, i| {
-                    let page = reqwest::Url::parse("http://127.0.0.1")?.join(&uri.to_string())?;
-                    let mut fields: Vec<(String, String)> =
-                        page.query_pairs().into_owned().collect();
+                    let mut fields = filter::fields(uri.query())?;
                     let at = fields.iter().position(|(name, _)| name == "ask");
                     let (_, question) = fields.remove(at.context("Say which question")?);
                     let ask = Ask::of(fields)?;

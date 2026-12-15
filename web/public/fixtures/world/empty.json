@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 2,
+        "version": 3,
         "description": "No entities yet.",
         "start": null,
         "caps": {
@@ -31,6 +31,8 @@
         "groups": [],
         "nodes": [],
         "links": [],
+        "relations": [],
+        "hidden": 0,
         "unlisted": 0,
         "contacts": []
       }

@@ -23,6 +23,28 @@
 .km-legend span::before, .km-kicker::before {
   content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--tone);
 }
+.km-legend { --tone: var(--ink-2); }
+.km :is([data-kind="fact"],[data-kind="observed"]) { --tone: var(--s1); }
+.km :is([data-kind="model"],[data-kind="confirmed"],[data-kind="assumed"]) { --tone: var(--s2); }
+.km [data-kind="run"] { --tone: var(--s3); }
+.km-legend :is([data-kind="confirmed"],[data-kind="observed"],[data-kind="assumed"])::before {
+  width: 20px; height: 0; border-radius: 0; background: none; border-top: 2px solid var(--tone); vertical-align: middle;
+}
+.km-legend [data-kind="assumed"]::before { border-top-style: dashed; }
+.km-legend :is([data-kind="scored"],[data-kind="unscored"])::before { width: 14px; border-radius: 3px; background: none; border: 1px solid var(--tone); vertical-align: -1px; }
+.km-legend [data-kind="unscored"]::before { border-style: dashed; }
+.km-filter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--t-sm); color: var(--ink-2); }
+.km-filter summary { cursor: pointer; color: var(--accent); }
+.km-filter details[open] { flex-basis: 100%; }
+.km-filter details > div { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 10px 0 2px; }
+.km-filter fieldset { display: flex; gap: 4px 14px; flex-wrap: wrap; border: 0; margin: 0; padding: 0; }
+.km-filter fieldset legend { float: left; padding: 0; margin-right: 4px; }
+.km-filter :is(label,fieldset) { white-space: nowrap; }
+.km-search .km-filter input { width: auto; margin: 0 2px 0 0; vertical-align: -2px; }
+.km-filter select {
+  margin-left: 6px; max-width: 190px; border: 1px solid var(--rule-2); border-radius: var(--r); padding: 5px 8px;
+  font: inherit; background: var(--surface); color: var(--ink);
+}
 .km-workspace { display: grid; grid-template-columns: minmax(0,1fr) minmax(300px,36%); align-items: start; border: 1px solid var(--rule); border-radius: 9px; overflow: hidden; }
 .km-board { min-width: 0; background: var(--paper); }
 .km-plane {
@@ -31,7 +53,7 @@
 }
 .km-plane > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .km-plane line { stroke: color-mix(in srgb, var(--tone) 48%, var(--rule-2)); stroke-width: 1.45; }
-.km-plane line[data-tone="model"] { stroke-dasharray: 5 4; }
+.km-plane line:is([data-tone="model"]:not([data-known]),[data-known="assumed"]) { stroke-dasharray: 5 4; }
 .km-plane line[data-active="true"] { stroke: var(--tone); stroke-width: 2; }
 .km-pin, .km-edge {
   position: absolute; cursor: pointer; display: grid; place-items: center; padding: 0; border: none; color: var(--ink); background: none;
@@ -63,6 +85,7 @@
   padding: 20px; min-height: 100%; max-height: 468px; overflow: auto; overflow-wrap: anywhere;
   border-left: 1px solid var(--rule); background: var(--surface);
 }
+.km-detail[data-link-details] { min-height: 0; max-height: none; padding: 2px 0 12px; border: 0; }
 .km-detail .km-kicker { display: block; font: 500 var(--t-xs)/1.4 var(--f-mono); letter-spacing: .07em; text-transform: uppercase; }
 .km-detail h3 { margin: 12px 0 5px; font: 650 19px/1.2 var(--f-display); }
 .km-detail p { margin: 10px 0; }

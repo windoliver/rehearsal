@@ -5,7 +5,7 @@
 
 use intake::Intake;
 use kernel::api::{LogId, Row, Store};
-use kernel::nouns::{Event, Time, Value as Field};
+use kernel::nouns::{Event, Relation, Time, Value as Field};
 use schedule::ManualClock;
 use serde_json::{Value, json};
 use server::{Bind, Options, Running, client, wire};
@@ -502,6 +502,126 @@ fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
         json!({"entity":"pia","known":"confirmed"}),
     );
     assert_eq!(sure["matched"], 0);
+}
+
+/// Issue 168: the filters have the same names and meanings at every door and on the map, so
+/// the count the map draws is the count a question gives.
+#[test]
+fn a_drafted_link_is_listed_as_assumed_and_the_map_draws_what_the_filters_match() {
+    let w = World::new();
+    let draft = json!({"action":"draft","input":{"mode":"link","name":"plans with","from":"dan",
+        "to":"pia","sentence":"An invented tie.","answers":["up","medium"]}});
+    let (code, draft) = w.http("POST", "/intake", Some(&draft));
+    assert_eq!(code, 200, "{draft}");
+    let links = |known: &str, strength: &str| {
+        let mut line = vec!["links", "dan"];
+        let mut fields = json!({"entity":"dan"});
+        for (name, flag, value) in [
+            ("known", "--known", known),
+            ("strength", "--strength", strength),
+        ] {
+            if !value.is_empty() {
+                line.extend([flag, value]);
+                fields[name] = json!(value);
+            }
+        }
+        let a = w.ask(&line, fields.clone());
+        let query = fields.as_object().unwrap().iter();
+        let query: Vec<String> = query
+            .filter(|(name, _)| *name != "entity")
+            .map(|(name, value)| format!("{name}={}", value.as_str().unwrap()))
+            .collect();
+        let query = query.join("&");
+        let drawn = |path: &str, at: &str| {
+            let (code, v) = w.http("GET", path, None);
+            assert_eq!(code, 200, "{path}: {v}");
+            let links = v.pointer(at).unwrap().as_array().unwrap().iter();
+            links.filter(|l| l["drawn"] == true).count()
+        };
+        let matched = a["matched"].as_u64().unwrap() as usize;
+        let card = format!("/view/entity/dan?{query}");
+        assert_eq!(drawn(&card, "/overview/links"), matched, "{query}");
+        let map = format!("/view/world?touches=dan&{query}");
+        assert_eq!(drawn(&map, "/panels/graph/data/links"), matched, "{query}");
+        a
+    };
+    let all = links("", "");
+    assert_eq!(
+        ties(&all["links"]),
+        ["dan>kestrel", "maya>dan", "dan>pia", "dan>pia"],
+        "confirmed, then assumed, then seen together"
+    );
+    assert_eq!(all["links"][2]["known"], "assumed");
+    assert_eq!(all["links"][3]["known"], "observed");
+    assert_eq!(
+        all["links"][2]["about"],
+        "Pushes Pia Holm up. Strength: medium."
+    );
+    let assumed = links("assumed", "");
+    assert_eq!(ties(&assumed["links"]), ["dan>pia"]);
+    assert_eq!(links("confirmed,assumed", "")["matched"], 3);
+    assert_eq!(links("", "medium")["matched"], 2);
+    assert_eq!(links("observed", "weak")["matched"], 0);
+    let text = String::from_utf8(w.cli(&["map", "links", "dan"]).stdout).unwrap();
+    assert!(
+        text.contains("Dan Ortiz (person, dan) ⇢ Pia Holm (person, pia)"),
+        "a draft is not drawn as a confirmed link: {text}"
+    );
+    // A chain is of confirmed links only.
+    let path = w.ask(&["path", "dan", "pia"], json!({"entity":"dan","to":"pia"}));
+    assert_eq!(path["matched"], 0);
+    let why = w.refused("links", json!({"entity":"dan","known":"sure"}));
+    assert!(why.contains("confirmed, observed or assumed"), "{why}");
+}
+
+/// Issue 168: a filter, or a link you only drafted, changes the picture and nothing else.
+#[test]
+fn a_simulation_reads_the_same_confirmed_relations_with_any_filter_set() {
+    let w = World::new();
+    let db = Db::open(&w.root).unwrap();
+    db.put_relation(
+        &Relation {
+            kind: "people/reports_to".into(),
+            from: "dan".into(),
+            to: "maya".into(),
+            since: t("2026-06-01T00:00:00Z"),
+            until: None,
+        },
+        t(NOW),
+    )
+    .unwrap();
+    // What a run is given, then what it gives.
+    let simulate = || {
+        let given = wire::world(&db).unwrap().relations;
+        let ask = json!({"subject":"maya","situation":"the paper order","seed":7,"wait_ms":60_000,
+            "choices":["people/person_send_now","people/person_do_nothing"],
+            "runs":{"first":8,"max":8}});
+        let (code, v) = w.http("POST", "/simulate", Some(&ask));
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["state"], "done", "{v}");
+        (given, v["shown"]["choices"].clone())
+    };
+    let before = simulate();
+    assert_eq!(before.0.len(), 1, "{:?}", before.0);
+
+    let draft = json!({"action":"draft","input":{"mode":"link","name":"plans with","from":"maya",
+        "to":"pia","sentence":"An invented tie.","answers":["up","strong"]}});
+    let (code, v) = w.http("POST", "/intake", Some(&draft));
+    assert_eq!(code, 200, "{v}");
+    for filter in [
+        "known=observed",
+        "known=assumed",
+        "strength=strong",
+        "relation=buys%20from",
+        "touches=pia",
+        "known=confirmed&strength=medium&touches=maya",
+    ] {
+        let (code, v) = w.http("GET", &format!("/view/world?{filter}"), None);
+        assert_eq!(code, 200, "{v}");
+        let hidden = v["panels"]["graph"]["data"]["hidden"].as_u64().unwrap();
+        assert!(hidden > 0, "{filter} hides something");
+        assert_eq!(simulate(), before, "after looking with {filter}");
+    }
 }
 
 #[test]

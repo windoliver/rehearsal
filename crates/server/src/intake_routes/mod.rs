@@ -4,7 +4,7 @@ pub(crate) mod access;
 pub(crate) mod card;
 mod world;
 
-use crate::{Route, RouteModule, Shared, context_items::ContextItems, wire};
+use crate::{Route, RouteModule, Shared, context_items::ContextItems, map::filter::Filter, wire};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -39,13 +39,17 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
     RouteModule {
         name: "intake",
         routes: vec![
-            Route::get("/view/world", move |State(s)| {
-                world.run(s, |s, i| world::view::<D>(s, i))
+            Route::get("/view/world", move |State(s), RawQuery(query)| {
+                world.run(s, move |s, i| {
+                    world::view::<D>(s, i, Filter::of(query.as_deref())?)
+                })
             }),
             Route::get(
                 "/view/entity/{entity}",
-                move |State(s), Path(id): Path<String>| {
-                    card.run(s, move |s, i| card::view(s, i, &id, items))
+                move |State(s), Path(id): Path<String>, RawQuery(query)| {
+                    card.run(s, move |s, i| {
+                        card::view(s, i, &id, Filter::of(query.as_deref())?, items)
+                    })
                 },
             ),
             Route::get(

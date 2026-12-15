@@ -1,18 +1,19 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { pick, served, useView } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
-import type { EntityView, Graph, GraphNode, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
-import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
+import type { EntityView, Graph, GraphNode, Known, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
+import { recordName, sharedRecords, shortLabel } from "./Connections";
 import { AttachedEntity, EntityDetails } from "./EntityDetails";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
+import { AboutLink, arrow, FILTERS, Legend, LinkFilters, mapUrl, useDrawn, type Drawn } from "./links";
 import "../styles/knowledge.css";
 
-const focusUrl = (id: string) => "/world?focus=" + encodeURIComponent(id);
+const focused = (id: string) => "focus=" + encodeURIComponent(id);
 const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
 const stamp = (at: string) => at.slice(0, 10) + " · " + at.slice(11, 16) + " UTC";
 
@@ -27,6 +28,9 @@ function useAnswer(search: string) {
     const focus = fields.get("focus");
     fields.delete("focus");
     if (focus) fields.set("entity", focus);
+    // The other filters are the question's own only when it asks for links.
+    const own = fields.get("ask") === "links";
+    for (const name of FILTERS) if (!own || name === "touches") fields.delete(name);
     return "?" + fields.toString();
   }, [search]);
   const view = useView<MapView>("map", undefined, undefined, read, asked && served("map"));
@@ -44,16 +48,17 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
   const answer = useAnswer(address);
   const [query, search] = useState(params.get("words") ?? "");
   const [browsing, browse] = useState(false);
+  const [drawn, setDrawn] = useState<Drawn[]>([]);
   const first = answer?.status === "ready" ? listed(answer.data)[0]?.id : undefined;
   const start = requested === null || mine ? first ?? graph.start : requested;
   const focus = graph.nodes.find((n) => n.id === start);
   if (!focus) return <p role="status">This card is unavailable. <Link href="/world">Open map</Link></p>;
   const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(query.trim().toLowerCase()));
-  const confirmed = graph.links.filter((l) => l.known === "confirmed");
+  const stated = graph.links.filter((l) => l.known !== "observed" && l.drawn);
   function visit(id: string) {
     search("");
     browse(false);
-    navigate(focusUrl(id));
+    navigate(mapUrl(address, focused(id)));
   }
   return (
     <div className="km">
@@ -83,12 +88,9 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
             if (e.key === "Enter" && matches.length === 1) visit(matches[0].id);
           }}
         />
-        <Link href={mine ? focusUrl(focus.id) : "/world?me"}>{mine ? "Show entities" : "My connections"}</Link>
-        <div className="km-legend">
-          <span data-tone="fact">Observed</span>
-          <span data-tone="model">Model</span>
-          <span data-tone="run">Decision</span>
-        </div>
+        <Link href={mapUrl(address, mine ? focused(focus.id) : "me")}>{mine ? "Show entities" : "My connections"}</Link>
+        {!mine && <LinkFilters graph={graph} />}
+        <Legend drawn={drawn} />
         {browsing && (
           <div className="km-results">
             {!matches.length && <span>No matches in World</span>}
@@ -102,16 +104,16 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
           </div>
         )}
       </div>
-      {mine ? <MyConnections graph={graph} /> : (
-        <Neighbourhood key={focus.id} focus={focus} caps={graph.caps} visit={visit} focusPin={requested !== null && !browsing} />
+      {mine ? <MyConnections graph={graph} onDraw={setDrawn} /> : (
+        <Neighbourhood key={focus.id} focus={focus} caps={graph.caps} visit={visit} onDraw={setDrawn} focusPin={requested !== null && !browsing} />
       )}
       {answer && answer.status !== "ready" && (
         <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
       )}
       {answer?.status === "ready" && <Answer a={answer.data} />}
-      {!answer && !mine && confirmed.length > 0 && (
+      {!answer && !mine && stated.length > 0 && (
         <div className="relation-list km-links">
-          {confirmed.map((e, i) => {
+          {stated.map((e, i) => {
             const a = graph.nodes.find((n) => n.id === e.from),
               b = graph.nodes.find((n) => n.id === e.to);
             return (
@@ -119,6 +121,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
               b && (
                 <span key={i}>
                   <Link href={cardUrl(a)}>{a.name}</Link> → <Link href={cardUrl(b)}>{b.name}</Link> · {e.label}
+                  {e.known === "assumed" && " · assumed, not confirmed"}
                 </span>
               )
             );
@@ -131,9 +134,10 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
 
 /** The rows of an answer, where the map lists its links. They are the ones the CLI and an agent get. */
 function Answer({ a }: { a: MapAnswer }) {
-  const to = (n: Named) => <Link href={focusUrl(n.id)}>{n.name}</Link>;
+  const { search } = useLocation();
+  const to = (n: Named) => <Link href={mapUrl(search, focused(n.id))}>{n.name}</Link>;
   const tie = (l: MapAnswer["links"][number]) => (
-    <>{to(l.from)} {l.known === "confirmed" ? "→" : "↔"} {to(l.to)} · {l.label}</>
+    <>{to(l.from)} {arrow(l)} {to(l.to)} · {l.label}{l.known === "assumed" && " · assumed, not confirmed"}</>
   );
   const rows: ReactNode[] = [
     ...(a.entity ? [<>{to(a.entity)} · {a.entity.why}</>] : []),
@@ -166,6 +170,8 @@ type Pin = {
   y: number;
   parent?: string;
   relation?: string;
+  /** It stands for a link to another entity, known this way. */
+  known?: Known;
   symbol: string;
   icon?: Icon;
   caption?: string;
@@ -174,7 +180,7 @@ type Pin = {
 
 // "You" is a view of your exchanges, never a synthetic contact or a
 // causal relationship. Prefix contact IDs so they cannot collide with map pins.
-function MyConnections({ graph }: { graph: Graph }) {
+function MyConnections({ graph, onDraw }: { graph: Graph; onDraw: (drawn: Drawn[]) => void }) {
   const [selection, select] = useState("focus");
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const contacts = graph.contacts.flatMap((id) => byId.get(id) ?? []);
@@ -247,7 +253,7 @@ function MyConnections({ graph }: { graph: Graph }) {
   return (
     <div className="km-workspace">
       <div className="km-board">
-        <MapDiagram pins={pins} active={current} choose={select} />
+        <MapDiagram pins={pins} active={current} choose={select} onDraw={onDraw} />
         <div className="km-guide">
           <span>
             {pins.length - 1} of {contacts.length} contacts · Most messages first
@@ -262,8 +268,14 @@ function MyConnections({ graph }: { graph: Graph }) {
   );
 }
 
-function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; caps: MapCaps; visit: (id: string) => void; focusPin: boolean }) {
-  const state = useView<EntityView>("entity", focus.id);
+function Neighbourhood({ focus, caps, visit, onDraw, focusPin }: {
+  focus: GraphNode;
+  caps: MapCaps;
+  visit: (id: string) => void;
+  onDraw: (drawn: Drawn[]) => void;
+  focusPin: boolean;
+}) {
+  const state = useView<EntityView>("entity/" + encodeURIComponent(focus.id), undefined, undefined, useDrawn());
   const [selection, select] = useState("focus");
   const [walking, walk] = useState(false);
   if (state.status === "loading") return <p role="status">Loading context…</p>;
@@ -423,57 +435,48 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
       ),
     });
   }
-  const linkBody = (l: Overview["links"][number]) => (
-    <div className="km-claim">
-      <h3>
-        {l.incoming ? shortLabel(l.name) : name} {l.known === "observed" ? "↔" : "→"} {l.incoming ? name : shortLabel(l.name)}
-      </h3>
-      <p>{linkLabel(l)}</p>
-      {l.known === "confirmed" && <small>Modelled since {stamp(l.since)}</small>}
-      <p>
-        {l.known === "observed"
-          ? "Both appear in the same evidence. No influence is implied."
-          : "Model assumption. Direction and strength were confirmed in World. This link alone cannot predict an outcome."}
-      </p>
+  const linkId = (l: Overview["links"][number]) => ["link", l.known, l.relation, l.id, l.incoming, l.since].join(" ");
+  const linkBody = (l: Overview["links"][number], behind: boolean) => (
+    <AboutLink key={linkId(l)} l={l} from={l.incoming ? l : focus} to={l.incoming ? focus : l} behind={behind}>
       <button className="btn" onClick={() => visit(l.id)}>
         Show {shortLabel(l.name)}
       </button>
-    </div>
+    </AboutLink>
   );
+  const links = o.links.filter((l) => l.drawn);
   // Keep a stable overview even when many people attend one meeting. Every
   // neighbour remains reachable from the selected link's list.
-  o.links.slice(0, caps.links).forEach((l, i) => {
+  links.slice(0, caps.links).forEach((l, i) => {
     pins.push({
-      id: "link" + i,
+      id: linkId(l),
+      known: l.known,
       tone: l.known === "observed" ? "fact" : "model",
-      title: l.known === "observed" ? l.label : l.relation,
+      title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,
       label: shortLabel(l.name),
       x: i ? 48 : 82,
       y: i ? 83 : 18,
-      relation: l.known === "observed" ? "shared" : l.relation,
+      relation: l.known === "observed" ? "shared" : l.known === "assumed" ? l.relation + " (draft)" : l.relation,
       symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
       body: (
         <>
-          {linkBody(l)}
+          {linkBody(l, true)}
           <AttachedEntity key={l.id} id={l.id} caps={caps} />
           <p>
             <Link href={cardUrl(l)}>Open {shortLabel(l.name)}’s card ↗</Link>
           </p>
-          {o.links.length > 1 && (
+          {links.length > 1 && (
             <details>
-              <summary>Other connections ({o.links.length - 1})</summary>
-              {o.links
+              <summary>Other connections ({links.length - 1})</summary>
+              {links
                 .filter((link) => link !== l)
-                .map((link, j) => (
-                  <div key={j}>{linkBody(link)}</div>
-                ))}
+                .map((link) => linkBody(link, false))}
             </details>
           )}
         </>
       ),
     });
   });
-  if (o.links.length < 2 && o.topics.length)
+  if (links.length < 2 && o.topics.length)
     pins.push({
       id: "topic",
       tone: "fact",
@@ -550,7 +553,8 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
   }
   const selected = pins.find((p) => p.id === selection) ?? pins.find((p) => p.id === "focus")!;
   const index = pins.indexOf(selected);
-  const shared = o.links.filter((l) => l.records > 0);
+  // A draft is no evidence. What the records show of the same pair is there without it.
+  const shared = links.filter((l) => l.records > 0 && l.known !== "assumed");
   return (
     <>
       <div className="km-workspace">
@@ -559,6 +563,7 @@ function Neighbourhood({ focus, caps, visit, focusPin }: { focus: GraphNode; cap
             pins={pins}
             active={selected}
             focusPin={focusPin}
+            onDraw={onDraw}
             choose={(id) => {
               select(id);
               walk(false);
@@ -684,12 +689,19 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
   );
 }
 
-function MapDiagram({ pins, active, choose, focusPin = false }: {
+function MapDiagram({ pins, active, choose, onDraw, focusPin = false }: {
   pins: Pin[];
   active: Pin;
   choose: (id: string) => void;
+  /** Says what is on screen, for the legend. */
+  onDraw: (drawn: Drawn[]) => void;
   focusPin?: boolean;
 }) {
+  const drawn = [...new Set(pins.flatMap((p) => [p.tone === "entity" ? [] : p.tone, p.known ?? []].flat()))].sort().join(" ");
+  useEffect(() => {
+    onDraw(drawn.split(" ") as Drawn[]);
+    return () => onDraw([]);
+  }, [drawn, onDraw]);
   const edges = pins
     .filter((p) => p.id !== "focus")
     .map((child) => ({ child, parent: pins.find((p) => p.id === (child.parent ?? "focus"))! }));
@@ -707,6 +719,7 @@ function MapDiagram({ pins, active, choose, focusPin = false }: {
             x2={c.x}
             y2={c.y}
             data-tone={c.tone}
+            data-known={c.known}
             data-active={active === c || active === p}
             vectorEffect="non-scaling-stroke"
           />

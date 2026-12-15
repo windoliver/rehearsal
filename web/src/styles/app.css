@@ -328,6 +328,12 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .wg .wk { font: 400 10px var(--f-mono); fill: var(--ink-2); }
 .wg .wl { font: 400 11px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3; }
 .wg .we { stroke: var(--ink-2); stroke-width: 1.1; fill: none; }
+.wg [data-known="assumed"] .we { stroke-dasharray: 4 3; }
+.wg .we-hit { stroke: transparent; stroke-width: 16; fill: none; }
+.wg g[role="button"] { cursor: pointer; }
+.wg g[role="button"]:is(:hover,:focus-visible,[aria-pressed="true"]) .we { stroke: var(--accent); }
+.wg g[role="button"]:focus-visible { outline: none; }
+.wg g[role="button"]:focus-visible .we-hit { stroke: color-mix(in srgb, var(--accent) 30%, transparent); }
 .wg .wa { fill: var(--ink-2); }
 .draft { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 9px var(--sp-7); margin: var(--sp-7) 0 0; padding-top: var(--sp-6); border-top: 1px solid var(--rule); font-size: var(--t-sm); }
 .draft dt { font: 500 var(--t-xs)/1.7 var(--f-mono); color: var(--ink-2); }

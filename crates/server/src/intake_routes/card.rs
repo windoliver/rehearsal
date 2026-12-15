@@ -4,6 +4,7 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
+    map::filter::{self, Filter},
     views::{Figure, Panel},
 };
 use anyhow::{Context, Result, ensure};
@@ -58,13 +59,17 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
     Ok(Access::LocalOnly(url.parse()?))
 }
 
-/// One page of the records behind an entity, newest first. `query` is `page=N`, from 1.
+/// One page of the records behind an entity, newest first. `query` is `page=N`, from 1, and
+/// `with=` another entity for the records behind a link between the two.
 pub(super) fn records(s: &Shared, i: &Intake, of: &str, query: Option<&str>) -> Result<Value> {
-    let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
-    let page = page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))?;
-    let id = resolve(i, of)?.entity.id.as_str();
+    let fields = filter::fields(query)?;
+    let field = |name: &str| fields.iter().find(|(n, _)| n == name).map(|(_, v)| &**v);
+    let page = field("page").map_or(Ok(1), |n| n.parse().context("page takes a whole number"))?;
+    let id = |name: &str| resolve(i, name).map(|p| p.entity.id.as_str());
+    let with = field("with").map(id).transpose()?;
     let records = i.records()?;
-    Ok(json!(crate::map::read(s, i, &records)?.page(i, id, page)?))
+    let model = crate::map::read(s, i, &records)?;
+    Ok(json!(model.page(i, id(of)?, with, page)?))
 }
 
 pub(super) fn context(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> Result<Value> {
@@ -135,13 +140,20 @@ fn render(v: &Value) -> String {
     lines.join("\n")
 }
 
-pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> Result<Value> {
+pub(super) fn view(
+    s: &Shared,
+    i: &Intake,
+    query: &str,
+    filter: Filter,
+    items: ContextItems,
+) -> Result<Value> {
     let p = resolve(i, query)?;
     let records = i.records()?;
     let mut card = base(s, i, p, items, &records)?;
     // Keep message excerpts local. The agent context path uses base() behind
     // its own access checks and does not include the local relationship view.
-    let model = crate::map::read(s, i, &records)?;
+    let mut model = crate::map::read(s, i, &records)?;
+    model.draw(i, filter);
     let mut overview = json!(model.entity(s, i, p.entity.id.as_str())?);
     if advisor::situations::present(s.db())? {
         let world = i.world();

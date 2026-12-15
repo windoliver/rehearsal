@@ -121,6 +121,7 @@ fn found(v: &Value) -> String {
 fn tie(v: &Value) -> String {
     let arrow = match text(v, "known") {
         "confirmed" => "→",
+        "assumed" => "⇢",
         _ => "–",
     };
     let label = text(v, "label");

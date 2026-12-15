@@ -9,6 +9,7 @@
 
 pub mod ask;
 mod detail;
+pub(crate) mod filter;
 mod join;
 mod leads;
 pub mod rank;
@@ -18,8 +19,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use commitments::{Commitments, Party};
-use intake::Intake;
+use filter::Filter;
 use intake::packs::map::Tuning;
+use intake::{Intake, Mode};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::nouns::{Belief, BeliefState, Event, Span, Time};
 use kernel::schema::Grounding;
@@ -34,7 +36,7 @@ use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -50,8 +52,13 @@ pub struct Map {
     pub groups: Vec<Group>,
     /// Every entity, by its id.
     pub nodes: Vec<Node>,
-    /// Every confirmed link, then the `caps.pairs` pairs with the most records together.
+    /// Every confirmed link, then every assumed one, then the `caps.pairs` pairs with the
+    /// most records together.
     pub links: Vec<Link>,
+    /// The kinds of link there are, for a filter to name.
+    pub relations: BTreeSet<String>,
+    /// Links the filters in the address leave undrawn, in `links` or not.
+    pub hidden: usize,
     /// The other pairs seen together: those with fewer records, and those only on records
     /// that name more than `caps.crowd` entities. Each entity still lists its own.
     pub unlisted: usize,
@@ -173,10 +180,12 @@ pub struct Totals {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Known {
-    /// You confirmed it. Only these reach a simulation.
+    /// You confirmed it. Only these reach a simulation, a score or a path.
     Confirmed,
     /// Both ends are on the same records, and nothing more is claimed.
     Observed,
+    /// A draft you have neither confirmed nor ignored.
+    Assumed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -186,15 +195,20 @@ pub struct Link {
     pub kind: String,
     /// The link in words.
     pub label: String,
+    /// What a link of this kind means.
+    pub about: String,
     pub known: Known,
     /// `up` or `down`, where you said which.
     pub direction: Option<String>,
     /// `weak`, `medium` or `strong`, where you said which.
     pub strength: Option<String>,
-    /// When it began: the date you gave, or the first record with both.
+    /// When it began: the date you gave, the first record with both, or the day you
+    /// drafted it.
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
+    /// The filters in the address keep it. Without any, every link is drawn.
+    pub drawn: bool,
     /// What it points to matters more for it. Every confirmed link does, unless a pack says
     /// which of its relations mean "depends on".
     #[serde(skip)]
@@ -234,6 +248,8 @@ pub struct Model<'a> {
     unlisted: Vec<(&'a str, &'a str)>,
     /// What the packs say about the map.
     tuning: Tuning,
+    /// Which links are drawn.
+    filter: Filter,
     /// What each score counts, and its place among them all, from 1.
     standing: BTreeMap<String, (rank::Signals, usize)>,
 }
@@ -245,10 +261,45 @@ pub(crate) fn waiting(s: &advisor::situations::Situation, now: Time) -> bool {
 
 /// The kind of a link seen only in records.
 const SEEN: &str = "Seen together";
+const SEEN_ABOUT: &str = "Both are named on the same records. Nothing more is claimed.";
 
 pub(crate) fn seen_together(records: usize) -> String {
     let s = if records == 1 { "" } else { "s" };
     format!("{records} shared record{s}")
+}
+
+impl Link {
+    /// A link known this way, with the rest to fill in.
+    fn blank(known: Known) -> Link {
+        Link {
+            from: String::new(),
+            to: String::new(),
+            kind: String::new(),
+            label: String::new(),
+            about: String::new(),
+            known,
+            direction: None,
+            strength: None,
+            since: String::new(),
+            records: 0,
+            drawn: true,
+            depends: true,
+        }
+    }
+}
+
+/// A link with the direction and the strength you gave it.
+fn pushes(i: &Intake, known: Known, l: &intake::Link) -> Link {
+    let to = i.profiles.get(&l.to).map_or(&*l.to, |p| &*p.name);
+    Link {
+        kind: l.label.clone(),
+        label: format!("{} · {} {}", l.label, l.direction, l.strength),
+        about: format!("Pushes {to} {}. Strength: {}.", l.direction, l.strength),
+        direction: Some(l.direction.clone()),
+        strength: Some(l.strength.clone()),
+        since: l.since.to_string(),
+        ..Link::blank(known)
+    }
 }
 
 fn day(t: Time) -> String {
@@ -289,6 +340,8 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
             groups: vec![],
             nodes: vec![],
             links: vec![],
+            relations: BTreeSet::new(),
+            hidden: 0,
             unlisted: 0,
             contacts: vec![],
         },
@@ -299,11 +352,13 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         pairs: BTreeMap::new(),
         unlisted: vec![],
         tuning: Tuning::read(s.root(), &i.schema)?,
+        filter: Filter::default(),
         standing: BTreeMap::new(),
     };
     model.fold_readings();
     let mut tallies = model.tally(now);
     model.confirmed(s, i, &join, now)?;
+    model.assumed(i, &join)?;
     model.observed();
     for l in &model.map.links {
         for end in [&l.from, &l.to] {
@@ -313,6 +368,10 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         }
     }
     model.map.unlisted = model.unlisted.len();
+    model.map.relations = model.map.links.iter().map(|l| l.kind.clone()).collect();
+    if !model.unlisted.is_empty() {
+        model.map.relations.insert(SEEN.into());
+    }
     for (a, b) in &model.unlisted {
         for id in [a, b] {
             tallies.entry(id).or_default().totals.links += 1;
@@ -414,45 +473,25 @@ impl<'a> Model<'a> {
         self.pairs.get(&ends).copied()
     }
 
-    /// The links you confirmed, with the ends the simulator plays: a merged entity's
-    /// links are those of the one it was merged into.
+    /// A link you stated: what it says, between the entities its ends are now. A merged
+    /// entity's links are those of the one it was merged into, as the simulator plays them.
+    fn stated(&self, join: &Join, from: &str, to: &str, link: Link) -> Option<Link> {
+        let (from, to) = (join.entity(from)?, join.entity(to)?);
+        (from != to).then(|| Link {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            records: self.together(from, to).map_or(0, |p| p.records),
+            ..link
+        })
+    }
+
+    /// The links you confirmed.
     fn confirmed(&mut self, s: &Shared, i: &Intake, join: &Join, now: Time) -> Result<()> {
         let mut links = vec![];
-        let mut add = |from: &str, to: &str, link: Link| {
-            if let (Some(from), Some(to)) = (join.entity(from), join.entity(to))
-                && from != to
-            {
-                links.push(Link {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    records: self.together(from, to).map_or(0, |p| p.records),
-                    ..link
-                });
-            }
-        };
-        let blank = Link {
-            from: String::new(),
-            to: String::new(),
-            kind: String::new(),
-            label: String::new(),
-            known: Known::Confirmed,
-            direction: None,
-            strength: None,
-            since: String::new(),
-            records: 0,
-            depends: true,
-        };
         for (from, p) in &i.profiles {
             for l in &p.links {
-                let link = Link {
-                    kind: l.label.clone(),
-                    label: format!("{} · {} {}", l.label, l.direction, l.strength),
-                    direction: Some(l.direction.clone()),
-                    strength: Some(l.strength.clone()),
-                    since: l.since.to_string(),
-                    ..blank.clone()
-                };
-                add(from, &l.to, link);
+                let link = pushes(i, Known::Confirmed, l);
+                links.extend(self.stated(join, from, &l.to, link));
             }
         }
         for r in s.db().relations()?.iter().filter(|r| r.holds_at(now)) {
@@ -467,23 +506,49 @@ impl<'a> Model<'a> {
                     def.about.clone()
                 },
                 kind,
+                about: def.about.clone(),
                 since: r.since.to_string(),
                 depends: self.tuning.depends(&r.kind),
-                ..blank.clone()
+                ..Link::blank(Known::Confirmed)
             };
-            add(r.from.as_str(), r.to.as_str(), link);
+            links.extend(self.stated(join, r.from.as_str(), r.to.as_str(), link));
         }
         self.map.links = links;
         Ok(())
     }
 
+    /// The links you, or an agent for you, drafted and you have not decided on. Confirming
+    /// one makes it a confirmed link, and ignoring it takes it off the map.
+    fn assumed(&mut self, i: &Intake, join: &Join) -> Result<()> {
+        let mut links = vec![];
+        for (draft, at) in i.drafted()? {
+            let input = draft.input;
+            let (Mode::Link, [direction, strength]) = (input.mode, &input.answers[..]) else {
+                continue;
+            };
+            let l = intake::Link {
+                to: input.to,
+                label: input.name,
+                direction: direction.clone(),
+                strength: strength.clone(),
+                since: at,
+            };
+            let link = pushes(i, Known::Assumed, &l);
+            links.extend(self.stated(join, &input.from, &l.to, link));
+        }
+        self.map.links.extend(links);
+        Ok(())
+    }
+
     /// The pairs on the same records. A confirmed link between the two counts those
-    /// records itself, so the pair is there once.
+    /// records itself, so the pair is there once. A draft does not: what the records show
+    /// stays there without it.
     fn observed(&mut self) {
         let joined: HashSet<(&str, &str)> = self
             .map
             .links
             .iter()
+            .filter(|l| l.known == Known::Confirmed)
             .flat_map(|l| {
                 let (a, b) = (l.from.as_str(), l.to.as_str());
                 [(a, b), (b, a)]
@@ -503,12 +568,11 @@ impl<'a> Model<'a> {
                 to: (*b).to_owned(),
                 kind: SEEN.into(),
                 label: seen_together(p.records),
-                known: Known::Observed,
-                direction: None,
-                strength: None,
+                about: SEEN_ABOUT.into(),
                 since: p.since.to_string(),
                 records: p.records,
                 depends: false,
+                ..Link::blank(Known::Observed)
             })
             .collect();
         self.unlisted = rest.into_iter().map(|(ends, _)| *ends).collect();
