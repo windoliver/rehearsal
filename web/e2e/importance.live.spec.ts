@@ -57,7 +57,7 @@ test("search lists what matters most first, and the map says how importance work
     const results = map.locator(".km-results button");
     await expect(results).toHaveText([/^Maya/, /^Cedar/, /^Alder/]);
     await map.getByRole("searchbox").fill("project");
-    await expect(results).toHaveText([/^Cedar/, /^Alder/]);
+    await expect(results).toHaveText([/^project group/, /^Cedar/, /^Alder/]);
     await page.keyboard.press("Escape");
 
     const how = map.locator(".km-importance");
