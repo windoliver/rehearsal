@@ -332,7 +332,9 @@ fn a_guide_with_more_than_200_sections_drafts_points_in_every_chapter() {
 }
 
 /// #190, points 1 and 2: a web page has headings of its own beside the title of the guide.
-/// The chapters are the headings under that title, as they are when it stands alone.
+/// The chapters are the headings under that title, as they are when it stands alone. The
+/// menu and the title's own line come before the chapters with repeated sections, so they
+/// are front matter and give no draft.
 #[test]
 fn the_title_of_a_guide_is_not_a_chapter_when_the_page_has_other_headings() {
     let db = folder("page-title");
@@ -347,12 +349,10 @@ fn the_title_of_a_guide_is_not_a_chapter_when_the_page_has_other_headings() {
     text += "# Contact\nAsk for a call.";
     let rows = lib.draft(guide(&text)).unwrap();
     let at = |r: &Statement| (r.chapter.clone().unwrap(), r.section.clone());
-    assert_eq!(rows.len(), 18);
-    assert_eq!(at(&rows[0]), ("Menu".into(), None));
-    assert_eq!(at(&rows[1]), ("Handbook".into(), None));
-    assert_eq!(at(&rows[2]), ("Round 1".into(), None));
-    assert_eq!(at(&rows[16]), ("Round 3".into(), Some("Step 4".into())));
-    assert_eq!(at(&rows[17]), ("Contact".into(), None));
+    assert_eq!(rows.len(), 16);
+    assert_eq!(at(&rows[0]), ("Round 1".into(), None));
+    assert_eq!(at(&rows[14]), ("Round 3".into(), Some("Step 4".into())));
+    assert_eq!(at(&rows[15]), ("Contact".into(), None));
     // Chapters of their own keep their names, however their sections nest.
     let chapters =
         "# Calls\n## Plan\n### First\nAsk once.\n# Notes\n## Plan\n### First\nAsk twice.";
@@ -533,6 +533,182 @@ fn a_quiz_cannot_turn_a_prompt_about_time_or_counts_into_an_outcome() {
     let rows = lib.draft(guide("# Calls\n## Quiz\nHow many steps did you remember?\n## Self-check\nWhat would you do before noon?\n## Measures\nCount calls.")).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].text, "Count calls.");
+}
+
+/// #190, points 1 to 3, for a guide made for the browser: its labels are set apart by
+/// style alone, it opens with contents, a gallery and research notes, and each chapter has
+/// a "Check yourself" quiz. Drafting without an agent takes guidance from the chapters only.
+#[test]
+fn a_browser_guide_drafts_its_chapters_and_not_its_contents_quizzes_or_labels() {
+    use intake::methods::Kind;
+    let db = folder("browser-guide");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let rows = lib
+        .draft(guide(include_str!("fixtures/handover-guide.html")))
+        .unwrap();
+    let passage = |r: &Statement| r.passage.clone().unwrap();
+    let passages: Vec<String> = rows.iter().map(passage).collect();
+    let chapters = [
+        "Plan the handover",
+        "Write the note",
+        "Follow up after the handover",
+    ];
+    // A label and the line it names are two blocks, never one glued word.
+    assert!(
+        passages.iter().all(|p| !p.contains("RememberName")
+            && !p.contains("Your turnWrite")
+            && !p.contains("situation.You")),
+        "{passages:#?}"
+    );
+    for line in [
+        "Name one owner for every open task.",
+        "Write tomorrow's note before you close the laptop today.",
+        "You hand over three tasks on a Friday afternoon.",
+    ] {
+        assert!(passages.iter().any(|p| p == line), "{line}: {passages:#?}");
+    }
+    // The contents, the gallery and the research notes come before the chapters.
+    for r in &rows {
+        assert!(
+            chapters.contains(&r.chapter.as_deref().unwrap()),
+            "{:?}",
+            r.chapter
+        );
+    }
+    // A quiz tests the reader: neither its question nor its scenario is guidance.
+    assert!(
+        rows.iter()
+            .all(|r| r.section.as_deref() != Some("Check yourself")),
+        "{passages:#?}"
+    );
+    // A link to the next chapter, a label on its own, a chapter number and the summary
+    // that opens a disclosure point to guidance; they are not points.
+    for label in [
+        "Next chapter",
+        "Remember",
+        "Your turn",
+        "The situation.",
+        "Read more",
+        "Chapter ",
+    ] {
+        assert!(
+            passages.iter().all(|p| !p.starts_with(label)),
+            "{label}: {passages:#?}"
+        );
+    }
+    // Each step of "How to do it" is a move, with the whole step as its passage.
+    let steps: Vec<(&str, Kind)> = rows
+        .iter()
+        .filter(|r| r.section.as_deref() == Some("How to do it"))
+        .map(|r| (r.passage.as_deref().unwrap(), r.kind))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("The steps work best in this order.", Kind::Claim),
+            ("List every task that is still open.", Kind::Move),
+            ("Name one owner for each task.", Kind::Move),
+            ("Agree on a day to check in.", Kind::Move),
+            ("Each note has the same three parts.", Kind::Claim),
+            ("Write the date at the top of the note.", Kind::Move),
+            ("Put the next step for each task first.", Kind::Move),
+            ("Link to the history instead of copying it.", Kind::Move),
+            ("Two checks are enough.", Kind::Claim),
+            ("Look for the first action by the new owner.", Kind::Move),
+            ("Close the note when that action is done.", Kind::Move),
+            ("Archive the note", Kind::Move),
+        ]
+    );
+    // A badge inside a heading stays part of that heading.
+    let away = rows
+        .iter()
+        .find(|r| r.text == "Ask who covers for them while they are away.")
+        .unwrap();
+    assert_eq!(
+        away.section.as_deref(),
+        Some("The idea / When the new owner is away Common")
+    );
+    assert!(rows.iter().all(|r| r.state == State::Draft));
+}
+
+/// The same shape at the size of a real guide: more sections than the 200 drafts one
+/// guide may take. The drafts go to the chapters' guidance, so every chapter reaches its
+/// mistakes, and a section's one draft is its best point, not its opening line.
+#[test]
+fn a_long_browser_guide_spends_its_drafts_on_the_guidance_of_every_chapter() {
+    use intake::methods::Kind;
+    const ROUNDS: usize = 25;
+    const SECTIONS: [&str; 9] = [
+        "The idea",
+        "How to do it",
+        "Typical situations",
+        "A worked example",
+        "What the evidence says",
+        "Where the line is",
+        "Mistakes to avoid",
+        "Practise it",
+        "Sources",
+    ];
+    let mut html = "<main><section><h1>Table of contents</h1>".to_owned();
+    for c in 1..=ROUNDS {
+        html +=
+            &format!("<div><a href=\"#r{c}\"><b>{c:02}</b><strong>Round {c}</strong></a></div>");
+    }
+    html += "</section><section><h1>What the evidence supports.</h1>";
+    for n in 1..=12 {
+        html += &format!(
+            "<article><h2>Finding {n} holds in small teams</h2>\
+             <p>Teams that tried idea {n} missed fewer tasks.</p></article>"
+        );
+    }
+    html += "</section>";
+    for c in 1..=ROUNDS {
+        html += &format!(
+            "<section id=\"r{c}\"><h2>Round {c}</h2><figure><figcaption><span>Remember</span>\
+             <strong>Keep one owner per task in round {c}.</strong></figcaption></figure>\
+             <h3>Check yourself</h3><p>Suppose round {c} has no owner. Who acts first?</p>"
+        );
+        for section in SECTIONS {
+            html += &format!("<h3>{section}</h3>");
+            html += &if section == "How to do it" {
+                format!(
+                    "<p>The steps of round {c} work in order.</p>\
+                     <ol><li>List the open tasks of round {c}.</li>\
+                     <li>Name an owner in round {c}.</li></ol>"
+                )
+            } else {
+                format!("<p>Round {c} has a plain sentence about this.</p>")
+            };
+        }
+        html += "</section>";
+    }
+    html += "</main>";
+
+    let db = folder("long-browser-guide");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let rows = lib.draft(guide(&html)).unwrap();
+    assert_eq!(rows.len(), 200);
+    for c in 1..=ROUNDS {
+        let round = format!("Round {c}");
+        let of = |section: &str| {
+            rows.iter()
+                .filter(|r| r.chapter.as_deref() == Some(&round))
+                .filter(|r| r.section.as_deref() == Some(section))
+                .collect::<Vec<_>>()
+        };
+        for section in &SECTIONS[..7] {
+            assert!(!of(section).is_empty(), "{round}, {section}");
+        }
+        let how = of("How to do it");
+        assert_eq!(
+            (how[0].passage.as_deref(), how[0].kind),
+            (
+                Some(format!("List the open tasks of round {c}.").as_str()),
+                Kind::Move
+            ),
+            "{round}"
+        );
+    }
 }
 
 #[test]
