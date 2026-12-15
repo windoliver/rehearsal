@@ -90,7 +90,10 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     const detail = map.getByRole("region", { name: "Selected context" });
     await map.getByRole("switch", { name: "Show quiet entities" }).check();
     await expect(map).toContainText("North Relay");
-    await map.getByRole("button", { name: /^Adds delay.*North Relay/ }).click();
+    const delay = map.getByRole("button", { name: /^Show Adds delay.*North Relay/ });
+    await delay.click();
+    await expect(delay).toBeVisible();
+    await expect(map.locator(".km-group")).toHaveCount(0);
     await expect(detail).toContainText("medium");
     await expect(detail).toContainText(/assumption/i);
     await show(map, "context");

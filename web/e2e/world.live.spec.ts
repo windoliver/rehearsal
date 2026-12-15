@@ -32,6 +32,11 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect(choices).toHaveCount(4);
     await expect(take.getByRole("button",{name:"I’m taking this"})).toBeEnabled({timeout:120_000});
     await expect(page.locator(".cmp")).toContainText("80% interval");
+    const leadTime = page.locator(".cmp tr").filter({hasText:"Median across answered runs"});
+    await expect.soft(leadTime).toContainText("How long until the goods are received?", {timeout:1500});
+    await expect.soft(leadTime).toContainText("4 days 14 hours", {timeout:1500});
+    await expect.soft(leadTime).toContainText("3 days 14 hours to 10 days 12 hours", {timeout:1500});
+    await expect.soft(leadTime).not.toContainText(/\d+\.\d+ days/, {timeout:900});
     await expect(page.locator('[data-panel="compare.trust"]')).not.toContainText(/replies|personal|voice/i);
     await expect(page.locator('[data-panel="compare.trust"]')).toContainText("Box shipment");
     for (const choice of await choices.all()) {
@@ -49,7 +54,7 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect(take.getByRole("link", { name: "Rehearse" })).toHaveCount(0);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 

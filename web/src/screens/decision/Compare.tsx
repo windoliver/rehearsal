@@ -104,13 +104,17 @@ function answers(q: Question, except?: string) {
 }
 
 /** Durations stay numeric in the saved comparison and export. */
-export function duration(hours: number) {
-  const minutes = Math.round(hours * 60);
-  if (minutes === 0 && hours > 0) return "under a minute";
-  const h = Math.floor(minutes / 60), m = minutes % 60;
-  const hrs = h === 1 ? "1 hour" : h + " hours";
-  const mins = m === 1 ? "1 minute" : m + " minutes";
-  return !h ? mins : !m ? hrs : hrs + " " + mins;
+function duration(value: number, days: boolean) {
+  // Round the total first so carry at the hour or day boundary is exact.
+  const scale = days ? 24 : 60;
+  const total = Math.round(Math.abs(value) * scale);
+  const major = Math.floor(total / scale), minor = total % scale;
+  const count = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s");
+  if (!total && value !== 0) return days ? "under an hour" : "under a minute";
+  const parts = [];
+  if (major) parts.push(count(major, days ? "day" : "hour"));
+  if (minor || !major) parts.push(count(minor, days ? "hour" : "minute"));
+  return (value < 0 ? "−" : "") + parts.join(" ");
 }
 
 function Outcomes({ v }: { v: Comparison }) {
@@ -203,14 +207,15 @@ function Outcomes({ v }: { v: Comparison }) {
           if (!c.done) return pending;
           if (!q.spread) return answers(q);
           const { median, low, high, unit } = q.spread;
-          const hours = unit === "hours" || unit === "hour";
+          const days = unit === "days" || unit === "day";
+          const elapsed = days || unit === "hours" || unit === "hour";
           return (
             <>
               <b>
-                {hours ? duration(median) : number.format(median) + " " + unit}
+                {elapsed ? duration(median, days) : number.format(median) + " " + unit}
               </b>
               <small>
-                80% interval · {hours ? duration(low) + " to " + duration(high) : number.format(low) + "–" + number.format(high)}
+                80% interval · {elapsed ? duration(low, days) + " to " + duration(high, days) : number.format(low) + "–" + number.format(high)}
               </small>
             </>
           );
@@ -294,7 +299,7 @@ function ComparisonBasis({ v }: { v: Comparison }) {
   const check = reply
     ? "A reply can arrive without agreement. Is a reply the outcome you want?"
     : timing
-      ? "Would a longer delay change which option works for you?"
+      ? `Would a higher estimate for “${timingName(v)}” change your choice?`
       : "Which missing input could change the result?";
   const missing = (assumed || timing) && (v.verdict?.shown === "held_back" || !scored || shown.order?.low === 0);
   const next = !v.open
