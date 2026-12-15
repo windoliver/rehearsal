@@ -64,7 +64,8 @@ test("a link says what it is and how it is known, and the filters in the address
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     cli(["set", "endpoints.default", "hosted"]);
     await draft(page, { name: "Plans", from: "maya", to: "cedar", answers: ["down", "strong"] });
-    await page.goto(new URL("/world?focus=maya", page.url()).href);
+    // Cedar has no records, so it is quiet. Show quiet entities to see the draft that points at it.
+    await page.goto(new URL("/world?focus=maya&quiet=1", page.url()).href);
 
     const map = page.getByRole("region", { name: "Knowledge map" });
     const detail = map.getByRole("region", { name: "Selected context" });
@@ -104,7 +105,7 @@ test("a link says what it is and how it is known, and the filters in the address
     // Hide what was only seen. The confirmed link takes its place, solid.
     await filters.getByText("Filter links").click();
     await filters.getByLabel("Seen in records").uncheck();
-    await expect(page).toHaveURL(/focus=maya&known=confirmed%2Cassumed$/);
+    await expect(page).toHaveURL(/focus=maya&quiet=1&known=confirmed%2Cassumed$/);
     await expect(filters.getByRole("status")).toHaveText("1 link hidden");
     await expect(legend).toHaveText(/Confirmed link.*Assumed link/);
     await expect(legend).not.toContainText("Seen together");
@@ -123,7 +124,7 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(filters.getByRole("status")).toHaveText("1 link hidden");
     await pin("Reviews · Tomas").click();
     await detail.getByRole("button", { name: "Show Tomas" }).click();
-    await expect(page).toHaveURL(/focus=tomas&known=confirmed%2Cassumed$/);
+    await expect(page).toHaveURL(/focus=tomas&quiet=1&known=confirmed%2Cassumed$/);
     await expect(filters.getByRole("status")).toHaveText("1 link hidden");
     await expect(map.locator('.km-plane line[data-known="confirmed"]')).toHaveCount(1);
 
@@ -132,7 +133,7 @@ test("a link says what it is and how it is known, and the filters in the address
     expect(total).toBe(3);
     await filters.getByText("Filter links").click();
     await filters.getByRole("button", { name: "Reset" }).click();
-    await expect(page).toHaveURL(/focus=tomas$/);
+    await expect(page).toHaveURL(/focus=tomas&quiet=1$/);
     await filters.getByLabel("Least strength").selectOption({ label: "Strong" });
     await expect(filters.getByRole("status")).toHaveText(`${total - matched("--strength", "strong")} links hidden`);
     await filters.getByRole("button", { name: "Reset" }).click();
@@ -163,7 +164,8 @@ test("on the plain map a link opens by keyboard, a draft is dashed and a filter 
     cli(["intake", "import", file, "--apply"]);
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     await draft(page, { name: "Backs up", from: "north-relay", to: "south-relay", answers: ["up", "strong"] });
-    await page.goto(new URL("/world", page.url()).href);
+    // Nothing has a record yet, so every entity is quiet.
+    await page.goto(new URL("/world?quiet=1", page.url()).href);
 
     const graph = page.locator('[data-panel="world.graph"]');
     const filters = graph.getByRole("group", { name: "Links drawn" });
