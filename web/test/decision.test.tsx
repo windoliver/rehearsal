@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
-import { Pick, date, fidelityReason, pretty, rationale, worded } from "../src/screens/decision/shared";
+import { Pick, date, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -107,4 +109,42 @@ test("Compare writes a shared unit once, and leaves a number that is not a time 
   );
   expect(answer("delivery/lead_days-v1", { unit: "days", low: 3, median: 7, high: 26 })).toContain("3 to 26 days");
   expect(answer("toy/level-v1", { unit: "litres", low: 1.25, median: 2.5, high: 4 })).toMatch(/2\.5 litres\s+80% interval · 1\.25–4/);
+});
+
+// QA of the four-way demos: the fourth choice was drawn in the first choice's blue.
+test("each of four choices in Compare has its own colour, and each colour is a token", () => {
+  const lead = "people/replies_within-v1";
+  const choice = (id: string) => ({
+    choice: id,
+    lead: { share: 0.5, low: 0.4, high: 0.6 },
+    questions: [{ template: lead, shares: { yes: 0.5, no: 0.5 }, not_yet: 0, void: 0 }],
+    failed: 0,
+    asked: 40,
+    done: 40,
+    seeds_done: [1],
+    paths: { groups: [] },
+  });
+  const v = {
+    choices: [],
+    shown: { choices: ["fx/wait", "fx/ask", "fx/skip", "fx/start"].map(choice), lead: { question: lead, outcome: "yes" }, unread: [] },
+  } as unknown as Comparison;
+  const head = renderToStaticMarkup(<Outcomes v={v} />).split("</thead>")[0];
+  const colours = [...head.matchAll(/class="sw (s\d+)"/g)].map((m) => m[1]);
+  expect(colours).toHaveLength(4);
+  expect(new Set(colours).size).toBe(4);
+  const css = (file: string) => readFileSync(join(import.meta.dirname, "../src/styles", file), "utf8");
+  for (const c of colours) {
+    expect(css("app.css")).toContain(`.${c} { --c: var(--${c}); }`);
+    expect(css("tokens.css").match(new RegExp(`--${c}:`, "g"))).toHaveLength(3);
+  }
+});
+
+// QA of the field demo: "If Hours per upload were 2 instead of 4, … would lead" had no full stop.
+test("a note shown as a sentence starts with a capital and ends with a full stop", () => {
+  expect(said("if Hours per upload were 2 instead of 4, Ask for a signal check would lead")).toBe(
+    "If Hours per upload were 2 instead of 4, Ask for a signal check would lead.",
+  );
+  expect(said("There is no clear lead after 40 paired runs. Check whether it matters.")).toBe(
+    "There is no clear lead after 40 paired runs. Check whether it matters.",
+  );
 });

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import type { FidelityRow, Figure, Item, Person } from "../view";
+import type { FidelityRow, Figure, Item, Person, Series } from "../view";
 import { Rich } from "./Rich";
 
 export function Avatar({ person, large }: { person: Person; large?: boolean }) {
@@ -76,6 +76,6 @@ export function FidelityList({ rows }: { rows: FidelityRow[] }) {
   );
 }
 
-export function Swatch({ series }: { series: 1 | 2 | 3 }) {
+export function Swatch({ series }: { series: Series }) {
   return <span className={`sw s${series}`} aria-hidden="true" />;
 }

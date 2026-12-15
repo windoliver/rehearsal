@@ -52,7 +52,7 @@ export type Grounding = "observed" | "rule" | "fitted" | "voice" | "assumed";
 export type Tier = 1 | 2 | 3 | 4;
 
 /** Which series colour a choice takes. Every place that uses it also names the choice. */
-export type Series = 1 | 2 | 3;
+export type Series = 1 | 2 | 3 | 4;
 
 /**
  * A share in percent.

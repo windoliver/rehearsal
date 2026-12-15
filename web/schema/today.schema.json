@@ -423,7 +423,8 @@
       "enum": [
         1,
         2,
-        3
+        3,
+        4
       ],
       "description": "Which series colour a choice takes. Every place that uses it also names the choice."
     },

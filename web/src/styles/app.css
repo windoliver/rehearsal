@@ -132,7 +132,7 @@ h1, h2, h3 { margin: 0; }
 .tag { display: inline-block; font: 500 var(--t-xs)/1 var(--f-mono); border-radius: 3px; padding: 3px 6px; border: 1px solid var(--rule-2); color: var(--ink-2); white-space: nowrap; }
 .tag-a { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--c); flex-shrink: 0; }
-.s1 { --c: var(--s1); } .s2 { --c: var(--s2); } .s3 { --c: var(--s3); }
+.s1 { --c: var(--s1); } .s2 { --c: var(--s2); } .s3 { --c: var(--s3); } .s4 { --c: var(--s4); }
 .src { font: 400 var(--t-xs)/1.4 var(--f-mono); color: var(--ink-2); }
 .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-3) var(--sp-7); margin: 0; font-size: var(--t-sm); }
 .kv dt { color: var(--ink-2); }

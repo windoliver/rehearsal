@@ -19,6 +19,7 @@ import {
   range,
   series,
   sentence,
+  said,
   rationale,
   simulationNote,
   pathSummary,
@@ -683,11 +684,11 @@ export function LiveCompare({ id }: { id: string }) {
                     <p>The tests found no change in the lead.</p>
                     <details>
                       <summary>What was tested</summary>
-                      {sentence(sensitivity)}
+                      {said(sensitivity)}
                     </details>
                   </>
                 ) : (
-                  <p>{sentence(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
+                  <p>{said(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
                 )}
               </Section>
             </div>
