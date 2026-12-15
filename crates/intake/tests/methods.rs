@@ -293,6 +293,49 @@ fn section_limits_leave_room_for_late_chapters_and_keep_document_order() {
     assert_eq!(rows[199].text, "Ask for update 40-5.");
 }
 
+/// #190, point 2: a guide with more sections than one review takes still drafts points in
+/// every chapter, also when a web page puts all its chapters under one of its headings.
+#[test]
+fn a_guide_with_more_than_200_sections_drafts_points_in_every_chapter() {
+    const CHAPTERS: usize = 30;
+    let guides = [
+        ("", "#"),
+        (
+            "# Menu\nAsk for a map.\n# Handbook\nAsk for a copy.\n",
+            "##",
+        ),
+    ];
+    for (n, (top, level)) in guides.into_iter().enumerate() {
+        let db = folder("every-chapter");
+        let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+        let mut text = top.to_owned();
+        for c in 1..=CHAPTERS {
+            text += &format!("{level} Round {c}\n");
+            for s in 1..=9 {
+                text += &format!("{level}# Part {s}\nAsk for update {c}-{s}.\n");
+            }
+        }
+        let rows = lib.draft(guide(&text)).unwrap();
+        assert_eq!(rows.len(), 200, "guide {n}");
+        let drafted: Vec<(usize, usize)> = rows
+            .iter()
+            .filter_map(|r| r.text.strip_prefix("Ask for update ")?.split_once('-'))
+            .map(|(c, s)| (c.parse().unwrap(), s.trim_end_matches('.').parse().unwrap()))
+            .collect();
+        assert!(
+            drafted.is_sorted(),
+            "guide {n} keeps the order of the document"
+        );
+        for c in 1..=CHAPTERS {
+            let points = drafted.iter().filter(|(chapter, _)| *chapter == c).count();
+            assert!(
+                (6..=7).contains(&points),
+                "guide {n}, round {c}: {points} points"
+            );
+        }
+    }
+}
+
 #[test]
 fn questions_need_a_count_or_a_resolution_rule_even_with_a_measure_label() {
     use intake::methods::Kind;

@@ -119,11 +119,20 @@ pub(super) fn prepare(
         });
     }
 
-    // Give every section a turn before filling a second slot in any one section.
-    // Restore source order below, so a long opening checklist cannot crowd out the book.
+    // Give every section a turn before filling a second slot in any one section, and
+    // every chapter before a second section of one. Restore source order below, so
+    // neither a long opening checklist nor the first chapters can crowd out the book.
+    let order = {
+        let sections: Vec<_> = batches.iter().map(|b| &b.section).collect();
+        let open: Vec<_> = (0..batches.len())
+            .filter(|n| !batches[*n].pending.is_empty())
+            .collect();
+        guide::turns(&sections, &open, 0)
+    };
     let mut drafted = 0;
     for slot in 0..PER_SECTION {
-        for b in &mut batches {
+        for b in &order {
+            let b = &mut batches[*b];
             if drafted == PER_GUIDE || b.kept.len() >= PER_SECTION {
                 continue;
             }

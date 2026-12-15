@@ -8,6 +8,8 @@ use scraper::{Html, Node};
 pub(super) struct Section {
     pub chapter: Option<String>,
     pub section: Option<String>,
+    /// The headings above the text, the chapter first.
+    pub path: Vec<String>,
     pub text: String,
 }
 
@@ -119,17 +121,32 @@ pub(super) fn sections(text: &str) -> Vec<Section> {
         let level = level as usize;
         path.retain(|(l, _)| *l < level && level > chapter_level);
         path.push((level, words));
-        current.chapter = Some(path[0].1.clone());
-        current.section = (path.len() > 1).then(|| {
-            path[1..]
-                .iter()
-                .map(|(_, title)| title.as_str())
-                .collect::<Vec<_>>()
-                .join(" / ")
-        });
+        current.path = path.iter().map(|(_, title)| title.clone()).collect();
+        current.chapter = Some(current.path[0].clone());
+        current.section = (path.len() > 1).then(|| current.path[1..].join(" / "));
     }
     if !current.text.is_empty() {
         sections.push(current);
     }
     sections
+}
+
+/// The sections in `of`, in the order they take a turn: one from each chapter, then a
+/// second from each, and the same for the headings inside a chapter. Wherever drafting
+/// stops, it has been to as many headings as it could.
+pub(super) fn turns(sections: &[&Section], of: &[usize], depth: usize) -> Vec<usize> {
+    let heading = |n: &usize| sections[*n].path.get(depth);
+    let mut groups: Vec<_> = of
+        .chunk_by(|a, b| heading(a) == heading(b))
+        .map(|group| match heading(&group[0]) {
+            Some(_) => turns(sections, group, depth + 1),
+            None => group.to_vec(),
+        })
+        .map(Vec::into_iter)
+        .collect();
+    let mut order = Vec::with_capacity(of.len());
+    while order.len() < of.len() {
+        order.extend(groups.iter_mut().filter_map(Iterator::next));
+    }
+    order
 }
