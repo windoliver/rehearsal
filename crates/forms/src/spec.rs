@@ -42,6 +42,8 @@ pub(crate) enum Kind {
     Event,
     /// The name of a field on the event it emits.
     Field,
+    /// Words for the reader. No run uses them.
+    Label,
     /// Yes or no.
     Flag,
 }
@@ -199,6 +201,8 @@ impl Spec {
                 (Kind::Field, Value::Text(_)) | (Kind::Flag, Value::Bool(_)) => {}
                 (Kind::Event | Kind::Field, _) => return Err(format!("`{name}` is a name")),
                 (Kind::Flag, _) => return Err(format!("`{name}` is true or false")),
+                (Kind::Label, Value::Text(words)) if !words.trim().is_empty() => {}
+                (Kind::Label, _) => return Err(format!("`{name}` is a short name in words")),
             }
         }
         if let Some(missing) = self

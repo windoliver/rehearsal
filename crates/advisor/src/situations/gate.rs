@@ -112,10 +112,9 @@ pub fn verdict(shown: &Shown, record: &Record, withheld: Option<&str>) -> Verdic
             {
                 return Verdict::HeldBack {
                     why: format!(
-                        "the weakest input, {} of {}, is assumed, and at the {end} end of its \
+                        "the weakest input, {}, is assumed, and at the {end} end of its \
                          range ({}) {} would lead instead",
-                        w.param,
-                        w.behaviour,
+                        w.name(),
                         f.value,
                         f.leader.as_ref().map_or("no choice", |c| c.as_str())
                     ),
@@ -208,9 +207,8 @@ pub fn sensitivity(shown: &Shown) -> String {
     if let Some(w) = &s.weakest {
         for f in [&s.low, &s.high].into_iter().flatten().filter(|f| f.flips) {
             lines.push(format!(
-                "if {} of {} were {} instead of {}, {} would lead",
-                w.param,
-                w.behaviour,
+                "if {} were {} instead of {}, {} would lead",
+                w.name(),
                 f.value,
                 w.best,
                 f.leader.as_ref().map_or("no choice", |c| c.as_str())
@@ -237,8 +235,8 @@ pub fn sensitivity(shown: &Shown) -> String {
         return match &s.weakest {
             Some(w) => format!(
                 "nothing tried changes the lead: no doubled weight, and neither end of the \
-                 range of {} of {}",
-                w.param, w.behaviour
+                 range of {}",
+                w.name()
             ),
             None => "nothing tried changes the lead: no doubled weight".into(),
         };

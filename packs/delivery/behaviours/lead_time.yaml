@@ -17,4 +17,5 @@ params:
   chance: 0.96
   delay: quoted_days
   unit: days
+  measure: Delivery time
 assumed: {param: delay, low: 4, best: 5, high: 11, sure: 0.8}
