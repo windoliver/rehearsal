@@ -20,8 +20,8 @@ pub struct Signals {
     pub outgoing: usize,
     /// Confirmed links from it to supporting or challenging evidence.
     pub evidence: usize,
-    /// Both kinds of link by strength: a strong one counts 1, a weak one a third.
-    pub links: f64,
+    /// Both kinds of link by strength, in thirds of a strong one. See [`weight`].
+    pub links: usize,
     /// Open forecasts about it.
     pub forecasts: usize,
     /// Records in the last [`RECENT`] days.
@@ -30,19 +30,20 @@ pub struct Signals {
 
 /// Each signal: what it can add to the score, and the count that adds all of it.
 const OPEN: (f64, f64) = (40., 5.);
-const LINKS: (f64, f64) = (30., 10.);
+const LINKS: (f64, f64) = (30., 30.); // Ten strong links, in thirds.
 const FORECASTS: (f64, f64) = (15., 5.);
 const RECORDS: (f64, f64) = (15., 30.);
 
 /// How much of its worth activity keeps with nothing open and no link behind it.
 const ALONE: f64 = 1. / 3.;
 
-/// How much a confirmed link counts, by the strength you gave it.
-pub fn weight(strength: Option<&str>) -> f64 {
+/// How much a confirmed link counts, by the strength you gave it, in thirds of a strong
+/// one. Whole numbers add up to the same in any order, and fractions may not.
+pub fn weight(strength: Option<&str>) -> usize {
     match strength {
-        Some("weak") => 1. / 3.,
-        Some("medium") => 2. / 3.,
-        _ => 1.,
+        Some("weak") => 1,
+        Some("medium") => 2,
+        _ => 3,
     }
 }
 
@@ -51,7 +52,7 @@ pub fn score(s: &Signals) -> u8 {
     let part = |n: f64, (worth, full): (f64, f64)| worth * (n / full).min(1.);
     let open = s.decisions + s.promises;
     let backed =
-        part(open as f64, OPEN) + part(s.links, LINKS) + part(s.forecasts as f64, FORECASTS);
+        part(open as f64, OPEN) + part(s.links as f64, LINKS) + part(s.forecasts as f64, FORECASTS);
     let activity = part(s.records as f64, RECORDS) * if backed > 0. { 1. } else { ALONE };
     let total = backed + activity;
     if total > 0. {
@@ -139,6 +140,7 @@ pub fn why(s: &Signals, place: usize, of: usize) -> String {
 mod tests {
     use super::*;
 
+    /// `links` is how many strong ones they are worth.
     fn at(open: usize, links: f64, forecasts: usize, records: usize) -> u8 {
         score(&Signals {
             decisions: open,
@@ -146,7 +148,7 @@ mod tests {
             pointing: 0,
             outgoing: 0,
             evidence: 0,
-            links,
+            links: (links * 3.) as usize,
             forecasts,
             records,
         })
@@ -167,6 +169,22 @@ mod tests {
         for (what, got, want) in world {
             assert_eq!(got, want, "{what}");
         }
+    }
+
+    /// These links are worth 9 and the record a half. Added up as fractions in this order,
+    /// the links came to a little less than 9, and the score to 9 instead of 10.
+    #[test]
+    fn a_weak_and_a_medium_link_count_as_one_strong_one() {
+        let s = Signals {
+            links: ["weak", "strong", "strong", "medium"]
+                .into_iter()
+                .map(|strength| weight(Some(strength)))
+                .sum(),
+            records: 1,
+            ..Signals::default()
+        };
+        assert_eq!(score(&s), at(0, 3., 0, 1));
+        assert_eq!(score(&s), 10);
     }
 
     #[test]
@@ -198,7 +216,7 @@ mod tests {
             pointing: 3,
             outgoing: 1,
             evidence: 2,
-            links: 6.,
+            links: 18,
             forecasts: 1,
             records: 4,
         };

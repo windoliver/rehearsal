@@ -469,7 +469,10 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
     let a = w.ask(&["about", "kestrel"], json!({"entity":"kestrel"}));
     assert_eq!(a["entity"]["place"], 1);
     let why = a["entity"]["why"].as_str().unwrap();
-    assert_eq!(why, "1 of 10. 3 links point to it. 1 record in 30 days.");
+    assert_eq!(
+        why,
+        "1 of 10. 3 links point to it. 1 outgoing link. 1 record in 30 days."
+    );
     assert_eq!((&a["matched"], &a["withheld"]), (&json!(4), &json!(1)));
     let text = String::from_utf8(w.cli(&["map", "about", "kestrel"]).stdout).unwrap();
     for line in [
@@ -499,7 +502,8 @@ fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
     assert_eq!(ties(&links("direction", "out")["links"]), ["kestrel>mill"]);
     assert_eq!(
         ties(&links("direction", "in")["links"]),
-        ["dan>kestrel", "maya>kestrel"]
+        ["maya>kestrel", "dan>kestrel"],
+        "a link counts for both its ends, and maya has three to dan's two"
     );
     assert_eq!(links("strength", "medium")["matched"], 3, "dan's is weak");
     assert_eq!(links("strength", "strong")["matched"], 2);
@@ -512,7 +516,11 @@ fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
         &["links", "pia", "--known", "observed"],
         json!({"entity":"pia","known":"observed"}),
     );
-    assert_eq!(ties(&seen["links"]), ["pia>dan", "pia>maya"]);
+    assert_eq!(
+        ties(&seen["links"]),
+        ["pia>maya", "pia>dan"],
+        "three records each, so the more important first"
+    );
     let sure = w.ask(
         &["links", "pia", "--known", "confirmed"],
         json!({"entity":"pia","known":"confirmed"}),
