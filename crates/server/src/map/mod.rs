@@ -214,7 +214,7 @@ pub struct Link {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Credit {
-    /// A dependency counts toward what the link points to.
+    /// A dependency contributes to both entities, with its direction preserved.
     Dependency,
     /// Support and challenge both count toward the claim that cites the evidence.
     Evidence,
@@ -414,14 +414,14 @@ impl<'a> Model<'a> {
                     Part::Received => t.totals.received += 1,
                     Part::Invited => t.totals.meetings += 1,
                     Part::Spoke(turns) => t.totals.turns += turns.len(),
-                    Part::Named => {}
+                    Part::Subject | Part::Named => {}
                 }
                 t.recent += usize::from(e.at > lately && e.at <= now);
                 // A future event stays on file but does not count as past activity.
                 if e.at <= now && on > t.last {
                     t.last.clone_from(&on);
                 }
-                if e.at <= now && *part != Part::Named && on > t.exchanged {
+                if e.at <= now && !matches!(part, Part::Subject | Part::Named) && on > t.exchanged {
                     t.exchanged.clone_from(&on);
                 }
                 t.sources.extend(sources.iter().cloned());
@@ -572,6 +572,12 @@ impl<'a> Model<'a> {
                     let s = credited.entry(&l.to).or_default();
                     s.pointing += 1;
                     s.links += weight;
+                    // Both endpoints get attention, but only the target bears the dependency.
+                    if l.from != l.to {
+                        let source = credited.entry(&l.from).or_default();
+                        source.outgoing += 1;
+                        source.links += weight;
+                    }
                 }
                 Credit::Evidence => {
                     let s = credited.entry(&l.from).or_default();
@@ -725,7 +731,8 @@ fn count_statements<'a>(
         let parts = *kinds
             .entry(kind)
             .or_insert_with(|| card::targets(i, kind).len());
-        tallies.entry(id).or_default().totals.statements += card::stated(p).len() + parts;
+        tallies.entry(id).or_default().totals.statements +=
+            card::stated(p).len() + parts + p.identifiers.len();
     }
     Ok(())
 }

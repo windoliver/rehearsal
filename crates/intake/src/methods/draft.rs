@@ -141,6 +141,7 @@ pub(super) fn prepare(
                 text: p.text.trim().into(),
                 state: State::Draft,
                 compiled: None,
+                tie: None,
                 helped: 0,
                 harmed: 0,
             });

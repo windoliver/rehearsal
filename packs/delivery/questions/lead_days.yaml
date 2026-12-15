@@ -1,6 +1,6 @@
 question: delivery/lead_days-v1
 about: delivery/order
-text: How many days until the goods are received?
+text: How long until the goods are received?
 answer: {number: {unit: days}}
 horizon: 60d
 settle: {time_to: {event: delivery/received}}

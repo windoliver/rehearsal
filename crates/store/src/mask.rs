@@ -1,14 +1,16 @@
 //! Masking (#147): a credential in a stored observed record is replaced by a fixed
 //! marker in place, with every copy the store keeps of its text. It is erasure of part
 //! of a record, the one update besides erasure the observed log allows
-//! (`src/sql/0006.sql`). Ingest masks a record before it is stored; this is for records
+//! (`src/sql/0008.sql`). Ingest masks a record before it is stored; this is for records
 //! stored before it did.
 //!
 //! The record keeps its row and its id, so everything that cites it still finds it. Its
 //! text fields and content key take the masked ones; the full-text index is rewritten
 //! from them and merged, so no old segment keeps a term; embeddings of the old text are
 //! dropped; the entities it names are read again; and the snapshots given are masked the
-//! same way. Raw items in `blobs/` are the restricted originals, and stay.
+//! same way. Runs whose history held the record are marked not replayable: played again,
+//! they would read another text. Raw items in `blobs/` are the restricted originals, and
+//! stay.
 //!
 //! What a credential is, and the masked text, are the caller's (`ingest::credentials`).
 
@@ -19,6 +21,7 @@ use kernel::api::StoreError;
 use kernel::nouns::Event;
 use rusqlite::{OptionalExtension, Transaction, params};
 
+use crate::erase::{end_replay, list};
 use crate::logs::read_events;
 use crate::project::{refresh_entities, text_of};
 use crate::{Db, Sql, configure, migrate, refuse};
@@ -82,6 +85,7 @@ fn mask_file(
 fn mask_rows(tx: &Transaction, masked: &[Event]) -> Result<Masked, StoreError> {
     let mut done = Masked::default();
     let mut named: BTreeSet<String> = BTreeSet::new();
+    let mut seqs: BTreeSet<i64> = BTreeSet::new();
     for e in masked {
         let found: Option<(i64, String, Option<String>)> = tx
             .query_row(
@@ -121,6 +125,7 @@ fn mask_rows(tx: &Transaction, masked: &[Event]) -> Result<Masked, StoreError> {
             continue;
         }
         done.records += 1;
+        seqs.insert(seq);
         if key.is_none() && e.content_key.is_some() {
             done.keys_dropped += 1;
         }
@@ -144,6 +149,7 @@ fn mask_rows(tx: &Transaction, masked: &[Event]) -> Result<Masked, StoreError> {
         // Merge the index, so no old segment keeps a term.
         tx.execute("INSERT INTO search (search) VALUES ('optimize')", [])
             .sql()?;
+        end_replay(tx, &list(&seqs), None)?;
         refresh_entities(tx, &named)?;
     }
     Ok(done)

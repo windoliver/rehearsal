@@ -227,7 +227,7 @@ impl<'a> Model<'a> {
     pub fn entity(&self, s: &Shared, i: &Intake<'_>, id: &str) -> Result<Entity> {
         let node = self.map.nodes.iter().find(|n| n.id == id);
         let node = node.context("No such entity")?.clone();
-        let mut newest: Vec<(&Event, Recent)> = vec![];
+        let mut newest: Vec<(&Event, &Part, Recent)> = vec![];
         let mut happened: BTreeMap<&EventType, (usize, Time)> = BTreeMap::new();
         let mut mine: Vec<Event> = vec![];
         for (e, parties) in self.records.iter().zip(&self.parties) {
@@ -246,17 +246,17 @@ impl<'a> Model<'a> {
                 }
                 mine.push(e);
             }
-            if self.source_of(e).is_some() || !part.exchange(e) {
+            if self.source_of(e).is_some() || !part.evidence(e) {
                 continue;
             }
             for item in recent(i, e, part, subject(e)) {
-                let at = newest.partition_point(|(prior, _)| prior.at >= e.at);
-                newest.insert(at, (e, item));
+                let at = newest.partition_point(|(prior, ..)| prior.at >= e.at);
+                newest.insert(at, (e, part, item));
                 newest.truncate(CAPS.records);
             }
         }
         let observation = match &newest[..] {
-            [latest, before, ..] => response(before.0, latest.0),
+            [(latest, Part::Received, _), (before, Part::Sent, _), ..] => response(before, latest),
             _ => None,
         };
         let mut topics = self.topics_of(id);
@@ -268,7 +268,7 @@ impl<'a> Model<'a> {
             links: self.links_of(i, id),
             places: records::places(&self.records_of(id)),
             node,
-            recent: newest.into_iter().map(|(_, item)| item).collect(),
+            recent: newest.into_iter().map(|(_, _, item)| item).collect(),
             topics,
             observation,
         })
@@ -279,7 +279,7 @@ impl<'a> Model<'a> {
         let mut topics: BTreeMap<String, usize> = BTreeMap::new();
         for (e, part) in self.records_of(id) {
             let title = subject(e);
-            if part.exchange(e) && !title.is_empty() {
+            if part.evidence(e) && !title.is_empty() {
                 *topics.entry(title).or_default() += 1;
             }
         }
@@ -366,6 +366,7 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
         Part::Sent => "Sent",
         Part::Received => "Received",
         Part::Invited => "Meeting",
+        Part::Subject => "Message",
         Part::Named if kind == MESSAGE => "Message",
         Part::Named if kind == EVENT => "Meeting",
         Part::Named if kind == DOCUMENT => "Document",

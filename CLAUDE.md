@@ -28,6 +28,10 @@ The design is `docs/design.html`. Section numbers in issues refer to it. Your is
 - Do not start a package while an issue it is blocked by is still open.
 - Map each change to a numbered sentence in the issue. Anything else is a follow-up issue, not part of the pull request.
 
+## Screen changes
+
+Use the [Last Ark design system](web/design-system.md) for UI work. Reuse the shared tokens, components and stage. Check the changed flow on a phone, in daylight and at night, and with reduced motion. Show the evidence and the limits of a simulation in text as well as in the picture.
+
 ## Tests
 
 - Tests come first, and each new test must fail on a wrong program. Say in the pull request how you checked that: the line you broke, and the failure you saw.

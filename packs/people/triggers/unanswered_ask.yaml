@@ -4,7 +4,7 @@
 # situation or a check-in, nothing else (§03 "Trigger").
 trigger: people/unanswered_ask-v1
 about: people/person
-text: They asked you for something and you have not answered
+text: A request is waiting for your reply.
 after: people/asked_you
 within: 2d
 fires_unless: {event_by: {event: people/answered}}

@@ -280,11 +280,11 @@ async fn resume(State(shared): State<Shared>, Path(job): Path<String>) -> Respon
 static WORKING: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
 
 /// Held while a job is worked.
-struct Working((PathBuf, String));
+pub(crate) struct Working((PathBuf, String));
 
 impl Working {
-    fn claim(root: PathBuf, job: &str) -> Option<Working> {
-        let key = (root, job.to_owned());
+    pub(crate) fn claim(root: PathBuf, job: &str) -> Option<Working> {
+        let key = (std::fs::canonicalize(&root).unwrap_or(root), job.to_owned());
         let taken = WORKING
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -350,9 +350,12 @@ pub(crate) fn play(cx: &JobContext<'_>, runner: &Runner<'_>, job: &str) -> Resul
 /// The scheduled job: every run set not done and not being worked here, oldest first;
 /// one paused for budget is let run again.
 fn pick_up(cx: &JobContext<'_>) -> Result<(), String> {
+    let open = Runner::open_jobs(cx.db).map_err(|e| e.to_string())?;
+    if open.is_empty() {
+        return Ok(());
+    }
     let world = wire::world(cx.db)?;
     let runner = Runner::new(cx.db, &world).map_err(|e| e.to_string())?;
-    let open = runner.open().map_err(|e| e.to_string())?;
     for (job, state) in open {
         let Some(_claim) = Working::claim(cx.db.root().to_path_buf(), &job) else {
             continue;

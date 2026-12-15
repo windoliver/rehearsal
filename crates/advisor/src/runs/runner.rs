@@ -195,6 +195,13 @@ impl<'a> Runner<'a> {
         tables::open(self.db)
     }
 
+    /// List queued jobs before reading their world. A new subject can be
+    /// imported while a scheduler is loading the installed packs.
+    pub fn open_jobs(db: &Db) -> Result<Vec<(String, String)>, Error> {
+        tables::make(db)?;
+        tables::open(db)
+    }
+
     /// Take seed `seed` of `job` if it is queued.
     pub fn take(&self, job: &str, seed: u32) -> Result<Option<Lease>, Error> {
         Ok(self.table().start(job, seed)?)
@@ -546,6 +553,17 @@ impl<'a> Runner<'a> {
 
     /// Step until the job is settled, paused or waiting on a seed held elsewhere.
     pub fn work(&self, job: &str, now: impl Fn() -> Time) -> Result<Step, Error> {
+        if let Some(stop) = self.stops(job)? {
+            return Ok(stop);
+        }
+        // A worker may predate the subject. Never spend either attempt on
+        // a world that cannot run the job. A current worker can pick it up.
+        let subject = self.plan(job)?.ask.subject;
+        if !self.world.entities.contains_key(&subject) {
+            return Err(Error::Invalid(format!(
+                "simulation subject {subject} is missing from this world"
+            )));
+        }
         loop {
             match self.step(job, now())? {
                 Step::Played(..) | Step::Grew(_) => continue,

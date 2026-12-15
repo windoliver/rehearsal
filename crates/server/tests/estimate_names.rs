@@ -202,12 +202,14 @@ fn a_reply_estimate_is_named_for_what_it_measures() {
 
 /// A folder keeps the pack it was set up with, which may be older than `measure`.
 #[test]
-fn a_pack_that_names_no_estimate_still_shows_no_id() {
-    let (_running, view, reply) = maya("unnamed", |text| {
-        text.replace(", measure: Time to reply", "")
+fn a_reply_estimate_is_named_in_a_folder_with_an_older_pack() {
+    let (_running, view, reply) = maya("older-pack", |text| {
+        let older = text.replace(", measure: Time to reply", "");
+        assert_ne!(older, text);
+        older
     });
-    assert_eq!(reply["measure"], "Stated estimate");
-    assert_eq!(view["basis"]["measure"], "Stated estimate");
+    assert_eq!(reply["measure"], "Time to reply");
+    assert_eq!(view["basis"]["measure"], "Time to reply");
     let note = view["sensitivity"].as_str().unwrap();
     for id in ["delay", "reply_assumed"] {
         assert!(!note.contains(id), "{note}");

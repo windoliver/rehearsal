@@ -107,3 +107,57 @@ fn bad_last_link_and_conflicting_identities_leave_no_partial_world() {
     assert!(f.load(&json!({"entities":[],"apply":true}), false).is_err());
     assert_eq!(f.files(), 0);
 }
+
+#[test]
+fn record_identifiers_are_visible_before_import_and_in_the_interview() {
+    use std::process::Stdio;
+    let f = Folder(tempfile::tempdir().unwrap());
+    let mut data = example();
+    let entity = &mut data["entities"][0];
+    entity["kind"] = json!("work/project");
+    entity["identifiers"] = json!([{"field":"channel_id","value":"C-north","source":"Team log"}]);
+    let input = f.0.path().join("project.json");
+    std::fs::write(&input, data.to_string()).unwrap();
+    let preview = f.run(&["intake", "import", input.to_str().unwrap()]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("channel_id  C-north  Team log"));
+    assert_eq!(f.files(), 0);
+    data["entities"][0]["identifiers"][0]["field"] = json!("name");
+    assert!(f.load(&data, true).is_err());
+    assert_eq!(f.files(), 0);
+
+    let answers = f.0.path().join("answers.txt");
+    let interview = |text: &str| {
+        std::fs::write(&answers, text).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+            .env("REHEARSAL_KEYCHAIN", f.0.path().join("keys"))
+            .arg("--data")
+            .arg(f.0.path().join("world"))
+            .arg("intake")
+            .stdin(Stdio::from(std::fs::File::open(&answers).unwrap()))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let project = interview(
+        "Relay at the coast.\nthing\nNorth Relay\nwork/project\nSend\nBattery\nSignal strength\nSite log\nidentifier\nchannel_id\nC-north\nTeam log\nrelay@example.invalid\nyes\n",
+    );
+    assert!(project.contains("channel_id  C-north  Team log / relay@example.invalid"));
+    let meeting = interview(
+        "Team review.\nthing\nMonday review\npeople/meeting\nMeet\nTeam\nDuration\nCalendar\nidentifier\nseries\nNorth review\nCalendar\n\nyes\n",
+    );
+    assert!(meeting.contains("series  North review  Calendar"));
+    assert!(!meeting.contains("channel_id"));
+    let text =
+        std::fs::read_to_string(f.0.path().join("world/kinds/entity-north-relay.yaml")).unwrap();
+    assert!(text.contains("C-north") && text.contains("Team log") && text.contains("since"));
+}

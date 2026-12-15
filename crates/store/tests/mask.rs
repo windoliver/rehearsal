@@ -61,10 +61,23 @@ fn observed(db: &store::Db) -> Vec<Event> {
 fn masking_is_the_one_change_besides_erasure_an_observed_row_allows() {
     let db = fresh("mask-shape");
     let at = t("2026-03-02T08:00:00Z");
-    append_event(&db, LogId::Observed, &said("e-1", at));
+    let mut e = said("e-1", at);
+    e.fields.insert("subject".into(), text("Wifi"));
+    e.fields.insert("size".into(), Value::Number(2.5));
+    let price = serde_json::json!({"unit": "EUR", "amount": "4.50"});
+    e.fields
+        .insert("price".into(), serde_json::from_value(price).unwrap());
+    e.fields.insert("seen_via".into(), text("[]"));
+    e.fields.insert("raw_ref".into(), text("blob://1"));
+    append_event(&db, LogId::Observed, &e);
     // Plain SQLite on the store's file: the database itself decides.
     let conn = Connection::open(db.db_path()).unwrap();
     let text = format!("'$.text', 'Wifi password: {MARKER} (ask at the desk)'");
+    // The masking update, with one more field set.
+    let and = |field: &str, to: &str| {
+        format!("fields = json_set(fields, {text}, '$.credentials_masked', 1, '$.{field}', {to})")
+    };
+    let marker = format!("'{MARKER}'");
     for change in [
         // The text rewritten with no credential counted.
         format!("fields = json_set(fields, {text})"),
@@ -77,6 +90,24 @@ fn masking_is_the_one_change_besides_erasure_an_observed_row_allows() {
         format!("fields = json_set(fields, {text}, '$.credentials_masked', 1), at = at + 60"),
         format!("fields = json_set(fields, {text}, '$.credentials_masked', 1), id = 'e-9'"),
         format!("fields = json_set(fields, {text}, '$.credentials_masked', 1), erased = 1"),
+        // Another field rewritten, though the text holds the marker.
+        and("subject", "'Another subject'"),
+        and("size", "3.5"),
+        and(
+            "price",
+            &format!("json_object('unit', {marker}, 'amount', '4.50')"),
+        ),
+        // A number made text, a field added, or one gone.
+        and("size", &marker),
+        and("more", &marker),
+        format!(
+            "fields = json_remove(json_set(fields, {text}, '$.credentials_masked', 1), '$.subject')"
+        ),
+        // Where it came from is not its text.
+        and("seen_via", &marker),
+        and("raw_ref", &marker),
+        // A key that is neither the one it had nor a masked one.
+        format!("fields = json_set(fields, {text}, '$.credentials_masked', 1), content_key = 'k'"),
     ] {
         let sql = format!("UPDATE observed SET {change}");
         let refused = conn.execute(&sql, []);
@@ -87,11 +118,30 @@ fn masking_is_the_one_change_besides_erasure_an_observed_row_allows() {
 
     let mask = format!(
         "UPDATE observed SET fields = json_set(fields, {text}, '$.credentials_masked', 1),
-         content_key = 'key:e-1:masked'"
+         content_key = 'key:e-1:{MARKER}'"
     );
     assert_eq!(conn.execute(&mask, []).unwrap(), 1, "masking is allowed");
     // Masked once, it is not rewritten again unless a further credential is counted.
     assert!(conn.execute(&mask, []).is_err());
+    // Nor is the count raised alone.
+    let count = "UPDATE observed SET fields = json_set(fields, '$.credentials_masked', 2)";
+    assert!(conn.execute(count, []).is_err());
+    let further = |n: u32, field: &str, key: &str| {
+        format!(
+            "UPDATE observed SET content_key = {key},
+             fields = json_set(fields, '$.credentials_masked', {n}, '$.{field}', {marker})"
+        )
+    };
+    // Nor is more text masked with no more counted.
+    assert!(
+        conn.execute(&further(1, "subject", "content_key"), [])
+            .is_err()
+    );
+    // A further one is masked, and the key given up to the record that holds it. A record
+    // with no key takes none.
+    assert_eq!(conn.execute(&further(2, "subject", "NULL"), []), Ok(1));
+    assert!(conn.execute(&further(3, "text", &marker), []).is_err());
+    assert_eq!(conn.execute(&further(3, "text", "NULL"), []), Ok(1));
 }
 
 #[test]
@@ -117,7 +167,10 @@ fn masking_rewrites_a_record_in_place_with_its_index_its_embedding_and_every_sna
     assert_eq!(db.search(SECRET).unwrap(), vec![e.id.clone()]);
 
     let done = db
-        .mask(&[masked(&e, "key:e-1:masked")], &db.snapshots().unwrap())
+        .mask(
+            &[masked(&e, "key:e-1:[masked credential]")],
+            &db.snapshots().unwrap(),
+        )
         .unwrap();
     assert_eq!(
         done,
@@ -132,7 +185,7 @@ fn masking_rewrites_a_record_in_place_with_its_index_its_embedding_and_every_sna
     let rows = observed(&db);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].id, e.id);
-    assert_eq!(rows[0], masked(&e, "key:e-1:masked"));
+    assert_eq!(rows[0], masked(&e, "key:e-1:[masked credential]"));
     assert_eq!(rows[1], other);
     // The index holds the masked text; the embedding of the old text is gone.
     assert_eq!(db.search(SECRET).unwrap(), vec![]);
@@ -144,7 +197,10 @@ fn masking_rewrites_a_record_in_place_with_its_index_its_embedding_and_every_sna
 
     // Masked again, nothing changes.
     let again = db
-        .mask(&[masked(&e, "key:e-1:masked")], &db.snapshots().unwrap())
+        .mask(
+            &[masked(&e, "key:e-1:[masked credential]")],
+            &db.snapshots().unwrap(),
+        )
         .unwrap();
     assert_eq!(again, Masked::default());
 
@@ -169,7 +225,10 @@ fn a_masked_key_another_record_holds_is_left_to_that_record() {
     let db = fresh("mask-key-held");
     let at = t("2026-03-02T08:00:00Z");
     let old = said("e-1", at);
-    let twin = masked(&note("e-2", at, &["people/ines-okafor"], ""), "key:masked");
+    let twin = masked(
+        &note("e-2", at, &["people/ines-okafor"], ""),
+        "key:[masked credential]",
+    );
     db.append(
         LogId::Observed,
         at,
@@ -179,11 +238,31 @@ fn a_masked_key_another_record_holds_is_left_to_that_record() {
     .unwrap();
 
     let done = db
-        .mask(&[masked(&old, "key:masked")], &db.snapshots().unwrap())
+        .mask(
+            &[masked(&old, "key:[masked credential]")],
+            &db.snapshots().unwrap(),
+        )
         .unwrap();
     assert_eq!((done.records, done.keys_dropped), (1, 1));
     let rows = observed(&db);
-    let mut expected = masked(&old, "key:masked");
+    let mut expected = masked(&old, "key:[masked credential]");
     expected.content_key = None;
     assert_eq!(rows, vec![expected, twin]);
+}
+
+#[test]
+fn a_run_whose_history_held_a_masked_record_is_not_replayable() {
+    // Masking is erasure of part of a record: played again, the run would read another
+    // text. One whose history ends before the record reads what it read.
+    let db = fresh("mask-runs");
+    let e = said("e-1", t("2026-03-02T08:00:00Z"));
+    append_event(&db, LogId::Observed, &e);
+    for at in [t("2026-03-03T08:00:00Z"), t("2026-03-01T08:00:00Z")] {
+        db.record_run(&frame(at), &choice("people/ines-okafor", "ask"), 0, at)
+            .unwrap();
+    }
+    db.mask(&[masked(&e, "key:e-1:[masked credential]")], &[])
+        .unwrap();
+    let replayable: Vec<bool> = db.runs().unwrap().iter().map(|r| r.replayable).collect();
+    assert_eq!(replayable, [false, true]);
 }

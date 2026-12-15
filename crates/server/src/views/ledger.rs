@@ -230,10 +230,22 @@ struct Names<'w> {
 impl Names<'_> {
     /// A subject as the other screens name it. One with no name reads as its id.
     fn subject(&self, db: &Db, id: &EntityId) -> Result<String, String> {
-        let name = match self.world.filter(|w| w.entities.contains_key(id)) {
-            Some(world) => display_name(db, world, id).map_err(|e| e.to_string())?,
-            None => id.to_string(),
+        let Some(world) = self.world.filter(|w| w.entities.contains_key(id)) else {
+            return Ok(format::capital(id.as_str()));
         };
+        let name = display_name(db, world, id).map_err(|e| e.to_string())?;
+        // A bank key is not a display name, even when the import used it as the id.
+        if let Some(account) = world.entities[id].keys.get("account")
+            && (name == id.as_str() || name.trim() == account)
+        {
+            return Ok(
+                if account.len() > 4 && account.bytes().all(|b| b.is_ascii_digit()) {
+                    format!("Account ending in {}", &account[account.len() - 4..])
+                } else {
+                    "Account".into()
+                },
+            );
+        }
         Ok(if name == id.as_str() {
             format::capital(&name)
         } else {
@@ -456,8 +468,11 @@ fn lines(
             };
             format!("{subject}: {}", names.question(&question.template))
         };
-        let context = (!history.shown[index])
-            .then(|| "Saved but too uncertain to show at the time".to_owned());
+        // This is the forecast's calibration threshold, not a log of what
+        // Compare displayed or whether the advisor recommended an action.
+        let context = (!history.shown[index]
+            && matches!(f.distribution, Distribution::Outcomes(_)))
+        .then(|| "No single outcome cleared the confidence threshold when saved".to_owned());
         let (said_view, p) = said(&f.distribution, &question.answer);
         let due = format::moment(question.due, now);
         let base = |result: &'static str, version: usize| LedgerRow {
@@ -593,7 +608,12 @@ fn tiles(history: &History, now: Time) -> Tiles {
             Tile {
                 label: format!("Scored, last {PERIOD_DAYS} days"),
                 value: format::count(s.scored),
-                note: format!("{} shadow, {} other", s.shadow, s.other),
+                note: match (s.shadow, s.other) {
+                    (0, 0) => "No results scored yet".into(),
+                    (0, _) => "From decisions and other forecasts".into(),
+                    (n, 0) => format!("{n} automatic"),
+                    (n, m) => format!("{n} automatic · {m} other"),
+                },
             },
             Tile {
                 label: "Brier score".into(),

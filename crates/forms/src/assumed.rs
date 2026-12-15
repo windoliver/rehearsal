@@ -90,6 +90,10 @@ pub fn measure<'a>(def: &'a BehaviourDef, stated: Option<&'a AssumedRange>) -> &
         .map(|range| range.param.as_str())
         .filter(|name| !name.trim().is_empty())
         .or_else(|| text("measure"))
+        // A folder keeps the people pack it was set up with, which may have no `measure`.
+        .or_else(|| {
+            (def.behaviour.as_str() == "people/reply_assumed-v1").then_some("Time to reply")
+        })
         .unwrap_or(UNNAMED)
 }
 
