@@ -260,6 +260,9 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         let sit = &card.situation;
         let mut data = json!({"id":id,"settings":settings(s),"text":sit.text,"subject":sit.subject,
             "canRehearse":is_person(&w,&sit.subject),
+            // A person and a team can stand in one ask. Only a person can be rehearsed with.
+            "rehearsable":sit.choices.iter().filter(|c| is_person(&w,c.subject(&sit.subject)))
+                .map(|c| &c.choice).collect::<Vec<_>>(),
             "taken":sit.taken.as_ref().map(|t| json!({"choice":t.choice,"by":t.by})),
             "choices":sit.choices,"open":sit.state.pending() && now<=sit.deadline,
             "record":card.record,"note":sit.note,"methods":methods::applicable(s,&w,sit)?});
@@ -305,7 +308,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 // Use the saved setup even if a card or pack has since changed.
                 // Withheld runs must not reveal their inputs.
                 data["basis"] = json!({
-                    "classes": plan.frame.setup.behaviours.iter().map(|b| &b.class).collect::<Vec<_>>(),
+                    "classes": plan.behaviours().map(|b| &b.class).collect::<Vec<_>>(),
                     "measure": shown.sensitivity.weakest.as_ref().map(|w| w.name()),
                     "timing": plan.timing,
                     "sharedReply": plan.frame.setup.behaviours.iter()

@@ -391,6 +391,7 @@ impl Intake<'_> {
                 range,
                 prediction,
                 statements,
+                statuses: vec![],
                 closed: vec![],
                 links: vec![],
                 identifiers: input

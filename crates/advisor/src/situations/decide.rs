@@ -441,8 +441,8 @@ impl Advisor<'_> {
                 }
             };
             q.stimulus = Some(stimulus.clone());
-            let setup = if *template == plan.lead.question {
-                plan.frame.setup.clone()
+            let setup = if let Some(ranked) = plan.setups().find(|k| k.template == *template) {
+                ranked.clone()
             } else {
                 match SetupKey::for_template(&self.world.schema, template, &[], None, None) {
                     Ok(mut k) => {
@@ -661,8 +661,7 @@ impl Advisor<'_> {
         }
         let plan = runner.plan(job)?;
         let ledger = Ledger::read(self.db, now)?;
-        let setup = plan.frame.setup.digest();
-        card.record = Some(Record::of(&setup, ledger.track_record(&setup).as_ref()));
+        card.record = Some(Record::under(&plan, &ledger));
         card.withheld = self.withheld(&plan, now)?;
         if card.withheld.is_none() {
             for c in &mut card.choices {

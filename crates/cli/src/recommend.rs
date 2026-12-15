@@ -8,7 +8,8 @@
 //!   with why it is there and its share of runs, the pick only when it is earned, and the
 //!   line that says what would flip the lead.
 //! - `recommend "<your ask>" --candidate <entity> --candidate <entity> …`: whom to ask
-//!   (issue #134). The ask is put to two to four candidates, one choice each, compared
+//!   (issues #134 and #197). The ask is put to two to four candidates, each a person or
+//!   a team, one choice each, compared
 //!   on whether each replies inside the window, from their own record. One with no record
 //!   is held back, with the reason.
 //! - `take <situation> <choice>`: you are taking this choice (`other` for something not

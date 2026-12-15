@@ -83,6 +83,20 @@
   now: 2026-03-25T09:00:00Z
   read_to: 2026-03-25T09:00:00Z
   expect: {value: no decision}
+# Someone on the team replied the same afternoon.
+- question: people/team_replies_within-v1
+  subject: storage
+  opened: 2026-03-03T09:00:00Z
+  now: 2026-03-05T12:00:00Z
+  read_to: 2026-03-05T12:00:00Z
+  expect: {value: "yes"}
+# Nobody on it replied to the second ask, and every source is read past the due time.
+- question: people/team_replies_within-v1
+  subject: storage
+  opened: 2026-03-06T10:00:00Z
+  now: 2026-03-08T12:00:00Z
+  read_to: 2026-03-08T12:00:00Z
+  expect: {value: "no"}
 - question: people/meeting_decision-v1
   subject: planning
   opened: 2026-03-05T09:00:00Z

@@ -66,7 +66,34 @@ In **World → Found in your records**, choose **Look** to review the records be
 
 You can search for a confirmed value with `rehearsal map find C-harbor`. Use `rehearsal map about <entity> --json` to see the confirmation dates on the identifiers listed among the key statements.
 
-If a folder still uses work pack 0.1.0, upgrade it from the repository root with `rehearsal --data "$folder" pack add packs/work` before using the new project fields.
+Work pack 0.1.1 added these project fields and 0.1.3 adds `work/document`. Upgrade an older folder from the repository root with `rehearsal --data "$folder" pack add packs/work`.
+
+### Draft what stored records name
+
+An agent can draft the projects, teams, meetings and documents that records already in the folder name, and a status a record states. Take the record IDs from the import receipt or from `map … --json`.
+
+```json
+{
+  "things": [{
+    "kind": "project",
+    "name": "Harbor billing migration",
+    "summary": "Harbor billing migration moves every invoice to the new ledger.",
+    "records": [
+      {"record": "<record-id>", "excerpt": "Harbor billing migration moves every invoice"},
+      {"record": "<record-id>", "excerpt": "Harbor billing migration is blocked"}
+    ],
+    "identifiers": [{"field": "channel_id", "value": "C-harbor"}]
+  }],
+  "statuses": [{
+    "about": "Harbor billing migration", "status": "blocked",
+    "record": "<record-id>", "excerpt": "Harbor billing migration is blocked on the key rotation."
+  }]
+}
+```
+
+Run `rehearsal --data "$folder" intake draft drafts.json`, or use the MCP tool `draft_things`. Copy the name, summary and every excerpt exactly. Each thing needs two records. One draft that does not match its records refuses the file. A hand-in takes up to ten things and ten statuses. People are proposed from their addresses, so they are not drafted here.
+
+Review the drafts in **World → Found in your records**. **Look** opens the records, **Add** puts the thing in World with its identifiers, and **Ignore** stops it from being drafted again. A draft whose name is like an entity’s is under **The same thing twice?** instead, and waits for **Same thing**, **Part of** or **Different**. A status waits under **Statements to confirm** once its thing is in World. Confirming it adds a dated line to the card and changes no forecast.
 
 The preview lists a new name under `duplicates` when it may be something you already have: the same kind, and a name that is equal once case, punctuation and its own trailing acronym (such as HBM) are removed, or one name inside the other. Harbor billing and Harbor billing migration are such a pair. People are left out, because two people can share a name. Each pair comes with three choices. Copy one into a `duplicates` array in the file. `--apply` waits until every pair has one.
 

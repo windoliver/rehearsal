@@ -215,6 +215,7 @@ pub(super) fn view(
     overview["attached"] = json!(attached);
     overview["statements"] = json!(statements);
     overview["identifiers"] = json!(i.identifiers_of(p.entity.id.as_str()));
+    overview["statuses"] = json!(i.statuses_of(p.entity.id.as_str()));
     if let Some(kind) = i.schema.kinds.get(&p.entity.kind) {
         overview["identifierFields"] = json!(intake::identifiers::fields(kind).collect::<Vec<_>>());
     }
@@ -378,12 +379,12 @@ fn statements(
             };
             json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
         });
-    let identifiers = i.identifiers_of(p.entity.id.as_str());
-    let identifiers = identifiers.iter().map(|entry| {
-        json!({"then":entry.text(), "grounding":"assumed",
-            "at":entry.since, "basis":format!("Your statement · {}", entry.key.source)})
+    let confirmed = i.confirmed_of(p.entity.id.as_str());
+    let confirmed = confirmed.iter().map(|(text, at, source)| {
+        json!({"then":text, "grounding":"assumed",
+            "at":at, "basis":format!("Your statement · {source}")})
     });
-    held.chain(identifiers).chain(modelled).collect()
+    held.chain(confirmed).chain(modelled).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<Words>) -> Figure {

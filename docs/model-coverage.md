@@ -68,7 +68,7 @@ The [design](design.html) describes four classes in §02. The standard build reg
 | Entity | What the pack supplies | Important missing input |
 |---|---|---|
 | [Person](../packs/people/behaviours) | Reply assumptions, candidate timing and context models, records and user-correctable statements. | Comparable exchanges across threads. Working hours, load and weekend effects require suitable data and an active model. A guide cannot establish a personal characteristic. |
-| [Team or meeting](../packs/people/behaviours/team_decides.yaml) | Stated-range decisions. | A group decision rule and enough group outcomes to test it. A list of attendees alone says little about who decides. |
+| [Team or meeting](../packs/people/behaviours/team_decides.yaml) | Stated-range decisions, and a stated-range reply to an ask put to a team. | A group decision rule and enough group outcomes to test it. A list of attendees alone says little about who decides. |
 | [Project](../packs/work/behaviours) | Working-day schedules, delay timing and missed milestones. | Start, planned duration and actual completion. Some custom choices have no shared measurable outcome. |
 | [Order](../packs/delivery/behaviours/lead_time.yaml) or [money](../packs/money/behaviours) | Lead-time assumptions, account rules and amount models. | Dated quotes and receipts or an appropriate statement. These operate only on the fields defined in the pack. |
 | Site, environment or custom entity | A user-defined kind, observations, named links and numeric estimates with units. | Define an observable event, update rule, choices and settlement question for an executable scenario. See the [working Cedar Ridge example](custom-scenario.md) for a four-choice model of a new station type. |

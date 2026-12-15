@@ -44,8 +44,12 @@ type Question = {
   void: number;
   spread?: { unit: string; low: number; median: number; high: number };
 };
+type Anchor = { shares: Shares; scored: number };
 type Result = {
   choice: string;
+  /** The question it is ranked on, and your record for it, when not the lead's: a team beside a person. */
+  question?: string;
+  anchor?: Anchor;
   lead: { raw?: number; share: number; low: number; high: number };
   questions: Question[];
   failed: number;
@@ -59,6 +63,8 @@ export type Comparison = Base & {
   job?: string;
   subject: string;
   canRehearse: boolean;
+  /** The choices for a person: a team cannot be rehearsed with. */
+  rehearsable?: string[];
   subjectName?: string;
   participants?: Record<string, string>;
   text: string;
@@ -86,10 +92,11 @@ export type Comparison = Base & {
     choices: Result[];
     lead: { question: string; outcome: string };
     order?: { leader: string; runner_up: string; pairs: number; estimate: number; low: number; high: number; identical: boolean };
-    anchor?: { shares: Shares; scored: number };
+    anchor?: Anchor;
     unread: string[];
   };
 };
+const REPLIES = ["people/replies_within-v1", "people/team_replies_within-v1"];
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 function shares(s: Shares) {
   return Object.entries(s)
@@ -113,8 +120,11 @@ export function Outcomes({ v }: { v: Comparison }) {
   const shown = v.shown!;
   const name = (id: string) => sentence(v.choices.find((c) => c.choice === id)?.about ?? pretty(id));
   const question = (id: string) => sentence(v.questionText?.[id] ?? pretty(id));
-  const questions = [...new Set(shown.choices.flatMap((c) => c.questions.map((q) => q.template)))];
-  const other = questions.filter((id) => id !== shown.lead.question);
+  // The first row has each choice's own ranked question. The rest are listed below it.
+  const ranked = (c: Result) => c.question ?? shown.lead.question;
+  const other = [
+    ...new Set(shown.choices.flatMap((c) => c.questions.map((q) => q.template).filter((id) => id !== ranked(c)))),
+  ];
   const sharedReply =
     v.basis?.sharedReply && shown.lead.question === "people/replies_within-v1" &&
     ["people/person_send_now", "people/person_ask_them"].every(id => shown.choices.some(c => c.choice === id));
@@ -158,6 +168,7 @@ export function Outcomes({ v }: { v: Comparison }) {
         (c, i) =>
           c.done ? (
             <>
+              {c.question && <small>{question(c.question)}</small>}
               <div className="cell">
                 <IntervalBar
                   series={series(i)}
@@ -173,7 +184,7 @@ export function Outcomes({ v }: { v: Comparison }) {
                 80% interval · {percent(c.lead.low)}–{percent(c.lead.high)}%
               </small>
               {c.questions
-                .filter((q) => q.template === shown.lead.question)
+                .filter((q) => q.template === ranked(c))
                 .map((q) => (
                   <small key={q.template}>{answers(q, shown.lead.outcome)}</small>
                 ))}
@@ -257,7 +268,7 @@ function ComparisonBasis({ v }: { v: Comparison }) {
   const timing = v.basis?.timing;
   const classes = v.basis?.classes ?? [];
   const goal = sentence(v.questionText?.[shown.lead.question] || pretty(shown.lead.question));
-  const reply = v.canRehearse && shown.lead.question.startsWith("people/repl");
+  const reply = REPLIES.includes(shown.lead.question) || (v.canRehearse && shown.lead.question.startsWith("people/repl"));
   const assumed = classes.includes("assumed");
   const unit = timing && (timing.delay === 1 ? timing.unit.replace(/s$/, "") : timing.unit);
   const assumption = timing
@@ -331,6 +342,10 @@ export function LiveCompare({ id }: { id: string }) {
       : v?.taken?.choice ?? v?.choices[0]?.choice;
   const shown = v?.shown,
     p = v?.progress;
+  // Your record for each question the choices are ranked on.
+  const records: [string, Anchor | undefined][] = shown ? [[shown.lead.question, shown.anchor]] : [];
+  for (const { question, anchor } of shown?.choices ?? [])
+    if (question && !records.some(([id]) => id === question)) records.push([question, anchor]);
   const played = v?.choices.filter((c) => c.opens.length > 0 && !c.candidate?.held_back) ?? [];
   const failed = p?.state === "done" && p.runs.failed > 0 && !shown?.choices.some(c => c.done > 0);
   const pair = !failed && !p?.partial && p?.state === "done" ? shown?.order : undefined;
@@ -419,11 +434,21 @@ export function LiveCompare({ id }: { id: string }) {
                 {shown && (
                   <div>
                     <b>Your own record</b>
-                    <small>
-                      {shown.anchor?.scored
-                        ? shown.anchor.scored + " scored · " + shares(shown.anchor.shares)
-                        : "No scored outcomes for this question yet."}
-                    </small>
+                    {records.length > 1 && shown.anchor?.scored ? (
+                      records.map(([id, a]) => (
+                        <small key={id}>
+                          {sentence(v.questionText?.[id] ?? pretty(id))} · {a!.scored} scored · {shares(a!.shares)}
+                        </small>
+                      ))
+                    ) : (
+                      <small>
+                        {shown.anchor?.scored
+                          ? shown.anchor.scored + " scored · " + shares(shown.anchor.shares)
+                          : records.length > 1
+                            ? "At least one of these questions has no scored outcomes yet."
+                            : "No scored outcomes for this question yet."}
+                      </small>
+                    )}
                   </div>
                 )}
                 {shown?.choices.some((c) => c.done) && (
@@ -583,7 +608,7 @@ export function LiveCompare({ id }: { id: string }) {
                         Open the runs
                       </Link>
                     )}
-                    {v.canRehearse && c.role !== "do_nothing" && (
+                    {(v.rehearsable?.includes(c.choice) ?? v.canRehearse) && c.role !== "do_nothing" && (
                       <Link className="btn" href={practise(c.candidate?.subject ?? v.subject, id, c)}>
                         Rehearse
                       </Link>
@@ -614,7 +639,7 @@ export function LiveCompare({ id }: { id: string }) {
                       <RunMatrix key={v.job} paths={c.paths} outcome={shown.lead.outcome !== "yes"
                         ? sentence(pretty(shown.lead.outcome))
                         : shown.lead.question === "fieldsite/arrived-v1" ? "On time"
-                        : shown.lead.question === "people/replies_within-v1" ? "Reply in time" : "Yes"}/>
+                        : REPLIES.includes(c.question ?? shown.lead.question) ? "Reply in time" : "Yes"}/>
                       <span>
                         {c.paths.why
                           ? pathSummary(c.paths.why, v.participants)
@@ -626,7 +651,7 @@ export function LiveCompare({ id }: { id: string }) {
                   ))}
                 </ul>
               </Section>
-              <Section id="compare.trust" title={v.subjectName ? "How far to trust this · " + v.subjectName : "How far to trust this"}>
+              <Section id="compare.trust" title={v.subjectName && records.length < 2 ? "How far to trust this · " + v.subjectName : "How far to trust this"}>
                 {v.canRehearse && v.weakest && (
                   <p>
                     <b>Least certain model · {v.weakest.name}</b>

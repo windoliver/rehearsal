@@ -12,6 +12,10 @@
 //! - The lead outcome's 80% interval comes from resampling the runs, is shrunk by the
 //!   same weight, and is widened on each side by the calibration error on past
 //!   forecasts of the template.
+//! - When the choices ask a person and a team, each is ranked on its own question, and
+//!   shrinks toward your record for that question. If one of those questions has no
+//!   scored record, none of them is shrunk, so no shrunk share is ranked against one as
+//!   played.
 //! - Paths are grouped after the fact by what happened in each run, ignoring when; the
 //!   result says at which step the runs split, and how.
 //! - Sensitivity: the lead under the weakest input at each end of its range, and under
@@ -129,6 +133,11 @@ pub struct Paths {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChoiceShown {
     pub choice: ChoiceTemplateId,
+    /// The question it is ranked on, when that is not the lead's, and your record for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionTemplateId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
     pub asked: u32,
     pub done: u32,
     pub failed: u32,
@@ -280,6 +289,7 @@ fn pct(x: f64) -> String {
 
 /// The shares of one choice's runs in one variant.
 struct Tally<'a> {
+    choice: usize,
     seeds: Vec<&'a SeedNow<'a>>,
 }
 
@@ -292,7 +302,7 @@ impl<'a> Tally<'a> {
             .filter(|s| ended(s))
             .filter(|s| !(input.drop_failed && s.state == SeedState::Failed))
             .collect();
-        Tally { seeds }
+        Tally { choice, seeds }
     }
 
     fn n(&self) -> usize {
@@ -351,7 +361,7 @@ fn shrunk(records: &Records, template: &QuestionTemplateId, outcome: &str, share
 fn score(input: &Inputs, tally: &Tally) -> f64 {
     input
         .plan
-        .weights()
+        .weights_for(tally.choice)
         .iter()
         .map(|(t, o, w)| w * shrunk(input.records, t, o, tally.share(t, o)))
         .sum()
@@ -427,7 +437,7 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
 /// the calibration error.
 fn lead(input: &Inputs, tally: &Tally, seed: u64) -> LeadShown {
     let plan = input.plan;
-    let (t, o) = (&plan.lead.question, plan.lead.outcome.as_str());
+    let (t, o) = (plan.ranked(tally.choice), plan.lead.outcome.as_str());
     let hits = tally.hits(t, o);
     let raw = tally.share(t, o);
     let share = shrunk(input.records, t, o, raw);
@@ -457,9 +467,9 @@ pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
         return None;
     }
     let mut ranked = Vec::new();
-    let weights = plan.weights();
     let mut count = None;
     for i in 0..plan.choices.len() {
+        let weights = plan.weights_for(i);
         let mut tally = Tally::of(input, Variant::Base, i);
         let n = tally.n() as u32;
         if !scheduled(n) || count.replace(n).is_some_and(|prev| prev != n) {
@@ -486,10 +496,10 @@ pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
     }
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
     let scores = |tally: &Tally| {
-        // Shrinkage towards a shared anchor is affine, so the mean of
+        // Shrinkage towards one question's anchor is affine, so the mean of
         // these scores equals the adjusted score used above.
         let mut scores = vec![0.0; tally.n()];
-        for (question, outcome, weight) in &weights {
+        for (question, outcome, weight) in &plan.weights_for(tally.choice) {
             for (total, hit) in scores.iter_mut().zip(tally.hits(question, outcome)) {
                 *total +=
                     weight * shrunk(input.records, question, outcome, f64::from(u8::from(hit)));
@@ -516,7 +526,7 @@ pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
 pub(crate) fn lead_known_within(input: &Inputs) -> Option<f64> {
     let plan = input.plan;
     let tally = Tally::of(input, Variant::Base, 0);
-    let hits = tally.hits(&plan.lead.question, &plan.lead.outcome);
+    let hits = tally.hits(plan.ranked(tally.choice), &plan.lead.outcome);
     let i = share_interval(&hits, 0.0, INTERVAL_LEVEL, RESAMPLES, plan.frame.seed).ok()?;
     Some((i.estimate - i.low).max(i.high - i.estimate))
 }
@@ -536,7 +546,7 @@ fn paths(input: &Inputs, tally: &Tally) -> Paths {
         };
         let steps: Vec<String> = kept.events.iter().map(step_name).collect();
         let hit = matches!(
-            kept.answers.get(plan.lead.question.as_str()),
+            kept.answers.get(plan.ranked(tally.choice).as_str()),
             Some(Answer::Value(Value::Text(t))) if *t == plan.lead.outcome
         );
         let g = groups.entry(steps).or_default();
@@ -607,7 +617,7 @@ fn flip(
         value,
         shares: tallies
             .iter()
-            .map(|t| t.share(&plan.lead.question, &plan.lead.outcome))
+            .map(|t| t.share(plan.ranked(t.choice), &plan.lead.outcome))
             .collect(),
         flips: leader != *base,
         leader,
@@ -646,8 +656,11 @@ pub(crate) fn shown(input: &Inputs) -> Shown {
             .collect();
         let score_of = score(input, &tally);
         scores.push((tally.n() > 0).then_some(score_of));
+        let own = Some(plan.ranked(c)).filter(|q| **q != plan.lead.question);
         choices.push(ChoiceShown {
             choice: plan.name(c),
+            question: own.cloned(),
+            anchor: own.and_then(|q| input.records.get(q)).cloned(),
             asked: if input.drop_failed {
                 (mine.len() - with(SeedState::Failed).len()) as u32
             } else {
@@ -678,7 +691,7 @@ pub(crate) fn shown(input: &Inputs) -> Shown {
                 .map(|c| {
                     let tally = Tally::of(input, Variant::Base, c);
                     (tally.n() > 0).then(|| {
-                        weights
+                        plan.weights_for(c)
                             .iter()
                             .enumerate()
                             .map(|(j, (t, o, w))| {
@@ -803,15 +816,10 @@ fn words(plan: &Plan, s: &Shown) -> Vec<String> {
             r.asked
         ));
     }
-    let question = plan
-        .questions
-        .iter()
-        .flatten()
-        .find(|q| q.template == plan.lead.question);
-    let asked_as = question.map_or(String::new(), |q| format!(" ({})", q.template));
     for c in &s.choices {
+        let asked_as = c.question.as_ref().unwrap_or(&plan.lead.question);
         let mut line = format!(
-            "{}: `{}`{asked_as} in {} of runs, 80% interval {} to {}.",
+            "{}: `{}` ({asked_as}) in {} of runs, 80% interval {} to {}.",
             c.choice,
             plan.lead.outcome,
             pct(c.lead.share),
@@ -826,7 +834,27 @@ fn words(plan: &Plan, s: &Shown) -> Vec<String> {
         }
         out.push(line);
     }
+    let mut others: Vec<(&QuestionTemplateId, &Anchor)> = Vec::new();
+    for c in &s.choices {
+        if let (Some(q), Some(a)) = (&c.question, &c.anchor)
+            && !others.iter().any(|(have, _)| *have == q)
+        {
+            others.push((q, a));
+        }
+    }
     match &s.anchor {
+        Some(a) if !others.is_empty() => {
+            for a in std::iter::once(a).chain(others.iter().map(|(_, a)| *a)) {
+                out.push(format!(
+                    "Shares of {} are shrunk toward your record for it ({} of past questions `{}`) by the weight {:.2}, from {} scored forecasts.",
+                    a.template,
+                    pct(a.shares.get(&plan.lead.outcome).copied().unwrap_or(0.0)),
+                    plan.lead.outcome,
+                    a.weight,
+                    a.scored
+                ));
+            }
+        }
         Some(a) => out.push(format!(
             "Every share is shrunk toward your record for {} ({} of past questions `{}`) by the same weight, {:.2}, from {} scored forecasts.",
             a.template,
@@ -835,10 +863,14 @@ fn words(plan: &Plan, s: &Shown) -> Vec<String> {
             a.weight,
             a.scored
         )),
-        None => out.push(format!(
+        None if plan.also.is_empty() => out.push(format!(
             "No scored record for {} yet, so no share is shrunk toward one.",
             plan.lead.question
         )),
+        None => out.push(
+            "A question the choices are ranked on has no scored record yet, so no share is shrunk toward one."
+                .into(),
+        ),
     }
     if s.order.as_ref().is_some_and(PairedOrder::clear) {
         out.push(

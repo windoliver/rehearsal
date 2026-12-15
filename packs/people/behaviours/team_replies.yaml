@@ -1,0 +1,17 @@
+# Whether and when anyone on a team replies to an ask put to the whole team: an
+# assumption, the weakest class. No figures for teams were found to start from, so these
+# are the ones stated for one person, and a team and a person with the same record are
+# played alike. A team compared as a candidate is played at the share of your own past
+# asks it answered, never at this chance.
+behaviour: people/team_replies-v1
+kind: people/team
+about: a question put to the team is answered by someone on it with the chance you state, after a delay you state
+governs: {event: people/team_replied}
+form: stated_range
+form_version: "1"
+grounding: assumed
+on: [people/question, people/team_asked]
+emits: [people/team_replied]
+settable: [chance]
+params: {chance: 0.5, delay: 1, unit: hours, measure: Time until someone on the team replies}
+assumed: {param: delay, low: 0.25, best: 1, high: 24, sure: 0.8}
