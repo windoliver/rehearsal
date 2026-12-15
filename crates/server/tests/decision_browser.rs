@@ -111,6 +111,7 @@ fn decision_server() {
             server::ingest_routes::routes::<ingest::Unwired>(),
             server::situations::routes::<ingest::Unwired>(),
             server::rehearse::routes::<ingest::Unwired, Voiced>(),
+            server::confirmed_draft::routes(),
             server::delivery::routes(),
             server::commitments_routes::routes(),
             server::judge_routes::routes(),
@@ -162,6 +163,44 @@ fn decision_server() {
                     .unwrap();
             }
             "count" => (),
+            // Ann's ask by mail has waited three days, for #232.
+            "ask" => {
+                use kernel::api::{Cursor, LogId, Row, Store};
+                use kernel::nouns::{Event, SourceId, Span, Value};
+                let now = clock.now();
+                let text = |s: &str| Value::Text(s.to_owned());
+                let mut ask = Event::draft(
+                    "message",
+                    now.plus(Span(-3 * 86_400)),
+                    vec![],
+                    [
+                        ("sender_id", text("ann")),
+                        ("recipients", text(r#"{"to":["sam"],"cc":[]}"#)),
+                        ("thread_id", text("launch-dates")),
+                        ("subject", text("Launch dates")),
+                        ("body_text", text("Could you send me the launch dates?")),
+                        ("is_from_self", Value::Bool(false)),
+                        (
+                            "seen_via",
+                            text(r#"[{"source":"mail","account_id":"sam","native_id":"ask-1"}]"#),
+                        ),
+                    ]
+                    .map(|(k, v)| (k.to_owned(), v))
+                    .into(),
+                );
+                ask.id = "ask-1".into();
+                ask.recorded_at = now;
+                let read = Cursor {
+                    source: SourceId::new("mail"),
+                    position: "1".into(),
+                    watermark: now,
+                };
+                db.append(LogId::Observed, now, &[Row::Event(ask)], Some(&read))
+                    .unwrap();
+                std::fs::write(root.join("settings.toml"), rehearse_support::HOSTED).unwrap();
+                let pass = server::situations::jobs().jobs.remove(0);
+                (pass.run)(&schedule::JobContext::new(&db, now)).unwrap();
+            }
             "pause" => PAUSE.store(true, Ordering::Release),
             "resume" => PAUSE.store(false, Ordering::Release),
             "check-history" => {

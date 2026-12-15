@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 5,
+        "version": 6,
         "description": "Ten entities of six kinds. You report to Maya, own the Atlas project and are tenant of a lease. Priya is product manager of Atlas. Atlas depends on the Storage team, which Daniel leads. The vendor Northwind supplies Atlas and is paid from the Ops budget account. The Checking account pays the lease.",
         "start": "maya",
         "caps": {
@@ -424,6 +424,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -437,6 +438,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -450,6 +452,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -463,6 +466,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -476,6 +480,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -489,6 +494,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -502,6 +508,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -515,6 +522,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -528,6 +536,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           }
         ],
@@ -720,6 +729,11 @@
             "items": []
           },
           "much_depends": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "should_talk": {
             "total": 0,
             "first": 3,
             "items": []

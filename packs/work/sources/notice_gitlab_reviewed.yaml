@@ -1,0 +1,13 @@
+# A review on GitLab: the change was approved, or a reviewer submitted their comments.
+source: work/notice_gitlab_reviewed
+about: GitLab's notice that a change was approved or reviewed
+event: work/reviewed
+mail:
+  Automated: '.'
+  Body: '(?ms)^Merge request (?:![0-9]+ was approved by [^\n]+\n.*?)?https?://[^/\s]+/(?P<project>[^\s()]+?)/-/merge_requests/(?P<number>[0-9]+)'
+join:
+  change: '{project}!{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+key: [change, Date]

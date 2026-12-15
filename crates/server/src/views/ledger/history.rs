@@ -26,14 +26,7 @@ pub(super) struct History {
 impl History {
     pub fn read(db: &Db, now: Time) -> Result<Self, String> {
         let ledger = Ledger::read(db, now).map_err(|e| e.0)?;
-        let mut live: Vec<_> = ledger
-            .forecasts()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, f)| is_live(f).then_some(i))
-            .collect();
-        // Stable sort preserves append order for ties, as in Ledger::rows.
-        live.sort_by_key(|&i| ledger.forecasts()[i].committed_at);
+        let live = live(&ledger);
         Ok(Self {
             shown: visibility(&ledger, &live),
             summary: ledger.summary(now, PERIOD_DAYS),
@@ -42,6 +35,19 @@ impl History {
             live,
         })
     }
+}
+
+/// Where each live forecast is in the append order, oldest commit first.
+pub(super) fn live(ledger: &Ledger) -> Vec<usize> {
+    let mut live: Vec<_> = ledger
+        .forecasts()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| is_live(f).then_some(i))
+        .collect();
+    // Stable sort preserves append order for ties, as in Ledger::rows.
+    live.sort_by_key(|&i| ledger.forecasts()[i].committed_at);
+    live
 }
 
 /// A cache belongs to a single server's routes. The database mutex protects

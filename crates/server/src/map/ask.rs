@@ -6,7 +6,7 @@
 //! `context`: an entity kept on this machine is counted and not named, and the address
 //! opens it on the screen. No text of a record is in an answer.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use anyhow::{Context, Result, bail, ensure};
 use intake::Intake;
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::filter::{Filter, Knowns, Strength, same};
 use super::leads::{self, Lead};
 use super::{
-    CAPS, Details, Known, Link, Linked, Model, Node, State, Totals, VERSION, is_quiet,
+    CAPS, Common, Details, Known, Link, Linked, Model, Node, State, Totals, VERSION, is_quiet,
     most_important, plain, quiet_before, rank,
 };
 use crate::Shared;
@@ -106,7 +106,7 @@ pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Leads,
         name: "leads",
-        about: "Worth a look, not facts. `lead` is missing_link, not_in_world or much_depends. One you ignored or drafted is left out.",
+        about: "Worth a look, not facts. `lead` is missing_link, not_in_world, much_depends or should_talk. One you ignored or drafted is left out.",
         needs: &[],
         takes: &["lead", "kind", "group", "limit"],
     },
@@ -328,6 +328,8 @@ pub struct Tie {
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
+    /// What other records of the two both hold.
+    pub common: Option<Common>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -714,20 +716,11 @@ impl<'m> Asked<'m, '_> {
         Ok(out)
     }
 
-    /// Use the same kinds as the cards, including those from another pack.
-    fn people(&self) -> BTreeSet<&'m str> {
-        let world = self.i.world();
-        self.nodes
-            .keys()
-            .copied()
-            .filter(|id| advisor::rehearse::is_person(&world, &self.i.profiles[*id].entity.id))
-            .collect()
-    }
-
     fn both_ways(&self) -> Answer {
         let mut out = self.blank("Both ways · open asks".into(), None, None);
         let mut open: Vec<_> = self
-            .people()
+            .model
+            .people(self.i)
             .into_iter()
             .map(|id| self.nodes[id])
             .filter(|n| n.totals.promises > 0)
@@ -758,7 +751,7 @@ impl<'m> Asked<'m, '_> {
     fn passes_through(&self) -> Result<Answer> {
         let mut out = self.blank("Passes through".into(), None, None);
         out.note = Some("Each lead counts pairs who appear separately with someone in common. The records cannot show whether anyone passed a request along.".into());
-        let people = self.people();
+        let people = self.model.people(self.i);
         let mut on: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for n in self.model.lead_records(self.s)? {
             for id in self.model.names(n).filter(|id| people.contains(id)) {
@@ -943,7 +936,7 @@ impl<'m> Asked<'m, '_> {
     }
 
     /// The links of one entity: those you confirmed, those waiting for you, then those with
-    /// the most records.
+    /// the most records together, then those with the most in common.
     fn ties(&self, id: &str, wanted: impl Fn(&Linked) -> bool, out: &mut Answer) {
         let mut links = self.model.links_of(self.i, id);
         links.retain(wanted);
@@ -952,9 +945,9 @@ impl<'m> Asked<'m, '_> {
         out.withheld = out.matched - links.len();
         links.sort_by(|a, b| {
             let first = |l: &Linked| match l.known {
-                Known::Confirmed => (2, l.records),
-                Known::Assumed => (1, l.records),
-                Known::Observed => (0, l.records),
+                Known::Confirmed => (2, l.weight()),
+                Known::Assumed => (1, l.weight()),
+                Known::Observed => (0, l.weight()),
             };
             first(b)
                 .cmp(&first(a))
@@ -978,6 +971,7 @@ impl<'m> Asked<'m, '_> {
                 strength: l.strength,
                 since: l.since,
                 records: l.records,
+                common: l.common,
             }
         };
         out.links = links.into_iter().map(tie).collect();
@@ -1009,6 +1003,7 @@ impl<'m> Asked<'m, '_> {
             strength: l.strength.clone(),
             since: l.since.clone(),
             records: l.records,
+            common: l.common.clone(),
         };
         out.paths = open
             .into_iter()

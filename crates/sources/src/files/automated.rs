@@ -1,5 +1,6 @@
 //! Machine senders (issue #128, sentence 1): a message is marked automated when its mail
-//! headers say a machine sent it (`Auto-Submitted`, `List-Id`, `Precedence: bulk`), when
+//! headers say a machine sent it (`Auto-Submitted`, `List-Id`, `Precedence: bulk`, or a
+//! code host's own header: issue #233), when
 //! its sender is a no-reply or bot address, or when a chat message carries a bot id.
 //!
 //! The mark is the reason in a few words. The envelope keeps it on the record as
@@ -12,9 +13,19 @@ pub const BOT_ID: &str = "bot id";
 /// The reason a handed-in record is marked: the agent that read it said so.
 pub const AGENT: &str = "marked by the agent";
 
+/// The headers a code host puts on its notices, whatever address it sends from: why it
+/// wrote to you, when it says, else the project. The mark names the header and the
+/// reason, and a pack's mail layouts read it.
+const HOST: [&str; 3] = [
+    "X-GitLab-NotificationReason",
+    "X-GitHub-Reason",
+    "X-GitLab-Project",
+];
+
 /// Why mail headers say a machine sent the message, if they do. `header` gives a
 /// header's raw value by name.
 ///
+/// - A code host's own header ([`HOST`]).
 /// - `Auto-Submitted` with any value but `no` (RFC 3834).
 /// - `List-Id`: sent through a mailing list (RFC 2919).
 /// - `Precedence: bulk`, `list` or `junk`.
@@ -30,6 +41,15 @@ pub fn by_headers(header: impl Fn(&'static str) -> Option<String>) -> Option<Str
             })
             .filter(|v| !v.is_empty())
     };
+    for name in HOST {
+        if let Some(v) = value(name) {
+            return Some(if name == "X-GitLab-Project" {
+                name.to_owned()
+            } else {
+                format!("{name}: {v}")
+            });
+        }
+    }
     if let Some(v) = value("Auto-Submitted")
         && v != "no"
     {
@@ -88,6 +108,19 @@ mod tests {
             Some("Auto-Submitted: auto-replied")
         );
         assert_eq!(says(&[("Auto-Submitted", "no")]), None);
+        assert_eq!(
+            says(&[
+                ("Auto-Submitted", "auto-generated"),
+                ("X-GitLab-Project", "atlas"),
+                ("X-GitLab-NotificationReason", "review_requested"),
+            ])
+            .as_deref(),
+            Some("X-GitLab-NotificationReason: review_requested")
+        );
+        assert_eq!(
+            says(&[("X-GitLab-Project", "atlas")]).as_deref(),
+            Some("X-GitLab-Project")
+        );
         assert_eq!(
             says(&[("List-Id", "<builds.code.test>")]).as_deref(),
             Some("List-Id")

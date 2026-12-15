@@ -1,8 +1,9 @@
 # A code host's notices, read from the messages in your mail or in a hand-off (#131).
 # These layouts are written for an invented host that sends from
 # notices@code.example.invalid, names a change as group/repo!number, and writes one
-# line a notice, such as "dan asked you to review storage/atlas!42." A real host words
-# its notices its own way: copy these layouts and change the patterns to match.
+# line a notice, such as "dan asked you to review storage/atlas!42." The layouts for
+# GitHub and GitLab are beside them. For any other host, copy these and change the
+# patterns to match.
 #
 # A review asked of you: the notice is sent to you, so its first recipient is the
 # person the review is asked of.

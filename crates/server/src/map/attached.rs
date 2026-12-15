@@ -71,9 +71,10 @@ impl Window {
     }
 }
 
-/// The links you gave a strength, by it. Then those you gave none, then those only seen, by
-/// their records. Of two as strong, the one to what matters more: `place` is its rank.
-fn strongest_first(l: &Linked, place: usize) -> (usize, Reverse<usize>, usize) {
+/// The links you gave a strength, by it. Then those you gave none, then those only seen:
+/// the ones with the most records together, then those with the most in common. Of two as
+/// strong, the one to what matters more: `place` is its rank.
+fn strongest_first(l: &Linked, place: usize) -> (usize, Reverse<(usize, usize)>, usize) {
     let seen = l.known == super::Known::Observed;
     let known = match (l.known, l.strength.as_deref()) {
         (super::Known::Observed, _) => 4,
@@ -82,7 +83,11 @@ fn strongest_first(l: &Linked, place: usize) -> (usize, Reverse<usize>, usize) {
         (_, Some("weak")) => 2,
         _ => 3,
     };
-    (known, Reverse(if seen { l.records } else { 0 }), place)
+    (
+        known,
+        Reverse(if seen { l.weight() } else { (0, 0) }),
+        place,
+    )
 }
 
 impl<'a> Model<'a> {
