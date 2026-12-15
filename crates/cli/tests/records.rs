@@ -189,8 +189,21 @@ fn sync_finds_asks_even_when_no_source_reads_by_itself() {
         assert!(start.elapsed().as_secs() < 30, "waiting for the first tick");
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    let path =
+    // Mail 14 days old when first read is not read for asks, so the sample moves from its
+    // own Monday to the last one.
+    let sample =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/tests/fixtures/mail/asks.mbox");
+    let sample = fs::read_to_string(sample).unwrap();
+    assert_eq!(sample.matches("Mon, 30 Nov 2026").count(), 3);
+    let now = jiff::Timestamp::now().as_second();
+    let monday = (1..=7)
+        .map(|days| jiff::Timestamp::from_second(now - days * 86_400).unwrap())
+        .map(|day| day.strftime("%a, %d %b %Y").to_string())
+        .find(|day| day.starts_with("Mon"))
+        .unwrap();
+    let mail = tempfile::tempdir().unwrap();
+    let path = mail.path().join("asks.mbox");
+    fs::write(&path, sample.replace("Mon, 30 Nov 2026", &monday)).unwrap();
     ok(rehearsal(
         root,
         &["add", path.to_str().unwrap(), "--me", "sam@example.invalid"],
