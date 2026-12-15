@@ -1,20 +1,24 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
 // Choosing an entity expands it in place (#165): Attached.tsx draws what is attached.
-import { useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
+import { date, day } from "../time";
 import { pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
-import type { Attached, EntityView, Graph, GraphNode, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
-import { attachment, Ring, stamp, visibleGroup, type Expanded } from "./Attached";
-import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
+import { Rich } from "../parts/Rich";
+import type { Attached, EntityView, Graph, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
+import { attachment, Ring, visibleGroup, type Expanded } from "./Attached";
+import { recordName, sharedRecords, shortLabel, since } from "./Connections";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
+import { leadWhy } from "./Leads";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
+import { AboutLink, arrow, FILTERS, Legend, LinkFilters, mapUrl, useDrawn, type Drawn } from "./links";
 import "../styles/knowledge.css";
 
-const focusUrl = (id: string, quiet = false) => "/world?focus=" + encodeURIComponent(id) + (quiet ? "&quiet=1" : "");
+const focused = (id: string, quiet = false) => "focus=" + encodeURIComponent(id) + (quiet ? "&quiet=1" : "");
 const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
 
 /**
@@ -29,6 +33,9 @@ function useAnswer(search: string) {
     fields.delete("focus");
     fields.delete("quiet");
     if (focus) fields.set("entity", focus);
+    // The other filters are the question's own only when it asks for links.
+    const own = fields.get("ask") === "links";
+    for (const name of FILTERS) if (!own || name === "touches") fields.delete(name);
     return "?" + fields.toString();
   }, [search]);
   const view = useView<MapView>("map", undefined, undefined, read, asked && served("map"));
@@ -46,12 +53,12 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
   const params = new URLSearchParams(address);
   const mine = params.has("me");
   const requested = params.get("focus");
-  const [models, showModels] = useState(true);
   const answer = useAnswer(address);
   const question = params.get("ask")?.replaceAll("-", "_");
   const asks = question === "both_ways" || question === "passes_through";
   const [query, search] = useState(params.get("words") ?? "");
   const [browsing, browse] = useState(false);
+  const [drawn, setDrawn] = useState<Drawn[]>([]);
   const first = answer?.status === "ready" ? listed(answer.data)[0]?.id : undefined;
   const start = requested === null || mine ? first ?? graph.start : requested;
   const focus = graph.nodes.find((n) => n.id === start);
@@ -63,7 +70,15 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
   const quiet = graph.nodes.filter((n) => n.state === "quiet" && (!contactIds || contactIds.has(n.id)));
   const nodes = showQuiet ? graph.nodes : graph.nodes.filter((n) => n.state === "active");
   const visible = new Map(nodes.map((n) => [n.id, n]));
-  const confirmed = graph.links.filter((l) => l.known === "confirmed" && visible.has(l.from) && visible.has(l.to));
+  // Drafts too. The grid keeps a hidden link's place, so it gets every one.
+  const stated = graph.links.filter((l) => l.known !== "observed" && visible.has(l.from) && visible.has(l.to));
+  // "Model links" is the filter by how a link is known, with one press.
+  const models = params.get("known") !== "observed";
+  function toggleModels() {
+    if (models) params.set("known", "observed");
+    else params.delete("known");
+    navigate(params.size ? "/world?" + params : "/world");
+  }
   const words = query.trim().toLowerCase();
   const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(words));
   function toggleQuiet() {
@@ -78,20 +93,20 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
   function visit(id: string) {
     search("");
     browse(false);
-    navigate(focusUrl(id, showQuiet && !answer));
+    navigate(mapUrl(address, focused(id, showQuiet && !answer)));
   }
-  const otherView = mine ? (showQuiet ? "/world?quiet=1" : "/world") : (showQuiet ? "/world?me&quiet=1" : "/world?me");
+  const otherView = mapUrl(address, [mine ? "" : "me", showQuiet ? "quiet=1" : ""].filter(Boolean).join("&"));
   let drawing: ReactNode;
   if (mine) {
     const contacts = graph.contacts.flatMap((id) => visible.get(id) ?? []);
-    drawing = <MyConnections contacts={contacts} caps={graph.caps} hidden={!showQuiet && quiet.length > 0} />;
+    drawing = <MyConnections contacts={contacts} caps={graph.caps} hidden={!showQuiet && quiet.length > 0} onDraw={setDrawn} />;
   } else if (!focus || !visible.has(focus.id)) {
     drawing = <p role="status">No active entities. Search or show quiet entities to explore the map.</p>;
   } else if (Grid) {
     const description = nodes.length === graph.nodes.length ? graph.description : nodes.map((n) => n.name).join(", ");
-    drawing = <Grid g={{ ...graph, nodes, links: confirmed, description }} />;
+    drawing = <Grid g={{ ...graph, nodes, links: stated, description }} />;
   } else {
-    drawing = <Neighbourhood models={models} key={focus.id} focus={focus} visible={visible} showQuiet={showQuiet} caps={graph.caps} visit={visit} focusPin={requested !== null && !browsing} />;
+    drawing = <Neighbourhood key={focus.id} focus={focus} visible={visible} showQuiet={showQuiet} caps={graph.caps} visit={visit} onDraw={setDrawn} focusPin={requested !== null && !browsing} />;
   }
   return (
     <div className="km">
@@ -130,16 +145,14 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
                 <Link href="/world?ask=passes_through" aria-current={question === "passes_through" ? "page" : undefined}>Passes through</Link>
               </>}
             </div>
-            <div className="km-legend">
-              <span data-tone="fact">Observed</span>
-          {!mine && confirmed.length > 0 && (
-            <button type="button" className="km-filter" data-tone="model" aria-pressed={models}
-              onClick={() => showModels(!models)} title="Show or hide assumed relationships">
-              Model links
-            </button>
-          )}
-              <span data-tone="run">Decision</span>
-            </div>
+            {!mine && <LinkFilters graph={graph} />}
+            {!mine && stated.length > 0 && (
+              <button type="button" className="km-filter" data-tone="model" aria-pressed={models} onClick={toggleModels}
+                title="Show or hide the links you confirmed and your drafts">
+                Model links
+              </button>
+            )}
+            <Legend drawn={drawn} />
           </>
         )}
         {browsing && (
@@ -173,15 +186,16 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
         <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
       )}
       {!asks && answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
-      {!answer && !mine && !Grid && models && confirmed.length > 0 && (
+      {!answer && !mine && !Grid && stated.some((l) => l.drawn) && (
         <div className="relation-list km-links">
-          {confirmed.map((e, i) => {
+          {stated.filter((l) => l.drawn).map((e, i) => {
             const a = visible.get(e.from), b = visible.get(e.to);
             return (
               a &&
               b && (
                 <span key={i}>
                   <Link href={cardUrl(a)} title={quietLabel(a)}>{a.name}</Link> → <Link href={cardUrl(b)} title={quietLabel(b)}>{b.name}</Link> · {e.label}
+                  {e.known === "assumed" && " · assumed, not confirmed"}
                 </span>
               )
             );
@@ -203,20 +217,21 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
 
 /** The rows of an answer, where the map lists its links. They are the ones the CLI and an agent get. */
 function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
-  const to = (n: Named) => <Link href={focusUrl(n.id)}>{n.name}</Link>;
+  const { search } = useLocation();
+  const to = (n: Named) => <Link href={mapUrl(search, focused(n.id))}>{n.name}</Link>;
   const named = (n: Named) => {
     const node = byId.get(n.id);
     return <>{to(n)}{node?.state === "quiet" && " · " + quietLabel(node)}</>;
   };
   const tie = (l: MapAnswer["links"][number]) => (
-    <>{to(l.from)} {l.known === "confirmed" ? "→" : "↔"} {to(l.to)} · {l.label}</>
+    <>{to(l.from)} {arrow(l)} {to(l.to)} · {l.label}{l.known === "assumed" && " · assumed, not confirmed"}</>
   );
   const rows: ReactNode[] = [
     ...(a.entity ? [<>{named(a.entity)} · {a.entity.why}</>] : []),
     ...a.entities.map((n) => <>{named(n)} · {n.why}</>),
     ...a.links.map(tie),
     ...a.paths.map((chain) => chain.map((l, i) => <span key={i}>{i > 0 && " · "}{tie(l)}</span>)),
-    ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {l.why}</>),
+    ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {leadWhy(l)}</>),
     ...a.candidates.map((n) => <>{named(n)} · {n.kind} · {n.id}</>),
   ];
   const shown = a.entities.length + a.links.length + a.paths.length + a.leads.length + a.both_ways.length + a.passes_through.length;
@@ -237,7 +252,7 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
               <tr key={r.entity.id}>
                 <th scope="row">{to(r.entity)}{r.one_way && <strong>One way</strong>}</th>
                 <td>{r.you_owe}</td><td>{r.owed_to_you}</td>
-                <td>{r.last_exchange || "None recorded"}</td>
+                <td>{r.last_exchange ? day(r.last_exchange) : "None recorded"}</td>
               </tr>
             ))}
           </tbody>
@@ -257,7 +272,7 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
                     {r.via.name} with {side.entity.name} · {sharedRecords(side.count)}
                     {side.count > side.records.length && <> · newest {side.records.length} shown</>}
                     <ul>{side.records.map((e) => (
-                      <li key={e.id}>{e.at} · {e.kind} {e.source && `· ${e.source}`} · {e.id}</li>
+                      <li key={e.id}>{day(e.at)} · {e.kind} {e.source && `· ${e.source}`} · {e.id}</li>
                     ))}</ul>
                   </div>
                 ))}
@@ -282,6 +297,8 @@ type Pin = {
   y: number;
   parent?: string;
   relation?: string;
+  /** It stands for a link to another entity, known this way. */
+  known?: Known;
   symbol: string;
   icon?: Icon;
   caption?: string;
@@ -294,7 +311,12 @@ type Pin = {
 
 // "You" is a view of your exchanges, never a synthetic contact or a
 // causal relationship. Prefix contact IDs so they cannot collide with map pins.
-function MyConnections({ contacts, caps, hidden }: { contacts: GraphNode[]; caps: MapCaps; hidden: boolean }) {
+function MyConnections({ contacts, caps, hidden, onDraw }: {
+  contacts: GraphNode[];
+  caps: MapCaps;
+  hidden: boolean;
+  onDraw: (drawn: Drawn[]) => void;
+}) {
   const [selection, select] = useState("focus");
   const positions = [
     [17, 46],
@@ -367,7 +389,7 @@ function MyConnections({ contacts, caps, hidden }: { contacts: GraphNode[]; caps
   return (
     <div className="km-workspace">
       <div className="km-board">
-        <MapDiagram pins={pins} active={current} choose={select} />
+        <MapDiagram pins={pins} active={current} choose={select} onDraw={onDraw} />
         <div className="km-guide">
           <span>
             {pins.length - 1} of {contacts.length} contacts · Most messages first
@@ -383,24 +405,28 @@ function MyConnections({ contacts, caps, hidden }: { contacts: GraphNode[]; caps
 }
 
 type Connection = Overview["links"][number];
-const linkKey = (link: Connection) => JSON.stringify([link.id, link.label, link.incoming, link.known]);
+const linkKey = (link: Connection) => JSON.stringify([link.id, link.label, link.incoming, link.known, link.since]);
+/** What a link is, in a few words. Only a link you confirmed is a relation of the model. */
+const standing = (l: Connection) =>
+  l.known === "observed" ? "Shared evidence" : l.known === "assumed" ? "Assumed, not confirmed" : "Model assumption";
 
-function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, models }: {
+function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPin }: {
   focus: GraphNode;
   visible: Map<string, GraphNode>;
   showQuiet: boolean;
   caps: MapCaps;
   visit: (id: string) => void;
-  models: boolean;
+  onDraw: (drawn: Drawn[]) => void;
   focusPin: boolean;
 }) {
+  const drawn = useDrawn();
   const board = useRef<HTMLDivElement>(null);
-  const state = useView<EntityView>("entity", focus.id);
+  const state = useView<EntityView>("entity/" + encodeURIComponent(focus.id), undefined, undefined, drawn);
   const [selection, select] = useState("focus");
   const [walking, walk] = useState(false);
   // The expanded entity. One at a time: expanding another folds it.
   const [open, expand] = useState<{ pin: string; id: string } | null>(null);
-  const linked = useView<EntityView>("entity", open?.id, undefined, undefined, open !== null && open.id !== focus.id);
+  const linked = useView<EntityView>("entity/" + encodeURIComponent(open?.id ?? ""), undefined, undefined, drawn, open !== null && open.id !== focus.id);
   if (state.status === "loading") return <p role="status">Loading context…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const v = state.view,
@@ -409,7 +435,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
   const visibleConnections = o.links.filter((l) => visible.has(l.id));
   const name = shortLabel(focus.name);
   const totals = o.node.totals;
-  const links = visibleConnections.filter(l => models || l.known === "observed");
+  const links = visibleConnections.filter((l) => l.drawn);
   // Keep the first landmark fixed. A selection outside the two slots takes the second one.
   const visibleLinks = links.slice(0, caps.links);
   const picked = links.find(l => linkKey(l) === selection);
@@ -428,7 +454,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           select(linkKey(l));
           requestAnimationFrame(() => board.current?.querySelector<HTMLButtonElement>('.km-pin[aria-pressed=true]')?.focus());
         }}>
-          <b>{l.name}</b> · {l.known === "observed" ? "Shared evidence" : "Model assumption"} · {l.label}
+          <b>{l.name}</b> · {standing(l)} · {l.label}
         </button>
       ))}
     </details>
@@ -456,7 +482,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           <h3>{r.title || label}</h3>
           <small>
             {r.direction === "Transcript" && "Imported "}
-            {stamp(r.at)}
+            {date(r.at)}
           </small>
           <blockquote>{r.body || "No text in this record."}</blockquote>
           <p>
@@ -467,7 +493,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
               <summary>Earlier excerpts</summary>
               {records.slice(0, -2).map((row, n) => (
                 <p key={n}>
-                  {stamp(row.at)} · {row.source}
+                  {date(row.at)} · {row.source}
                   <br />
                   {row.body || row.title}
                 </p>
@@ -495,7 +521,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           <p>Two recent excerpts for {name} came from this source.</p>
           {pinsForRecords.map((r, i) => (
             <p key={i}>
-              {stamp(r.at)} · {recordTitle(r)}
+              {date(r.at)} · {recordTitle(r)}
             </p>
           ))}
           <Link href="/sources">Open source scope</Link>
@@ -533,7 +559,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           <blockquote>
             {o.recent[0].body}
             <small>
-              {o.recent[0].source} · {stamp(o.recent[0].at)}
+              {o.recent[0].source} · {date(o.recent[0].at)}
             </small>
           </blockquote>
         )}
@@ -566,15 +592,15 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           {beliefs.map((row, i) => (
             <div className="km-claim" key={row.id ?? i}>
               <small>
-                {row.lastSeen} · {row.evidence}
+                {day(row.lastSeen)} · {row.evidence}
               </small>
               <p>
                 {row.when} → <b>{row.then}</b>
               </p>
               <span>
-                {row.state.text} · {Math.round(100 * row.confidence)}% confidence
+                <Rich value={row.state.text} /> · {Math.round(100 * row.confidence)}% confidence
               </span>
-              {row.citations?.map((text, n) => <blockquote key={n}>{text}</blockquote>)}
+              {row.citations?.map((text, n) => <blockquote key={n}><Rich value={text} /></blockquote>)}
             </div>
           ))}
           {v.panels.changes.status === "ready" && v.panels.changes.data.items.length > 0 && (
@@ -582,9 +608,9 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
               <summary>Change history</summary>
               {v.panels.changes.data.items.map((change, i) => (
                 <p key={i}>
-                  {change.title}
+                  <Rich value={change.title} />
                   <br />
-                  {change.detail?.map((t) => (typeof t === "string" ? t : t.quote)).join(" ")}
+                  {change.detail?.map((part, n) => <Fragment key={n}>{n > 0 && " "}<Rich value={[part]} /></Fragment>)}
                 </p>
               ))}
             </details>
@@ -593,43 +619,35 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
       ),
     });
   }
-  const linkBody = (l: Overview["links"][number], from = name) => (
-    <div className="km-claim">
-      <h3>
-        {l.incoming ? shortLabel(l.name) : from} {l.known === "observed" ? "↔" : "→"} {l.incoming ? from : shortLabel(l.name)}
-      </h3>
-      <p>{linkLabel(l)}</p>
-      {l.known === "confirmed" && <small>Modelled since {stamp(l.since)}</small>}
-      <p>
-        {l.known === "observed"
-          ? "Both appear in the same evidence. No influence is implied."
-          : "Model assumption. Direction and strength were confirmed in World. This link alone cannot predict an outcome."}
-      </p>
+  /** `at` is the entity the link is listed under. `behind` lists its records at once. */
+  const linkBody = (l: Linked, behind: boolean, at: { id: string; name: string } = focus) => (
+    <AboutLink key={linkKey(l)} l={l} from={l.incoming ? l : at} to={l.incoming ? at : l} behind={behind}>
       <button className="btn" onClick={() => visit(l.id)}>
         Show {shortLabel(l.name)}
       </button>
-    </div>
+    </AboutLink>
   );
   // Keep a stable overview even when many people attend one meeting. Every
   // neighbour remains reachable from the selected link's list.
   visibleLinks.forEach((l, i) => {
     pins.push({
       id: linkKey(l),
+      known: l.known,
       provenance: l.known === "observed"
         ? "Observed together · " + l.label + ". No influence is implied."
-        : "Model assumption · " + l.label + (l.since ? " · since " + stamp(l.since) : ""),
+        : standing(l) + " · " + l.label + (l.since ? " · since " + date(since(l)) : ""),
       tone: l.known === "observed" ? "fact" : "model",
-      title: l.known === "observed" ? l.label : l.relation,
+      title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,
       label: shortLabel(l.name),
       quiet: quietLabel(visible.get(l.id)!),
       x: i ? 48 : 82,
       y: i ? (visible.get(l.id)?.state === "quiet" ? 75 : 83) : 18,
-      relation: l.known === "observed" ? "shared" : l.relation,
+      relation: l.known === "observed" ? "shared" : l.known === "assumed" ? l.relation + " (draft)" : l.relation,
       symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
       entity: l.id,
       body: (
         <>
-          {linkBody(l)}
+          {linkBody(l, true)}
           {connections}
           {open?.id === l.id ? <AttachedEntity key={l.id} state={linked} caps={caps} /> : <ReadEntity key={l.id} id={l.id} caps={caps} />}
           <p>
@@ -706,7 +724,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
       body: (
         <>
           <h3>{entry.text}</h3>
-          <small>{stamp(entry.at)}</small>
+          <small>{date(entry.at)}</small>
           <p>Recorded choice · {entry.choice}</p>
           <p>Check the Ledger for the outcome and any corrections.</p>
           <Link href="/ledger">Open Ledger</Link>
@@ -720,10 +738,11 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
     around?.entity === focus.id ? o : linked.status === "ready" && linked.view.overview?.node.id === open?.id ? linked.view.overview : undefined;
   const selected = pins.find((p) => p.id === selection) ?? around ?? pins.find((p) => p.id === "focus")!;
   const index = pins.indexOf(selected);
-  const shared = links.filter((l) => l.records > 0);
+  // A draft is no evidence. What the records show of the same pair is there without it.
+  const shared = links.filter((l) => l.records > 0 && l.known !== "assumed");
   const bodies: Expanded["bodies"] = {
     showQuiet,
-    link: (l) => linkBody(l, its && shortLabel(its.node.name)),
+    link: (l) => linkBody(l, false, its?.node),
     question: (q) => (served("compare") ? <Decision decision={q} /> : <h3>{q.text}</h3>),
   };
   const attached = its?.attached.map((group) => visibleGroup(group, showQuiet));
@@ -756,6 +775,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
             focusPin={focusPin}
             choose={choose}
             chooseEntity={chooseEntity}
+            onDraw={onDraw}
             expanded={around ? { name: around.label, x: around.x, y: around.y, groups, bodies, selected: selection, choose, fold } : undefined}
           />
           <div className="km-guide">
@@ -788,7 +808,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
                 <span>
                   {around ? `${around.label} is expanded. Escape or a click on the background folds it.` : `${pins.length} nodes · ${name}`}
                   {links.length > caps.links && " · " + visibleLinks.length + " of " + links.length + " connections"}
-                  {!models && visibleConnections.length > links.length && " · " + (visibleConnections.length - links.length) + " hidden"}
+                  {visibleConnections.length > links.length && " · " + (visibleConnections.length - links.length) + " hidden"}
                 </span>
                 {pins.length > 1 && (
                   <button
@@ -837,7 +857,7 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
   return (
     <>
       <h3>{results ? "Simulation uncertainty" : decision.text}</h3>
-      <small>{stamp(decision.at)}</small>
+      <small>{date(decision.at)}</small>
       {vs.status === "failed" && <p role="alert">{vs.error}</p>}
       {v?.withheld && <p>{v.withheld}</p>}
       {shown && (
@@ -882,15 +902,22 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
   );
 }
 
-function MapDiagram({ pins, active, choose, chooseEntity, expanded, focusPin = false }: {
+function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focusPin = false }: {
   pins: Pin[];
   /** None while the panel shows something attached to the expanded entity. */
   active?: Pin;
   choose: (id: string) => void;
   chooseEntity?: (pin: Pin) => void;
+  /** Says what is on screen, for the legend. */
+  onDraw: (drawn: Drawn[]) => void;
   expanded?: Expanded;
   focusPin?: boolean;
 }) {
+  const legend = [...new Set(pins.flatMap((p) => [p.tone === "entity" ? [] : p.tone, p.known ?? []].flat()))].sort().join(" ");
+  useEffect(() => {
+    onDraw(legend.split(" ") as Drawn[]);
+    return () => onDraw([]);
+  }, [legend, onDraw]);
   const plane = useRef<HTMLDivElement>(null);
   // What is attached takes the place of the few items drawn here. The entities stay put.
   const drawn = expanded ? pins.filter((p) => p.entity) : pins;
@@ -924,6 +951,7 @@ function MapDiagram({ pins, active, choose, chooseEntity, expanded, focusPin = f
               x2={c.x}
               y2={c.y}
               data-tone={c.tone}
+              data-known={c.known}
               data-active={active === c || active === p}
               vectorEffect="non-scaling-stroke"
             />

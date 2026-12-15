@@ -8,15 +8,17 @@ import { useRef, useState } from "react";
 import { Frame } from "../../app/App";
 import { Head, SettingsLinks } from "../../app/common";
 import { Link } from "../../app/Link";
+import { date, day } from "../../time";
 import { Card } from "../../parts/Panel";
 import { CountedList } from "../../parts/CountedList";
 import { AgentRequest } from "../../parts/AgentRequest";
 import { Figures, Swatch } from "../../parts/Lists";
+import { Rich } from "../../parts/Rich";
+import type { Line } from "../../view";
 import {
   type Base,
   type Choice,
   type Verdict,
-  date,
   key,
   pretty,
   series,
@@ -61,6 +63,21 @@ type Item = {
 };
 type Nudge = { eligible: boolean; of: string; kind: string; due: string };
 type ReviewLine = { subject: string; question: string; said: string; found?: string };
+type Promised = { what: string; due?: string };
+type Raise = { text: string };
+type Meeting = {
+  title: string;
+  start: string;
+  people: {
+    entity: string;
+    name: string;
+    asks: { at: string; what?: string }[];
+    you_owe: Promised[];
+    owed_to_you: Promised[];
+    to_raise: Raise[];
+  }[];
+  to_raise: Raise[];
+};
 type Check = {
   id: string;
   text: string;
@@ -70,6 +87,7 @@ type Check = {
   kind: string;
   question?: { text: string; answers: string[]; voids_at: string };
   compared: { text: string; said: string; happened?: string }[];
+  meeting?: Meeting;
   review?: {
     forecast: ReviewLine[];
     happened: ReviewLine[];
@@ -106,9 +124,27 @@ export type TodayData = Base & {
   score?: number;
   calibration?: number;
   baseline?: [string, number];
-  corrected: string[];
+  corrected: Line[];
   updates?: Update[];
 };
+/** What is open before a meeting. The check-in's own `text` says the same, for a reader
+ * with no screen. */
+function before(m: Meeting) {
+  const promise = (how: string, p: Promised) => `${how} "${p.what}"` + (p.due ? " by " + day(p.due) : "");
+  const people = m.people.map((p) =>
+    [
+      ...p.asks.map((a) => `asked you on ${day(a.at)}, not answered` + (a.what ? `: "${a.what}"` : "")),
+      ...p.you_owe.map((x) => promise("you owe", x)),
+      ...p.owed_to_you.map((x) => promise("owes you", x)),
+      ...p.to_raise.map((r) => `"${r.text}" can be raised here`),
+    ].join("; "),
+  );
+  return [
+    `Before "${m.title}" at ${date(m.start)}.`,
+    ...people.map((said, n) => `${m.people[n]!.name}: ${said}.`),
+    ...(m.to_raise.length ? [`To raise here: ${m.to_raise.map((r) => `"${r.text}"`).join("; ")}.`] : []),
+  ].join(" ");
+}
 function Items({ items, subjects, incoming = false }: {
   items: Item[];
   subjects: TodayData["starters"]["subjects"];
@@ -452,7 +488,7 @@ export function LiveToday() {
                   <h3 className="ai-h">
                     {date(c.fires_at)} · {pretty(c.kind)}
                   </h3>
-                  <p>{c.text}</p>
+                  <p>{c.meeting ? before(c.meeting) : c.text}</p>
                   {c.compared.map((f, i) => (
                     <p key={i}>
                       {f.text} · forecast {f.said} · {f.happened ?? "No result yet"}
@@ -525,7 +561,7 @@ export function LiveToday() {
             <Section id="today.corrected" title="Corrected this week" empty={v.corrected.length ? undefined : "Nothing was corrected this week."}>
               <ul className="learn">
                 {v.corrected.map((c, i) => (
-                  <li key={i}>{c}</li>
+                  <li key={i}><Rich value={c} /></li>
                 ))}
               </ul>
             </Section>

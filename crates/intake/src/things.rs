@@ -245,6 +245,15 @@ fn says(e: &Event) -> impl Iterator<Item = String> + '_ {
         .filter(|text| !text.is_empty())
 }
 
+/// When a record is dated. An all-day meeting has a day and no time, which a screen reads
+/// from the last second of that day in UTC, as it does a due date.
+fn said_at(e: &Event) -> Time {
+    match e.fields.get("all_day") {
+        Some(Value::Bool(true)) => Time(e.at.0.div_euclid(86_400) * 86_400 + 86_399),
+        _ => e.at,
+    }
+}
+
 fn quotes(e: &Event, excerpt: &str) -> bool {
     !excerpt.is_empty() && says(e).any(|text| text.contains(excerpt))
 }
@@ -517,7 +526,7 @@ impl Intake<'_> {
             about: id,
             said: Status {
                 status,
-                at: e.at,
+                at: said_at(e),
                 source: sources(e).into_iter().next().unwrap_or_default(),
             },
             record: e.id.to_string(),

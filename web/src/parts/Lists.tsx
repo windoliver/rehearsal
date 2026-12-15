@@ -26,7 +26,7 @@ export function ItemList({ items }: { items: Item[] }) {
     <ul className="learn">
       {items.map((it, i) => (
         <li key={i} className={it.late ? "late" : undefined}>
-          <b>{it.title}</b>
+          <b><Rich value={it.title} /></b>
           {it.detail && (
             <span>
               <Rich value={it.detail} />
@@ -45,7 +45,7 @@ export function Figures({ figures }: { figures: Figure[] }) {
       {figures.map((f) => (
         <div key={f.label} style={{ display: "contents" }}>
           <dt>{f.label}</dt>
-          <dd>{f.value}</dd>
+          <dd><Rich value={f.value} /></dd>
         </div>
       ))}
     </dl>

@@ -162,7 +162,7 @@ impl World {
     fn get(&self, path: &str) -> Value {
         let (code, v) = send_json(self.running.info(), "GET", path, &Value::Null);
         assert_eq!(code, 200, "{path} {v}");
-        let screen = path.split('/').nth(2).unwrap();
+        let screen = path.split(['/', '?']).nth(2).unwrap();
         validate(screen, &v);
         v
     }
@@ -195,10 +195,23 @@ impl World {
     }
 
     fn page(&self, id: &str, page: usize) -> Value {
-        let path = format!("/view/entity/{id}/records?page={page}");
+        self.records(id, &format!("page={page}"))
+    }
+
+    fn records(&self, id: &str, query: &str) -> Value {
+        let path = format!("/view/entity/{id}/records?{query}");
         let (code, v) = send_json(self.running.info(), "GET", &path, &Value::Null);
         assert_eq!(code, 200, "{path} {v}");
         v
+    }
+
+    /// Draft a link, as World and the CLI do.
+    fn draft(&self, from: &str, to: &str, name: &str, strength: &str) -> Value {
+        self.post(
+            json!({"action":"draft","input":{"mode":"link","name":name,"from":from,"to":to,
+            "sentence":"An invented tie.","answers":["up",strength]}}),
+        )["id"]
+            .clone()
     }
 }
 
@@ -479,7 +492,7 @@ fn every_kind_of_an_installed_pack_is_on_the_map() {
         let n = node(&map, id);
         assert_eq!(n["group"], kind);
         assert_eq!(n["state"], "active", "{n}");
-        assert_eq!(n["last"], "2026-11-28", "{n}");
+        assert_eq!(n["last"], LATELY, "{n}");
         assert_eq!(n["totals"]["records"], records, "{n}");
         assert!(n["score"].as_u64().unwrap() > 0, "{n}");
         let card = w.card(id);
@@ -505,7 +518,7 @@ fn every_kind_of_an_installed_pack_is_on_the_map() {
     );
     assert_eq!(
         tank["details"]["events"][0],
-        json!({"kind":"_toy/level","name":"level","about":"a reading of the water in one tank","count":2,"last":"2026-11-28"})
+        json!({"kind":"_toy/level","name":"level","about":"a reading of the water in one tank","count":2,"last":LATELY})
     );
     assert_eq!(tank["recent"][0]["title"], "Level");
     assert_eq!(tank["recent"][0]["body"], "66 litres");
@@ -666,11 +679,88 @@ fn a_receipt_a_balance_and_a_message_count_alike() {
         &[("amount", "6000.10"), ("currency", "USD")],
     );
     let map = w.map();
-    assert_eq!(node(&map, "everyday")["last"], "2026-11-30");
+    assert_eq!(node(&map, "everyday")["last"], "2026-11-30T10:00:00Z");
     assert_eq!(
         map["start"], "maya",
         "the last exchange decides where the map opens, not the bank's daily line"
     );
+    w.running.stop();
+}
+
+/// #201: a screen writes a time in its reader's zone. A record that gives only its day is
+/// sent as that day, which no zone moves, and every other record with its time.
+#[test]
+fn a_record_that_gives_only_its_day_is_sent_as_that_day() {
+    let w = World::new(
+        "map-days",
+        &["money", "people"],
+        &[],
+        &[
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+            ("everyday", "money/account", &[("account", "00004217")], &[]),
+        ],
+    );
+    let last = |id: &str| {
+        let card = w.card(id);
+        assert_eq!(card["recent"][0]["at"], card["node"]["last"], "{id}");
+        card["node"]["last"].clone()
+    };
+    // Midnight in UTC is the evening before in New York: a message keeps its time.
+    let midnight = "2026-11-24T00:00:00Z";
+    w.message(
+        midnight,
+        "maya@example.invalid",
+        &["sam@example.invalid"],
+        "Draft",
+    );
+    assert_eq!(last("maya"), midnight);
+    let meeting = |at: &str, all_day: &str| {
+        w.saw(
+            "event",
+            at,
+            &[],
+            &[
+                ("sender_id", "maya@example.invalid"),
+                ("title", "Harbour day"),
+                ("all_day", all_day),
+            ],
+        );
+        last("maya")
+    };
+    assert_eq!(meeting("2026-11-25T00:00:00Z", "true"), "2026-11-25");
+    let timed = "2026-11-26T00:00:00Z";
+    assert_eq!(meeting(timed, "false"), timed);
+
+    w.saw(
+        "money/balance",
+        "2026-11-24T00:00:00Z",
+        &["everyday"],
+        &[("amount", "6535.15"), ("currency", "USD")],
+    );
+    let card = w.card("everyday");
+    assert_eq!(card["node"]["last"], "2026-11-24");
+    let events = card["details"]["events"].as_array().unwrap();
+    let balance = events.iter().find(|e| e["kind"] == "money/balance");
+    assert_eq!(balance.unwrap()["last"], "2026-11-24");
+    // The bank's date, read as midnight in New York.
+    w.saw(
+        "transaction",
+        "2026-11-25T05:00:00Z",
+        &[],
+        &[
+            ("account", "00004217"),
+            ("date", "2026-11-25"),
+            ("amount", "-52.85 USD"),
+            ("counterparty", "Invented Power Co"),
+            ("source", "bank"),
+        ],
+    );
+    assert_eq!(last("everyday"), "2026-11-25");
     w.running.stop();
 }
 
@@ -859,12 +949,15 @@ fn an_entity_with_no_record_counts_from_the_day_you_added_it() {
     let office = node(&map, "south-office");
     assert_eq!(
         (&office["last"], &office["since"]),
-        (&json!(""), &json!("2026-11-01"))
+        (&json!(""), &json!("2026-11-01T09:00:00Z"))
     );
     let berth = node(&map, "berth-4");
     assert_eq!(
         (&berth["last"], &berth["since"]),
-        (&json!("2026-11-28"), &json!("2026-11-28"))
+        (
+            &json!("2026-11-28T10:00:00Z"),
+            &json!("2026-11-28T10:00:00Z")
+        )
     );
     w.clock.set(t("2026-12-30T23:00:00Z"));
     assert_eq!(quiet(&w), BTreeSet::new());
@@ -1035,7 +1128,7 @@ fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
     let places = &w.card("everyday")["places"];
     assert_eq!(
         places["links"]["items"],
-        json!([{"name": "https://press.example.org/17", "at": LATELY, "source": "bank", "records": 1}])
+        json!([{"name": "https://press.example.org/17", "at": "2026-11-28", "source": "bank", "records": 1}])
     );
     assert_eq!(places["files"]["total"], 0);
     assert_eq!(
@@ -1312,6 +1405,276 @@ fn a_link_says_how_it_is_known_and_what_is_behind_it() {
     // A relation that has ended is not on the map.
     fed("tank-a", "pump-1", Some("2026-11-02T00:00:00Z"));
     assert!(links(&w.map(), "tank-a", "pump-1").is_empty());
+    w.running.stop();
+}
+
+// ---------------------------------------------------------------------------
+// Issue 168: how a link is known, what is behind it, and which ones are drawn
+
+/// Maya and Dan on two records, one of them with Eli, and Pat on none.
+fn linked(name: &str) -> World {
+    let mut ids = people(0);
+    for who in ["maya", "dan", "eli", "pat"] {
+        ids.push((who.to_owned(), format!("{who}@example.invalid")));
+    }
+    let w = world_of(name, &ids);
+    let me = "sam@example.invalid";
+    let (maya, dan, eli) = (&*ids[0].1, &*ids[1].1, &*ids[2].1);
+    w.message("2026-11-10T10:00:00Z", me, &[maya, dan], "First plan");
+    w.message(LATELY, me, &[maya, dan, eli], "Second plan");
+    w
+}
+
+/// Points 1 and 6: a draft is an assumed link. It is told apart from what the records
+/// show and from what you confirmed, and counts for nothing until you confirm it.
+#[test]
+fn a_drafted_link_is_assumed_until_you_confirm_or_ignore_it() {
+    let w = linked("links-assumed");
+    let before = w.map();
+    let id = w.draft("maya", "dan", "Supports", "strong");
+    let map = w.map();
+    let both = links(&map, "maya", "dan");
+    assert_eq!(
+        both.len(),
+        2,
+        "the draft, and what the records show: {both:?}"
+    );
+    let draft = both.iter().find(|l| l["known"] == "assumed").unwrap();
+    assert_eq!(
+        **draft,
+        json!({"from":"maya","to":"dan","kind":"Supports","label":"Supports · up strong",
+            "about":"Pushes dan up. Strength: strong.","known":"assumed","direction":"up",
+            "strength":"strong","since":"2026-12-01T09:00:00Z","records":2,"drawn":true})
+    );
+    let seen = both.iter().find(|l| l["known"] == "observed").unwrap();
+    assert_eq!(seen["kind"], "Seen together");
+    assert_eq!(
+        seen["about"],
+        "Both are named on the same records. Nothing more is claimed."
+    );
+    // No score, place, reason or word of the map rests on a draft.
+    for id in ["maya", "dan", "eli", "pat"] {
+        let (a, b) = (node(&before, id), node(&map, id));
+        assert_eq!(
+            (&a["score"], &a["state"]),
+            (&b["score"], &b["state"]),
+            "{id}"
+        );
+    }
+    assert_eq!(before["description"], map["description"]);
+    assert_eq!(node(&map, "dan")["totals"]["links"], 3);
+    let card = w.card("dan");
+    let rows = card["links"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "the total is the length of the list");
+    assert_eq!(
+        (&rows[0]["known"], &rows[0]["incoming"], &rows[0]["id"]),
+        (&json!("assumed"), &json!(true), &json!("maya")),
+        "what waits for you comes first"
+    );
+
+    w.post(json!({"action":"confirm","id":id}));
+    let map = w.map();
+    let one = links(&map, "maya", "dan");
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert_eq!(one[0]["known"], "confirmed");
+    assert_ne!(before["description"], map["description"]);
+
+    let id = w.draft("pat", "eli", "Trusts", "weak");
+    assert_eq!(links(&w.map(), "pat", "eli")[0]["known"], "assumed");
+    w.post(json!({"action":"ignore","id":id}));
+    assert!(links(&w.map(), "pat", "eli").is_empty());
+    w.running.stop();
+}
+
+/// Points 4 and 5: a filter marks what is drawn. Nothing else of the map or of a card
+/// changes with it, and what it hides is counted.
+#[test]
+fn a_filter_marks_what_is_drawn_and_changes_nothing_else() {
+    let w = linked("links-filter");
+    let id = w.draft("maya", "dan", "Supports", "strong");
+    w.post(json!({"action":"confirm","id":id}));
+    let id = w.draft("pat", "maya", "Reviews", "weak");
+    w.post(json!({"action":"confirm","id":id}));
+    w.draft("dan", "pat", "Trusts", "medium");
+    // Confirmed: maya>dan strong and pat>maya weak. Assumed: dan>pat medium. Observed:
+    // dan-eli and eli-maya.
+    let drawn = |query: &str| {
+        let map = w.get(&format!("/view/world?{query}"))["panels"]["graph"]["data"].clone();
+        let name = |l: &Value| {
+            let end = |k: &str| l[k].as_str().unwrap().to_owned();
+            format!("{}>{}", end("from"), end("to"))
+        };
+        let links = map["links"].as_array().unwrap();
+        let kept = links.iter().filter(|l| l["drawn"] == true).map(name);
+        let kept: Vec<String> = kept.collect();
+        assert_eq!(map["hidden"], links.len() - kept.len(), "{query}");
+        kept
+    };
+    for (query, expected) in [
+        (
+            "",
+            vec!["maya>dan", "pat>maya", "dan>pat", "dan>eli", "eli>maya"],
+        ),
+        ("known=confirmed", vec!["maya>dan", "pat>maya"]),
+        (
+            "known=confirmed,assumed",
+            vec!["maya>dan", "pat>maya", "dan>pat"],
+        ),
+        ("known=observed", vec!["dan>eli", "eli>maya"]),
+        ("strength=medium", vec!["maya>dan", "dan>pat"]),
+        ("strength=weak", vec!["maya>dan", "pat>maya", "dan>pat"]),
+        ("relation=reviews", vec!["pat>maya"]),
+        ("relation=Seen%20together", vec!["dan>eli", "eli>maya"]),
+        ("touches=maya", vec!["maya>dan", "pat>maya", "eli>maya"]),
+        (
+            "touches=maya&known=confirmed&strength=strong",
+            vec!["maya>dan"],
+        ),
+        ("touches=nobody", vec![]),
+    ] {
+        assert_eq!(drawn(query), expected, "{query}");
+    }
+    let map = w.map();
+    assert_eq!(
+        map["relations"],
+        json!(["Reviews", "Seen together", "Supports", "Trusts"])
+    );
+
+    // Every list of links carries the flag: the map's, an entity's and what is attached to it.
+    fn undrawn(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                if let Some(drawn) = o.get_mut("drawn") {
+                    *drawn = Value::Null;
+                }
+                o.values_mut().for_each(undrawn);
+            }
+            Value::Array(a) => a.iter_mut().for_each(undrawn),
+            _ => {}
+        }
+    }
+    let plain = |mut v: Value| {
+        let graph = &mut v["panels"]["graph"]["data"];
+        if graph.is_object() {
+            graph["hidden"] = Value::Null;
+        }
+        assert!(
+            v.pointer("/panels/graph/data/links").is_some()
+                || v.pointer("/overview/links").is_some()
+        );
+        undrawn(&mut v);
+        // What is attached is read in pages, so it lists only the links drawn. The next test
+        // holds that.
+        if let Some(groups) = v.pointer_mut("/overview/attached") {
+            for g in groups.as_array_mut().unwrap() {
+                if g["type"] == "links" {
+                    *g = Value::Null;
+                }
+            }
+        }
+        v
+    };
+    for path in ["/view/world", "/view/entity/maya"] {
+        let all = plain(w.get(path));
+        for query in [
+            "known=confirmed",
+            "strength=strong",
+            "relation=Trusts",
+            "touches=pat",
+        ] {
+            assert_eq!(
+                plain(w.get(&format!("{path}?{query}"))),
+                all,
+                "{path} {query}"
+            );
+        }
+    }
+    let of_maya = w.get("/view/entity/maya?known=observed")["overview"]["links"].clone();
+    for l in of_maya.as_array().unwrap() {
+        assert_eq!(l["drawn"] == true, l["known"] == "observed", "{l}");
+    }
+    for (query, says) in [
+        ("known=sure", "confirmed, observed or assumed"),
+        ("strength=huge", "weak"),
+        ("strong=weak", "strength"),
+        ("known=", "Give `known` a value"),
+        ("known=observed&known=confirmed", "Give `known` once"),
+    ] {
+        let path = format!("/view/world?{query}");
+        let (code, v) = send_json(w.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 400, "{query}");
+        assert!(v["error"].as_str().unwrap().contains(says), "{query}: {v}");
+    }
+    w.running.stop();
+}
+
+/// A pair the map only counts is hidden by a filter too, and the count says so.
+#[test]
+fn the_hidden_count_includes_the_pairs_the_map_does_not_list() {
+    let ids = people(13);
+    let w = world_of("links-hidden", &ids);
+    let all: Vec<&str> = ids.iter().map(|(_, a)| a.as_str()).collect();
+    w.message(LATELY, "sam@example.invalid", &all, "All hands");
+    for (query, hidden) in [
+        ("", 0),
+        ("known=observed", 0),
+        ("known=confirmed,assumed", 78),
+        ("strength=weak", 78),
+        ("touches=p000", 78 - 12),
+    ] {
+        let v = w.get(&format!("/view/world?{query}"));
+        let map = &v["panels"]["graph"]["data"];
+        assert_eq!(
+            (&map["hidden"], &map["unlisted"]),
+            (&json!(hidden), &json!(78)),
+            "{query}"
+        );
+        assert_eq!(map["relations"], json!(["Seen together"]));
+    }
+    let card = w.get("/view/entity/p001?touches=p000")["overview"].clone();
+    let drawn = card["links"].as_array().unwrap().iter();
+    let drawn: Vec<&Value> = drawn
+        .filter(|l| l["drawn"] == true)
+        .map(|l| &l["id"])
+        .collect();
+    assert_eq!(drawn, ["p000"]);
+    w.running.stop();
+}
+
+/// Point 3: the records behind a link are those that name both ends, newest first, with
+/// their dates and sources. Their number is the one on the link.
+#[test]
+fn the_records_behind_a_link_name_both_its_ends() {
+    let w = linked("links-records");
+    let behind = w.records("maya", "with=dan");
+    assert_eq!(
+        behind["total"],
+        links(&w.map(), "maya", "dan")[0]["records"]
+    );
+    let rows = behind["items"].as_array().unwrap().iter();
+    let rows: Vec<[&Value; 3]> = rows
+        .map(|r| [&r["title"], &r["at"], &r["source"]])
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            [&json!("Second plan"), &json!(LATELY), &json!("mail")],
+            [
+                &json!("First plan"),
+                &json!("2026-11-10T10:00:00Z"),
+                &json!("mail")
+            ],
+        ]
+    );
+    assert_eq!(w.records("dan", "with=maya&page=1")["total"], 2);
+    assert_eq!(w.records("eli", "with=maya")["total"], 1);
+    assert_eq!(w.records("eli", "with=pat")["total"], 0);
+    assert_eq!(w.records("maya", "page=1")["total"], 2);
+    let path = "/view/entity/maya/records?with=nobody";
+    assert_eq!(
+        send_json(w.running.info(), "GET", path, &Value::Null).0,
+        400
+    );
     w.running.stop();
 }
 
@@ -1752,6 +2115,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         repo("web/src/screens/EntityDetails.tsx"),
         repo("web/src/screens/KnowledgeMap.tsx"),
         repo("web/src/screens/Attached.tsx"),
+        repo("web/src/screens/links.tsx"),
         repo("web/src/view/map.ts"),
     ];
     files.extend(
@@ -1781,9 +2145,58 @@ fn fields(v: &Value) -> Vec<&str> {
     v.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
+/// The links around an expanded entity, and every page of them, are the ones the filter
+/// draws. Their count is of those too.
+#[test]
+fn what_is_attached_to_an_entity_lists_the_links_a_filter_draws() {
+    let w = linked("links-attached-filter");
+    let id = w.draft("maya", "dan", "Supports", "strong");
+    w.post(json!({"action":"confirm","id":id}));
+    w.draft("dan", "pat", "Trusts", "medium");
+    // Dan has one link of each kind: maya>dan confirmed, dan>pat assumed, dan-eli observed.
+    let ends = |items: &Value| {
+        let mut ids: Vec<String> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    for (query, expected) in [
+        ("", vec!["eli", "maya", "pat"]),
+        ("known=confirmed", vec!["maya"]),
+        ("known=assumed", vec!["pat"]),
+        ("known=observed", vec!["eli"]),
+        ("strength=strong", vec!["maya"]),
+        ("touches=pat", vec!["pat"]),
+    ] {
+        let entity = w.get(&format!("/view/entity/dan?{query}"))["overview"].clone();
+        let drawn: Vec<Value> = entity["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["drawn"] == true)
+            .cloned()
+            .collect();
+        assert_eq!(ends(&json!(drawn)), expected, "{query}");
+        let groups = entity["attached"].as_array().unwrap();
+        let card = groups.iter().find(|g| g["type"] == "links").unwrap();
+        assert_eq!(ends(&card["items"]), expected, "{query}");
+        assert_eq!(card["total"], expected.len(), "{query}");
+        let path = format!("/view/entity/dan/attached/links?page=1&{query}");
+        let (code, page) = send_json(w.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{path} {page}");
+        assert_eq!(ends(&page["items"]), expected, "{query}");
+        assert_eq!(page["total"], expected.len(), "{query}");
+    }
+    w.running.stop();
+}
+
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_three_of_the_model_has_this_shape() {
+fn version_five_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -1821,7 +2234,7 @@ fn version_three_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        3,
+        5,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -1850,8 +2263,10 @@ fn version_three_of_the_model_has_this_shape() {
                 "contacts",
                 "description",
                 "groups",
+                "hidden",
                 "links",
                 "nodes",
+                "relations",
                 "start",
                 "unlisted",
                 "version",
@@ -1905,7 +2320,9 @@ fn version_three_of_the_model_has_this_shape() {
         (
             "link",
             vec![
+                "about",
                 "direction",
+                "drawn",
                 "from",
                 "kind",
                 "known",
@@ -2240,7 +2657,7 @@ fn map_answers_include_confirmed_identifier_statements_until_removed() {
         .find(|s| s["text"] == "channel_id · C-unique")
         .unwrap();
     assert_eq!(stated["known"], "stated");
-    assert_eq!(stated["last"], "2026-12-01");
+    assert_eq!(stated["last"], "2026-12-01T09:00:00Z");
     let previous = &w.card("pier")["identifiers"][0];
     w.post(json!({"action":"untie","entity":"pier","previous":previous}));
     assert_eq!(find(), 0);

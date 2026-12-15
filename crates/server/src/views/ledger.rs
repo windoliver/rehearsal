@@ -34,8 +34,8 @@ use scoring::observe::REPLY;
 use serde::Serialize;
 use store::Db;
 
-use super::format;
 use super::{Caveat, Figure, Panel, SettingLine, setting_lines};
+use super::{Part, Words, format};
 
 /// The days the "Scored" tile and the score tiles look back over.
 pub const PERIOD_DAYS: i64 = 30;
@@ -60,7 +60,7 @@ pub struct Panels {
 pub struct Tile {
     pub label: String,
     pub value: String,
-    pub note: String,
+    pub note: Words,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -117,7 +117,7 @@ pub struct LedgerRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     pub said: Said,
-    pub due: String,
+    pub due: Time,
     /// `open`, `void`, `yes`, `no`, `silent` or `value`.
     pub result: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,7 +125,7 @@ pub struct LedgerRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome_note: Option<String>,
+    pub outcome_note: Option<Words>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub score: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,7 +184,7 @@ pub struct Reliability {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Detection {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub text: Option<Words>,
 }
 
 /// The judge's spot check comes with package 4.5.
@@ -486,13 +486,12 @@ fn lines(
             && matches!(f.distribution, Distribution::Outcomes(_)))
         .then(|| "No single outcome cleared the confidence threshold when saved".to_owned());
         let (said_view, p) = said(&f.distribution, &question.answer);
-        let due = format::moment(question.due, now);
         let base = |result: &'static str, version: usize| LedgerRow {
             row_key: paged.then(|| format!("{index}.{version}")),
             text: text.clone(),
             context: context.clone(),
             said: said_view.clone(),
-            due: due.clone(),
+            due: question.due,
             result,
             reason: None,
             outcome: None,
@@ -561,8 +560,7 @@ fn lines(
                     match kind {
                         "correction" => {
                             row.correction = Some(true);
-                            row.outcome_note =
-                                Some(format!("found {}", format::moment(s.recorded_at, now)));
+                            row.outcome_note = Some(noted("found ", s.recorded_at));
                             row.changed = Some(if i > 0 && s.revises_evidence(&rows[i - 1]) {
                                 "first reply updated, score unchanged".into()
                             } else {
@@ -571,10 +569,7 @@ fn lines(
                         }
                         "superseded" => {
                             row.superseded = Some(true);
-                            row.outcome_note = Some(format!(
-                                "first recorded {}",
-                                format::moment(s.recorded_at, now)
-                            ));
+                            row.outcome_note = Some(noted("first recorded ", s.recorded_at));
                             row.changed = Some("kept, no longer scored".into());
                         }
                         _ => row.changed = Some("none".into()),
@@ -596,6 +591,10 @@ fn lines(
     Ok(out)
 }
 
+fn noted(what: &str, at: Time) -> Words {
+    Words::Parts(vec![what.into(), Part::At { at }])
+}
+
 /// `1 forecast`, `3 forecasts`.
 fn forecasts(n: usize) -> String {
     format!(
@@ -605,7 +604,7 @@ fn forecasts(n: usize) -> String {
     )
 }
 
-fn tiles(history: &History, now: Time) -> Tiles {
+fn tiles(history: &History) -> Tiles {
     if history.live.is_empty() {
         return Tiles { tiles: Vec::new() };
     }
@@ -617,24 +616,24 @@ fn tiles(history: &History, now: Time) -> Tiles {
                 label: "Open forecasts".into(),
                 value: format::count(s.open),
                 note: match s.next_due {
-                    Some(due) => format!("next due {}", format::moment(due, now)),
+                    Some(due) => noted("next due ", due),
                     None => "none waiting for an answer".into(),
                 },
             },
             Tile {
                 label: format!("Scored, last {PERIOD_DAYS} days"),
                 value: format::count(s.scored),
-                note: match (s.shadow, s.other) {
+                note: Words::from(match (s.shadow, s.other) {
                     (0, 0) => "No results scored yet".into(),
                     (0, _) => "From decisions and other forecasts".into(),
                     (n, 0) => format!("{n} automatic"),
                     (n, m) => format!("{n} automatic · {m} other"),
-                },
+                }),
             },
             Tile {
                 label: "Brier score".into(),
                 value: s.score.map(|v| format::score(v, 3)).unwrap_or_else(none),
-                note: match (&s.score, &s.best_baseline) {
+                note: Words::from(match (&s.score, &s.best_baseline) {
                     (Some(_), Some((name, value))) => format!(
                         "{} with named outcomes · best baseline {} ({}) · lower is better",
                         forecasts(s.compared),
@@ -651,7 +650,7 @@ fn tiles(history: &History, now: Time) -> Tiles {
                     (None, _) => format!(
                         "no forecast with named outcomes scored in the last {PERIOD_DAYS} days"
                     ),
-                },
+                }),
             },
             Tile {
                 label: "Calibration error".into(),
@@ -659,7 +658,7 @@ fn tiles(history: &History, now: Time) -> Tiles {
                     .calibration_error
                     .map(|v| format::score(v, 2))
                     .unwrap_or_else(none),
-                note: match s.calibration_error {
+                note: Words::from(match s.calibration_error {
                     Some(_) => {
                         let n = s.said_happened.len();
                         format!(
@@ -669,7 +668,7 @@ fn tiles(history: &History, now: Time) -> Tiles {
                         )
                     }
                     None => "needs scored forecasts with two outcomes".into(),
-                },
+                }),
             },
         ],
     }
@@ -790,7 +789,7 @@ impl Cache {
             page,
             rows: lines.into_iter().map(|l| l.row).collect(),
         };
-        let mut view = render(&history, forecasts, db, now, stale);
+        let mut view = render(&history, forecasts, db, stale);
         let Panel::Ready { data, .. } = &mut view.panels.reliability;
         for track in &mut data.tracks {
             track.question =
@@ -803,13 +802,7 @@ impl Cache {
     }
 }
 
-fn render(
-    history: &History,
-    forecasts: Forecasts,
-    db: &Db,
-    now: Time,
-    stale: &[String],
-) -> LedgerView {
+fn render(history: &History, forecasts: Forecasts, db: &Db, stale: &[String]) -> LedgerView {
     let settings = std::fs::read_to_string(db.root().join(crate::folder::SETTINGS_FILE))
         .map(|text| setting_lines(&text, |k| k.starts_with("working_hours.")))
         .unwrap_or_default();
@@ -831,7 +824,7 @@ fn render(
         screen: "ledger",
         settings,
         panels: Panels {
-            tiles: Panel::ready(tiles(history, now)),
+            tiles: Panel::ready(tiles(history)),
             reliability: Panel::ready(history.reliability.clone()),
             forecasts: Panel::Ready {
                 caveat,

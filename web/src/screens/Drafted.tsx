@@ -1,8 +1,8 @@
 // Drafts in "Found in your records" that an agent or a model made from stored records
 // (#184). The server checked that the records say every word. Nothing is added to World
 // or to a card until you say so.
+import { day } from "../time";
 import type { DraftedThing, Overview, SaidStatus } from "../view";
-import { date } from "./Connections";
 import type { useIntake } from "./intake";
 import { useLook } from "./Leads";
 import { fieldName } from "./RecordIdentifiers";
@@ -49,7 +49,7 @@ export function Statuses({ statuses, ...actions }: { statuses: SaidStatus[] } & 
       <p className="src">What a record said on its day. Confirm adds it to the card and changes no forecast.</p>
       <div className="prop">
         {statuses.map(({ id, name, status, quote, at, source }) => (
-          <Draft key={id} id={id} name={name + " · " + status} quote={quote} facts={[date(at), source]} yes="Confirm" {...actions} />
+          <Draft key={id} id={id} name={name + " · " + status} quote={quote} facts={[day(at), source]} yes="Confirm" {...actions} />
         ))}
       </div>
     </section>
@@ -64,7 +64,7 @@ export function ConfirmedStatuses({ statuses }: { statuses: NonNullable<Overview
       {statuses.map(({ status, at, source }) => (
         <div key={status + at}>
           <b>Status · {status}</b>
-          <p className="src">{[date(at), source].filter(Boolean).join(" · ")}</p>
+          <p className="src">{[day(at), source].filter(Boolean).join(" · ")}</p>
         </div>
       ))}
       <small className="src">What a record said on that day. It changes no forecast.</small>

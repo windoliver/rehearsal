@@ -365,6 +365,20 @@ fn a_status_waits_for_its_thing_and_for_you_and_is_kept_as_what_a_record_said() 
     let again = f.hand_in(json!({"statuses": [blocked()]})).unwrap();
     assert_eq!((again.statuses.len(), again.skipped.len()), (0, 1));
     assert_eq!(f.waiting().1, []);
+
+    // An all-day meeting says its day, which no zone moves.
+    let words = "Harbor billing migration is paused";
+    let whole = [
+        ("source", "calendar"),
+        ("title", words),
+        ("all_day", "true"),
+    ];
+    f.record("freeze", "event", 20 * DAY, &whole);
+    let paused = json!({"about": id, "status": "paused", "record": "freeze", "excerpt": words});
+    f.hand_in(json!({"statuses": [paused]})).unwrap();
+    f.open().confirm(&f.status()).unwrap();
+    let last = f.open().profiles[&id].statuses[1].at;
+    assert_eq!(last, Time(21 * DAY - 1));
 }
 
 #[test]

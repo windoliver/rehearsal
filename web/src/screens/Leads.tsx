@@ -3,9 +3,14 @@
 // nothing here adds or links anything. A draft goes through intake and waits for you.
 import { useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
-import type { FoundLead, GraphNode, LeadList } from "../view";
-import { date, shortLabel } from "./Connections";
+import { day } from "../time";
+import type { FoundLead, GraphNode, Lead as MapLead, LeadList } from "../view";
+import { shortLabel } from "./Connections";
 import { Records, tally } from "./EntityDetails";
+
+/** Why a lead is listed, with the day of the last statement when that is what is old. */
+export const leadWhy = (l: Pick<MapLead, "why" | "said">) =>
+  l.why + (l.said ? ` Its last statement is from ${day(l.said)}.` : "");
 
 /** The button that opens the records behind a row in place, and what it opens, for the row to place. */
 export function useLook(id: string, name: string, more?: ReactNode) {
@@ -38,7 +43,7 @@ function Lead({ lead, nodes, draft, ignore, busy }: { lead: FoundLead; nodes: Gr
             <div key={n.id}>
               <Link href={"/world/" + n.kind + "/" + encodeURIComponent(n.id)}>{shortLabel(n.name)}</Link> · {n.kind}
               <small>{tally(n.totals)}</small>
-              <small>{n.last ? "Last record " + date(n.last) : n.totals.records ? "No past record yet" : "No record yet"}</small>
+              <small>{n.last ? "Last record " + day(n.last) : n.totals.records ? "No past record yet" : "No record yet"}</small>
             </div>
           ))}
         </div>
@@ -54,7 +59,7 @@ function Lead({ lead, nodes, draft, ignore, busy }: { lead: FoundLead; nodes: Gr
     <div>
       <span>
         <b>{name}</b>
-        <small>{lead.why}</small>
+        <small>{leadWhy(lead)}</small>
       </span>
       <span className="actions">
         {button}

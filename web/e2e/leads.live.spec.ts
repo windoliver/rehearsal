@@ -98,7 +98,7 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     await page.setViewportSize({ width: 1280, height: 900 });
     expect(writes).toEqual([]);
 
-    // A draft has both ends and no word of what ties them. Only your Confirm links them.
+    // A draft has both ends and no word of what ties them. Only your Confirm makes it a link.
     const form = page.locator("form.interview");
     const map = page.getByRole("region", { name: "Knowledge map" });
     const relations = map.locator(".relation-list");
@@ -114,9 +114,11 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     await form.getByRole("button", { name: "Save draft" }).click();
     await expect(pair).toHaveCount(0);
     await expect(page.locator('[data-panel="world.intake"]')).toContainText("Dan → Maya");
-    await expect(map).not.toContainText("checks for");
+    // The map shows your draft, and says it is one (issue 168).
+    await expect(relations).toContainText(/Dan → Maya · checks for.* · assumed, not confirmed/);
     await page.locator('[data-panel="world.intake"]').getByRole("button", { name: "Confirm" }).click();
     await expect(relations).toContainText("Dan → Maya · checks for");
+    await expect(relations).not.toContainText("not confirmed");
     await expect(group("Missing link")).toHaveCount(0);
 
     await row("Spring regatta").getByRole("button", { name: "Ignore" }).click();

@@ -7,10 +7,12 @@ import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, 
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { Btn, Buttons, Head } from "../app/common";
+import { date } from "../time";
 import { Card, Panel } from "../parts/Panel";
 import { StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
+import { Rich } from "../parts/Rich";
 import { currencyFormat, moneyRange } from "../parts/money";
 import { isTime, range } from "./decision/shared";
 
@@ -82,7 +84,7 @@ function Result({ r }: { r: LedgerRow }) {
         {mark}
         {settled(r).outcome}
       </span>
-      {r.outcomeNote && <small>{r.outcomeNote}</small>}
+      {r.outcomeNote && <small><Rich value={r.outcomeNote} /></small>}
     </>
   );
 }
@@ -181,7 +183,7 @@ export function ForecastTable({ data, through, go }: { data: Forecasts; through?
                 )}
               </td>
               <td className="p">{said(r.said)}</td>
-              <td>{r.due}</td>
+              <td>{date(r.due)}</td>
               <td>
                 <Result r={r} />
               </td>
@@ -247,7 +249,7 @@ export function Ledger({ which }: { which: string }) {
               <Card key={t.label} className="tile">
                 <span>{t.label}</span>
                 <b>{t.value}</b>
-                <small>{t.note}</small>
+                <small><Rich value={t.note} /></small>
               </Card>
             ))
           }
@@ -282,7 +284,7 @@ export function Ledger({ which }: { which: string }) {
           {!overTime && chart}
           <div className="stack">
             <Panel id="ledger.detection" title="How your choice was detected" panel={p((v) => v.panels.detection)} isEmpty={(d) => !d.text} empty="No choice has been detected from your messages yet.">
-              {(d) => <p style={{ fontSize: "var(--t-sm)", margin: 0 }}>{d.text}</p>}
+              {(d) => <p style={{ fontSize: "var(--t-sm)", margin: 0 }}><Rich value={d.text} /></p>}
             </Panel>
             {isLive() && served("today") ? <SpotCheck /> : <Panel id="ledger.judge" title="Review a reply" note="Check 1 in 20 automatically interpreted replies" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No replies need a review.">
               {(d) => (

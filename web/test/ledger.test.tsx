@@ -6,7 +6,7 @@ import type { ScoredRow } from "../src/view";
 const row: ScoredRow = {
   text: "Everyday account: what is its balance 35 days on?",
   said: { shape: "decimal", lo: "5088.088", hi: "6822.749", unit: "USD" },
-  due: "Fri 6 Mar 16:00",
+  due: "2026-03-06T16:00:00Z",
   result: "value",
   outcome: "6535.15 USD",
   score: "155.075 USD",

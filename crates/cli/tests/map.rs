@@ -6,7 +6,7 @@
 use commitments::{Commitments, NoPeople, records::Record};
 use intake::Intake;
 use kernel::api::{LogId, Row, Store};
-use kernel::nouns::{Event, Time, Value as Field};
+use kernel::nouns::{Event, Relation, Time, Value as Field};
 use schedule::ManualClock;
 use serde_json::{Value, json};
 use server::{Bind, Options, Running, client, wire};
@@ -448,7 +448,7 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
         (&maya["id"], &maya["state"]),
         (&json!("maya"), &json!("active"))
     );
-    assert_eq!(maya["last"], "2026-11-25");
+    assert_eq!(maya["last"], "2026-11-25T10:00:00Z");
     assert_eq!(maya["totals"]["received"], 1);
     assert_eq!(maya["totals"]["links"], 4);
     let said = &a["about"]["statements"][0];
@@ -469,7 +469,10 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
     let a = w.ask(&["about", "kestrel"], json!({"entity":"kestrel"}));
     assert_eq!(a["entity"]["place"], 1);
     let why = a["entity"]["why"].as_str().unwrap();
-    assert_eq!(why, "1 of 10. 3 links point to it. 1 record in 30 days.");
+    assert_eq!(
+        why,
+        "1 of 10. 3 links point to it. 1 outgoing link. 1 record in 30 days."
+    );
     assert_eq!((&a["matched"], &a["withheld"]), (&json!(4), &json!(1)));
     let text = String::from_utf8(w.cli(&["map", "about", "kestrel"]).stdout).unwrap();
     for line in [
@@ -499,7 +502,8 @@ fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
     assert_eq!(ties(&links("direction", "out")["links"]), ["kestrel>mill"]);
     assert_eq!(
         ties(&links("direction", "in")["links"]),
-        ["dan>kestrel", "maya>kestrel"]
+        ["maya>kestrel", "dan>kestrel"],
+        "a link counts for both its ends, and maya has three to dan's two"
     );
     assert_eq!(links("strength", "medium")["matched"], 3, "dan's is weak");
     assert_eq!(links("strength", "strong")["matched"], 2);
@@ -512,12 +516,133 @@ fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
         &["links", "pia", "--known", "observed"],
         json!({"entity":"pia","known":"observed"}),
     );
-    assert_eq!(ties(&seen["links"]), ["pia>dan", "pia>maya"]);
+    assert_eq!(
+        ties(&seen["links"]),
+        ["pia>maya", "pia>dan"],
+        "three records each, so the more important first"
+    );
     let sure = w.ask(
         &["links", "pia", "--known", "confirmed"],
         json!({"entity":"pia","known":"confirmed"}),
     );
     assert_eq!(sure["matched"], 0);
+}
+
+/// Issue 168: the filters have the same names and meanings at every door and on the map, so
+/// the count the map draws is the count a question gives.
+#[test]
+fn a_drafted_link_is_listed_as_assumed_and_the_map_draws_what_the_filters_match() {
+    let w = World::new();
+    let draft = json!({"action":"draft","input":{"mode":"link","name":"plans with","from":"dan",
+        "to":"pia","sentence":"An invented tie.","answers":["up","medium"]}});
+    let (code, draft) = w.http("POST", "/intake", Some(&draft));
+    assert_eq!(code, 200, "{draft}");
+    let links = |known: &str, strength: &str| {
+        let mut line = vec!["links", "dan"];
+        let mut fields = json!({"entity":"dan"});
+        for (name, flag, value) in [
+            ("known", "--known", known),
+            ("strength", "--strength", strength),
+        ] {
+            if !value.is_empty() {
+                line.extend([flag, value]);
+                fields[name] = json!(value);
+            }
+        }
+        let a = w.ask(&line, fields.clone());
+        let query = fields.as_object().unwrap().iter();
+        let query: Vec<String> = query
+            .filter(|(name, _)| *name != "entity")
+            .map(|(name, value)| format!("{name}={}", value.as_str().unwrap()))
+            .collect();
+        let query = query.join("&");
+        let drawn = |path: &str, at: &str| {
+            let (code, v) = w.http("GET", path, None);
+            assert_eq!(code, 200, "{path}: {v}");
+            let links = v.pointer(at).unwrap().as_array().unwrap().iter();
+            links.filter(|l| l["drawn"] == true).count()
+        };
+        let matched = a["matched"].as_u64().unwrap() as usize;
+        let card = format!("/view/entity/dan?{query}");
+        assert_eq!(drawn(&card, "/overview/links"), matched, "{query}");
+        let map = format!("/view/world?touches=dan&{query}");
+        assert_eq!(drawn(&map, "/panels/graph/data/links"), matched, "{query}");
+        a
+    };
+    let all = links("", "");
+    let known = all["links"].as_array().unwrap().iter();
+    let known: Vec<_> = known.map(|l| l["known"].as_str().unwrap()).collect();
+    assert_eq!(known, ["confirmed", "confirmed", "assumed", "observed"]);
+    assert_eq!(ties(&all["links"])[2..], ["dan>pia", "dan>pia"]);
+    assert_eq!(
+        all["links"][2]["about"],
+        "Pushes Pia Holm up. Strength: medium."
+    );
+    let assumed = links("assumed", "");
+    assert_eq!(ties(&assumed["links"]), ["dan>pia"]);
+    assert_eq!(links("confirmed,assumed", "")["matched"], 3);
+    assert_eq!(links("", "medium")["matched"], 2);
+    assert_eq!(links("observed", "weak")["matched"], 0);
+    let text = String::from_utf8(w.cli(&["map", "links", "dan"]).stdout).unwrap();
+    assert!(
+        text.contains("Dan Ortiz (person, dan) ⇢ Pia Holm (person, pia)"),
+        "a draft is not drawn as a confirmed link: {text}"
+    );
+    // A chain is of confirmed links only.
+    let path = w.ask(&["path", "dan", "pia"], json!({"entity":"dan","to":"pia"}));
+    assert_eq!(path["matched"], 0);
+    let why = w.refused("links", json!({"entity":"dan","known":"sure"}));
+    assert!(why.contains("confirmed, observed or assumed"), "{why}");
+}
+
+/// Issue 168: a filter, or a link you only drafted, changes the picture and nothing else.
+#[test]
+fn a_simulation_reads_the_same_confirmed_relations_with_any_filter_set() {
+    let w = World::new();
+    let db = Db::open(&w.root).unwrap();
+    db.put_relation(
+        &Relation {
+            kind: "people/reports_to".into(),
+            from: "dan".into(),
+            to: "maya".into(),
+            since: t("2026-06-01T00:00:00Z"),
+            until: None,
+        },
+        t(NOW),
+    )
+    .unwrap();
+    // What a run is given, then what it gives.
+    let simulate = || {
+        let given = wire::world(&db).unwrap().relations;
+        let ask = json!({"subject":"maya","situation":"the paper order","seed":7,"wait_ms":60_000,
+            "choices":["people/person_send_now","people/person_do_nothing"],
+            "runs":{"first":8,"max":8}});
+        let (code, v) = w.http("POST", "/simulate", Some(&ask));
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["state"], "done", "{v}");
+        (given, v["shown"]["choices"].clone())
+    };
+    let before = simulate();
+    assert_eq!(before.0.len(), 1, "{:?}", before.0);
+
+    let draft = json!({"action":"draft","input":{"mode":"link","name":"plans with","from":"maya",
+        "to":"pia","sentence":"An invented tie.","answers":["up","strong"]}});
+    let (code, v) = w.http("POST", "/intake", Some(&draft));
+    assert_eq!(code, 200, "{v}");
+    for filter in [
+        "known=observed",
+        "known=assumed",
+        "strength=strong",
+        "relation=buys%20from",
+        "touches=pia",
+        "known=confirmed&strength=medium&touches=maya",
+    ] {
+        let (code, v) = w.http("GET", &format!("/view/world?{filter}"), None);
+        assert_eq!(code, 200, "{v}");
+        let hidden = v["panels"]["graph"]["data"]["hidden"].as_u64().unwrap();
+        assert!(hidden > 0, "{filter} hides something");
+        assert_eq!(simulate(), before, "after looking with {filter}");
+    }
 }
 
 #[test]
@@ -608,7 +733,14 @@ fn leads_are_counts_with_the_records_behind_them() {
     assert_eq!(found[0]["count"], 3);
     let behind = found[0]["records"].as_array().unwrap();
     let days: Vec<_> = behind.iter().map(|r| r["at"].as_str().unwrap()).collect();
-    assert_eq!(days, ["2026-11-22", "2026-11-21", "2026-11-20"]);
+    assert_eq!(
+        days,
+        [
+            "2026-11-22T10:00:00Z",
+            "2026-11-21T10:00:00Z",
+            "2026-11-20T10:00:00Z"
+        ]
+    );
     let a = leads("not_in_world");
     let names: Vec<_> = a["leads"]
         .as_array()
@@ -677,8 +809,8 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
     let rows = &a["both_ways"];
     assert_eq!(rows.as_array().unwrap().len(), 2);
     for (n, id, mine, theirs, day, one_way) in [
-        (0, "maya", 2, 0, "2026-11-27", false),
-        (1, "dan", 0, 1, "2026-11-26", true),
+        (0, "maya", 2, 0, "2026-11-27T10:00:00Z", false),
+        (1, "dan", 0, 1, "2026-11-26T10:00:00Z", true),
     ] {
         assert_eq!(rows[n]["entity"]["id"], id);
         assert_eq!(rows[n]["you_owe"], mine);
@@ -694,6 +826,7 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
         words.contains("You owe 2") && words.contains("They owe 1") && words.contains("One way"),
         "{words}"
     );
+    assert!(words.contains("Last exchange 2026-11-27\n"), "{words}");
 
     ask("dan", "sam", "send the price list", 1.);
     assert!(

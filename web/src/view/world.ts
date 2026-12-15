@@ -1,4 +1,4 @@
-import type { Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
+import type { At, Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
 import type { Graph, Lead } from "./map";
 
 /** How a part of a kind is modelled, with its grounding. */
@@ -96,7 +96,7 @@ export interface SaidStatus {
   entity: Text;
   name: Text;
   status: Text;
-  at: Text;
+  at: At;
   quote: Text;
   source: string;
 }

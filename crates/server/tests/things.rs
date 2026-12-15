@@ -293,7 +293,11 @@ fn mail_chat_and_meetings_draft_each_project_and_team_they_name_and_wait_for_you
     assert_eq!(said.len(), 1, "{said:?}");
     assert_eq!(
         (&said[0]["name"], &said[0]["status"], &said[0]["at"]),
-        (&json!(HARBOR), &json!("blocked"), &json!("2026-11-24"))
+        (
+            &json!(HARBOR),
+            &json!("blocked"),
+            &json!("2026-11-24T09:00:00Z")
+        )
     );
     assert_eq!(
         said[0]["quote"],
@@ -309,7 +313,7 @@ fn mail_chat_and_meetings_draft_each_project_and_team_they_name_and_wait_for_you
     assert_eq!(w.found()["statuses"], json!([]));
     let card = w.get(&format!("/view/entity/{id}"));
     let row = stated(&card).expect("it is on the card");
-    assert_eq!(row["at"], "2026-11-24");
+    assert_eq!(row["at"], "2026-11-24T09:00:00Z");
     assert_eq!(row["basis"], "Your statement · chat");
 
     // What you ignored is not drafted again, however often the job runs.

@@ -14,7 +14,7 @@ use super::ask::Named;
 use super::detail::{recent, subject};
 use super::join::Part;
 use super::records::{Page, attached, files, is_copy};
-use super::{CAPS, Known, Model, day, quiet_before, rank};
+use super::{CAPS, Known, Model, day, quiet_before, rank, when};
 use crate::Shared;
 use crate::intake_routes::access;
 
@@ -47,6 +47,8 @@ pub struct Lead {
     pub name: Option<String>,
     pub count: usize,
     pub why: String,
+    /// When the newest statement about it was made, if what it needs is a newer one.
+    pub said: Option<Time>,
     /// The newest records behind it.
     pub records: Vec<Behind>,
 }
@@ -95,6 +97,7 @@ pub(super) struct Found<'a> {
     pub name: Option<String>,
     pub count: usize,
     pub why: String,
+    pub said: Option<Time>,
     /// Newest first.
     pub records: Vec<&'a Event>,
     /// A record behind it may not leave this machine.
@@ -106,7 +109,7 @@ pub(super) fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
     records.sort_by_key(|e| std::cmp::Reverse(e.at));
     let row = |e: &Event| Behind {
         id: e.id.to_string(),
-        at: day(e.at),
+        at: when(e),
         kind: e.kind.to_string(),
         source: intake::sources(e).into_iter().next().unwrap_or_default(),
     };
@@ -121,6 +124,7 @@ impl Found<'_> {
             name: self.name,
             count: self.count,
             why: self.why,
+            said: self.said,
             records: behind(self.records),
         }
     }
@@ -292,6 +296,7 @@ impl<'a> Model<'a> {
                 name: None,
                 count: shared.len(),
                 why: format!("On {} records together, with no link.", shared.len()),
+                said: None,
                 records: shared,
                 local: false,
             })
@@ -319,6 +324,7 @@ impl<'a> Model<'a> {
                     name: Some(draft.input.name),
                     count: draft.count,
                     why: format!("{}. No entity has this name.", draft.input.sentence),
+                    said: None,
                     local: records.is_empty() || stay.here(&records),
                     records,
                 }
@@ -379,6 +385,7 @@ impl<'a> Model<'a> {
                 name: Some(term.name),
                 count: n,
                 why: format!("{what} {n} records. No entity matches it."),
+                said: None,
                 local: stay.here(&term.records),
                 records: term.records,
             });
@@ -397,20 +404,23 @@ impl<'a> Model<'a> {
         for (id, (signals, _)) in &self.standing {
             let open = signals.decisions + signals.promises + signals.forecasts;
             let count = signals.pointing + open;
-            let last = said.get(id).map(|t| day(*t));
-            if count < RESTS || last.as_ref().is_some_and(|last| *last > cutoff) {
+            let said = said.get(id).copied();
+            if count < RESTS || said.is_some_and(|t| day(t) > cutoff) {
                 continue;
             }
-            let last = last.map_or("It has no statement.".to_owned(), |last| {
-                format!("Its last statement is from {last}.")
-            });
+            let none = if said.is_none() {
+                " It has no statement."
+            } else {
+                ""
+            };
             let lead = Found {
                 id: digest(&("lead", Kind::MuchDepends, id)),
                 kind: Kind::MuchDepends,
                 ends: vec![id.clone()],
                 name: None,
                 count,
-                why: format!("{} {last}", rank::resting(signals).join(" ")),
+                why: format!("{}{none}", rank::resting(signals).join(" ")),
+                said,
                 records: vec![],
                 local: false,
             };

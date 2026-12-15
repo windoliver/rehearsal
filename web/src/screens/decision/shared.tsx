@@ -61,7 +61,7 @@ export function rationale(c: Choice) {
   }
   return sentence(c.why);
 }
-export { localMoment as date } from "../../time";
+export { date } from "../../time";
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 // Keep subunits on delivery times and interval endpoints. Rounding both

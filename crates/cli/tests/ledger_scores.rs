@@ -340,7 +340,8 @@ fn terminal_shows_every_tile(view: &Json, table: &str) {
         let (label, value, note) = (
             t["label"].as_str().unwrap(),
             t["value"].as_str().unwrap(),
-            t["note"].as_str().unwrap(),
+            // The only time in a tile's note is when the next forecast is due.
+            t["note"].as_str().unwrap_or("next due "),
         );
         let line = table
             .lines()
@@ -350,7 +351,13 @@ fn terminal_shows_every_tile(view: &Json, table: &str) {
         let after = rest
             .strip_prefix(value)
             .unwrap_or_else(|| panic!("{label} is not {value} in: {line}"));
-        assert_eq!(after.trim(), note, "{line}");
+        if t["note"].is_array() {
+            assert!(t["note"][1]["at"].is_string(), "{t}");
+            assert!(after.trim().starts_with(note), "{line}");
+            assert!(!after.contains('Z'), "the time is written out: {line}");
+        } else {
+            assert_eq!(after.trim(), note, "{line}");
+        }
     }
 }
 

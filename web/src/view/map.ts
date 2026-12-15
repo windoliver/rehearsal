@@ -1,7 +1,7 @@
 // The map: one model of every entity, what links them and the groups they fall in,
 // whatever pack they come from (issue 172). The server works it out; crates/server/src/map
 // says how. The screens draw it and work out no count, cap, order, state or score.
-import type { Panel, Text } from "./common";
+import type { At, Panel, Text } from "./common";
 
 /**
  * @minimum 0
@@ -90,11 +90,11 @@ export interface GraphNode {
    */
   score: number;
   totals: Totals;
-  /** The day of its last record as of the app's clock. Empty if it has none yet. */
+  /** When its last record is dated (`At`), as of the app's clock. Empty if it has none yet. */
   last: string;
   /**
-   * The day its quiet counts from: its last record or, with none yet, the day you added it
-   * or last changed it. A quiet entity is quiet since this day.
+   * When its quiet counts from (`At`): its last record or, with none yet, when you added it
+   * or last changed it. A quiet entity is quiet since then.
    */
   since: string;
   sources: string[];
@@ -104,9 +104,13 @@ export interface GraphNode {
 
 /**
  * How a link is known. You confirmed it, or both ends are on the same records and
- * nothing more is claimed. Only confirmed links reach a simulation.
+ * nothing more is claimed, or it is a draft you have neither confirmed nor ignored.
+ * Only confirmed links reach a simulation.
  */
-export type Known = "confirmed" | "observed";
+export type Known = "confirmed" | "observed" | "assumed";
+
+/** How strong you said a link is. */
+export type Strength = "weak" | "medium" | "strong";
 
 export interface GraphLink {
   from: Text;
@@ -114,18 +118,22 @@ export interface GraphLink {
   kind: Text;
   /** The link in words. */
   label: Text;
+  /** What a link of this kind means. */
+  about: string;
   known: Known;
   direction: "up" | "down" | null;
-  strength: "weak" | "medium" | "strong" | null;
-  /** When it began: the date you gave, or the first record with both. */
+  strength: Strength | null;
+  /** When it began: the time you gave, the first record with both, or when you drafted it. */
   since: Text;
   /** Records that name both ends. */
   records: Count;
+  /** The filters in the address keep it. Without any, every link is drawn. */
+  drawn: boolean;
 }
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 3;
+  version: 5;
   /** The graph in words, for a screen reader. */
   description: Text;
   /** Prefer active entities, then the last exchange, then the newest record. */
@@ -133,8 +141,12 @@ export interface Graph {
   caps: MapCaps;
   groups: GraphGroup[];
   nodes: GraphNode[];
-  /** Every confirmed link, then the pairs with the most records together. */
+  /** Every confirmed link, then every assumed one, then the pairs with the most records together. */
   links: GraphLink[];
+  /** The kinds of link there are, for a filter to name. */
+  relations: Text[];
+  /** Links the filters in the address leave undrawn, in `links` or not. */
+  hidden: Count;
   /** The other pairs seen together. The card of each end still lists them. */
   unlisted: Count;
   /** Those you exchange messages with, most messages first. */
@@ -170,7 +182,7 @@ export interface Linked extends Omit<GraphLink, "from" | "to" | "kind"> {
 /** The newest few, and how many there are. Text from a record: the app opens none. */
 export interface PlaceList {
   total: Count;
-  items: { name: Text; at: Text; source: string; records: Count }[];
+  items: { name: Text; at: At; source: string; records: Count }[];
 }
 
 /** Where to read more about an entity. */
@@ -186,13 +198,14 @@ export interface GraphEntity {
   /** Why it ranks where it does, in counts: "3 of 40. 2 outgoing links." */
   why: Text;
   details: Details;
-  /** Seen together first, then the links you confirmed. */
+  /** Those waiting for you first, then those seen together, then the links you confirmed. */
   links: Linked[];
-  recent: { at: string; direction: string; source: string; title: string; body: string }[];
+  recent: { at: At; direction: string; source: string; title: string; body: string }[];
   topics: { name: string; count: number }[];
   /** The threads, files and links its records name. */
   places: Places;
-  observation?: { when: string; then: string };
+  /** A reply in the same thread as a message you sent at `sent`. */
+  observation?: { sent: At; then: string };
 }
 
 /** One page of an entity's records, newest first. */
@@ -222,7 +235,7 @@ export interface FoundEntity extends Named, Pick<GraphNode, "group" | "state" | 
 }
 
 /** A link with both its ends. */
-export interface Tie extends Omit<GraphLink, "from" | "to" | "kind"> {
+export interface Tie extends Omit<GraphLink, "from" | "to" | "kind" | "drawn"> {
   from: Named;
   to: Named;
   /** What kind of link it is. */
@@ -237,11 +250,13 @@ export interface Lead {
   name: Text | null;
   count: Count;
   why: Text;
+  /** The newest statement about what much depends on. Null for another lead, or with none. */
+  said: At | null;
   /** The newest records behind it. */
-  records: { id: Text; at: Text; kind: Text; source: string }[];
+  records: { id: Text; at: At; kind: Text; source: string }[];
 }
 
-/** Open asks in either direction, with the day of the last exchange if known. */
+/** Open asks in either direction, with the time of the last exchange if known. */
 export interface BothWays {
   entity: Named;
   you_owe: Count;
@@ -271,7 +286,7 @@ export interface Passage {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 3;
+  version: 5;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;

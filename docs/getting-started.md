@@ -31,7 +31,7 @@ Choose a person, project or other entity on the map to see everything attached t
 
 [![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 
-Blue nodes show records and topics. Model links show assumptions. Green nodes show the decision and results. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
+Blue nodes show records and topics. Orange nodes and links come from the model. A link you confirmed is solid, and a draft is dashed until you confirm it. Green nodes show the decision and results. Choose a link to see what it means, how it is known and the records behind it. **Filter links** sets which links are drawn, **Model links** hides or shows yours with one press, and neither changes a simulation. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
 
 **Keep a decision with its project.** Tell your agent “Compare how to ask Maya about section two and file the decision under Cedar.” For a project and person already in your folder, the command is `rehearsal recommend "Should I ask Maya to review section two?" --about maya --project cedar`. Maya is the person in the comparison. Cedar is the heading in your weekly status note after you choose. Rehearsal sends nothing.
 

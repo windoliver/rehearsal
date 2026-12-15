@@ -183,7 +183,7 @@ test("World shows both directions of open asks and the records behind a possible
     await map.getByRole("link", { name: "Both ways" }).click({ timeout: 10_000 });
     const table = answer.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText(["Name", "You owe", "They owe", "Last exchange"]);
-    await expect(table.getByRole("row", { name: /Maya/ }).getByRole("cell")).toHaveText(["2", "0", at.slice(0, 10)]);
+    await expect(table.getByRole("row", { name: /Maya/ }).getByRole("cell")).toHaveText(["2", "0", new Date(at).getDate() + " " + new Date(at).toLocaleDateString("en", { month: "short" })]);
     await expect(answer).not.toContainText("One way");
     await map.getByRole("link", { name: "Passes through" }).click();
     await expect(answer).toContainText(/lead/i);

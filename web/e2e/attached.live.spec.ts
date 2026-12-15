@@ -80,7 +80,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
     await expect(group("Links").locator("header span")).toHaveText("150");
     await group("Links").getByRole("button", { name: "Show all 150 links" }).click();
     await expect(detail.locator(".km-item")).toHaveCount(20, { timeout: 20_000 });
-    await expect(detail.locator(".km-item").first()).toContainText("up strong");
+    await expect(detail.locator(".km-item").first()).toContainText("Strength: strong.");
     await expect(detail).toContainText("1 / 8");
     await expect(detail.locator(".km-item", { hasText: "Colleague" })).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -114,7 +114,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
 
     // The colours of the legend say how each is known.
     const colour = (of: Locator) => of.evaluate((el) => getComputedStyle(el).getPropertyValue("--tone"));
-    const legend = (name: string) => colour(map.locator(".km-legend [data-tone]", { hasText: name }));
+    const legend = (name: string) => colour(map.locator(".km-legend span", { hasText: name }));
     for (const [name, tone] of [["Records", "Observed"], ["Statements", "Model"], ["Open questions", "Decision"]])
       expect(await colour(group(name).locator(".km-row").first()), name).toBe(await legend(tone));
 

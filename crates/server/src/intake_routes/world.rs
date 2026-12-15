@@ -1,7 +1,7 @@
 //! The World graph, the kind list, record counts and the intake panel.
 use super::access;
 use crate::remember::Door;
-use crate::{Shared, views::Panel};
+use crate::{Shared, map::filter::Filter, views::Panel};
 use anyhow::Result;
 use intake::{Intake, Mode, questions};
 use kernel::nouns::Time;
@@ -55,10 +55,11 @@ pub(super) fn offered(s: &Shared, i: &Intake) -> Result<Vec<Value>> {
     Ok(things.chain(statuses).collect())
 }
 
-pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
+pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> Result<Value> {
     let db = s.db();
     let records = i.records()?;
-    let model = crate::map::read(s, i, &records)?;
+    let mut model = crate::map::read(s, i, &records)?;
+    model.draw(i, filter);
     let leads = model.discover(s, i)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
@@ -148,7 +149,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         .map(|w| {
             let card = i.merged.get(&w.about).unwrap_or(&w.about);
             json!({"id":w.id(),"entity":card,"name":i.profiles[card].name,"status":w.said.status,
-            "at":w.said.at.to_string()[..10],"quote":w.quote,"source":w.said.source})
+            "at":w.said.at,"quote":w.quote,"source":w.said.source})
         })
         .collect();
     let mut merges = vec![];

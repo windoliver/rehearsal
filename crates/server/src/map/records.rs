@@ -109,7 +109,7 @@ impl Found {
             let at = *self.index.entry((source.clone(), key)).or_insert_with(|| {
                 self.places.push(Place {
                     name: String::new(),
-                    at: e.at.to_string(),
+                    at: super::when(e),
                     source: source.clone(),
                     records: 0,
                 });
@@ -154,12 +154,14 @@ pub(super) fn places(records: &[(&Event, &Part<'_>)]) -> Places {
 }
 
 impl<'a> Model<'a> {
-    /// The records an entity's node counts, newest first.
-    pub(super) fn records_of(&self, id: &str) -> Vec<(&'a Event, &Part<'a>)> {
+    /// The records an entity's node counts, newest first. With another entity, those a link
+    /// between the two counts: the ones that name both.
+    pub(super) fn records_of(&self, id: &str, with: Option<&str>) -> Vec<(&'a Event, &Part<'a>)> {
         let mut mine: Vec<_> = self
             .records
             .iter()
             .zip(&self.parties)
+            .filter(|(_, parties)| with.is_none_or(|with| parties.contains_key(with)))
             .filter_map(|(e, parties)| Some((e, parties.get(id)?)))
             .filter(|(e, _)| self.source_of(e).is_none())
             .collect();
@@ -167,14 +169,16 @@ impl<'a> Model<'a> {
         mine
     }
 
-    /// One page of an entity's records, from 1. Past the last one there is nothing.
-    pub fn page(&self, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
+    /// One page of an entity's records, or of those it shares with another, from 1. Past
+    /// the last one there is nothing.
+    pub fn page(&self, i: &Intake<'_>, id: &str, with: Option<&str>, page: usize) -> Result<Page> {
+        ensure!(page > 0, "Pages start at 1");
         self.map
             .nodes
             .iter()
             .find(|n| n.id == id)
             .context("No such entity")?;
-        let mine = self.records_of(id);
+        let mine = self.records_of(id, with);
         Page::of(&mine, page, |(e, part)| {
             recent(i, e, part, subject(e)).into_iter().next()
         })
