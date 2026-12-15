@@ -19,8 +19,9 @@ mod history;
 pub use guidance::{Guidance, Messages, Setup};
 pub(crate) use history::Cache;
 use history::History;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
+use advisor::situations::display_name;
 use kernel::engine::World;
 use kernel::ledger::{Loss, Resolved};
 use kernel::nouns::{EntityId, QuestionTemplateId, Time, Value};
@@ -86,6 +87,24 @@ pub enum Said {
     },
 }
 
+/// The amounts of a forecast of money, exact, for the screen to write in the currency's
+/// format. The row's `outcome`, `score` and `baseline` say the same in words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Money {
+    pub unit: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub best: Option<BestScore>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BestScore {
+    pub name: String,
+    pub score: String,
+}
+
 /// One row of the forecasts table: open, void, or a resolution or correction row.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +129,8 @@ pub struct LedgerRow {
     pub score: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub money: Option<Money>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -207,17 +228,17 @@ struct Names<'w> {
 }
 
 impl Names<'_> {
-    fn subject(&self, id: &EntityId) -> String {
-        let stated = self
-            .world
-            .and_then(|w| w.entities.get(id))
-            .and_then(|e| e.stated.get("name"))
-            .and_then(Value::as_text)
-            .filter(|n| !n.trim().is_empty());
-        match stated {
-            Some(name) => name.to_owned(),
-            None => format::capital(id.as_str()),
-        }
+    /// A subject as the other screens name it. One with no name reads as its id.
+    fn subject(&self, db: &Db, id: &EntityId) -> Result<String, String> {
+        let name = match self.world.filter(|w| w.entities.contains_key(id)) {
+            Some(world) => display_name(db, world, id).map_err(|e| e.to_string())?,
+            None => id.to_string(),
+        };
+        Ok(if name == id.as_str() {
+            format::capital(&name)
+        } else {
+            name
+        })
     }
 
     fn question(&self, template: &QuestionTemplateId) -> String {
@@ -370,12 +391,28 @@ fn shown_loss(loss: &Loss, places: usize) -> String {
     }
 }
 
-// The row's said and observed values already carry the unit in the CSV.
+// The row's said and observed values already carry the unit in the CSV, and `money` its own.
 fn csv_loss(loss: &Loss) -> String {
     match loss {
         Loss::Number(n) => n.to_string(),
         Loss::Decimal(d) => d.amount.to_string(),
     }
+}
+
+/// The amounts behind a settled row, when the forecast is of money.
+fn money(found: &Value, score: Option<&Loss>, best: &Option<(String, Loss)>) -> Option<Money> {
+    let Value::Decimal(d) = found else {
+        return None;
+    };
+    Some(Money {
+        unit: d.unit.clone(),
+        outcome: d.amount.to_string(),
+        score: score.map(csv_loss),
+        best: best.as_ref().map(|(name, loss)| BestScore {
+            name: baseline_named(name),
+            score: csv_loss(loss),
+        }),
+    })
 }
 
 fn best_note(best: &Option<(String, Loss)>) -> Option<String> {
@@ -405,6 +442,7 @@ fn lines(
     let times = citation_times(db, ledger, groups)?;
     let changes =
         crate::decision::feedback::changes(db, ledger, groups, now).map_err(|e| e.to_string())?;
+    let mut subjects: BTreeMap<&EntityId, String> = BTreeMap::new();
     let mut out = Vec::with_capacity(groups.len());
     for &index in groups.iter().rev() {
         let f = &ledger.forecasts()[index];
@@ -412,11 +450,11 @@ fn lines(
         let text = if question.template.as_str() == advisor::situations::nudge::TEMPLATE {
             NUDGE.to_owned()
         } else {
-            format!(
-                "{}: {}",
-                names.subject(&question.subject),
-                names.question(&question.template)
-            )
+            let subject = match subjects.entry(&question.subject) {
+                Entry::Occupied(name) => name.into_mut(),
+                Entry::Vacant(new) => new.insert(names.subject(db, &question.subject)?),
+            };
+            format!("{subject}: {}", names.question(&question.template))
         };
         let context = (!history.shown[index])
             .then(|| "Saved but too uncertain to show at the time".to_owned());
@@ -434,6 +472,7 @@ fn lines(
             outcome_note: None,
             score: None,
             baseline: None,
+            money: None,
             changed: None,
             correction: None,
             superseded: None,
@@ -478,6 +517,7 @@ fn lines(
                                     .unwrap_or_else(|| "not scored".into()),
                             );
                             row.baseline = best_note(&best);
+                            row.money = money(v, score.map(|s| &s.value), &best);
                             row
                         }
                         Resolved::Void(reason) => {

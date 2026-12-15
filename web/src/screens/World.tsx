@@ -2,10 +2,11 @@ import { KnowledgeMap } from "./KnowledgeMap";
 import { quietLabel } from "./EntityDetails";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
-import type { Graph, Panel as PanelState, Proposal, WorldView } from "../view";
+import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
 import { Interview, useIntake, type Start } from "./intake";
+import { Leads, useLook } from "./Leads";
 import { Link } from "../app/Link";
 import { navigate } from "../app/router";
 import { isLive, pick, served, useView } from "../data/source";
@@ -133,25 +134,37 @@ function WorldGraph({ g }: { g: Graph }) {
   );
 }
 
-function Proposals({ items, decide }: { items: Proposal[]; decide: (item: Proposal, label: string) => void }) {
+type Decide = (item: Proposal, label: string) => void;
+
+function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look: boolean }) {
+  const { button, behind } = useLook(it.id ?? "", it.name);
   return (
-    <div className="prop">
-      {items.map((it) => (
-        <div key={it.id ?? it.name}>
-          <span>
-            <b>{shortLabel(it.name)}</b>
-            {it.kind && ` · ${it.kind === "people/person" ? "person" : it.kind}`}
-            {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
-            <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
-          </span>
-          {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
-            <span className="actions">{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
-          ) : it.actions ? <Buttons labels={it.actions} /> : null}
-        </div>
-      ))}
+    <div>
+      <span>
+        <b>{shortLabel(it.name)}</b>
+        {it.kind && ` · ${it.kind === "people/person" ? "person" : it.kind}`}
+        {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
+        <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
+      </span>
+      {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
+        <span className="actions">{look && button}{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
+      ) : it.actions ? <Buttons labels={it.actions} /> : null}
+      {behind}
     </div>
   );
 }
+
+/** `look`: a row opens the records behind it. */
+function Proposals({ items, decide, look = false }: { items: Proposal[]; decide: Decide; look?: boolean }) {
+  return (
+    <div className="prop">
+      {items.map((it) => <ProposalRow key={it.id ?? it.name} it={it} decide={decide} look={look} />)}
+    </div>
+  );
+}
+
+const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
+const foundIn = (d: Found) => d.items.length + d.merges.length + d.unclassified.length + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -195,7 +208,7 @@ export function World({ which }: { which: string }) {
     <Panel id="world.intake" title={guided ? "Add a person" : "Intake"} note="Drafts stay out of forecasts" panel={intake} isEmpty={() => false} empty="">
       {(d) => <>
         {start && notice}
-        <Interview key={start?.draft?.id ?? start?.id ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
+        <Interview key={start?.draft?.id ?? start?.id ?? start?.lead ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
           kinds={kinds.status === "ready" ? kinds.data.items.map((kind) => kind.name) : []}
           intake={d} start={start} open={open} act={act} busy={busy}
           onConfirmed={(mode) => {
@@ -208,28 +221,43 @@ export function World({ which }: { which: string }) {
     </Panel>
   );
   const found = p((v) => v.panels.found);
-  const hasProposals = found.status !== "ready" || found.data.items.length + found.data.merges.length + found.data.unclassified.length > 0;
+  const hasProposals = found.status !== "ready" || foundIn(found.data) > 0;
+  const leading = {
+    nodes: graph.status === "ready" ? graph.data.nodes : [],
+    busy,
+    ignore: (l: FoundLead) => void act("ignore", { id: l.id }),
+    draft: ({ id, name, entities }: FoundLead) =>
+      open(name ? { mode: "thing", name, lead: id } : { mode: "link", from: entities[0].id, to: entities[1].id, lead: id }),
+  };
   const proposals = (
-    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => d.items.length + d.merges.length + d.unclassified.length === 0} empty="Nothing new found in your records.">
-      {(d) => (
-        <>
-          {d.items.length > 0 && <Proposals decide={decide} items={d.items} />}
-          {d.merges.length > 0 && (
-            <>
-              <div className="hr" />
-              <h3 className="ai-h">The same thing twice?</h3>
-              <Proposals decide={decide} items={d.merges} />
-            </>
-          )}
-          {d.unclassified.length > 0 && (
-            <>
-              <div className="hr" />
-              <h3 className="ai-h">Fits no kind</h3>
-              <Proposals decide={decide} items={d.unclassified} />
-            </>
-          )}
-        </>
-      )}
+    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
+      {(d) => {
+        const names = d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
+        return (
+          <>
+            {/* With no lead there is one list of names, and it needs no heading. */}
+            {leadsOf(d) === 0 ? names : <>
+              <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length} {...leading}>{names}</Leads>
+              <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
+              <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
+            </>}
+            {d.merges.length > 0 && (
+              <>
+                <div className="hr" />
+                <h3 className="ai-h">The same thing twice?</h3>
+                <Proposals decide={decide} items={d.merges} />
+              </>
+            )}
+            {d.unclassified.length > 0 && (
+              <>
+                <div className="hr" />
+                <h3 className="ai-h">Fits no kind</h3>
+                <Proposals decide={decide} items={d.unclassified} look />
+              </>
+            )}
+          </>
+        );
+      }}
     </Panel>
   );
   const packs = (

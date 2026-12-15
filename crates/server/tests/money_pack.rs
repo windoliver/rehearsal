@@ -854,10 +854,13 @@ fn a_balance_question_opens_from_an_ofx_statement_and_settles_from_the_banks_lat
     assert!(
         units(&points[0], 4) >= units("5594.95", 4) && units(&points[4], 4) <= units("7469.20", 4)
     );
+    // It is the account's first balance, and still a month plays from it: the runs spread,
+    // and some cross the floor (#203).
+    assert!(units(&points[0], 4) < units(&points[4], 4), "{points:?}");
     let Distribution::Outcomes(p) = &under.distribution else {
         panic!("not named outcomes")
     };
-    assert!((0.0..1.0).contains(&p["yes"]), "{p:?}");
+    assert!(p["yes"] > 0.0 && p["yes"] < 1.0, "{p:?}");
     assert!(
         l.current(&on.id).is_none(),
         "nothing read past its due date yet: {:?}",
@@ -911,6 +914,16 @@ fn a_balance_question_opens_from_an_ofx_statement_and_settles_from_the_banks_lat
     assert_eq!(loss.unit, "USD");
     let want = pinball(&points, "6535.15");
     assert_eq!(units(&loss.amount.to_string(), 7), want, "{loss}");
+
+    // #203. The Ledger names the account as the other screens do, not by its number.
+    let view = server::views::ledger::view(&db, t("2026-04-02T09:00:00Z"), &[]).unwrap();
+    let server::views::Panel::Ready { data, .. } = view.panels.forecasts;
+    let named = "Everyday account: ";
+    assert!(
+        !data.rows.is_empty() && data.rows.iter().all(|r| r.text.starts_with(named)),
+        "{:#?}",
+        data.rows
+    );
     assert!(
         l.current(&under.id).is_none(),
         "its floor question runs to 1 May"

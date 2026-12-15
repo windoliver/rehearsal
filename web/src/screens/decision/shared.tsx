@@ -58,6 +58,29 @@ export const date = (s: string) => {
   const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
   return d.toLocaleString(undefined, { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 };
+const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const SECONDS: Record<string, number> = { seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800 };
+/** Minutes up to an hour and a half, hours up to a day and a half, then days:
+ * the same steps as `span_words` in crates/advisor/src/rehearse/timing.rs. */
+function rounded(value: number, unit: string) {
+  const s = Math.round(value * SECONDS[unit]);
+  const [size, name] = s < 90 * 60 ? [60, "minute"] : s < 36 * 3600 ? [3600, "hour"] : [86400, "day"];
+  const n = Math.max(1, Math.round(s / size));
+  return { n, name, text: n + " " + name + (n === 1 ? "" : "s") };
+}
+/** An amount with its unit. A time is in words: "37 minutes", "about 6 hours". */
+export function amount(value: number, unit: string) {
+  if (!SECONDS[unit]) return number.format(value) + " " + unit;
+  const { name, text } = rounded(value, unit);
+  return name === "minute" ? text : "about " + text;
+}
+/** A range of amounts. A time is in words: "20 minutes to 17 hours". */
+export function range(low: number, high: number, unit: string) {
+  if (!SECONDS[unit]) return number.format(low) + "–" + number.format(high);
+  const [a, b] = [rounded(low, unit), rounded(high, unit)];
+  if (a.text === b.text) return amount(low, unit);
+  return (a.name === b.name ? a.n : a.text) + " to " + b.text;
+}
 export const key = encodeURIComponent;
 
 export async function request<T>(path: string, init: RequestInit): Promise<T> {

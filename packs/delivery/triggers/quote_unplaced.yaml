@@ -1,6 +1,6 @@
 trigger: delivery/quote_unplaced
 about: delivery/order
-text: A supplier quoted for this order three days ago and it has not been placed.
+text: A supplier quoted for this order and it has not been placed.
 after: delivery/quoted
 within: 3d
 fires_unless: {event_by: {event: delivery/ordered}}

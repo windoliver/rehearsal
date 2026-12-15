@@ -61,10 +61,35 @@ async function capture(page: Page, name: string) {
   await page.setViewportSize(desktop);
 }
 
+// #203. Every amount a balance row shows is in the currency's format, to the cent at most,
+// and the row names the account, not its number.
+async function ledgerWritesMoney(page: Page) {
+  const money = /^-?\$\d{1,3}(,\d{3})*(\.\d\d)?$/;
+  const forecasts = page.locator('[data-panel="ledger.forecasts"]');
+  const rows = forecasts.locator("tbody tr").filter({ hasText: "what is its balance 35 days on?" });
+  const settled = rows.filter({ hasText: "$6,535.15" });
+  await expect(settled).toHaveCount(1);
+  for (const row of await rows.all()) {
+    const [text, said, , result, score] = await row.locator("td").allInnerTexts();
+    expect(text).toMatch(/^Everyday account: /);
+    const ends = said.split(" to ");
+    for (const end of ends) expect(end).toMatch(money);
+    expect(new Set(ends).size, said).toBe(ends.length);
+    if (result === "Open") continue;
+    expect(result).toMatch(money);
+    const [loss, ...notes] = score.split("\n").filter(Boolean);
+    expect(loss).toMatch(/^\$[\d,]+\.\d\d$/);
+    expect(notes[0]).toBe("weighted miss, lower is better");
+    for (const [amount] of notes.join(" ").matchAll(/\S*\d\S*/g)) expect(amount).toMatch(money);
+  }
+  await expect(forecasts).not.toContainText("00004217");
+  await expect(forecasts).not.toContainText("USD");
+}
+
 test("a money situation opens Compare in the money view, and its balance question settles from a later statement", async ({ page, served }) => {
   await page.goto(new URL("/s/" + encodeURIComponent(served.situation), page.url()).href);
   const main = page.locator("main");
-  await expect(main).toContainText("the bank warned a day ago that its balance is running low");
+  await expect(main).toContainText("The bank warned that its balance is running low");
   const paths = page.locator('[data-panel="compare.paths"]');
   await expect(paths).toContainText("Balance over the next 12 months, 500 paths per choice");
   const jan31 = "(31 Jan 2026|Jan 31, 2026)";
@@ -72,7 +97,7 @@ test("a money situation opens Compare in the money view, and its balance questio
   await expect(paths).toContainText("your floor, $6,000");
   const fans = paths.locator("svg.viz");
   await expect(fans).toHaveCount(3);
-  for (const name of ["Spend 250.00 a month less from it", "Ask", "Do nothing for now"]) await expect(paths.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
+  for (const name of ["Spend \\$250 a month less from it, starting this month", "Ask", "Do nothing for now"]) await expect(paths.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
   await expect(fans.first().locator("line.floor")).toHaveCount(1);
   const table = page.locator('[data-panel="compare.table"]');
   await expect(table.getByRole("row", { name: /Median balance/ })).toBeVisible();
@@ -101,7 +126,7 @@ test("a money situation opens Compare in the money view, and its balance questio
 
   await served.step("statement");
   await page.goto(new URL("/ledger", page.url()).href);
-  await expect(main).toContainText("6535.15");
+  await ledgerWritesMoney(page);
   await expect(page.locator('[data-panel="ledger.judge"]')).toContainText("No judged result is waiting for a check.");
   await capture(page, "ledger");
 });
@@ -111,7 +136,7 @@ test("Today can start a question from an account or a contract", async ({ page, 
   await page.getByRole("button", { name: "Describe a situation" }).click();
   const subject = page.getByLabel("About whom");
   await subject.selectOption({ label: "Everyday account · account" });
-  const cut = page.getByRole("button", { name: /Should I spend 250/ });
+  const cut = page.getByRole("button", { name: /Should I spend \$250 a month less/ });
   await expect(cut).toBeVisible();
   await subject.selectOption({ label: "Power tariff · contract" });
   await expect(cut).toHaveCount(0);

@@ -294,7 +294,7 @@ pub struct Resample {
 pub struct Offered {
     pub situation: String,
     pub choice: ChoiceTemplateId,
-    /// In words: "If ann has not replied within about 2 h, then check in."
+    /// In words: "If ann has not replied within about 2 hours, then check in."
     pub text: String,
     pub cue: Cue,
     pub ask: String,
