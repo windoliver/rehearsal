@@ -313,6 +313,49 @@
           },
           "description": "Every type, also those with nothing attached."
         },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "$ref": "#/definitions/Text"
+                  },
+                  "value": {
+                    "$ref": "#/definitions/Text"
+                  },
+                  "source": {
+                    "$ref": "#/definitions/Text"
+                  },
+                  "account_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field",
+                  "value",
+                  "source",
+                  "account_id"
+                ],
+                "additionalProperties": false
+              },
+              "since": {
+                "$ref": "#/definitions/Text"
+              },
+              "basis": {
+                "$ref": "#/definitions/Text"
+              }
+            },
+            "required": [
+              "key",
+              "since"
+            ],
+            "additionalProperties": false
+          }
+        },
         "outgoing": {
           "type": "array",
           "items": {

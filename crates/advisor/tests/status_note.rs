@@ -679,3 +679,34 @@ fn an_ask_made_of_you_reads_as_an_answer_you_owe() {
         ["Landed: answered maya on \u{201c}Can you send the budget?\u{201d}, Fri 20 Mar"]
     );
 }
+
+#[test]
+fn a_thread_groups_a_line_only_while_one_project_claims_it() {
+    let (db, mut world, _, _) = the_week("identifier");
+    let heading = |world: &World, id: &str| {
+        lines(&draft(&db, world, status_note::LINES))
+            .into_iter()
+            .find(|l| l.3 == [id])
+            .unwrap()
+            .0
+    };
+    let claim = |world: &mut World, id: &str, value: &str| {
+        world
+            .entities
+            .get_mut(&EntityId::new(id))
+            .unwrap()
+            .keys
+            .insert("thread_id".into(), value.into());
+    };
+    assert_eq!(heading(&world, "m-launch"), "Other");
+    claim(&mut world, "lumen", "dash-review");
+    assert_eq!(heading(&world, "m-launch"), "Lumen dashboard");
+    claim(&mut world, "atlas", "dash-review");
+    assert_eq!(heading(&world, "m-launch"), "Other");
+    // Two ways to name Atlas still mean Atlas. Two different projects mean Other.
+    claim(&mut world, "atlas", "atlas-cutover");
+    assert_eq!(heading(&world, "m-cutover"), "Atlas migration");
+    claim(&mut world, "atlas", "another");
+    claim(&mut world, "lumen", "atlas-cutover");
+    assert_eq!(heading(&world, "m-cutover"), "Other");
+}

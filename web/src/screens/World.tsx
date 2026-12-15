@@ -2,7 +2,7 @@ import { KnowledgeMap } from "./KnowledgeMap";
 import { quietLabel } from "./EntityDetails";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
-import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
+import type { Found, FoundLead, Graph, GraphNode, Intake, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
 import { Interview, useIntake, type Start } from "./intake";
@@ -134,9 +134,16 @@ function WorldGraph({ g }: { g: Graph }) {
   );
 }
 
-type Decide = (item: Proposal, label: string) => void;
+type ProposalOptions = {
+  decide: (item: Proposal, label: string, entity?: string) => void;
+  look?: boolean;
+  nodes?: GraphNode[];
+  fields?: Intake["identifierFields"];
+};
 
-function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look: boolean }) {
+function ProposalRow({ it, decide, look, nodes = [], fields }: ProposalOptions & { it: Proposal }) {
+  const [target, setTarget] = useState("");
+  const targets = fields?.find((field) => field.key === it.chooseField)?.targets;
   const { button, behind } = useLook(it.id ?? "", it.name);
   return (
     <div>
@@ -145,9 +152,25 @@ function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look:
         {it.kind && ` · ${it.kind === "people/person" ? "person" : it.kind}`}
         {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
         <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
+        {it.chooseField && (
+          <label className="interview">
+            Tie these records to
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">Choose an entity</option>
+              {targets?.map((id) => <option key={id} value={id}>{nodes.find((n) => n.id === id)?.name ?? id}</option>)}
+            </select>
+          </label>
+        )}
       </span>
       {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
-        <span className="actions">{look && button}{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
+        <span className="actions">
+          {look && button}
+          {it.actions.map((label) => (
+            <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"}
+              disabled={label === "Add" && !!it.chooseField && !targets?.includes(target)}
+              onClick={() => decide(it, label, target || undefined)}>{label}</button>
+          ))}
+        </span>
       ) : it.actions ? <Buttons labels={it.actions} /> : null}
       {behind}
     </div>
@@ -155,10 +178,10 @@ function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look:
 }
 
 /** `look`: a row opens the records behind it. */
-function Proposals({ items, decide, look = false }: { items: Proposal[]; decide: Decide; look?: boolean }) {
+function Proposals({ items, ...options }: ProposalOptions & { items: Proposal[] }) {
   return (
     <div className="prop">
-      {items.map((it) => <ProposalRow key={it.id ?? it.name} it={it} decide={decide} look={look} />)}
+      {items.map((it) => <ProposalRow key={it.id ?? it.name} it={it} {...options} />)}
     </div>
   );
 }
@@ -180,10 +203,10 @@ export function World({ which }: { which: string }) {
     setStart(s);
     if (s) requestAnimationFrame(() => document.querySelector('[data-panel="world.intake"]')?.scrollIntoView({ block: "nearest" }));
   }
-  function decide(item: Proposal, label: string) {
+  function decide(item: Proposal, label: string, entity?: string) {
     if (label === "Define a kind") return open({ id: item.id, name: item.name });
     const action = label === "Add" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
-    void act(action, { id: item.id });
+    void act(action, { id: item.id, entity: action === "confirm" ? entity : undefined });
   }
   const vs = useView<WorldView>("world", undefined, which);
   const p = <T,>(f: (v: WorldView) => PanelState<T>) => pick(vs, f);
@@ -232,7 +255,8 @@ export function World({ which }: { which: string }) {
   const proposals = (
     <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
       {(d) => {
-        const names = d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
+        const names = d.items.length > 0 && <Proposals decide={decide} items={d.items} look nodes={leading.nodes}
+          fields={intake.status === "ready" ? intake.data.identifierFields : undefined} />;
         return (
           <>
             {/* With no lead there is one list of names, and it needs no heading. */}

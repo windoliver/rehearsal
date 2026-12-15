@@ -142,6 +142,11 @@ export interface Overview extends GraphEntity {
   statements: Statement[];
   /** Every type, also those with nothing attached. */
   attached: Attached[];
+  identifiers?: {
+    key: { field: Text; value: Text; source: Text; account_id: string };
+    since: Text;
+    basis?: Text;
+  }[];
   outgoing?: { name: string; previous: { to: string; label: string; direction: string; strength: string; since: string } }[];
   estimate?: { param: string; low: number; best: number; high: number; sure: number };
   update?: {

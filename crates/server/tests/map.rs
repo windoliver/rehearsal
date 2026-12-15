@@ -1761,3 +1761,241 @@ fn version_three_of_the_model_has_this_shape() {
     assert_eq!(shape, written);
     w.running.stop();
 }
+
+/// Issue 183. Record identifiers are statements about a particular field. Even a
+/// matching sender, thread or title must not stand in for a different field.
+#[test]
+fn world_identifiers_are_reviewed_scoped_and_reversible() {
+    let w = World::new("map-identifiers", &["people", "work"], &[], &[]);
+    let project = |name: &str, identifiers: Value| {
+        json!({
+            "mode":"thing", "name":name, "kind":"work/project", "sentence":"A harbour project.",
+            "event":"Launch", "dependencies":"Weather", "prediction":"Launch date",
+            "source":"Plan", "identifiers":identifiers
+        })
+    };
+    let key = |key: &str, value: &str| json!({"key":key,"value":value,"source":"Project register"});
+    let channel = key("channel_id", "C-pier");
+    let pier = project(
+        "Pier",
+        json!([
+            channel,
+            key("thread_id", "A"),
+            key("thread_id", "B"),
+            key("tracker_id", "T-4"),
+            key("file_address", "depths.csv"),
+            key("link_address", "https://test.invalid/Pier")
+        ]),
+    );
+    let mut import = json!({"action":"import","world":{"entities":[pier]}});
+    let preview = w.post(import.clone());
+    assert_eq!(preview["entities"][0]["identifiers"], pier["identifiers"]);
+    assert_eq!(w.map()["nodes"], json!([]));
+    import["apply"] = true.into();
+    w.post(import);
+    let saw = |fields: &[(&str, &str)]| w.saw("message", LATELY, &[], fields);
+    saw(&[
+        ("thread_id", "C-pier"),
+        ("sender_id", "C-pier"),
+        ("subject", "Pier"),
+        ("body_text", "https://test.invalid/pier"),
+    ]);
+    saw(&[
+        ("channel_id", "A"),
+        ("title", "T-4"),
+        ("body_text", "depths.csv"),
+    ]);
+    assert_eq!(w.page("pier", 1)["total"], 0);
+    saw(&[("channel_id", "C-pier")]);
+    saw(&[("thread_id", "A"), ("channel_id", "C-pier")]);
+    saw(&[("thread_id", "B")]);
+    saw(&[("tracker_id", "T-4")]);
+    saw(&[("attachments", r#"[{"name":"depths.csv"}]"#)]);
+    saw(&[("body_text", "See https://test.invalid/Pier.")]);
+    let card = w.card("pier");
+    assert_eq!(card["node"]["totals"]["records"], 6);
+    let statements = card["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["type"] == "statements")
+        .unwrap();
+    assert_eq!(statements["total"], card["node"]["totals"]["statements"]);
+    let first = &card["identifiers"][0];
+    assert_eq!(first["key"]["source"], "Project register");
+    assert_eq!(first["since"], w.running.shared().now().to_string());
+    let other = project("Buoy", json!([channel]));
+    w.post(json!({"action":"import","world":{"entities":[other]},"apply":true}));
+    assert_eq!(w.page("pier", 1)["total"], 5);
+    assert_eq!(w.page("buoy", 1)["total"], 0);
+    w.post(json!({"action":"unlinkidentifier","entity":"pier","previous":first}));
+    assert_eq!(w.page("buoy", 1)["total"], 2);
+    assert_eq!(w.page("pier", 1)["total"], 5);
+    w.running.stop();
+}
+
+#[test]
+fn identifier_drafts_require_current_evidence_and_a_declared_key() {
+    let w = World::new(
+        "map-identifier-review",
+        &["people", "work"],
+        &[],
+        &[("pier", "work/project", &[], &[])],
+    );
+    let draft = |field: &str| {
+        json!({"action":"draft","input":{
+            "mode":"identifier","name":"pier","to":"pier","sentence":"Project register",
+            "answers":[field,"Dock","Plan"]
+        }})
+    };
+    for key in ["name", "sender_id", "unknown"] {
+        assert_eq!(
+            send_json(w.running.info(), "POST", "/intake", &draft(key)).0,
+            400
+        );
+    }
+    let d = w.post(draft("series"));
+    let sitting = || {
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[("title", "Dock"), ("source", "calendar")],
+        )
+    };
+    sitting();
+    sitting();
+    let world = w.get("/view/world");
+    let found = &world["panels"]["found"]["data"]["items"][0];
+    assert!(found["detail"].as_str().unwrap().contains("2 meetings"));
+    assert_eq!(w.page("pier", 1)["total"], 0);
+    sitting();
+    let stale = json!({"action":"confirm","id":found["id"]});
+    assert_eq!(
+        send_json(w.running.info(), "POST", "/intake", &stale).0,
+        400
+    );
+    w.post(json!({"action":"ignore","id":found["id"]}));
+    assert!(
+        w.post(json!({"action":"list"}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["count"] == 0)
+    );
+    w.post(json!({"action":"confirm","id":d["id"]}));
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[("title", "Dock"), ("subject", "Dock")],
+    );
+    w.saw(
+        "event",
+        LATELY,
+        &[],
+        &[("title", "Dock"), ("series", "Different series")],
+    );
+    w.saw(
+        "event",
+        LATELY,
+        &[],
+        &[("title", "Different"), ("series", "Dock")],
+    );
+    assert_eq!(w.page("pier", 1)["total"], 4);
+    w.running.stop();
+}
+
+#[test]
+fn an_identifier_with_several_possible_targets_needs_a_choice_and_keeps_source_access() {
+    let w = World::new(
+        "map-choose-target",
+        &["people", "work"],
+        &[],
+        &[
+            ("pier", "work/project", &[], &[]),
+            ("buoy", "work/project", &[], &[]),
+        ],
+    );
+    let root = w.running.shared().root().to_owned();
+    server::settings::set(&root, "endpoints.default", "hosted").unwrap();
+    server::settings::set(&root, "endpoints.private", "local").unwrap();
+    for _ in 0..2 {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[("channel_id", "C-survey"), ("source", "private")],
+        );
+    }
+    let world = w.get("/view/world");
+    let item = &world["panels"]["found"]["data"]["items"][0];
+    assert_eq!(item["chooseField"], "channel_id");
+    let mut confirm = json!({"action":"confirm","id":item["id"]});
+    assert_eq!(
+        send_json(w.running.info(), "POST", "/intake", &confirm).0,
+        400
+    );
+    confirm["entity"] = json!("buoy");
+    w.post(confirm);
+    let map = w.map();
+    assert_eq!(node(&map, "pier")["totals"]["records"], 0);
+    assert_eq!(node(&map, "buoy")["totals"]["records"], 2);
+    assert_eq!(node(&map, "buoy")["local"], true);
+    let (status, context) = send_json(
+        w.running.info(),
+        "POST",
+        "/context",
+        &json!({"entity":"buoy"}),
+    );
+    assert_eq!(status, 200);
+    assert!(context.as_str().unwrap().starts_with("http://127.0.0.1"));
+    w.running.stop();
+}
+
+#[test]
+fn repeated_channel_ids_are_reviewed_and_matched_per_account() {
+    let w = World::new(
+        "map-channel-accounts",
+        &["people", "work"],
+        &[],
+        &[
+            ("pier", "work/project", &[], &[]),
+            ("buoy", "work/project", &[], &[]),
+        ],
+    );
+    for account in ["one", "two"] {
+        for n in 0..2 {
+            let via = json!([{"source":"chat","account_id":account,"native_id":format!("{account}-{n}")}]).to_string();
+            w.saw(
+                "message",
+                LATELY,
+                &[],
+                &[("channel_id", "C-same"), ("seen_via", &via)],
+            );
+        }
+    }
+    let found = w.get("/view/world");
+    let drafts = found["panels"]["found"]["data"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(drafts.len(), 2);
+    let one = drafts
+        .iter()
+        .find(|d| d["detail"].as_str().unwrap().contains("one"))
+        .unwrap();
+    assert!(one["detail"].as_str().unwrap().contains("2 messages"));
+    w.post(json!({"action":"confirm","id":one["id"],"entity":"pier"}));
+    assert_eq!(w.page("pier", 1)["total"], 2);
+    let bind = |entity: &str, account: &str| {
+        w.post(json!({"action":"import","apply":true,"world":{"identifiers":[{
+            "entity":entity,"source":"chat","account_id":account,"field":"channel_id","value":"C-same"
+        }]}}));
+    };
+    bind("buoy", "two");
+    assert_eq!(w.page("buoy", 1)["total"], 2);
+    bind("buoy", "one");
+    assert_eq!(w.page("buoy", 1)["total"], 2);
+    assert_eq!(w.page("pier", 1)["total"], 0);
+    w.running.stop();
+}

@@ -123,6 +123,11 @@ enum Action {
     List,
     Confirm {
         id: String,
+        entity: Option<String>,
+    },
+    UnlinkIdentifier {
+        entity: String,
+        previous: intake::world_import::ConfirmedIdentifier,
     },
     Ignore {
         id: String,
@@ -186,8 +191,19 @@ fn change<D: crate::remember::Door>(
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
             return Ok(json!(pending));
         }
-        Action::Confirm { id } => {
-            if let Some(entity) = i.confirm_with_entity(&id)? {
+        Action::UnlinkIdentifier { entity, previous } => {
+            let mut p = i.profiles.get(&entity).context("Unknown entity")?.clone();
+            let at = p
+                .identifiers
+                .iter()
+                .position(|field| field == &previous)
+                .context("This identifier changed. Reopen the card.")?;
+            p.identifiers.remove(at);
+            i.save_profile(p)?;
+            out = json!({"message":"Identifier removed."});
+        }
+        Action::Confirm { id, entity } => {
+            if let Some(entity) = i.confirm_for(&id, entity.as_deref())? {
                 out["entity"] = json!(entity);
             }
         }

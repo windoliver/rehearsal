@@ -146,9 +146,7 @@ impl Profile {
             .kinds
             .get(&e.kind)
             .context("Entity has an unknown kind")?;
-        for entry in &self.identifiers {
-            entry.key.check()?;
-        }
+        self.check_identifiers(kind)?;
         for (k, v) in &e.keys {
             ensure!(
                 kind.keys.contains(k) && !v.trim().is_empty(),

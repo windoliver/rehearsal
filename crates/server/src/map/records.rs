@@ -71,40 +71,6 @@ pub struct Place {
     pub records: usize,
 }
 
-/// The web addresses a text states, as it has them. An address is ASCII, so it ends at
-/// the first character that is not, or that no address holds. A full stop or bracket
-/// that closes the sentence around it is not part of it.
-fn addresses(text: &str) -> Vec<&str> {
-    let mut out = vec![];
-    let mut rest = text;
-    while let Some(at) = rest.find("http") {
-        let tail = &rest[at..];
-        let end = tail
-            .find(|c: char| !c.is_ascii_graphic() || "<>\"`{}|\\^[]".contains(c))
-            .unwrap_or(tail.len());
-        let mut url = &tail[..end];
-        loop {
-            let bare = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*']);
-            let bare = match bare.strip_suffix(')') {
-                Some(open) if bare.matches('(').count() < bare.matches(')').count() => open,
-                _ => bare,
-            };
-            if bare == url {
-                break;
-            }
-            url = bare;
-        }
-        if ["http://", "https://"].iter().any(|scheme| {
-            url.strip_prefix(scheme)
-                .is_some_and(|host| !host.is_empty())
-        }) {
-            out.push(url);
-        }
-        rest = &tail[end..];
-    }
-    out
-}
-
 fn attachments(e: &Event) -> Vec<serde_json::Value> {
     serde_json::from_str(text(e, "attachments")).unwrap_or_default()
 }
@@ -140,7 +106,7 @@ fn links(e: &Event) -> impl Iterator<Item = String> {
         .iter()
         .filter(|(name, _)| name.as_str() != "thread_id" && !enveloped(name))
         .filter_map(|(_, value)| Value::as_text(value))
-        .flat_map(addresses)
+        .flat_map(advisor::identifiers::addresses)
         .map(|url| excerpt(url, 500))
 }
 
@@ -228,31 +194,5 @@ impl<'a> Model<'a> {
         Page::of(&mine, page, |(e, part)| {
             recent(i, e, part, subject(e)).into_iter().next()
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_ends_where_the_sentence_around_it_goes_on() {
-        for (text, expected) in [
-            ("See https://a.test/x.", vec!["https://a.test/x"]),
-            ("(https://a.test/x)", vec!["https://a.test/x"]),
-            (
-                "https://a.test/w_(b) and http://b.test?",
-                vec!["https://a.test/w_(b)", "http://b.test"],
-            ),
-            (
-                "[https://a.test](https://a.test/y)",
-                vec!["https://a.test", "https://a.test/y"],
-            ),
-            ("<https://a.test/x|the map>", vec!["https://a.test/x"]),
-            ("请看https://a.test/x。谢谢", vec!["https://a.test/x"]),
-            ("https:// and http are not addresses", vec![]),
-        ] {
-            assert_eq!(addresses(text), expected, "{text}");
-        }
     }
 }

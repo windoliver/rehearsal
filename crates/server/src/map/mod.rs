@@ -31,7 +31,6 @@ use serde::{Deserialize, Serialize};
 
 pub use attached::{Attached, Wanted};
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
-pub(crate) use join::Bindings;
 use join::{Join, Part, Parties};
 pub use records::{Page, Place, PlaceList, Places};
 
@@ -732,7 +731,8 @@ fn count_statements<'a>(
         let parts = *kinds
             .entry(kind)
             .or_insert_with(|| card::targets(i, kind).len());
-        tallies.entry(id).or_default().totals.statements += card::stated(p).len() + parts;
+        tallies.entry(id).or_default().totals.statements +=
+            card::stated(p).len() + p.identifiers.len() + parts;
     }
     Ok(())
 }

@@ -47,6 +47,25 @@ The [example JSON](../integrations/examples/fieldsite-world.json) supports up to
 | `entities` with `mode: "number"` | `name`, `kind`, `measure` with units, numeric `low`, `best`, `high`, `confidence` in percent |
 | `links` | `from` and `to` entity IDs, `label`, `direction` (`up` or `down`), `strength` (`weak`, `medium` or `strong`) |
 
+A `thing` or `number` can include an `identifiers` array. Each entry needs a field declared by its kind, the exact value and a source. For example, a `work/project` can include this array.
+
+```json
+{
+  "identifiers": [
+    {"key": "channel_id", "value": "C-harbor", "source": "Project brief"},
+    {"key": "series", "value": "Harbor billing migration sync", "source": "Calendar"}
+  ]
+}
+```
+
+Projects also accept `thread_id`, `tracker_id`, `file_address` (attachment name, document title or file hash) and `link_address` (full URL). Repeat a field for several values. For a calendar without a series ID, use the exact meeting title. Proposals keep the source and account where each value appeared. Two cards claiming the same identifier in the same account get no matches from it.
+
+A channel or thread entered by hand uses the account where it was observed. If it has yet to appear, it matches only records without an account. If several accounts share an ID, choose an account-specific proposal or specify the account in the world file’s top-level `identifiers` list. For example, use `{"entity":"harbor","source":"chat","account_id":"team","field":"channel_id","value":"C-harbor"}` for an existing card with ID `harbor`.
+
+For an existing card, choose **World → Add something → A record identifier** or review repeated values in **Found in your records**. Confirmation dates the statement and matches earlier records too. **Remove** on the card releases that identifier and keeps the records.
+
+In the terminal, choose `identifier` in `intake`. If a draft could belong to several cards, choose one with `intake confirm <draft-id> --entity <id>`. Folders with an earlier work pack keep that version until you upgrade it with `rehearsal --data "$folder" pack add packs/work` from the repository root.
+
 Set `folder` to the user's data folder and `world` to the proposed JSON path. Preview without links first if you need the new IDs. Reuse confirmed IDs for existing cards. A conflicting name or handle needs review.
 
 ```sh

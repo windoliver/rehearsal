@@ -18,7 +18,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "intake",
-                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity or link",
+                about: "intake [list [--json] | confirm <draft-id> [--entity <id>] [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity, record identifier or link",
                 hidden: false,
                 run: |ctx, args| finish(interview(ctx, args)),
             },
@@ -139,6 +139,14 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
                         row["name"].as_str().context("Invalid import response")?,
                         row["kind"].as_str().context("Invalid import response")?
                     );
+                    for field in row["identifiers"].as_array().into_iter().flatten() {
+                        println!(
+                            "  {}  {}  ({})",
+                            field["key"].as_str().unwrap_or_default(),
+                            field["value"].as_str().unwrap_or_default(),
+                            field["source"].as_str().unwrap_or_default()
+                        );
+                    }
                     if !row["range"].is_null() {
                         let range = &row["range"];
                         println!(
@@ -205,8 +213,16 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
             }
             return Ok(());
         }
-        [cmd, id] if matches!(cmd.as_str(), "confirm" | "ignore") => {
-            let result = call(json!({"action":cmd,"id":id}))?;
+        [cmd, id, rest @ ..] if matches!(cmd.as_str(), "confirm" | "ignore") => {
+            let mut choice = json!({"action":cmd,"id":id});
+            match rest {
+                [] => {}
+                [flag, entity] if cmd == "confirm" && flag == "--entity" => {
+                    choice["entity"] = json!(entity)
+                }
+                _ => anyhow::bail!("Choose an entity with intake confirm <draft-id> --entity <id>"),
+            }
+            let result = call(choice)?;
             if as_json {
                 println!("{result}");
             } else if let Some(entity) = result["entity"].as_str() {
@@ -216,25 +232,39 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         }
         [] if !as_json => {}
         _ => anyhow::bail!(
-            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]"
+            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--entity <id>] [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]"
         ),
     }
     let sentence = ask("Describe it in one sentence.")?;
     let mode: Mode = serde_json::from_value(
-        ask("What are you adding? (thing, kind, number, person or link)")?
+        ask("What are you adding? (thing, kind, number, person, link or identifier)")?
             .to_lowercase()
             .into(),
     )?;
     ensure!(mode != Mode::Record, "Choose an interview type");
-    let name = ask("Name?")?;
+    let name = ask(if mode == Mode::Identifier {
+        "Entity id?"
+    } else {
+        "Name?"
+    })?;
     let kind = match mode {
         Mode::Person => "person".into(),
         Mode::Kind => name.clone(),
-        Mode::Link => String::new(),
+        Mode::Link | Mode::Identifier => String::new(),
         _ => ask("What kind is it?")?,
     };
     let (from, to) = if mode == Mode::Link {
         (ask("From entity id?")?, ask("To entity id?")?)
+    } else if mode == Mode::Identifier {
+        println!(
+            "Record fields: {}",
+            intake::IDENTIFIER_FIELDS
+                .iter()
+                .map(|&(k, _)| k)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        (String::new(), name.clone())
     } else {
         Default::default()
     };
@@ -244,7 +274,12 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     let input = json!({"sentence":sentence,"mode":mode,"name":name,"kind":kind,"answers":answers,"from":from,"to":to});
     let d = call(json!({"action":"draft","input":input}))?;
-    println!("Draft · {name} · {kind} · assumed\n{sentence}");
+    let label = if mode == Mode::Identifier {
+        "record identifier"
+    } else {
+        &kind
+    };
+    println!("Draft · {name} · {label} · assumed\n{sentence}");
     for (q, a) in questions(mode).iter().zip(answers) {
         println!("{q}  {a}");
     }

@@ -851,6 +851,9 @@
         "identifier": {
           "type": "string"
         },
+        "chooseField": {
+          "type": "string"
+        },
         "sources": {
           "type": "array",
           "items": {
@@ -1170,6 +1173,12 @@
               "items": {
                 "$ref": "#/definitions/Text"
               }
+            },
+            "identifier": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Text"
+              }
             }
           },
           "required": [
@@ -1177,9 +1186,36 @@
             "kind",
             "number",
             "person",
-            "link"
+            "link",
+            "identifier"
           ],
           "additionalProperties": false
+        },
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/Text"
+              },
+              "label": {
+                "$ref": "#/definitions/Text"
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "targets"
+            ],
+            "additionalProperties": false
+          }
         },
         "pending": {
           "type": "array",
@@ -1238,6 +1274,29 @@
                 "$ref": "#/definitions/Text"
               }
             },
+            "identifiers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "$ref": "#/definitions/Text"
+                  },
+                  "value": {
+                    "$ref": "#/definitions/Text"
+                  },
+                  "source": {
+                    "$ref": "#/definitions/Text"
+                  }
+                },
+                "required": [
+                  "key",
+                  "value",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            },
             "from": {
               "type": "string"
             },
@@ -1285,7 +1344,8 @@
         "kind",
         "number",
         "person",
-        "link"
+        "link",
+        "identifier"
       ]
     },
     "IntakeMessage": {

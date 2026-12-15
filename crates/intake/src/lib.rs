@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod files;
+mod identifiers;
 mod interview;
 pub mod methods;
 pub mod packs;
@@ -19,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use store::Db;
 
+pub use advisor::identifiers::KEYS as IDENTIFIER_FIELDS;
 pub use files::{Link, Profile, Statement};
+pub use identifiers::IdentifierInput;
 pub use interview::{Interview, Mode, questions};
 pub use records::{Merge, Naming, correspondent, naming_prompt, sources};
 
@@ -123,6 +126,12 @@ impl Intake<'_> {
                 .map(|d| d.input.from.clone())
                 .unwrap_or_default();
         }
+        if input.mode == Mode::Identifier
+            && let Some(p) = self.profiles.get(&input.to)
+        {
+            input.name = p.name.clone();
+            input.kind = p.entity.kind.to_string();
+        }
         input.check(self)?;
         let id = digest(&("interview", &input, self.now, log.len()));
         let d = Draft {
@@ -165,7 +174,11 @@ impl Intake<'_> {
 
     /// A proposal hash is not the id accepted by recommend or simulate.
     pub fn confirm_with_entity(&mut self, id: &str) -> Result<Option<String>> {
-        let d = self
+        self.confirm_for(id, None)
+    }
+
+    pub fn confirm_for(&mut self, id: &str, target: Option<&str>) -> Result<Option<String>> {
+        let mut d = self
             .log()?
             .remove(id)
             .flatten()
@@ -175,14 +188,25 @@ impl Intake<'_> {
                 self.current_counts()?.iter().any(|found| found.id == id
                     && found.count == d.count
                     && found.sources == d.sources
-                    && found.input.kind == d.input.kind),
+                    && found.input.kind == d.input.kind
+                    && found.input.to == d.input.to),
                 "The records changed. Review the current proposals"
             );
         }
         ensure!(!d.unclassified, "Define a kind for this record first");
+        if let Some(target) = target {
+            ensure!(
+                d.input.mode == Mode::Identifier && d.count > 0 && d.input.to.is_empty(),
+                "This draft already has a target"
+            );
+            d.input.to = target.to_owned();
+        }
         d.input.check(self)?;
-        let entity =
-            (!matches!(d.input.mode, Mode::Kind | Mode::Link)).then(|| d.input.entity_id());
+        let entity = match d.input.mode {
+            Mode::Kind | Mode::Link => None,
+            Mode::Identifier => Some(d.input.to.clone()),
+            _ => Some(d.input.entity_id()),
+        };
         self.publish(d.input, d.sources)?;
         self.append(id, None, "confirm")?;
         Ok(entity)

@@ -50,6 +50,8 @@ impl RecordIdentifier {
 pub struct ConfirmedIdentifier {
     pub key: RecordIdentifier,
     pub since: kernel::nouns::Time,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -83,6 +85,8 @@ enum Card {
         dependencies: String,
         prediction: String,
         source: String,
+        #[serde(default)]
+        identifiers: Vec<crate::IdentifierInput>,
     },
     Number {
         kind: String,
@@ -93,6 +97,8 @@ enum Card {
         best: f64,
         high: f64,
         confidence: f64,
+        #[serde(default)]
+        identifiers: Vec<crate::IdentifierInput>,
     },
     Person {
         name: String,
@@ -133,6 +139,7 @@ impl WorldImport {
             answers,
             from: String::new(),
             to: String::new(),
+            identifiers: vec![],
         };
         for k in self.kinds {
             rows.push(row(
@@ -153,13 +160,17 @@ impl WorldImport {
                     dependencies,
                     prediction,
                     source,
-                } => row(
-                    Mode::Thing,
-                    kind,
-                    name,
-                    sentence,
-                    vec![event, dependencies, prediction, source],
-                ),
+                    identifiers,
+                } => Interview {
+                    identifiers,
+                    ..row(
+                        Mode::Thing,
+                        kind,
+                        name,
+                        sentence,
+                        vec![event, dependencies, prediction, source],
+                    )
+                },
                 Card::Number {
                     kind,
                     name,
@@ -169,19 +180,23 @@ impl WorldImport {
                     best,
                     high,
                     confidence,
-                } => row(
-                    Mode::Number,
-                    kind,
-                    name,
-                    sentence,
-                    vec![
-                        measure,
-                        low.to_string(),
-                        high.to_string(),
-                        best.to_string(),
-                        confidence.to_string(),
-                    ],
-                ),
+                    identifiers,
+                } => Interview {
+                    identifiers,
+                    ..row(
+                        Mode::Number,
+                        kind,
+                        name,
+                        sentence,
+                        vec![
+                            measure,
+                            low.to_string(),
+                            high.to_string(),
+                            best.to_string(),
+                            confidence.to_string(),
+                        ],
+                    )
+                },
                 Card::Person {
                     name,
                     sentence,
@@ -208,6 +223,7 @@ impl WorldImport {
                 from: e.from,
                 to: e.to,
                 answers: vec![e.direction, e.strength],
+                identifiers: vec![],
             });
         }
         Ok((rows, self.identifiers))
@@ -304,7 +320,7 @@ impl Intake<'_> {
                 reserve(format!("entity:{id}"), format!("entity-{id}.yaml"))?;
                 if input.mode != Mode::Link {
                     entities
-                        .push(json!({"id":id,"kind":p.entity.kind,"name":p.name,"range":p.range}));
+                        .push(json!({"id":id,"kind":p.entity.kind,"name":p.name,"range":p.range,"identifiers":input.identifiers}));
                 }
                 staged.profiles.insert(id, p);
             }
@@ -330,6 +346,7 @@ impl Intake<'_> {
             } else if !p.identifiers.iter().any(|entry| entry.key == change.key) {
                 p.identifiers.push(ConfirmedIdentifier {
                     key: change.key.clone(),
+                    basis: None,
                     since: self.now,
                 });
             }

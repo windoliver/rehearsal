@@ -140,7 +140,14 @@ pub fn draft(
     lines: usize,
     now: Time,
 ) -> Result<StatusNote> {
-    draft_with_bindings(db, world, zone, lines, now, |_| Vec::new())
+    draft_with_bindings(
+        db,
+        world,
+        zone,
+        lines,
+        now,
+        &crate::identifiers::Index::native(world),
+    )
 }
 
 /// Also consider explicitly linked record identifiers. Map visibility and
@@ -151,7 +158,7 @@ pub fn draft_with_bindings(
     zone: &TimeZone,
     lines: usize,
     now: Time,
-    bindings: impl Fn(&Event) -> Vec<EntityId>,
+    bindings: &crate::identifiers::Index,
 ) -> Result<StatusNote> {
     let limit = lines.clamp(1, MAX_LINES);
     let from = Time(now.0 - WEEK.0);
@@ -170,7 +177,15 @@ pub fn draft_with_bindings(
             .and_then(|key| by_id.get(key))
             .copied()
             .unwrap_or(event);
-        project(world, event, bindings(source))
+        project(
+            world,
+            event,
+            bindings
+                .owners(source)
+                .into_iter()
+                .map(EntityId::new)
+                .collect(),
+        )
     };
 
     let mut found: Vec<(Option<EntityId>, Line)> = Vec::new();
@@ -180,7 +195,11 @@ pub fn draft_with_bindings(
         .iter()
         .filter(|e| e.kind.as_str() == LANDED && in_week(e.at))
     {
-        let p = project(world, e, Vec::new());
+        let p = project(
+            world,
+            e,
+            bindings.owners(e).into_iter().map(EntityId::new).collect(),
+        );
         let what = match &p {
             Some(p) => name(p)?,
             None => names(db, world, &e.entities)?,

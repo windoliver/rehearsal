@@ -6,7 +6,7 @@
 # second kind: whether it is reviewed in time is fitted on the reviews in your records,
 # read from a code host's notices in your mail (#131).
 pack: work
-version: 0.1.0
+version: 0.2.0
 kernel: ">=1.0 <2.0"
 purpose: forecast whether a project lands by its date, and by how many days it slips when it does not, from the record of finished projects; and whether a change put up for review is reviewed in time, from each reviewer's own record
 not_modelled: [scope, budget, effort or story points, who works on what, how a slip in one project moves another, why a project slips, what a review says, whether a failed check delays a review]

@@ -14,6 +14,7 @@ pub enum Mode {
     Person,
     Number,
     Link,
+    Identifier,
     Record,
 }
 
@@ -43,6 +44,11 @@ pub fn questions(mode: Mode) -> &'static [&'static str] {
             "Which way does it push? (up or down)",
             "How strongly? (weak, medium or strong)",
         ],
+        Mode::Identifier => &[
+            "Which record field?",
+            "What is its exact value?",
+            "What is the source of this identifier?",
+        ],
         Mode::Record => &[],
     }
 }
@@ -61,6 +67,8 @@ pub struct Interview {
     pub from: String,
     #[serde(default)]
     pub to: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identifiers: Vec<crate::IdentifierInput>,
 }
 
 pub(crate) fn slug(name: &str) -> String {
@@ -148,6 +156,28 @@ impl Interview {
             "Complete the interview first"
         );
         let a = &self.answers;
+        ensure!(
+            self.identifiers.is_empty() || matches!(self.mode, Mode::Thing | Mode::Number),
+            "Attach record identifiers to an entity"
+        );
+        if self.mode == Mode::Identifier {
+            let p = i
+                .profiles
+                .get(&self.to)
+                .ok_or_else(|| anyhow::anyhow!("Choose an entity"))?;
+            ensure!(
+                !i.merged.contains_key(&self.to),
+                "Choose the current entity"
+            );
+            self.identifier().check(&i.schema.kinds[&p.entity.kind])?;
+            ensure!(
+                !p.identifiers.iter().any(|entry| entry.key.field == a[0]
+                    && entry.key.value == a[1]
+                    && entry.key.scope() == self.identifier_scope()),
+                "That identifier is already on the card"
+            );
+            return Ok(());
+        }
         if self.mode == Mode::Link {
             ensure!(
                 self.from != self.to
@@ -169,6 +199,21 @@ impl Interview {
             known || namespace_of(&kind) == Some("yours"),
             "Unknown kind"
         );
+        if !self.identifiers.is_empty() {
+            let def = i
+                .schema
+                .kinds
+                .get(&kind.as_str().into())
+                .ok_or_else(|| anyhow::anyhow!("Choose a kind with record identifiers"))?;
+            let mut seen = std::collections::BTreeSet::new();
+            for field in &self.identifiers {
+                field.check(def)?;
+                ensure!(
+                    seen.insert((&field.key, &field.value)),
+                    "Duplicate identifier"
+                );
+            }
+        }
         if self.mode == Mode::Kind {
             ensure!(!known, "That kind already exists");
         } else {
@@ -207,6 +252,13 @@ impl Intake<'_> {
         mut sources: Vec<String>,
     ) -> Result<(Option<KindDef>, Option<Profile>)> {
         let a = &input.answers;
+        if input.mode == Mode::Identifier {
+            let mut p = self.profiles[&input.to].clone();
+            p.identifiers
+                .push(self.dated_identifier(input.identifier(), input.identifier_scope())?);
+            p.check_identifiers(&self.schema.kinds[&p.entity.kind])?;
+            return Ok((None, Some(p)));
+        }
         if input.mode == Mode::Link {
             let mut p = self.profiles[&input.from].clone();
             p.links.push(Link {
@@ -292,7 +344,7 @@ impl Intake<'_> {
             Mode::Record => {
                 identify(&mut entity, &input.from);
             }
-            Mode::Link => unreachable!(),
+            Mode::Link | Mode::Identifier => unreachable!(),
         }
         if matches!(input.mode, Mode::Thing | Mode::Number) && !input.from.is_empty() {
             identify(&mut entity, &input.from);
@@ -330,10 +382,14 @@ impl Intake<'_> {
                 description: input.sentence,
                 account,
                 sources,
-                identifiers: vec![],
                 range,
                 prediction,
                 statements,
+                identifiers: input
+                    .identifiers
+                    .into_iter()
+                    .map(|field| self.dated_identifier(field, None))
+                    .collect::<Result<_>>()?,
                 closed: vec![],
                 links: vec![],
             }),

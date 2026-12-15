@@ -29,6 +29,7 @@ export interface Kinds {
 export interface Proposal {
   id?: Text;
   identifier?: string;
+  chooseField?: string;
   sources?: string[];
   name: Text;
   kind?: Text;
@@ -95,7 +96,7 @@ export interface DraftRow {
   sub?: Text;
 }
 
-export type InterviewMode = "thing" | "kind" | "number" | "person" | "link";
+export type InterviewMode = "thing" | "kind" | "number" | "person" | "link" | "identifier";
 
 export interface PendingDraft {
   id: Text;
@@ -105,6 +106,7 @@ export interface PendingDraft {
     mode: InterviewMode;
     kind: string;
     answers: Text[];
+    identifiers?: { key: Text; value: Text; source: Text }[];
     from: string;
     to: string;
   };
@@ -116,6 +118,7 @@ export interface PendingDraft {
 export interface Intake {
   folder?: Text;
   prompts?: Record<InterviewMode, Text[]>;
+  identifierFields?: { key: Text; label: Text; targets: string[] }[];
   pending?: PendingDraft[];
   messages: IntakeMessage[];
   /** The draft shown before anything is saved. */

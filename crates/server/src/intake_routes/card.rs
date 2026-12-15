@@ -46,7 +46,11 @@ fn resolve<'a>(i: &'a Intake, query: &str) -> Result<&'a Profile> {
 
 fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
     let id = &p.entity.id;
-    let local = super::access::local(s, i, &i.records()?, |_| vec![])?;
+    let records = i.records()?;
+    let index = i.record_index();
+    let local = super::access::local(s, i, &records, |n| {
+        index.owners(&records[n]).into_iter().collect()
+    })?;
     if !local.contains(id.as_str()) {
         return Ok(Access::Text);
     }
@@ -175,7 +179,10 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
-    let statements = statements(&card, &stated_on(s, p)?);
+    if !p.identifiers.is_empty() {
+        overview["identifiers"] = json!(p.identifiers);
+    }
+    let statements = statements(&card, &stated_on(s, p)?, p);
     let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
     overview["attached"] = json!(attached);
     overview["statements"] = json!(statements);
@@ -244,7 +251,7 @@ pub(super) fn attached(
     let p = resolve(i, query)?;
     let records = i.records()?;
     let card = base(s, i, p, items, &records)?;
-    let statements = statements(&card, &stated_on(s, p)?);
+    let statements = statements(&card, &stated_on(s, p)?, p);
     let model = crate::map::read(s, i, &records)?;
     let mut found = model.attached(s, i, p.entity.id.as_str(), &statements, Some(page))?;
     Ok(json!(found.remove(0)))
@@ -292,7 +299,7 @@ fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
 /// Every statement the map counts for an entity: what memory holds about it, most
 /// confident first, then what you stated and what its kind models. A part its kind
 /// models is not from a day, so it has none.
-fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> {
+fn statements(card: &Value, stated_on: &BTreeMap<String, String>, p: &Profile) -> Vec<Value> {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let mut rows = list(&card["panels"]["beliefs"]["data"]["rows"]);
     rows.sort_by(|a, b| {
@@ -321,7 +328,13 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> 
             };
             json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
         });
-    held.chain(modelled).collect()
+    let identifiers = p.identifiers.iter().map(|field| {
+        json!({
+            "then":field.text(), "grounding":"assumed", "at":day(field.since),
+            "basis":format!("Your statement · {}",field.basis.as_ref().unwrap_or(&field.key.source))
+        })
+    });
+    held.chain(identifiers).chain(modelled).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<String>) -> Figure {

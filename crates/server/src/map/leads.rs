@@ -288,27 +288,57 @@ impl<'a> Model<'a> {
             .collect()
     }
 
-    /// The names World already offers to add.
+    /// The names and identifiers World already offers to add. "Look" on an
+    /// identifier must show only records with the value in the proposed field.
     fn recurring_names(&self, s: &Shared, i: &Intake<'_>, own: &[usize]) -> Result<Vec<Found<'a>>> {
         let stay = access::Stay::read(s)?;
+        let drafts = i.current_counts()?;
+        let mut fields = advisor::identifiers::Index::default();
+        for d in drafts.iter().filter(|d| d.input.mode == Mode::Identifier) {
+            fields.claim(
+                &d.input.answers[0],
+                &d.input.answers[1],
+                d.input.identifier_scope(),
+                &d.id,
+            );
+        }
+        let mut matching: HashMap<&str, Vec<&Event>> = HashMap::new();
         let mut named: HashMap<String, Vec<&'a Event>> = HashMap::new();
         for n in own {
+            for id in fields.owners(&self.records[*n]) {
+                matching.entry(id).or_default().push(&self.records[*n]);
+            }
             for name in names(&self.records[*n]) {
                 named.entry(name).or_default().push(&self.records[*n]);
             }
         }
-        let drafts = i.current_counts()?.into_iter();
         Ok(drafts
+            .iter()
             .map(|draft| {
-                let records = named.get(&privacy::handle(&draft.input.from));
-                let records = records.cloned().unwrap_or_default();
+                let input = &draft.input;
+                let (name, why, records) = if input.mode == Mode::Identifier {
+                    (
+                        input.answers[1].clone(),
+                        input.sentence.clone(),
+                        matching.remove(draft.id.as_str()).unwrap_or_default(),
+                    )
+                } else {
+                    (
+                        input.name.clone(),
+                        format!("{}. No entity has this name.", input.sentence),
+                        named
+                            .get(&privacy::handle(&input.from))
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                };
                 Found {
-                    id: draft.id,
+                    id: draft.id.clone(),
                     kind: Kind::NotInWorld,
                     ends: vec![],
-                    name: Some(draft.input.name),
+                    name: Some(name),
                     count: draft.count,
-                    why: format!("{}. No entity has this name.", draft.input.sentence),
+                    why,
                     local: records.is_empty() || stay.here(&records),
                     records,
                 }
