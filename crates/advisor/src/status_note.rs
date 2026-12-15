@@ -86,13 +86,13 @@ pub struct Line {
 }
 
 impl Line {
-    /// Within a part: what is next by its date, undated last; the rest oldest first.
-    fn key(&self) -> (Part, Time, &str) {
+    /// Within a part: what is next by its date, undated last; otherwise oldest first.
+    fn key(&self) -> (Part, Time, Time, &str) {
         let when = match self.part {
             Part::Next => self.due.unwrap_or(Time::LATEST),
             _ => self.at,
         };
-        (self.part, when, &self.text)
+        (self.part, when, self.at, &self.text)
     }
 }
 
@@ -126,7 +126,8 @@ pub fn order(limit: usize) -> String {
     format!(
         "Grouped by the project each line's record names, the project with the latest \
          record first; lines that name no one project come last, under \u{201c}{OTHER}\u{201d}. \
-         In each: landed, waiting, decided, next; next by its date, the rest oldest first. \
+         In each: landed, waiting, decided, next; next by its date, then those with no date, \
+         oldest first; the rest oldest first. \
          At most {limit} lines; past that, the last in this order are left out."
     )
 }
@@ -140,7 +141,22 @@ pub fn draft(
     lines: usize,
     now: Time,
 ) -> Result<StatusNote> {
-    draft_with_citations(db, world, zone, lines, now, |id, _| id.to_string())
+    draft_with_bindings(db, world, zone, lines, now, |_| Vec::new())
+}
+
+/// Also consider explicitly linked record identifiers. Map visibility and
+/// links inferred from names never decide the project of a note.
+pub fn draft_with_bindings(
+    db: &Db,
+    world: &World,
+    zone: &TimeZone,
+    lines: usize,
+    now: Time,
+    bindings: impl Fn(&Event) -> Vec<EntityId>,
+) -> Result<StatusNote> {
+    draft_with_citations(db, world, zone, lines, now, bindings, |id, _| {
+        id.to_string()
+    })
 }
 
 /// Format citations only after ordering and truncation, using the same visible
@@ -151,6 +167,7 @@ pub fn draft_with_citations(
     zone: &TimeZone,
     lines: usize,
     now: Time,
+    bindings: impl Fn(&Event) -> Vec<EntityId>,
     mut cite: impl FnMut(&EventId, Option<&Event>) -> String,
 ) -> Result<StatusNote> {
     let limit = lines.clamp(1, MAX_LINES);
@@ -161,7 +178,17 @@ pub fn draft_with_citations(
     let year = date(zone, now).year();
     let day = |t: Time| day(zone, t, year);
     let name = |id: &EntityId| display_name(db, world, id);
-    let project_of = |id: &EventId| by_id.get(id.as_str()).and_then(|e| project(world, e));
+    let project_of = |id: &EventId| {
+        let event = *by_id.get(id.as_str())?;
+        let source = event
+            .fields
+            .get("record")
+            .and_then(|v| v.as_text())
+            .and_then(|key| by_id.get(key))
+            .copied()
+            .unwrap_or(event);
+        project(world, event, bindings(source))
+    };
 
     let mut found: Vec<(Option<EntityId>, Line)> = Vec::new();
 
@@ -170,7 +197,7 @@ pub fn draft_with_citations(
         .iter()
         .filter(|e| e.kind.as_str() == LANDED && in_week(e.at))
     {
-        let p = project(world, e);
+        let p = project(world, e, bindings(e));
         let what = match &p {
             Some(p) => name(p)?,
             None => names(db, world, &e.entities)?,
@@ -382,11 +409,19 @@ fn line(part: Part, text: String, e: &Event, due: Option<Time>) -> Line {
 
 /// The one project a record names or reaches through a link that carries it. None when
 /// it reaches none, or more than one.
-fn project(world: &World, e: &Event) -> Option<EntityId> {
+fn project(world: &World, e: &Event, bindings: Vec<EntityId>) -> Option<EntityId> {
     let mut reached = world
         .route(e)
         .into_iter()
-        .filter(|id| world.entities[id].kind.as_str() == PROJECT);
+        .chain(bindings)
+        .filter(|id| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.kind.as_str() == PROJECT)
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter();
     match (reached.next(), reached.next()) {
         (Some(p), None) => Some(p),
         _ => None,

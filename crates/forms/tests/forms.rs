@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use forms::assumed::measure;
 use forms::fitted::{regression_params, timing_params};
 use kernel::api::Behaviour;
 use kernel::engine::{Attr, Rng, View};
@@ -672,6 +673,54 @@ fn a_stated_range_needs_its_range() {
     let mut d = cases().remove(6).def;
     d.assumed.as_mut().unwrap().param = "colour".into();
     assert!(refused(&d).contains("chance, delay or value"));
+}
+
+/// Issue #202: one estimate has one name, and it is never an id.
+#[test]
+fn a_stated_range_is_named_by_you_then_by_its_pack() {
+    let yours = AssumedRange {
+        param: "Hours per upload".into(),
+        low: 1.0,
+        best: 3.0,
+        high: 8.0,
+        sure: 0.8,
+    };
+    let mut d = cases().remove(6).def;
+    assert_eq!(measure(&d, None), "Stated estimate");
+    d.params.insert("measure".into(), s("Days to finish"));
+    build(&d).unwrap();
+    assert_eq!(measure(&d, None), "Days to finish");
+    // Your description is of the `estimate` on the card. This delay reads another.
+    assert_eq!(measure(&d, Some(&yours)), "Days to finish");
+    d.params.insert("delay".into(), s("estimate"));
+    assert_eq!(measure(&d, Some(&yours)), "Hours per upload");
+    assert_eq!(measure(&d, None), "Days to finish");
+
+    for not_a_name in [s(" "), n(3.0)] {
+        let mut d = cases().remove(6).def;
+        d.params.insert("measure".into(), not_a_name);
+        assert!(refused(&d).contains("`measure`"));
+    }
+}
+
+#[test]
+fn every_shipped_stated_range_is_named() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut named = 0;
+    for pack in [
+        "packs/people",
+        "packs/delivery",
+        "integrations/examples/fieldsite",
+    ] {
+        let pack = kernel::schema::load_pack(&root.join(pack), &[]).unwrap();
+        for d in pack.schema.behaviours.values() {
+            if d.form == "stated_range" {
+                assert_ne!(measure(d, None), "Stated estimate", "{}", d.behaviour);
+                named += 1;
+            }
+        }
+    }
+    assert_eq!(named, 6);
 }
 
 // ---------------------------------------------------------------------------

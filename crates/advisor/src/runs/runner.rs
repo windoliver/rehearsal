@@ -171,7 +171,7 @@ impl<'a> Runner<'a> {
             .get(&ask.subject)
             .is_some_and(|e| e.stated.contains_key("estimate"))
         {
-            tables::estimate(self.db, ask.subject.as_str())?
+            tables::estimate(self.db, ask.subject.as_str(), Time::LATEST)?
         } else {
             None
         };
@@ -193,6 +193,13 @@ impl<'a> Runner<'a> {
     /// The run sets not done, oldest first, with their state.
     pub fn open(&self) -> Result<Vec<(String, String)>, Error> {
         tables::open(self.db)
+    }
+
+    /// List queued jobs before reading their world. A new subject can be
+    /// imported while a scheduler is loading the installed packs.
+    pub fn open_jobs(db: &Db) -> Result<Vec<(String, String)>, Error> {
+        tables::make(db)?;
+        tables::open(db)
     }
 
     /// Take seed `seed` of `job` if it is queued.
@@ -539,13 +546,24 @@ impl<'a> Runner<'a> {
         if table.report(job, now)?.is_none() {
             return Ok(Step::Waiting);
         }
-        let shown = self.shown(job, now)?;
+        let shown = self.result(job, now)?;
         tables::store_result(self.db, job, &shown)?;
         Ok(Step::Settled)
     }
 
     /// Step until the job is settled, paused or waiting on a seed held elsewhere.
     pub fn work(&self, job: &str, now: impl Fn() -> Time) -> Result<Step, Error> {
+        if let Some(stop) = self.stops(job)? {
+            return Ok(stop);
+        }
+        // A worker may predate the subject. Never spend either attempt on
+        // a world that cannot run the job. A current worker can pick it up.
+        let subject = self.plan(job)?.ask.subject;
+        if !self.world.entities.contains_key(&subject) {
+            return Err(Error::Invalid(format!(
+                "simulation subject {subject} is missing from this world"
+            )));
+        }
         loop {
             match self.step(job, now())? {
                 Step::Played(..) | Step::Grew(_) => continue,
@@ -600,7 +618,21 @@ impl<'a> Runner<'a> {
     }
 
     /// What the job shows now: the kept result once it is done, partial shares before.
+    /// The weakest input carries the name its card had when the runs were planned.
     pub fn shown(&self, job: &str, now: Time) -> Result<Shown, Error> {
+        let mut shown = self.result(job, now)?;
+        if let Some(w) = &mut shown.sensitivity.weakest
+            && let Some(def) = self.world.schema.behaviours.get(&w.behaviour)
+        {
+            let plan = tables::plan(self.db, job)?;
+            let subject = plan.ask.subject.as_str();
+            let stated = tables::estimate(self.db, subject, plan.frame.recorded_at)?;
+            w.measure = Some(forms::assumed::measure(def, stated.as_ref()).to_owned());
+        }
+        Ok(shown)
+    }
+
+    fn result(&self, job: &str, now: Time) -> Result<Shown, Error> {
         let state = self
             .table()
             .job_state(job)?
@@ -650,7 +682,8 @@ fn batch(plan: &Plan, variant: Variant, from: u32, first_run: u32, count: u32) -
 
 /// Your record for each template the choices open with named outcomes: the share of past
 /// questions that ended each way, how many forecasts of it are scored, and the
-/// calibration error on them. A template with no scored forecast has no anchor.
+/// calibration error on them. A template with no scored forecast has no anchor, and when
+/// the choices are ranked on more than one, none of those has an anchor unless each does.
 fn records(db: &Db, plan: &Plan, now: Time) -> Result<Records, Error> {
     let ledger = Ledger::read(db, now)?;
     let mut out = Records::new();
@@ -709,6 +742,10 @@ fn records(db: &Db, plan: &Plan, now: Time) -> Result<Records, Error> {
                 calibration_error: stats::calibrate::calibration_error(&p, &y, 10).unwrap_or(0.0),
             },
         );
+    }
+    let ranked: BTreeSet<_> = (0..plan.choices.len()).map(|i| plan.ranked(i)).collect();
+    if !ranked.iter().all(|q| out.contains_key(*q)) {
+        out.retain(|q, _| !ranked.contains(q));
     }
     Ok(out)
 }

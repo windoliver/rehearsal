@@ -10,11 +10,14 @@
 //!
 //! Every name and text is invented. Keys are files: cargo sets `$REHEARSAL_KEYCHAIN`.
 
+#[path = "../../store/tests/support/overlap.rs"]
+mod overlap;
 #[path = "../../store/tests/support/mod.rs"]
 mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use kernel::api::{LogId, Row, Store};
 use kernel::nouns::{EntityId, EventId, SourceId, Time};
@@ -428,6 +431,52 @@ fn after_forget_a_search_of_the_folder_finds_nothing_of_theirs() {
         })
         .unwrap();
     assert_eq!(versions, 2, "a new version of his card");
+}
+
+/// Erase while another thread asks for a snapshot, as the daily job or `rehearsal
+/// snapshot` may. What the erasure says is left is what a search finds: nothing.
+fn erased_beside_a_snapshot(db: &Arc<Db>, subject: &Subject) {
+    let (done, taken) = overlap::asking_for_snapshots(db, t("2026-11-05T00:00:00Z"), || {
+        erase::erase(db, subject, now())
+    });
+    let done = done.unwrap();
+    assert!(done.left.is_empty(), "the read-back: {:?}", done.left);
+    for path in taken {
+        assert!(
+            contains(&decrypted(db, &path), HIS[0].as_bytes()),
+            "{} is a snapshot of the rest",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn a_snapshot_asked_for_during_forget_holds_nothing_of_theirs() {
+    let db = Arc::new(keyed("forget-overlap"));
+    seed(&db);
+    erased_beside_a_snapshot(&db, &Subject::Person(vec![EntityId::new(ODALYS)]));
+    let left = search(&db, &HERS);
+    assert!(left.is_empty(), "nothing of hers is left: {left:#?}");
+}
+
+/// What `purge` and a source's retention period erase.
+#[test]
+fn a_snapshot_asked_for_while_records_are_erased_holds_none_of_them() {
+    let db = Arc::new(keyed("records-overlap"));
+    seed(&db);
+    let record = EventId::new("e-odalys-3");
+    db.write_sql(|tx| {
+        tx.execute(
+            "INSERT INTO elsewhere_items VALUES ('i-3', ?1, 'a copied tamarind line')",
+            [record.as_str()],
+        )
+    })
+    .unwrap();
+    fs::remove_file(&db.snapshots().unwrap()[0]).unwrap();
+    db.snapshot(t("2026-11-04T02:00:00Z")).unwrap();
+    erased_beside_a_snapshot(&db, &Subject::Records([record].into()));
+    let left = search(&db, &["tamarind"]);
+    assert!(left.is_empty(), "nothing of the record is left: {left:#?}");
 }
 
 #[test]

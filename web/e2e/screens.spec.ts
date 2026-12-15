@@ -91,7 +91,7 @@ test.describe("every row of “Where each feature lives” has its panel", () =>
     ["Stated goals", "/world/person/maya", "entity", "goals", [/Hold the customer-facing date for Atlas/, /The 19th is the one date I can't move\./]],
     ["Forecasts and corrections", "/ledger", "ledger", "forecasts", [/correction/, /kept, no longer scored/]],
     ["Said versus happened", "/ledger", "ledger", "reliability", [/Said versus happened/, /148 forecasts, 5 bins/]],
-    ["The judge's spot checks", "/ledger", "ledger", "judge", [/Check the judge/, /Agree/, /Can't tell/]],
+    ["The judge's spot checks", "/ledger", "ledger", "judge", [/Review a reply/, /Agree/, /Can't tell/]],
     ["Scope, stale sources and sign-in errors", "/sources", "sources", "sources", [/4 DMs, #atlas/, /Stale/, /Needs sign-in/]],
     ["The never-read list", "/sources", "sources", "never", [/#hr-private/]],
     ["Automated senders, why, and your word on one", "/sources", "sources", "automated", [/631 records from 4 senders/, /notifications@code\.example/, /List-Id/, /you said it is a person/]],
@@ -153,10 +153,12 @@ test.describe("the design choice worth keeping, screen by screen", () => {
 
   test("World: assumed entities are drawn dashed and named so; intake shows a draft before saving", async ({ page }) => {
     await open(page, "/world");
+    await panel(page, "world", "graph").getByRole("link", { name: "vendor, 1 entity" }).click();
     const node = panel(page, "world", "graph").locator("[data-node='northwind']");
     await expect(node).toHaveAttribute("data-scored", "false");
-    expect(await node.locator("rect").evaluate((r) => getComputedStyle(r).strokeDasharray)).not.toBe("none");
-    await expect(panel(page, "world", "graph")).toContainText("dashed box: assumed, not scored yet");
+    await expect(node.locator(".ml-dot")).toHaveCSS("border-style", "dashed");
+    await expect(node).toHaveAccessibleDescription("Assumed, not scored yet");
+    await expect(panel(page, "world", "graph").getByRole("group", { name: "Legend" })).toContainText("Assumed, not scored yet");
     await expect(panel(page, "world", "intake")).toContainText("nothing is saved until you confirm");
     await expect(panel(page, "world", "intake").getByRole("button", { name: "Confirm" })).toBeVisible();
   });

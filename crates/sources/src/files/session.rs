@@ -2,11 +2,20 @@
 //! (`~/.claude/projects/<folder>/<session>.jsonl`) and Codex
 //! (`~/.codex/sessions/YYYY/MM/DD/rollout-….jsonl`) write as you work.
 //!
-//! Two things are kept from a transcript: what you typed, and each turn's closing
-//! message, the agent's last text before it handed the turn back to you. Tool calls and
-//! their output, the agent's reasoning and its messages along the way, subagents, and
-//! the notices, reminders and commands the agent's program adds are not imported. Ingest
+//! Three things are kept from a transcript: what you typed, each turn's closing message,
+//! the agent's last text before it handed the turn back to you, and a question the agent
+//! asks you through its question tool, with your answer (issue #236): `AskUserQuestion`
+//! in Claude Code, `request_user_input` and `request_user_input_async` in Codex. Of such
+//! a call only the questions are kept, not their options. Every other tool call and all
+//! tool output, the agent's reasoning and its messages along the way, subagents, and the
+//! notices, reminders and commands the agent's program adds are not imported. Ingest
 //! masks credentials in the text kept, as in every record's (#129).
+//!
+//! A question is kept as soon as it is asked: the agent waits on it. One you turned away
+//! is withdrawn: its record is handed over as deleted, with no words, since an earlier
+//! read may have stored it. One marked secret is never kept. Neither program writes a
+//! line when it asks for permission to run a tool, so a permission prompt looks like a
+//! tool still running, and nothing here can tell that one is waiting.
 //!
 //! Each is a `message` in the thread `<agent>:<session id>`, from you to the agent or
 //! from the agent to you, with the session's title as its subject when the log has one.
@@ -14,8 +23,9 @@
 //! app reads a session by:
 //!
 //! - `agent`: `claude-code` or `codex`; `project`: the project folder;
-//! - `asks`: on a closing message that asks you to decide or approve, the question;
-//! - `decision`: `true` on what you typed next, your answer to it.
+//! - `asks`: on a closing message that asks you to decide or approve, the question; on a
+//!   question asked through the tool, its words;
+//! - `decision`: `true` on your answer to it: what you typed next, or chose.
 //!
 //! A turn the agent is still working on has no closing message yet. A closing message
 //! keeps one native id per turn, so when a turn goes on its new last text is the next
@@ -142,13 +152,24 @@ fn time(j: &Json) -> Option<Time> {
         .map(|t| Time(t.as_second()))
 }
 
-/// One turn: what you typed to start it, and the agent's last text in it.
+/// One thing said in a turn, at a line of the log.
+struct Said {
+    line: usize,
+    native: String,
+    at: Time,
+    text: String,
+    from_you: bool,
+}
+
+/// One turn: what you typed to start it, the questions its tool asked you and your
+/// answers, and the agent's last text in it.
 #[derive(Default)]
 struct Turn {
     /// Native id, time and text.
     prompt: Option<(String, Time, String)>,
-    /// Native id, time and text.
-    closing: Option<(String, Time, String)>,
+    asked: Vec<Said>,
+    /// The line it is on; native id, time and text.
+    closing: Option<(usize, (String, Time, String))>,
     /// The agent called a tool after its last text: it is still working, unless you
     /// typed again.
     working: bool,
@@ -160,6 +181,71 @@ struct Session {
     project: String,
     title: Option<String>,
     turns: Vec<Turn>,
+}
+
+/// The native id of a question asked through the tool starts with this.
+const QUESTION: &str = "question ";
+
+impl Turn {
+    /// The agent asks `questions` by the tool call `call`.
+    fn asks(&mut self, line: usize, call: &str, at: Time, questions: &[String]) {
+        self.asked.push(Said {
+            line,
+            native: format!("{QUESTION}{call}"),
+            at,
+            text: questions.join("\n"),
+            from_you: false,
+        });
+    }
+
+    /// The call is over: your answer to it, or none when you turned it away or its words
+    /// are not in the log. Then the question is no longer asked: it loses its words, and
+    /// [`annotate`] marks it deleted.
+    fn answered(&mut self, line: usize, call: &str, at: Time, answer: Option<String>) {
+        match answer {
+            Some(text) => self.asked.push(Said {
+                line,
+                native: format!("answer {call}"),
+                at,
+                text,
+                from_you: true,
+            }),
+            None => {
+                let native = format!("{QUESTION}{call}");
+                for s in self.asked.iter_mut().filter(|s| s.native == native) {
+                    s.text.clear();
+                }
+            }
+        }
+    }
+}
+
+/// Your answers as one message: the answer alone to one question, else each after its
+/// question.
+fn answers(of: &[(String, String)]) -> Option<String> {
+    match of {
+        [] => None,
+        [(_, answer)] => Some(answer.clone()),
+        several => Some(
+            several
+                .iter()
+                .map(|(question, answer)| format!("{question} {answer}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    }
+}
+
+/// The text of `name` in each question of a tool call.
+fn questions(of: &Json, name: &str) -> Vec<String> {
+    of["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| q[name].as_str())
+        .map(|q| q.trim().to_owned())
+        .filter(|q| !q.is_empty())
+        .collect()
 }
 
 impl Session {
@@ -197,10 +283,21 @@ impl Session {
             if let Some((native, at, text)) = turn.prompt {
                 said(native, at, text, true);
             }
-            if let Some((native, at, text)) = turn.closing
+            let mut rest = turn.asked;
+            if let Some((line, (native, at, text))) = turn.closing
                 && (n < last || !turn.working)
             {
-                said(native, at, text, false);
+                rest.push(Said {
+                    line,
+                    native,
+                    at,
+                    text,
+                    from_you: false,
+                });
+            }
+            rest.sort_by_key(|s| s.line);
+            for s in rest {
+                said(s.native, s.at, s.text, s.from_you);
             }
         }
         out
@@ -231,7 +328,34 @@ static REMINDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").expect("a valid pattern")
 });
 
+/// The tool Claude Code asks you a question with.
+const ASK: &str = "AskUserQuestion";
+
+/// Your answers in the result of a question call: by question in the line's own result,
+/// or else in the result's text, as `"question"="answer"`.
+fn claude_answers(line: &Json, result: &Json, asked: &[String]) -> Option<String> {
+    let by_question = &line["toolUseResult"]["answers"];
+    let text = match &result["content"] {
+        Json::String(s) => s.clone(),
+        blocks => blocks[0]["text"].as_str().unwrap_or_default().to_owned(),
+    };
+    let found: Vec<(String, String)> = asked
+        .iter()
+        .filter_map(|q| {
+            let answer = by_question[q.as_str()].as_str().or_else(|| {
+                let (_, after) = text.split_once(&format!("\"{q}\"=\""))?;
+                after.split_once('"').map(|(answer, _)| answer)
+            })?;
+            Some((q.clone(), answer.trim().to_owned()))
+        })
+        .filter(|(_, answer)| !answer.is_empty())
+        .collect();
+    answers(&found)
+}
+
 fn claude_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
+    // Each question call with no result yet: its turn and its questions.
+    let mut open: HashMap<String, (usize, Vec<String>)> = HashMap::new();
     let mut id = None;
     let mut project = None;
     let mut title = None;
@@ -271,6 +395,12 @@ fn claude_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
             if j.get("origin").is_some_and(|o| o["kind"] != "human") {
                 continue;
             }
+            for result in blocks.iter().filter(|b| b["type"] == "tool_result") {
+                let call = result["tool_use_id"].as_str().unwrap_or_default();
+                if let (Some(at), Some((turn, asked))) = (at, open.remove(call)) {
+                    turns[turn].answered(*n, call, at, claude_answers(j, result, &asked));
+                }
+            }
             let typed = match content {
                 Json::String(s) => s.clone(),
                 _ => blocks
@@ -298,7 +428,8 @@ fn claude_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
         if turns.is_empty() {
             turns.push(Turn::default());
         }
-        let turn = turns.last_mut().expect("a turn");
+        let this = turns.len() - 1;
+        let turn = &mut turns[this];
         for block in blocks {
             match block["type"].as_str() {
                 Some("text") => {
@@ -308,11 +439,23 @@ fn claude_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
                             Some((prompt, ..)) => format!("closing {prompt}"),
                             None => "closing start".into(),
                         };
-                        turn.closing = Some((native, at, text.to_owned()));
+                        turn.closing = Some((*n, (native, at, text.to_owned())));
                         turn.working = false;
                     }
                 }
-                Some("tool_use") => turn.working = true,
+                Some("tool_use") => {
+                    turn.working = true;
+                    let asked = questions(&block["input"], "question");
+                    if let (true, Some(call), Some(at), false) = (
+                        block["name"] == ASK,
+                        block["id"].as_str(),
+                        at,
+                        asked.is_empty(),
+                    ) {
+                        turn.asks(*n, call, at, &asked);
+                        open.insert(call.to_owned(), (this, asked));
+                    }
+                }
                 _ => {}
             }
         }
@@ -329,6 +472,48 @@ fn claude_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
 // ---------------------------------------------------------------------------
 // Codex
 
+/// The tool Codex asks you a question with and waits; its answers are the call's output.
+const ASK_AND_WAIT: &str = "request_user_input";
+/// The one it asks with and goes on working; your answer comes as a message of yours.
+const ASK_AND_GO_ON: &str = "request_user_input_async";
+
+/// Your answer to a question asked with [`ASK_AND_GO_ON`], as the program words it.
+static REPLY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)^<send_user_message_question_reply>(.*)</send_user_message_question_reply>$")
+        .expect("a valid pattern")
+});
+
+/// The answers in a message that is only such a reply.
+fn codex_reply(typed: &str) -> Option<String> {
+    let inside = REPLY.captures(typed)?.get(1)?.as_str();
+    let replies: Vec<Json> = serde_json::from_str(inside.trim()).ok()?;
+    let found: Vec<(String, String)> = replies
+        .iter()
+        .filter_map(|r| {
+            let word = |name: &str| r[name].as_str().map(|t| t.trim().to_owned());
+            Some((word("question")?, word("answer")?))
+        })
+        .filter(|(_, answer)| !answer.is_empty())
+        .collect();
+    answers(&found)
+}
+
+/// The answers in the output of a call that waited, for its questions.
+fn codex_answers(output: &Json, asked: &Json) -> Option<String> {
+    let output: Json = serde_json::from_str(output.as_str()?).ok()?;
+    let found: Vec<(String, String)> = asked["questions"]
+        .as_array()?
+        .iter()
+        .filter_map(|q| {
+            let given = output["answers"][q["id"].as_str()?]["answers"].as_array()?;
+            let given: Vec<&str> = given.iter().filter_map(Json::as_str).collect();
+            Some((q["question"].as_str()?.trim().to_owned(), given.join(", ")))
+        })
+        .filter(|(_, answer)| !answer.is_empty())
+        .collect();
+    answers(&found)
+}
+
 fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
     // Newer logs record what you typed as a completed `UserMessage` item; older ones as
     // a `user_message` event. A log with the first reads only those.
@@ -342,6 +527,8 @@ fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut by_id: HashMap<String, usize> = HashMap::new();
     let mut current: Option<usize> = None;
+    // Each call that waits for its answer: its turn and what it asked.
+    let mut open: HashMap<String, (usize, Json)> = HashMap::new();
     let mut turn_of =
         |turns: &mut Vec<Turn>, turn_id: Option<&str>, current: &mut Option<usize>| {
             let n = match turn_id {
@@ -371,6 +558,41 @@ fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
                 continue;
             }
             Some("event_msg") => {}
+            Some("response_item") => {
+                let call = p["call_id"].as_str().unwrap_or_default();
+                let Some(at) = time(&j["timestamp"]) else {
+                    continue;
+                };
+                if p["type"] == "function_call_output"
+                    && let Some((turn, asked)) = open.remove(call)
+                {
+                    turns[turn].answered(*n, call, at, codex_answers(&p["output"], &asked));
+                }
+                let name = p["name"].as_str().unwrap_or_default();
+                if p["type"] != "function_call" || ![ASK_AND_WAIT, ASK_AND_GO_ON].contains(&name) {
+                    continue;
+                }
+                let Some(asked) = p["arguments"]
+                    .as_str()
+                    .and_then(|a| serde_json::from_str::<Json>(a).ok())
+                else {
+                    continue;
+                };
+                let secret = asked["questions"]
+                    .as_array()
+                    .is_some_and(|qs| qs.iter().any(|q| q["isSecret"] == true));
+                let waits = name == ASK_AND_WAIT;
+                let says = questions(&asked, if waits { "question" } else { "title" });
+                if secret || says.is_empty() {
+                    continue;
+                }
+                let t = turn_of(&mut turns, None, &mut current);
+                turns[t].asks(*n, call, at, &says);
+                if waits {
+                    open.insert(call.to_owned(), (t, asked));
+                }
+                continue;
+            }
             _ => continue,
         }
         let at = time(&j["timestamp"]);
@@ -391,9 +613,24 @@ fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
                 let native = p["item"]["id"]
                     .as_str()
                     .map_or_else(|| format!("line {n}"), str::to_owned);
-                if let (false, Some(at)) = (typed.trim().is_empty(), at) {
+                let typed = typed.trim();
+                if let (false, Some(at)) = (typed.is_empty(), at) {
                     let t = turn_of(&mut turns, turn_id, &mut current);
-                    turns[t].prompt = Some((native, at, typed.trim().to_owned()));
+                    let reply = codex_reply(typed);
+                    let turn = &mut turns[t];
+                    let answers = reply.is_some() || turn.asked.last().is_some_and(|s| !s.from_you);
+                    let text = reply.unwrap_or_else(|| typed.to_owned());
+                    if turn.prompt.is_some() && answers {
+                        turn.asked.push(Said {
+                            line: *n,
+                            native,
+                            at,
+                            text,
+                            from_you: true,
+                        });
+                    } else {
+                        turn.prompt = Some((native, at, text));
+                    }
                 }
             }
             Some("user_message") if !items => {
@@ -411,7 +648,7 @@ fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
                         Some(turn) => format!("closing {turn}"),
                         None => format!("closing line {n}"),
                     };
-                    turns[t].closing = Some((native, at, closing.to_owned()));
+                    turns[t].closing = Some((*n, (native, at, closing.to_owned())));
                 }
                 current = None;
             }
@@ -431,9 +668,12 @@ fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
 // What the rest of the app reads a session by
 
 /// Add `agent`, `project`, `asks` and `decision` to a transcript's records, in the order
-/// they were read from it.
+/// they were read from it. A question asked through the tool and not answered is what the
+/// session still waits on when its turn closes with no other. One with no words was
+/// turned away: it is marked deleted, and asks nothing.
 pub fn annotate(events: &mut [Event]) {
-    let mut asked: HashMap<String, bool> = HashMap::new();
+    // Of each session: whether it asked you something, and the tool's question if so.
+    let mut asked: HashMap<String, (bool, Option<String>)> = HashMap::new();
     for e in events.iter_mut() {
         let text = |name: &str| {
             e.fields
@@ -444,20 +684,31 @@ pub fn annotate(events: &mut [Event]) {
         };
         let thread = text("thread_id");
         let body = text("body_text");
-        let project = project_of(e);
+        let project = seen(e, "account_id");
+        let by_tool = seen(e, "native_id").starts_with(QUESTION);
         let agent = thread.split(':').next().unwrap_or_default().to_owned();
         e.fields.insert("agent".into(), Value::Text(agent));
         if !project.is_empty() {
             e.fields.insert("project".into(), Value::Text(project));
         }
-        let waiting = asked.entry(thread).or_default();
+        if by_tool && body.is_empty() {
+            e.deleted = true;
+            continue;
+        }
+        let (waiting, open) = asked.entry(thread).or_default();
         if e.fields.get("is_from_self") == Some(&Value::Bool(true)) {
             if *waiting {
                 e.fields.insert("decision".into(), Value::Bool(true));
             }
-            *waiting = false;
+            (*waiting, *open) = (false, None);
         } else {
-            let question = asks(&body);
+            if by_tool {
+                *open = Some(body.replace('\n', " ").chars().take(QUOTE).collect());
+            }
+            let question = match by_tool {
+                true => open.clone(),
+                false => asks(&body).or_else(|| open.clone()),
+            };
             *waiting = question.is_some();
             if let Some(q) = question {
                 e.fields.insert("asks".into(), Value::Text(q));
@@ -466,8 +717,9 @@ pub fn annotate(events: &mut [Event]) {
     }
 }
 
-/// The record's account, which for a session is its project folder.
-fn project_of(e: &Event) -> String {
+/// Where the record was seen: its account, which for a session is its project folder, or
+/// its native id.
+fn seen(e: &Event, name: &str) -> String {
     let lines = e
         .fields
         .get("seen_via")
@@ -475,7 +727,7 @@ fn project_of(e: &Event) -> String {
         .and_then(|t| serde_json::from_str::<Json>(t).ok());
     lines
         .as_ref()
-        .and_then(|l| l[0]["account_id"].as_str())
+        .and_then(|l| l[0][name].as_str())
         .unwrap_or_default()
         .to_owned()
 }

@@ -2,6 +2,7 @@ import { Pixel } from "../parts/Pixel";
 import { useState } from "react";
 import type { Linked, Overview, Totals } from "../view";
 import { Link } from "../app/Link";
+import { date, datedDay, day } from "../time";
 import { navigate } from "../app/router";
 import { served } from "../data/source";
 import { post } from "./erase";
@@ -21,20 +22,28 @@ export const recordName = (r: Overview["recent"][number]) => r.direction === "Ev
 
 export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
 
-/** A link in words. A confirmed one also says how many records name both ends. */
-export const linkLabel = (l: Linked) =>
-  l.known === "confirmed" && l.records ? `${l.label} · ${sharedRecords(l.records)}` : l.label;
+/** A link in words. One you stated also says what the records of both ends show. */
+export const linkLabel = (l: Linked) => (l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · "));
 
-export function date(at: string) {
-  return at
-    ? new Date(at.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        timeZone: "UTC",
-      })
-    : "";
-}
+/** What is behind a link: the records that name both ends, then what others of them both hold. */
+export const inRecords = (l: Pick<Linked, "records" | "common">) => [
+  ...(l.records ? [sharedRecords(l.records)] : []),
+  ...(l.common ? [l.common.label] : []),
+];
+
+const KNOWN = {
+  confirmed: "Confirmed by you · since ",
+  observed: "Seen in records, not confirmed as a relation · since ",
+  assumed: "Assumed, not confirmed · drafted ",
+};
+
+/** How a link is known. One only seen in records, or only drafted, is never worded as a
+ * relation you confirmed. */
+export const howKnown = (l: Pick<Linked, "known" | "since">) => KNOWN[l.known] + day(since(l));
+
+/** When a link began. A date you gave one in a file is midnight UTC: it is that day. */
+export const since = (l: Pick<Linked, "known" | "since">) =>
+  l.known === "confirmed" && l.since.endsWith("T00:00:00Z") ? l.since.slice(0, 10) : l.since;
 
 function Exchange({ data: a, name }: { data: Totals; name: string }) {
   const total = a.sent + a.received;
@@ -205,7 +214,7 @@ export function Relationship({
               <>
                 <Exchange data={a.node.totals} name={short} />
                 <p className="src">
-                  {a.node.totals.turns ? "Imported" : "Last activity"} {date(a.node.last)} · {a.node.sources.join(" · ")}
+                  {a.node.totals.turns ? "Imported" : "Last activity"} {day(a.node.last)} · {a.node.sources.join(" · ")}
                 </p>
                 {a.topics.length > 0 && (
                   <div className="subject-tags">
@@ -229,7 +238,7 @@ export function Relationship({
                 <span aria-hidden="true">{l.known === "observed" ? "↔" : l.incoming ? "←" : "→"}</span>
                 <Link href={`/world/${l.kind}/${l.id}`}>{shortLabel(l.name)}</Link>
                 <small>
-                  {l.known === "observed" ? "Observed" : l.incoming ? "Incoming link" : "Outgoing link"} · {linkLabel(l)}
+                  {l.known === "observed" ? "Observed" : l.known === "assumed" ? "Assumed, not confirmed" : l.incoming ? "Incoming link" : "Outgoing link"} · {linkLabel(l)}
                 </small>
               </div>
             ))}
@@ -242,6 +251,7 @@ export function Relationship({
             {a.links.map((l, index) => (
               <p key={index}>
                 <Link href={`/world/${l.kind}/${l.id}`}>{l.name}</Link> {l.known === "observed" ? "↔" : l.incoming ? "→" : "←"} {name} · {linkLabel(l)}
+                {l.known === "assumed" && " · assumed, not confirmed"}
               </p>
             ))}
             <LinkEditor data={a} intake={intake} />
@@ -252,8 +262,7 @@ export function Relationship({
           {a.recent.slice(0, 2).map((event, n) => (
             <div className="source-line" key={n}>
               <small>
-                {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {date(event.at)}{" "}
-                {event.direction !== "Transcript" && event.at.slice(11, 16) + " UTC"} · {event.source}
+                {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {date(event.at)} · {event.source}
               </small>
               <p>{event.body || event.title}</p>
             </div>
@@ -295,7 +304,7 @@ export function Relationship({
                 <input
                   autoFocus
                   name="when"
-                  defaultValue={a.observation?.when}
+                  defaultValue={a.observation && "I sent a message on " + datedDay(a.observation.sent)}
                   required
                   placeholder={person ? "I send a review request" : "A shipment arrives after noon"}
                 />

@@ -33,6 +33,7 @@
 pub mod asks;
 mod candidates;
 pub mod choices;
+mod confirmed;
 mod decide;
 pub mod detect;
 pub mod gate;
@@ -58,6 +59,7 @@ use crate::runs::{self, Ask, Runner, Runs, Shown};
 use crate::triggers::{self, DESCRIBED, Mode, Past, Stored, Template};
 
 pub use choices::{Candidate, Drafted, Opened, Role};
+pub use confirmed::{CONFIRMED, Confirmed, Goes, WITHDREW};
 pub use decide::{Cue, PlanRecord};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
@@ -338,6 +340,9 @@ pub enum FirstWording {
     ScoredOnEveryClose,
 }
 
+/// The entities a record's confirmed identifiers name.
+type Identifiers<'a> = Box<dyn Fn(&Event) -> Vec<EntityId> + 'a>;
+
 /// The advisor over a data folder and the world its packs make.
 pub struct Advisor<'a> {
     db: &'a Db,
@@ -345,6 +350,8 @@ pub struct Advisor<'a> {
     templates: Vec<Template>,
     classifier: Box<dyn Classify + 'a>,
     runs: Runs,
+    identifiers: Option<Identifiers<'a>>,
+    example_seed: Option<u64>,
     nothing_at_deadline: bool,
     scored_on_every_close: bool,
 }
@@ -354,12 +361,15 @@ impl<'a> Advisor<'a> {
     /// is never assigned to a choice, so the app asks.
     pub fn new(db: &'a Db, world: &'a World, templates: Vec<Template>) -> Result<Advisor<'a>> {
         tables::make(db)?;
+        confirmed::make(db)?;
         Ok(Advisor {
             db,
             world,
             templates,
             classifier: Box::new(NoModel),
             runs: Runs::default(),
+            identifiers: None,
+            example_seed: None,
             nothing_at_deadline: false,
             scored_on_every_close: false,
         })
@@ -367,6 +377,21 @@ impl<'a> Advisor<'a> {
 
     pub fn with_classifier(mut self, c: impl Classify + 'a) -> Advisor<'a> {
         self.classifier = Box::new(c);
+        self
+    }
+
+    /// Reproduce the random draws of an isolated example. Ordinary decisions
+    /// derive their seeds independently from the situation identifier.
+    pub fn with_example_seed(mut self, seed: u64) -> Self {
+        self.example_seed = Some(seed);
+        self
+    }
+
+    /// How a record's confirmed identifiers name entities (issue #183), such as the team
+    /// whose channel it is in. With it the pass reads asks to teams and their replies;
+    /// without it, it adds none and takes none back.
+    pub fn with_identifiers(mut self, named: impl Fn(&Event) -> Vec<EntityId> + 'a) -> Advisor<'a> {
+        self.identifiers = Some(Box::new(named));
         self
     }
 
@@ -468,11 +493,25 @@ impl<'a> Advisor<'a> {
         passed: &mut Passed,
     ) -> Result<()> {
         for mut s in self.pending()? {
+            self.retitle(&mut s)?;
             self.show(&mut s, ledger, now, passed)?;
             self.read_messages(&mut s, events, now, passed)?;
             self.check_closed(&mut s, events, read_to, now, passed)?;
             self.check_held(&mut s, now, passed)?;
             self.check_deadline(&mut s, now, passed)?;
+        }
+        Ok(())
+    }
+
+    /// An open situation takes its trigger's current title, so a title a pack has
+    /// corrected does not stay wrong until the decision closes.
+    fn retitle(&self, s: &mut Situation) -> Result<()> {
+        let title = self
+            .template(&s.trigger)
+            .map_or_else(|| capital(&s.text), |t| t.text.clone());
+        if s.text != title {
+            s.text = title;
+            self.save(s)?;
         }
         Ok(())
     }
@@ -544,6 +583,27 @@ impl<'a> Advisor<'a> {
     /// `about`; its choices come from the trigger templates for that entity's kind, or
     /// every choice for the kind when none raises a situation.
     pub fn describe(&self, words: &str, about: Option<&EntityId>, now: Time) -> Result<Situation> {
+        self.describe_in_project(words, about, None, now)
+    }
+
+    /// A confirmed project groups the description in a status note. It does
+    /// not replace the person or thing whose behaviour is being compared.
+    pub fn describe_in_project(
+        &self,
+        words: &str,
+        about: Option<&EntityId>,
+        project: Option<&EntityId>,
+        now: Time,
+    ) -> Result<Situation> {
+        if let Some(id) = project
+            && !self
+                .world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.kind.as_str() == "work/project")
+        {
+            return Err(Error::Invalid("Choose an existing project".into()));
+        }
         let words = words.trim();
         if words.is_empty() {
             return Err(Error::Invalid(
@@ -593,10 +653,16 @@ impl<'a> Advisor<'a> {
             "subject".to_owned(),
             Value::Text(subject.as_str().to_owned()),
         );
-        let event = self.append_action(DESCRIBED_EVENT, Vec::new(), fields, now, now)?;
+        let event = self.append_action(
+            DESCRIBED_EVENT,
+            project.cloned().into_iter().collect(),
+            fields,
+            now,
+            now,
+        )?;
         self.raise(Raise {
             trigger: DESCRIBED,
-            text: words.to_owned(),
+            text: capital(words),
             choices: &ids,
             weights: &weights,
             decide_within,
@@ -708,9 +774,23 @@ impl<'a> Advisor<'a> {
             });
             return;
         }
+        // The question each candidate is ranked on: the one weighed that its choice opens.
+        // A person's and a team's differ, and the first one's is the lead.
+        let ranked_on = |c: &Drafted| {
+            c.candidate.as_ref()?;
+            weights.keys().find_map(|key| {
+                let (question, outcome) = key.rsplit_once('/')?;
+                let question = c.forecast().find(|q| q.as_str() == question)?;
+                Some(runs::Lead {
+                    question: question.clone(),
+                    outcome: outcome.to_owned(),
+                })
+            })
+        };
+        let asked = ranked_on(played[0]);
         // When a single common outcome defines success, its share and interval
         // must describe the same outcome that the advisor is ranking.
-        let lead = weights.iter().next().and_then(|(key, weight)| {
+        let single = weights.iter().next().and_then(|(key, weight)| {
             let (question, outcome) = key.rsplit_once('/')?;
             (weights.len() == 1
                 && *weight > 0.0
@@ -722,14 +802,29 @@ impl<'a> Advisor<'a> {
                 outcome: outcome.to_owned(),
             })
         });
+        let lead = asked.or(single);
         let candidates = played
             .iter()
-            .filter_map(|c| c.candidate.as_ref())
-            .map(|c| runs::Candidate {
-                subject: c.subject.clone(),
-                rate: f64::from(c.replied) / f64::from(c.asks.max(1)),
+            .filter_map(|choice| {
+                let c = choice.candidate.as_ref()?;
+                let opens = self.world.schema.choices.get(&c.template);
+                let own = ranked_on(choice).map(|own| own.question).filter(|q| {
+                    lead.as_ref().is_none_or(|lead| lead.question != *q)
+                        || opens.is_none_or(|t| !t.opens.contains(q))
+                });
+                Some(runs::Candidate {
+                    subject: c.subject.clone(),
+                    rate: f64::from(c.replied) / f64::from(c.asks.max(1)),
+                    question: own,
+                })
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let weights = match &lead {
+            Some(lead) if !candidates.is_empty() => {
+                BTreeMap::from([(format!("{}/{}", lead.question, lead.outcome), 1.0)])
+            }
+            _ => weights,
+        };
         let ask = Ask {
             subject: s.subject.clone(),
             choices: played.iter().map(|c| c.template().clone()).collect(),
@@ -739,7 +834,9 @@ impl<'a> Advisor<'a> {
             as_of: now,
             horizon: None,
             wider: false,
-            seed: u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0),
+            seed: self
+                .example_seed
+                .unwrap_or_else(|| u64::from_str_radix(&digest(&s.id)[..8], 16).unwrap_or(0)),
             runs: self.runs,
             candidates,
         };
@@ -882,8 +979,7 @@ impl<'a> Advisor<'a> {
         now: Time,
     ) -> Result<Verdict> {
         let plan = runner.plan(job)?;
-        let setup = plan.frame.setup.digest();
-        let record = Record::of(&setup, ledger.track_record(&setup).as_ref());
+        let record = Record::under(&plan, ledger);
         let withheld = self.withheld(&plan, now)?;
         Ok(gate::verdict(shown, &record, withheld.as_deref()))
     }
@@ -893,10 +989,7 @@ impl<'a> Advisor<'a> {
     /// fidelity gate of package 3.5 is closed for them.
     fn withheld(&self, plan: &runs::Plan, now: Time) -> Result<Option<String>> {
         let voiced = plan
-            .frame
-            .setup
-            .behaviours
-            .iter()
+            .behaviours()
             .any(|b| b.form == forms::voice::VOICE.form);
         if !voiced {
             return Ok(None);
@@ -927,17 +1020,26 @@ impl<'a> Advisor<'a> {
         if !s.state.pending() || s.taken.is_some() {
             return Ok(());
         }
-        let found: Vec<Event> = detect::candidates(s, self.world, events)
+        // A message that begins with the words of a draft you confirmed carries out that
+        // draft's choice. The classifier reads any other.
+        let carried = self.carried_out(s, events)?;
+        let mut found: Vec<Event> = detect::candidates(s, self.world, events)
             .into_iter()
+            .filter(|m| !carried.contains_key(&m.id))
             .cloned()
+            .chain(carried.values().map(|(m, _)| m.clone()))
             .collect();
+        found.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         for m in found {
             s.considered.push(m.id.clone());
-            let label = self
-                .classifier
-                .classify(&m, &s.choices)
-                .ok()
-                .and_then(|c| detect::assign(&c));
+            let label = match carried.get(&m.id) {
+                Some((_, i)) => Some(Label::Choice(*i)),
+                None => self
+                    .classifier
+                    .classify(&m, &s.choices)
+                    .ok()
+                    .and_then(|c| detect::assign(&c)),
+            };
             match label {
                 Some(Label::Choice(i)) if i < s.choices.len() => {
                     self.take_now(s, Some(i), By::Message, Some(&m), now)?;
@@ -1292,6 +1394,14 @@ fn named(world: &World, words: &str) -> Result<EntityId> {
                 .join(" and ")
         ))),
     }
+}
+
+/// A title from your own words: the first letter made capital.
+fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn boundary(text: &str, i: usize) -> bool {

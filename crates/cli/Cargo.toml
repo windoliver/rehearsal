@@ -27,6 +27,8 @@ commitments = { path = "../commitments" }
 # Package 6.2: `rehearsal audio install` fetches the speech models the inbox reads.
 sources = { path = "../sources" }
 serde_json = "1.0.149"
+# Issue #218: `rehearsal ledger` writes a time in the steps the screens use.
+advisor = { path = "../advisor" }
 # Package 6.3: the folder's key and its recovery phrase, erasure, export and wipe.
 privacy = { path = "../privacy" }
 zeroize = "1.9.2"
@@ -38,8 +40,7 @@ jiff = { version = "0.2", default-features = false, features = ["std"] }
 sources = { path = "../sources" }
 # The answer test keeps a plan with a choice taken before the server starts (package 4.6).
 # The rehearse test wires stored persona replies into a server in the process, after
-# package 2.3's check has run on them (package 4.3).
-advisor = { path = "../advisor" }
+# package 2.3's check has run on them (package 4.3). `advisor` is a dependency above.
 gateway = { path = "../gateway" }
 evals = { path = "../../evals" }
 # The pack allow test writes code packs with the WebAssembly host's own test components

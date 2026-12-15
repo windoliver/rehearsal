@@ -1,10 +1,12 @@
 // The real field demo. Only the fixed, invented example authorizes automatic import.
+import { shotTheme } from "./shotTheme";
 import { expect, test, type Locator } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { searchFor } from "./walk";
 
 const root = join(import.meta.dirname, "../..");
 const bin = process.env.REHEARSAL_BIN || join(root, "target/debug/rehearsal");
@@ -69,7 +71,7 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     if (process.env.FIELD_SHOTS) {
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["dark", "light"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await shotTheme(page, theme);
         await panel.screenshot({ path: join(root, "web/shots/live/field-" + name + "-" + theme + ".png") });
       }
     }
@@ -87,11 +89,15 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await page.getByRole("link", { name: "World", exact: true }).click();
     const map = page.getByRole("region", { name: "Knowledge map" });
     const detail = map.getByRole("region", { name: "Selected context" });
-    await map.getByRole("switch", { name: "Show quiet entities" }).check();
+    await searchFor(page, "Cedar Ridge");
     await expect(map).toContainText("North Relay");
-    await map.getByRole("button", { name: /^Adds delay.*North Relay/ }).click();
+    const delay = map.getByRole("button", { name: /^Show Adds delay.*North Relay/ });
+    await delay.click();
+    await expect(delay).toBeVisible();
+    await expect(map.locator(".km-group")).toHaveCount(0);
     await expect(detail).toContainText("medium");
     await expect(detail).toContainText(/assumption/i);
+    await expect(detail.getByRole("region", { name: "About North Relay" })).toBeVisible();
     await show(map, "context");
 
     await page.getByRole("link", { name: "Methods", exact: true }).click();
@@ -102,26 +108,46 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await expect(methods.locator(".method-source")).toContainText("Ask for a signal check");
     await methods.getByText("Edit mapping").click();
     await methods.getByLabel("Pack template").selectOption("fieldsite/check_signal");
+    await expect(methods.locator("select[name=target] option:checked")).toHaveText("Check signal · Fieldsite");
     await show(methods, "method");
     await methods.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(move).toContainText("Choice · fieldsite/check_signal");
+    await expect(move).toContainText("Choice · Check signal · Fieldsite");
     await page.getByRole("link", { name: "Today", exact: true }).first().click();
     await page.getByRole("article").getByRole("link", { name: "Compare choices" }).click();
     await expect(page.locator(".cmp")).toContainText("80% interval", { timeout: 120_000 });
     await expect(page.getByRole("button", { name: "I’m taking this" })).toBeEnabled({ timeout: 120_000 });
+    await expect(page.locator('[data-panel="compare.outcomes"]')).not.toContainText("Waiting for simulation results.");
     await pauseForVideo();
     await expect(page.getByRole("radio")).toHaveCount(4);
+    const matrix = page.locator('[data-panel="compare.split"] .run-matrix');
+    await expect(matrix).toHaveCount(4);
+    for (const row of await matrix.all()) {
+      const count = await row.locator("[data-result]").count();
+      expect(count).toBeGreaterThanOrEqual(40);
+      expect(count).toBeLessThanOrEqual(200);
+      const hits = await row.locator('[data-result="hit"]').count();
+      await expect(row).toHaveAccessibleName(new RegExp(hits + " of " + count + " completed runs"));
+    }
     await page.getByRole("radio", { name: /Start the survey upload now/ }).check();
     await expect(page.getByText("Guidance used")).toHaveCount(0);
     await page.getByRole("radio", { name: /Ask for a signal check/ }).check();
     await page.getByText("Guidance used").click();
-    const choice = page.getByRole("checkbox", { name: /fieldsite\/check_signal/ });
+    const choice = page.getByRole("checkbox", { name: /Ask for a signal check/i });
+    await expect.soft(choice).not.toHaveAccessibleName(/fieldsite\//, {timeout:1200});
     await expect(choice).toBeVisible();
     await expect(choice).not.toBeChecked();
     await show(page.locator('[data-panel="compare.take"]'), "choice");
     await page.getByRole("link", { name: "Open the runs" }).click();
     const paths = page.locator('[data-panel="runs.tree"]');
     await expect(paths).toContainText(/ask for a signal check/i);
+    const scene = page.locator('[data-panel="runs.run"] .story-scene');
+    await expect(scene).toHaveAttribute("data-place", "field");
+    await expect(scene.locator("[data-actor]")).toHaveAttribute("data-actor", "operator", {timeout:3000});
+    await expect(scene.locator("[data-actor] img")).toHaveJSProperty("naturalWidth", 256);
+    const events = page.locator('[data-panel="runs.run"] [data-state-line]');
+    await expect(events.first()).toContainText("Cedar Ridge",{timeout:2200});
+    const received = (await events.allTextContents()).some(line => /received/i.test(line));
+    await expect(scene).toHaveAttribute("data-phase", received ? "arrived" : "outbound");
     // A live sample can be a whole percentage. Measure a decimal in the same grid.
     await page.evaluate(() => document.fonts.ready);
     const lines = await paths.locator(".share").first().evaluate(row => {

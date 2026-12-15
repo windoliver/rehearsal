@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import type { GraphNode, Intake, InterviewMode, PendingDraft } from "../view";
+import type { GraphNode, Intake, InterviewMode, Kind, PendingDraft } from "../view";
+import { DraftIdentifiers, fieldName, identifiers } from "./RecordIdentifiers";
 import { GroundingBadge } from "../parts/Badge";
 
 export function useIntake() {
@@ -27,6 +28,10 @@ export function useIntake() {
               confirm: "Confirmed.",
               draft: "Draft saved for review.",
               ignore: "Dismissed.",
+              identify: "Identifier confirmed.",
+              tie: "Identifier confirmed.",
+              untie: "Identifier removed.",
+              dismiss: "Dismissed.",
               edit: "Statement saved.",
               delete: "Row closed.",
               merge: "Merged.",
@@ -54,8 +59,11 @@ export function useIntake() {
   };
 }
 
+/** Your choice on two names that may be one thing, by its button. */
+export const CHOICES: Record<string, string> = { "Same thing": "same", "Part of": "part_of", Different: "different" };
+
 type Act = ReturnType<typeof useIntake>["act"];
-export type Start = { draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode };
+export type Start = { draft?: PendingDraft; name?: string; id?: string; kind?: string; mode?: InterviewMode; from?: string; to?: string; lead?: string };
 
 export function Interview({
   intake,
@@ -69,7 +77,7 @@ export function Interview({
 }: {
   intake: Intake;
   nodes: GraphNode[];
-  kinds: string[];
+  kinds: Kind[];
   start?: Start;
   open: (s?: Start) => void;
   act: Act;
@@ -78,9 +86,11 @@ export function Interview({
 }) {
   const input = start?.draft?.input;
   const [mode, setMode] = useState<InterviewMode>(input?.mode ?? start?.mode ?? "thing");
+  const [selected, setSelected] = useState(input?.kind ?? start?.kind ?? "");
+  const fields = kinds.find((k) => k.name === selected)?.identifierFields;
   const [account, setAccount] = useState(input?.mode === "person" ? input.answers[0] : "");
-  const [from, setFrom] = useState(input?.from ?? "");
-  const [to, setTo] = useState(input?.to ?? "");
+  const [from, setFrom] = useState(input?.from ?? start?.from ?? "");
+  const [to, setTo] = useState(input?.to ?? start?.to ?? "");
   const entityName = (id: string) => nodes.find((node) => node.id === id)?.name ?? id;
   const prompts = intake.prompts!;
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -96,9 +106,10 @@ export function Interview({
       kind,
       from: field("from"),
       to: field("to"),
+      identifiers: identifiers(form),
       answers: prompts[mode].map((_, i) => field("answer" + i)),
     };
-    if (await act("draft", { input: entry, replace: start?.draft?.id ?? start?.id })) open();
+    if (await act("draft", { input: entry, replace: start?.draft?.id ?? start?.id, lead: start?.lead })) open();
   }
   if (start)
     return (
@@ -127,9 +138,9 @@ export function Interview({
           {(mode === "thing" || mode === "number") && (
             <label>
               What kind is it?
-              <input required name="kind" defaultValue={input?.kind ?? start.kind} list="known-kinds" aria-describedby="kind-hint" />
+              <input required name="kind" value={selected} onChange={(e) => setSelected(e.target.value)} list="known-kinds" aria-describedby="kind-hint" />
               <datalist id="known-kinds">
-                {kinds.map((kind) => <option key={kind} value={kind} />)}
+                {kinds.map(({ name }) => <option key={name} value={name} />)}
               </datalist>
             </label>
           )}
@@ -151,7 +162,7 @@ export function Interview({
         </div>
         {(mode === "thing" || mode === "number") && (
           <div className="src" id="kind-hint">
-            Choose a listed kind to use its model{kinds.includes("work/project") && ", for example work/project"}. Type a new kind such as vendor to start with your own assumptions.
+            Choose a listed kind to use its model{kinds.some((k) => k.name === "work/project") && ", for example work/project"}. Type a new kind such as vendor to start with your own assumptions.
           </div>
         )}
         <div className="src">Interview · {prompts[mode].length} questions</div>
@@ -178,6 +189,9 @@ export function Interview({
             </label>
           ),
         )}
+        {(mode === "thing" || mode === "number") && !!fields?.length && (
+          <DraftIdentifiers key={selected} fields={fields} initial={selected === input?.kind ? input.identifiers : undefined} />
+        )}
         <div className="actions">
           <button type="submit" className="btn btn-p" disabled={busy}>
             Save draft
@@ -195,7 +209,7 @@ export function Interview({
           <span>Start with a conversation in <a href="/sources">Sources</a>. For a missing person, project or link, choose <b>Add something</b>.</span>
         </>
       )}
-      {intake.pending?.map(({ input: d, id }, n) => (
+      {intake.pending?.map(({ input: d, id, alike }, n) => (
         <div key={id} className="stack">
           {n > 0 && <div className="hr" />}
           <div>
@@ -211,6 +225,12 @@ export function Interview({
                 </dd>
               </>
             )}
+            {d.identifiers?.map((key) => (
+              <div key={JSON.stringify(key)}>
+                <dt>{fieldName(key.field)}</dt>
+                <dd>{[key.value, key.source, key.account_id].filter(Boolean).join(" · ")}</dd>
+              </div>
+            ))}
             {prompts[d.mode].map((q, k) => (
               <div key={q}>
                 <dt>{q}</dt>
@@ -219,12 +239,26 @@ export function Interview({
             ))}
           </dl>
           {d.mode === "number" && <span className="src">Each end of the range will widen by 10% of its width.</span>}
+          {alike?.map((pair) => (
+            <div key={pair.id} className="stack">
+              <span><b>{pair.name}</b> may be <b>{pair.other_name}</b>. {pair.detail}</span>
+              <div className="actions">
+                {pair.actions.map((label) => (
+                  <button key={label} type="button" disabled={busy} className="btn btn-s" onClick={async () => {
+                    if (await act("settle", { id: pair.id, choice: CHOICES[label] }) && label !== "Different") onConfirmed(d.mode);
+                  }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
           <div className="actions">
-            <button type="button" disabled={busy} className="btn btn-p" onClick={async () => {
+            {!alike && <button type="button" disabled={busy} className="btn btn-p" onClick={async () => {
               if (await act("confirm", { id })) onConfirmed(d.mode);
             }}>
               Confirm
-            </button>
+            </button>}
             <button type="button" disabled={busy} className="btn" onClick={() => open({ draft: intake.pending![n] })}>
               Edit
             </button>

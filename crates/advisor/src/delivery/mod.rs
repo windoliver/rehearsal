@@ -251,11 +251,15 @@ pub enum FirstWording {
     DuplicateSituation,
 }
 
+/// The entities a record's confirmed identifiers name.
+type Identifiers<'a> = &'a dyn Fn(&Event) -> Vec<EntityId>;
+
 /// Delivery over a data folder and the world its packs make.
 pub struct Delivery<'a> {
     db: &'a Db,
     world: &'a World,
     config: Config,
+    identifiers: Option<Identifiers<'a>>,
     prompts: Option<learn::proposal::PromptSet>,
     over_limit_expires: bool,
     late_check_in: bool,
@@ -269,11 +273,19 @@ impl<'a> Delivery<'a> {
             db,
             world,
             config,
+            identifiers: None,
             prompts: None,
             over_limit_expires: false,
             late_check_in: false,
             duplicate_situation: false,
         })
+    }
+
+    /// How a record's confirmed identifiers name entities, for the pass `link` runs, as in
+    /// [`Advisor::with_identifiers`].
+    pub fn with_identifiers(mut self, named: Identifiers<'a>) -> Delivery<'a> {
+        self.identifiers = Some(named);
+        self
     }
 
     /// The prompt set a proposal you approve in the weekly review is applied to.

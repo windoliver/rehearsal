@@ -107,7 +107,7 @@ fn hand_in(file: &ServerFile, records: Value) {
 fn pass(root: &Path, now: Time) {
     let db = Db::open(root).unwrap();
     let job = server::situations::jobs().jobs.remove(0);
-    (job.run)(&JobContext { db: &db, now }).unwrap();
+    (job.run)(&JobContext::new(&db, now)).unwrap();
 }
 
 /// Lists a promise found in the stored record whose text is `sentence`, and confirms it.
@@ -289,7 +289,7 @@ fn the_details_count_what_is_attached_and_name_where_to_read_more() {
     let o = &view["overview"];
     let total = |name: &str| o["node"]["totals"][name].clone();
     assert_eq!(o["node"]["state"], "active");
-    assert_eq!(o["node"]["last"], "2026-11-29");
+    assert_eq!(o["node"]["last"], "2026-11-29T09:00:00Z");
     assert_eq!((total("records"), total("decisions")), (json!(5), json!(1)));
     assert_eq!(total("promises"), 2, "the boat key and the tide table");
     // Two confirmed links. Tomas's also counts the record they are both on.
@@ -367,8 +367,10 @@ fn statements(view: &Value) -> Vec<[String; 4]> {
     let rows = view["overview"]["statements"].as_array().unwrap();
     rows.iter()
         .map(|r| {
-            ["then", "grounding", "at", "basis"]
-                .map(|k| r[k].as_str().unwrap_or_default().to_owned())
+            ["then", "grounding", "at", "basis"].map(|k| match &r[k] {
+                Value::Array(parts) => parts.iter().filter_map(Value::as_str).collect(),
+                v => v.as_str().unwrap_or_default().to_owned(),
+            })
         })
         .collect()
 }
@@ -431,8 +433,16 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
     assert_eq!(
         held,
         BTreeSet::from([
-            ("asks for one section at a time", "observed", "2026-10-20"),
-            ("asks for the date in writing", "assumed", "2026-11-01"),
+            (
+                "asks for one section at a time",
+                "observed",
+                "2026-10-20T09:00:00Z"
+            ),
+            (
+                "asks for the date in writing",
+                "assumed",
+                "2026-11-01T12:00:00Z"
+            ),
         ])
     );
     let confidence = |i: usize| -> u32 {
@@ -462,7 +472,10 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
     let (stated, modelled): (Vec<_>, Vec<_>) =
         rows[2..].iter().partition(|r| r[3] == "Your statement");
     assert!(!stated.is_empty() && !modelled.is_empty());
-    assert!(stated.iter().all(|r| r[2] == "2026-03-01"), "{stated:?}");
+    assert!(
+        stated.iter().all(|r| r[2] == "2026-03-01T00:00:00Z"),
+        "{stated:?}"
+    );
     assert!(
         modelled
             .iter()
@@ -497,7 +510,7 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
         );
         row[2].clone()
     };
-    assert_eq!(stated(), "2026-11-01");
+    assert_eq!(stated(), "2026-11-01T12:00:00Z");
     clock.set(t("2026-11-05T12:00:00Z"));
     intake(
         json!({"action": "observe", "entity": "aurora", "when": "the quote is late",
@@ -505,7 +518,7 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
     );
     assert_eq!(
         stated(),
-        "2026-11-01",
+        "2026-11-01T12:00:00Z",
         "another change to the card is not this one"
     );
     clock.set(t("2026-11-09T12:00:00Z"));
@@ -513,7 +526,7 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
     let mut now = was.clone();
     now["best"] = json!(9);
     intake(json!({"action": "estimate", "entity": "aurora", "previous": was, "range": now}));
-    assert_eq!(stated(), "2026-11-09");
+    assert_eq!(stated(), "2026-11-09T12:00:00Z");
     running.stop();
 }
 
@@ -571,5 +584,145 @@ fn every_record_is_on_one_page_newest_first() {
         &Value::Null,
     );
     assert_eq!(code, 400, "{why}");
+    running.stop();
+}
+
+#[test]
+fn project_record_ids_are_explicit_scoped_unique_and_revocable() {
+    let root = people("details-project-thread");
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/work");
+    copy_dir(&work, &root.join("packs/work"));
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    server::settings::set(&root, "endpoints.public", "hosted").unwrap();
+    server::settings::set(&root, "endpoints.mail", "local").unwrap();
+    let project = |name: &str| {
+        json!({"mode":"thing","name":name,"kind":"work/project",
+        "sentence":"A river survey.","event":"A milestone slips","dependencies":"Review",
+        "prediction":"Will it land?","source":"public"})
+    };
+    let import = |world: Value, apply| {
+        ask(
+            &file,
+            "POST",
+            "/intake",
+            json!({"action":"import","world":world,"apply":apply}),
+        )
+    };
+    import(
+        json!({"entities":[project("Cedar"),project("Delta")]}),
+        true,
+    );
+    let msg = |id: &str, thread: &str| {
+        message(
+            id,
+            "2026-11-28T12:00:00Z",
+            MAYA,
+            &[SAM],
+            id,
+            json!({"subject":"Cedar river survey","thread_id":thread}),
+        )
+    };
+    hand_in(
+        &file,
+        json!([
+            msg("requested", "survey"),
+            msg("response", "survey"),
+            msg("same subject", "other"),
+            msg("different case", "Survey")
+        ]),
+    );
+    ask(
+        &file,
+        "POST",
+        "/ingest",
+        json!({"source":"mail","account_id":"another",
+        "records":[msg("same thread id in another account","survey")]}),
+    );
+    for change in [
+        json!({"action":"add","source":"second"}),
+        json!({"action":"allow","source":"second","on":"all","value":""}),
+    ] {
+        ask(&file, "POST", "/scope", change);
+    }
+    ask(
+        &file,
+        "POST",
+        "/ingest",
+        json!({"source":"second","account_id":SAM,
+        "records":[msg("same thread id at another source","survey")]}),
+    );
+    let card = || entity(&file, "cedar")["overview"].clone();
+    let bind = |id: &str, remove: bool| {
+        json!({"identifiers":[{"entity":id,"source":"mail",
+        "account_id":SAM,"field":"thread_id","value":"survey","remove":remove}]})
+    };
+    assert_eq!(card()["node"]["last"], "");
+    assert_eq!(card()["node"]["local"], false);
+    // #183. Only this account has two messages in the thread.
+    let world = read(&file, "/view/world");
+    let suggested = world["panels"]["found"]["data"]["identifiers"]
+        .as_array()
+        .unwrap();
+    let survey = suggested.iter().find(|s| s["value"] == "survey").unwrap();
+    assert_eq!(survey["count"], 2);
+    assert_eq!(survey["source"], "mail");
+    assert_eq!(survey["account_id"], SAM);
+    let preview = import(bind("cedar", false), false);
+    assert_eq!(preview["identifiers"][0]["value"], "survey");
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    ask(
+        &file,
+        "POST",
+        "/intake",
+        json!({"action":"tie","entity":"cedar","id":survey["id"]}),
+    );
+    assert_eq!(card()["node"]["totals"]["records"], 2);
+    import(bind("cedar", true), true);
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    import(bind("cedar", false), true);
+    let attached = card();
+    assert_eq!(attached["node"]["local"], true);
+    assert!(
+        ask(&file, "POST", "/context", json!({"entity":"cedar"}))
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1")
+    );
+    assert_eq!(attached["node"]["totals"]["records"], 2);
+    assert_eq!(attached["node"]["last"], "2026-11-28T12:00:00Z");
+    assert_eq!(attached["node"]["state"], "active");
+    assert_eq!(
+        names(&attached["places"]["threads"]),
+        ["Cedar river survey"]
+    );
+    assert_eq!(attached["places"]["threads"]["items"][0]["records"], 2);
+    import(bind("delta", false), true);
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    assert_eq!(
+        entity(&file, "delta")["overview"]["node"]["totals"]["records"],
+        0
+    );
+    import(bind("delta", true), true);
+    assert_eq!(card()["node"]["totals"]["records"], 2);
+    import(bind("cedar", true), true);
+    assert_eq!(card()["node"]["last"], "");
+    assert_eq!(card()["node"]["local"], false);
+
+    // Same source and value, different field. Only the channel's own message joins.
+    let channel = json!({"identifiers":[{"entity":"cedar","source":"mail",
+        "account_id":SAM,"field":"channel_id","value":"survey"}]});
+    import(channel, true);
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    let mut post = msg("chat thread", "chat-1");
+    post["channel_id"] = json!("survey");
+    ask(
+        &file,
+        "POST",
+        "/ingest",
+        json!({"source":"mail","account_id":SAM,"records":[post]}),
+    );
+    assert_eq!(card()["node"]["totals"]["records"], 1);
     running.stop();
 }

@@ -4,20 +4,21 @@
 # are fitted on finished projects. Its team, its owner and the meeting that reviews it
 # are the people pack's kinds, which this pack uses. A change put up for review is the
 # second kind: whether it is reviewed in time is fitted on the reviews in your records,
-# read from a code host's notices in your mail (#131).
+# read from a code host's notices in your mail (#131). A document is the third: a card for
+# a shared file or page, with no forecast (#184).
 pack: work
-version: 0.1.0
+version: 0.1.3
 kernel: ">=1.0 <2.0"
 purpose: forecast whether a project lands by its date, and by how many days it slips when it does not, from the record of finished projects; and whether a change put up for review is reviewed in time, from each reviewer's own record
 not_modelled: [scope, budget, effort or story points, who works on what, how a slip in one project moves another, why a project slips, what a review says, whether a failed check delays a review]
 uses: [people]
 adds:
-  kinds: [work/project, work/change]
+  kinds: [work/project, work/change, work/document]
   behaviours: [work/date_by_plan-v1, work/misses-v1, work/slip-v1, work/reviews-v1]
   questions: [work/lands_by-v1, work/slip_days-v1, work/reviewed_within-v1]
   choices: [work/start, work/ask_owner, work/hold_scope, work/wait, work/review_now, work/say_when, work/hand_on, work/nudge, work/ask_other, work/leave_review]
   triggers: [work/date_at_risk-v1, work/review_overdue-v1, work/review_stalled-v1]
-  sources: [work/tracker_started, work/tracker_overdue, work/tracker_done, work/notice_review_asked, work/notice_review_waiting, work/notice_reviewed, work/notice_merged, work/notice_check_failed, work/notice_check_passed]
+  sources: [work/tracker_started, work/tracker_overdue, work/tracker_done, work/notice_review_asked, work/notice_review_waiting, work/notice_reviewed, work/notice_merged, work/notice_check_failed, work/notice_check_passed, work/notice_github_review_asked, work/notice_github_reviewed, work/notice_github_merged, work/notice_gitlab_review_asked, work/notice_gitlab_review_waiting, work/notice_gitlab_reviewed, work/notice_gitlab_merged, work/notice_gitlab_check_failed, work/notice_gitlab_check_passed]
   reference: [work/on_time]
   intake: [work/project]
 permissions: {network: none, model: none}

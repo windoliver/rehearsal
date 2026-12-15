@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "../../app/Link";
 import { navigate } from "../../app/router";
+import { day } from "../../time";
 import { ShareBar } from "../../parts/ShareBar";
 import { RunTimeline } from "../../parts/RunTimeline";
-import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, Screen, Section, useRemote } from "./shared";
+import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, request, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
-import { Citation, evidenceDay, type Source } from "./Citation";
+import { Citation, type Source } from "./Citation";
+import { StoryScene } from "./StoryScene";
 
 type Rehearsal = { person: string; rehearsal: string };
 type Predictions = {
@@ -25,7 +27,7 @@ type Turn = {
   reply: { predictions?: Predictions; why?: string };
 };
 type Step =
-  | { at: string; engine: string; who: string[]; fields: Record<string, unknown> }
+  | { at: string; engine: string; who: string[]; names?: string[]; fields: Record<string, unknown> }
   | { at: string; speaker: string; speech: string; trigger: string; cites: (Source | null)[] };
 type Chat = Base & {
   person: string;
@@ -54,6 +56,7 @@ type Simulation = Base & {
   text: string;
   person: string;
   paths?: Paths;
+  participants?: Record<string, string>;
   steps?: Step[];
   failed: number;
   asked: number;
@@ -67,10 +70,27 @@ type Answer = {
   question: string;
   as_of: string;
   answer: string;
-  rows: { belief: string; origin: "records" | "stated"; line: string; records: EvidenceLine[] }[];
+  rows: {
+    belief: string;
+    situation: string;
+    behaviour: string;
+    origin: "records" | "stated";
+    count: number;
+    against: number;
+    first: string;
+    last: string;
+    records: EvidenceLine[];
+  }[];
   words: EvidenceLine[];
-  basis: string;
 };
+/** A card row in the app's words. The server's `line` says the same with UTC days, for a
+ * reader with no screen. */
+function summary(r: Answer["rows"][number]) {
+  const said = r.situation + (r.origin === "stated" ? ", " : ": ") + r.behaviour;
+  if (r.origin === "stated" && !r.count && !r.against) return `You stated, on ${day(r.first)}: when ${said}.`;
+  const counted = `${r.count} ${r.count === 1 ? "record" : "records"} for, ${r.against} against, from ${day(r.first)} to ${day(r.last)}.`;
+  return `${r.origin === "stated" ? "You stated: when" : "When"} ${said}. ${counted}`;
+}
 function Evidence({ lines }: { lines: EvidenceLine[] }) {
   if (!lines.length) return null;
   return (
@@ -95,13 +115,13 @@ function PastEvidence({ answer }: { answer: Answer }) {
     <section className="past-evidence" aria-label="Past evidence">
       <div role="status">
         {found
-          ? "From your records as of " + evidenceDay.format(new Date(answer.as_of)) + "."
+          ? "From your records as of " + day(answer.as_of) + "."
           : answer.answer}
       </div>
       {answer.rows.map((r) => (
         <div key={r.belief}>
           <h3 className="ai-h">{r.origin === "stated" ? "Stated by you" : "Inferred from records"}</h3>
-          <p>{r.line}</p>
+          <p>{summary(r)}</p>
           <Evidence lines={r.records} />
         </div>
       ))}
@@ -113,14 +133,14 @@ function PastEvidence({ answer }: { answer: Answer }) {
       )}
       <details>
         <summary>How was this found?</summary>
-        <p>{answer.basis}</p>
+        <p>The card as of {day(answer.as_of)}: its active rows and the records behind them, read from your data folder. No model was asked.</p>
       </details>
     </section>
   );
 }
-function Timeline({ steps }: { steps: Step[] }) {
+function Timeline({ steps, run }: { steps: Step[]; run?: Simulation }) {
   return (
-    <RunTimeline>
+    <RunTimeline scene={run && !run.withheld ? through => <RunScene run={run} step={through} /> : undefined}>
       {steps.map((e, i) => (
         <li key={i} data-kind={"engine" in e ? "engine" : "simulated"}>
           <time>{date(e.at)}</time>
@@ -130,7 +150,7 @@ function Timeline({ steps }: { steps: Step[] }) {
           {"engine" in e ? (
             <div className="gm" data-state-line="">
               <b>Engine · {sentence(pretty(e.engine))}</b>
-              {e.who.length > 0 && " · " + e.who.map(sentence).join(", ")}
+              {e.who.length > 0 && " · " + (e.names ?? e.who.map(sentence)).join(", ")}
               {Object.entries(e.fields).map(([k, v]) => (
                 <span key={k}>
                   {" "}
@@ -200,7 +220,7 @@ function Messages({ turns, reason, actions }: { turns: Turn[]; reason: string; a
 }
 function Spread({ p }: { p: Predictions }) {
   return (
-    <div className="dist">
+    <div className="dist reply-spread">
       {p.spread.map((r) => (
         <ShareBar key={r.means} label={sentence(r.means)} share={percent(r.count / p.samples)} detail={r.count + " of " + p.samples + " samples"} />
       ))}
@@ -210,16 +230,133 @@ function Spread({ p }: { p: Predictions }) {
     </div>
   );
 }
+
+function ConversationScene({ enabled, waiting, early, result }: {
+  enabled: boolean; waiting: boolean; early: boolean; result?: Predictions;
+}) {
+  if (!enabled) return <StoryScene phase="practice" title="Private draft practice" />;
+  if (waiting) return early
+    ? <StoryScene phase="reply" title="One simulated reply" />
+    : <StoryScene phase="outbound" title="Simulating…" />;
+  if (!result) return <StoryScene phase="ready" title="Private rehearsal" />;
+  return <StoryScene phase="spread" result={result}
+    title={result.failed ? `${result.samples - result.failed} replies · ${result.failed} failed` : `${result.samples} simulated replies`} />;
+}
+
+function RunScene({ run, step }: { run: Simulation; step: number }) {
+  const steps = run.steps?.slice(0, step) ?? [];
+  if (run.withheld || (!run.canRehearse && !run.choice.startsWith("fieldsite/"))) return null;
+  const events = steps.map(s => "engine" in s ? s.engine : "speech");
+  if (run.canRehearse) {
+    if (events.includes("people/replied") || events.includes("speech"))
+      return <StoryScene phase="reply" title="Simulated reply" />;
+    if (events.includes("people/message") || events.includes("people/question"))
+      return <StoryScene phase="outbound" title="Simulated message" />;
+    return <StoryScene phase="idle" title="No message in this step" />;
+  }
+  if (events.includes("fieldsite/received"))
+    return <StoryScene field phase="arrived" title="Survey received" />;
+  if (events.includes("fieldsite/started"))
+    return <StoryScene field phase="outbound" title="Upload started" />;
+  return <StoryScene field phase="idle" title="No upload yet" />;
+}
+/** The draft you confirmed for a situation, and where one for this choice would go (#232). */
+type Sending = {
+  goes: { recipient: string; about?: string } | null;
+  why: string | null;
+  draft: { choice: string; text: string; recipient: string; confirmed_at: string; deadline: string } | null;
+  by_hand: boolean;
+};
+const send = <T,>(path: string, body: object) => request<T>("/rehearse/" + path, { method: "POST", body: JSON.stringify(body) });
+
+/** Confirm the words in the draft box, for your own agent to send. The app sends nothing. */
+function ForYourAgent({ sending, choice, draft, busy, error, confirm, withdraw }: {
+  sending: Sending; choice: string; draft: string; busy: boolean; error: string; confirm: () => void; withdraw: () => void;
+}) {
+  const { goes, why, draft: confirmed, by_hand } = sending;
+  const same = confirmed?.choice === choice && confirmed.text === draft;
+  return (
+    <section className="ask" aria-label="Send with your agent">
+      <div className="hr" />
+      <h3 className="ai-h">Send with your agent</h3>
+      {confirmed && (
+        <>
+          <p role="status">
+            <b>Confirmed</b> for {confirmed.recipient}, {date(confirmed.confirmed_at)}.{" "}
+            {by_hand ? "Copy it and send it yourself." : "Your agent can send these words once you tell it to."}
+          </p>
+          {!same && <p className="confirmed-words"><q>{confirmed.text}</q></p>}
+          <p className="src">
+            {same ? "Editing these words withdraws them. " : "Confirming another draft replaces these words. "}
+            They lapse {date(confirmed.deadline)}.
+          </p>
+        </>
+      )}
+      {!same && (goes ? (
+        <p>
+          Confirm the exact words in the box for {goes.recipient}, as a reply in {goes.about ? <>“{goes.about}”</> : "the same thread"}.{" "}
+          {by_hand
+            ? "This folder is limited to a local model, so your agent gets only a link. Copy the draft and send it yourself."
+            : "Your agent can then send them once you tell it to. Rehearsal sends nothing."}
+        </p>
+      ) : !confirmed && <p>This draft can’t be confirmed: {why}. You can still copy it.</p>)}
+      {error && <p role="alert">{sentence(error)}.</p>}
+      <div className="actions">
+        {!same && goes && <button type="button" className="btn" disabled={busy || !draft.trim()} onClick={confirm}>Confirm draft</button>}
+        {confirmed && <button type="button" className="btn" disabled={busy} onClick={withdraw}>Withdraw</button>}
+      </div>
+    </section>
+  );
+}
 function go(result?: Rehearsal) {
   if (result) navigate(rehearsal(result.person, result.rehearsal));
 }
 
+type EarlyReply = { reply: NonNullable<Predictions["shown"]>; samples: number };
+
+// Only complete, checked replies arrive on this private response. The ordinary
+// gated view supplies the saved conversation and the completed distribution.
+async function liveTurn(id: string, draft: string, channel: string, signal: AbortSignal, show: (p: EarlyReply) => void) {
+  const response = await fetch("/rehearse/" + key(id) + "/live", {
+    method: "POST", signal, cache: "no-store", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ draft, channel }),
+  });
+  if (!response.ok || !response.body) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.error || "Could not start the turn.");
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) throw new Error("The reply was interrupted. Check the saved conversation before retrying.");
+    buffer += chunk.value;
+    const lines = buffer.split("\n");
+    buffer = lines.pop()!;
+    for (const line of lines) {
+      const part = JSON.parse(line);
+      if (part.error) throw new Error(part.error);
+      if (part.done) return;
+      if (part.reply && !signal.aborted && !document.hidden) show(part);
+    }
+  }
+}
+
 export function LiveRehearse({ person }: { person: string }) {
   const query = new URLSearchParams(window.location.search);
-  const id = query.get("id"),
+  const [id, remember] = useState(query.get("id")),
     sit = query.get("situation"),
     choice = query.get("choice");
-  const { vs, data: v, busy, post, notice } = useRemote<Chat>("/view/rehearse/" + key(person) + (id ? "/" + key(id) : ""), true);
+  const { vs, data: v, busy: posting, post, notice, refresh } = useRemote<Chat>("/view/rehearse/" + key(person) + (id ? "/" + key(id) : ""), true);
+  const [pending, waitFor] = useState<{ draft: string; channel: string; before: number }>();
+  const [early, preview] = useState<EarlyReply>();
+  const [failure, fail] = useState<{ message: string; saved?: string; draft: string }>();
+  const active = useRef<AbortController | null>(null);
+  const busy = posting || !!pending;
+  useEffect(() => () => active.current?.abort(), []);
+  useEffect(() => {
+    if (v?.mode !== "simulated") preview(undefined);
+  }, [v?.mode]);
   const [draft, edit] = useState(""),
     [channel, via] = useState("message");
   const [ask, tab] = useState(false),
@@ -228,26 +365,125 @@ export function LiveRehearse({ person }: { person: string }) {
   const [copied, copy] = useState("");
   const [first, setFirst] = useState<First>();
   const askedFirst = useRef(false);
+  // Undefined until the server says; null when it could not.
+  const [sending, setSending] = useState<Sending | null>();
+  const [settling, settle] = useState<"confirm" | "withdraw">();
+  const [sendError, setSendError] = useState("");
   const editor = useRef<HTMLTextAreaElement>(null);
-  // Opened from a situation's choice before any turn: ask once for a first draft and put
-  // it in the empty draft box. Words already typed are kept. Nothing is sent.
+  const thread = useRef<HTMLDivElement>(null);
+  // What is confirmed for this decision, read again when the decision moves on.
+  const about = v?.situation ?? sit, chosen = v?.choice ?? choice;
+  async function readSending() {
+    if (about && chosen) setSending(await send<Sending>("goes", { situation: about, choice: chosen }).catch(() => null));
+  }
   useEffect(() => {
-    if (askedFirst.current || id || !sit || !choice || !v) return;
+    if (v) void readSending();
+  }, [!!v, about, chosen, v?.take?.open, v?.forecasts?.state]);
+  async function settled(path: "confirm" | "withdraw", body: object) {
+    settle(path);
+    setSendError("");
+    try {
+      await send(path, body);
+    } catch (e) {
+      setSendError(e instanceof Error ? e.message.replace(/\.$/, "") : "Could not reach Rehearsal");
+    }
+    await readSending();
+    settle(undefined);
+  }
+  const confirmed = sending?.draft;
+  const withdraw = () => settled("withdraw", { situation: about });
+  /** New words for the draft box. Changing the words you confirmed withdraws them. */
+  function write(text: string) {
+    if (confirmed && draft === confirmed.text && text !== draft) void withdraw();
+    edit(text);
+    copy("");
+    setSendError("");
+  }
+  // Opened from a situation's choice before any turn: put the words you confirmed in the
+  // empty draft box, or ask once for a first draft. Words already typed are kept. Nothing
+  // is sent.
+  useEffect(() => {
+    if (askedFirst.current || id || !sit || !choice || !v || sending === undefined) return;
     askedFirst.current = true;
+    if (sending?.draft?.choice === choice) {
+      const { text } = sending.draft;
+      edit((typed) => typed || text);
+      return;
+    }
     void post<First>("/rehearse/draft", { situation: sit, choice, channel }, false).then((result) => {
       if (!result) return;
       setFirst(result);
       if (result.draft) edit((text) => text || result.draft!);
     });
-  }, [v, id, sit, choice]);
-  function revise(text: string, channel: string) {
-    edit(text);
-    via(channel);
+  }, [v, id, sit, choice, sending]);
+  useEffect(() => {
+    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
+    if (pending) editor.current?.form?.scrollIntoView({ block: "nearest" });
+  }, [pending, early, v?.turns.length, ask]);
+  const focusNext = useRef<number | null>(id ? 0 : null);
+  useEffect(() => {
+    if (v && focusNext.current !== null && v.turns.length >= focusNext.current && !busy && editor.current) {
+      focusNext.current = null;
+      editor.current.focus();
+      const end = editor.current.value.length;
+      editor.current.setSelectionRange(end, end);
+    }
+  }, [v, busy]);
+  async function practise() {
+    if (busy || active.current || !draft.trim() || !v) return;
+    const controller = new AbortController();
+    active.current = controller;
+    fail(undefined);
+    waitFor({ draft, channel, before: v.turns.length });
+    edit("");
     copy("");
+    let saved = id;
+    let completed = false;
+    try {
+      const start = { person, channel, situation: sit, choice };
+      if (v.mode === "simulated") {
+        if (!saved) {
+          const made = await post<Rehearsal>("/rehearse", start, false);
+          if (!made || controller.signal.aborted) return;
+          saved = made.rehearsal;
+        }
+        await liveTurn(saved, draft, channel, controller.signal, preview);
+      } else {
+        const result = await post<Rehearsal>(id ? base + "/turn" : "/rehearse",
+          id ? { draft, channel } : { ...start, draft }, false);
+        if (!result) return;
+        saved = result.rehearsal;
+      }
+      if (controller.signal.aborted) return;
+      completed = true;
+      focusNext.current = v.turns.length + 1;
+      if (id) refresh(true);
+      else {
+        // Give the first turn a durable URL without remounting the editor.
+        // It may already contain the user's next message.
+        window.history.replaceState(null, "", rehearsal(person, saved));
+        remember(saved);
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        fail({ message: e instanceof Error ? e.message : "Could not finish the turn.", saved: saved ?? undefined, draft });
+        if (id) refresh(true);
+      }
+    } finally {
+      active.current = null;
+      if (!completed) edit(current => current || draft);
+      preview(undefined);
+      waitFor(undefined);
+    }
+  }
+  function revise(text: string, channel: string) {
+    write(text);
+    via(channel);
     editor.current?.focus();
   }
   const situation = v?.situation ?? sit;
-  const last = v?.turns.at(-1),
+  const turns = v?.turns.slice(0, pending?.before) ?? [];
+  const last = turns.at(-1),
     p = last?.reply.predictions;
   const base = "/rehearse/" + key(id ?? "");
   const plan = v?.plan;
@@ -263,7 +499,7 @@ export function LiveRehearse({ person }: { person: string }) {
         <button aria-pressed={!ask} onClick={() => tab(false)}>
           Talk to {sentence(person)}
         </button>
-        <button aria-pressed={ask} onClick={() => tab(true)}>
+        <button disabled={busy} aria-pressed={ask} onClick={() => tab(true)}>
           Ask about {sentence(person)}
         </button>
       </span>
@@ -360,27 +596,53 @@ export function LiveRehearse({ person }: { person: string }) {
               </>
             ) : (
               <>
-                {v.prefixWhy && <p>{v.prefixWhy}</p>}
-                {v.prefix && <Timeline steps={v.prefix} />}
-                <Messages
-                  turns={v.turns}
-                  reason={v.why}
-                  actions={(t) => (
-                    <div className="actions">
-                      <button className="btn btn-s" onClick={() => revise(t.draft, t.channel)}>
-                        Edit draft
-                      </button>
-                      <button
-                        className="btn btn-s"
-                        disabled={busy}
-                        onClick={async () => go(await post<Rehearsal>(base + "/fork", { from: t.n }, false))}
-                      >
-                        Fork here
-                      </button>
-                      <Link href={"/s/" + key(id!) + "/runs/" + t.n}>Open in Runs</Link>
+                <ConversationScene key={pending ? "live" : last?.n ?? 0} enabled={v.mode === "simulated"}
+                  waiting={!!pending} early={!!early} result={p}/>
+                <div ref={thread} className="chat-window">
+                  {v.prefixWhy && <p>{v.prefixWhy}</p>}
+                  {v.prefix && <Timeline steps={v.prefix} />}
+                  <Messages
+                    turns={turns}
+                    reason={v.why}
+                    actions={(t) => (
+                      <div className="actions">
+                        <button className="btn btn-s" disabled={busy} onClick={() => revise(t.draft, t.channel)}>
+                          Edit draft
+                        </button>
+                        <button
+                          className="btn btn-s"
+                          disabled={busy}
+                          onClick={async () => go(await post<Rehearsal>(base + "/fork", { from: t.n }, false))}
+                        >
+                          Fork here
+                        </button>
+                        <Link href={"/s/" + key(id!) + "/runs/" + t.n}>Open in Runs</Link>
+                      </div>
+                    )}
+                  />
+                  {pending && (
+                    <div className="conversation-turn live-turn" aria-live="polite">
+                      <div className="msg me">
+                        <div className="meta"><b>You</b> · {pending.channel} · unsent</div>
+                        <p>{pending.draft}</p>
+                      </div>
+                      {early && v.mode === "simulated" && (
+                        <div className="msg">
+                          <div className="meta"><b>Simulated · sample {early.reply.sample} of {early.samples}</b></div>
+                          <p>{early.reply.says}</p>
+                          <div className="reply-basis">Based on the person’s card and this conversation</div>
+                        </div>
+                      )}
+                      <span className="src" role="status">
+                        {v.mode === "practice" ? "Checking your draft…" : early ? "Checking the remaining samples…" : "Simulating a possible reply…"}
+                      </span>
                     </div>
                   )}
-                />
+                </div>
+                {failure && <p className="caveat" role="alert">{failure.message}{" "}
+                  {draft !== failure.draft && <q>{failure.draft}</q>}{" "}
+                  {failure.saved && <Link href={rehearsal(person, failure.saved)}>Open saved conversation</Link>}
+                </p>}
                 {answer && (answer.rows.length > 0 || answer.words.length > 0) && (
                   <details className="draft-reference">
                     <summary>Past evidence · {answer.question}</summary>
@@ -389,18 +651,9 @@ export function LiveRehearse({ person }: { person: string }) {
                 )}
                 <form
                   className="composer"
-                  onSubmit={async (e) => {
+                  onSubmit={(e) => {
                     e.preventDefault();
-                    const result = await post<Rehearsal>(
-                      id ? base + "/turn" : "/rehearse",
-                      id ? { draft, channel } : { person, draft, channel, situation: sit, choice },
-                      !!id,
-                    );
-                    if (result) {
-                      edit("");
-                      copy("");
-                      if (!id) go(result);
-                    }
+                    void practise();
                   }}
                 >
                   <label>
@@ -409,22 +662,32 @@ export function LiveRehearse({ person }: { person: string }) {
                       ref={editor}
                       rows={3}
                       required
-                      placeholder={last ? "Write another draft or edit the one above…" : "What would you like to say?"}
+                      readOnly={settling === "confirm" || (posting && !!pending)}
+                      placeholder={pending ? "Type your next message while this turn finishes…" : last ? "Write your next message…" : "What would you like to say?"}
                       value={draft}
-                      onChange={(e) => {
-                        edit(e.target.value);
-                        copy("");
+                      onKeyDown={(e) => {
+                        if (channel === "message" && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          if (!busy && !e.repeat) e.currentTarget.form?.requestSubmit();
+                        }
                       }}
+                      onChange={(e) => write(e.target.value)}
                     />
                   </label>
-                  <select aria-label="Channel" value={channel} onChange={(e) => via(e.target.value)}>
+                  <select disabled={busy} aria-label="Channel" value={channel} onChange={(e) => via(e.target.value)}>
                     <option value="message">Message</option>
                     <option value="email">Email</option>
                   </select>
+                  {channel === "message" && <small className="src">Enter to practise · Shift+Enter for a new line</small>}
                   <button disabled={busy || !draft.trim()} className="btn btn-p">
                     Practise draft
                   </button>
                 </form>
+                {sending && chosen && (sending.goes || sending.draft || v.take?.open !== false) && (
+                  <ForYourAgent sending={sending} choice={chosen} draft={draft} busy={busy || !!settling} error={sendError}
+                    confirm={() => void settled("confirm", { situation: about, choice: chosen, text: draft })}
+                    withdraw={() => void withdraw()} />
+                )}
                 {last && v.take && (
                   <div className="ask">
                     <div className="hr" />
@@ -468,7 +731,7 @@ export function LiveRehearse({ person }: { person: string }) {
           </Section>
           {!ask && (
             <aside className="stack">
-              {(p || canSample) && (
+              {!pending && (p || canSample) && (
                 <Section id="rehearse.replies" title="Possible replies">
                   {p ? <Spread p={p} /> : <p>Run a fresh sample for this draft with the current setup.</p>}
                   {canSample && (
@@ -482,7 +745,7 @@ export function LiveRehearse({ person }: { person: string }) {
                 id="rehearse.notes"
                 title="Notes on your wording"
                 empty={
-                  last
+                  pending ? "Wording notes will appear when this turn finishes." : last
                     ? !last.notes.length
                       ? "No wording changes suggested."
                       : undefined
@@ -517,7 +780,7 @@ export function LiveRehearse({ person }: { person: string }) {
                   </>
                 )}
               </Section>
-              <Section id="rehearse.variations" title="Try a variation" empty={!last ? "Practise a draft to try other wording." : undefined}>
+              <Section id="rehearse.variations" title="Try a variation" empty={pending ? "You can type your follow-up now." : !last ? "Practise a draft to try other wording." : undefined}>
                 <div className="chips">
                   {v.variations.map((x) => (
                     <button
@@ -613,7 +876,7 @@ export function LiveRuns({ id, seed }: { id: string; seed: string }) {
                     ))}
                   </div>
                 )}
-                {run.paths?.why && <p className="reply-basis">{pathSummary(run.paths.why)}</p>}
+                {run.paths?.why && <p className="reply-basis">{pathSummary(run.paths.why, run.participants)}</p>}
               </>
             )}
             {chat && (p ? <Spread p={p} /> : <p>No simulated reply for this turn.</p>)}
@@ -629,7 +892,9 @@ export function LiveRuns({ id, seed }: { id: string; seed: string }) {
                 <Messages turns={chat.turns.slice(0, step)} reason={chat.why} />
               </>
             )}
-            {run && (run.steps?.length ? <Timeline steps={run.steps.slice(0, step)} /> : <p>{run.withheld ?? "Nothing changed in this run."}</p>)}
+            {run && (run.steps?.length
+              ? <Timeline key={run.seed + "/" + step} run={run} steps={run.steps.slice(0, step)} />
+              : <p>{run.withheld ?? "Nothing changed in this run."}</p>)}
             {(chat || run?.canRehearse) && <div className="fork-controls">
               <p role="status">
                 {count ? (

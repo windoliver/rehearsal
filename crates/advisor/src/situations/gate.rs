@@ -19,10 +19,10 @@
 use std::collections::BTreeSet;
 
 use kernel::nouns::ChoiceTemplateId;
-use scoring::ledger::TrackRecord;
+use scoring::ledger::{Ledger, TrackRecord};
 use serde::{Deserialize, Serialize};
 
-use crate::runs::Shown;
+use crate::runs::{Plan, Shown};
 
 /// Scored forecasts under the set-up that a pick needs.
 pub const RECORD: usize = 30;
@@ -68,7 +68,7 @@ impl Verdict {
     }
 }
 
-/// The record under the lead question's set-up.
+/// The record under the set-up of the question the choices are ranked on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub setup: String,
@@ -94,6 +94,28 @@ impl Record {
             },
         }
     }
+
+    /// The record a run set is judged by.
+    pub fn under(plan: &Plan, ledger: &Ledger) -> Record {
+        Record::least(plan.setups().map(|setup| {
+            let setup = setup.digest();
+            Record::of(&setup, ledger.track_record(&setup).as_ref())
+        }))
+    }
+
+    /// One record for choices ranked on more than one question, a person's and a team's
+    /// (issue #197): a pick needs the record of each, so it is the least of them.
+    pub fn least(records: impl IntoIterator<Item = Record>) -> Record {
+        records
+            .into_iter()
+            .reduce(|a, b| Record {
+                setup: a.setup,
+                scored: a.scored.min(b.scored),
+                compared: a.compared.min(b.compared),
+                beats_baselines: a.beats_baselines && b.beats_baselines,
+            })
+            .unwrap_or_default()
+    }
 }
 
 /// Decide what is shown. `withheld` says why behavioural predictions about a person in
@@ -112,10 +134,9 @@ pub fn verdict(shown: &Shown, record: &Record, withheld: Option<&str>) -> Verdic
             {
                 return Verdict::HeldBack {
                     why: format!(
-                        "the weakest input, {} of {}, is assumed, and at the {end} end of its \
+                        "the weakest input, {}, is assumed, and at the {end} end of its \
                          range ({}) {} would lead instead",
-                        w.param,
-                        w.behaviour,
+                        w.name(),
                         f.value,
                         f.leader.as_ref().map_or("no choice", |c| c.as_str())
                     ),
@@ -208,9 +229,8 @@ pub fn sensitivity(shown: &Shown) -> String {
     if let Some(w) = &s.weakest {
         for f in [&s.low, &s.high].into_iter().flatten().filter(|f| f.flips) {
             lines.push(format!(
-                "if {} of {} were {} instead of {}, {} would lead",
-                w.param,
-                w.behaviour,
+                "if {} were {} instead of {}, {} would lead",
+                w.name(),
                 f.value,
                 w.best,
                 f.leader.as_ref().map_or("no choice", |c| c.as_str())
@@ -237,8 +257,8 @@ pub fn sensitivity(shown: &Shown) -> String {
         return match &s.weakest {
             Some(w) => format!(
                 "nothing tried changes the lead: no doubled weight, and neither end of the \
-                 range of {} of {}",
-                w.param, w.behaviour
+                 range of {}",
+                w.name()
             ),
             None => "nothing tried changes the lead: no doubled weight".into(),
         };

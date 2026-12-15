@@ -57,6 +57,8 @@ pub struct Interview {
     pub kind: String,
     #[serde(default)]
     pub answers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identifiers: Vec<crate::world_import::RecordIdentifier>,
     #[serde(default)]
     pub from: String,
     #[serde(default)]
@@ -78,6 +80,19 @@ pub(crate) fn slug(name: &str) -> String {
 }
 
 impl Interview {
+    pub fn identifier_fields<'a>(&self, i: &'a Intake) -> Vec<&'a str> {
+        if !matches!(self.mode, Mode::Thing | Mode::Number) {
+            return vec![];
+        }
+        let kind = self.kind_id(i);
+        i.schema
+            .kinds
+            .get(&kind.as_str().into())
+            .into_iter()
+            .flat_map(crate::identifiers::fields)
+            .collect()
+    }
+
     pub fn range(&self) -> Result<AssumedRange> {
         ensure!(
             self.mode == Mode::Number && self.answers.len() == 5,
@@ -126,13 +141,40 @@ impl Interview {
         }
     }
 
-    pub(crate) fn entity_id(&self) -> String {
+    pub(crate) fn entity_id(&self, i: &Intake) -> String {
         // Two transcripts can each have a speaker called Alex. Confirming
         // one label never attaches it to another Alex's records.
         if self.mode == Mode::Record && self.from.starts_with("transcript-") {
             slug(&self.from)
+        } else if self.mode == Mode::Record
+            && let Some(kind) = i.schema.kinds.get(&self.kind_id(i).as_str().into())
+            && crate::named::identifier(kind).is_some()
+        {
+            // The id its notices already name it by.
+            crate::named::id(&self.from)
         } else {
-            slug(&self.name)
+            let id = slug(&self.name);
+            let Some(taken) = i.profiles.get(&id) else {
+                return id;
+            };
+            let other_name = |p: &Profile| p.name.trim() != self.name.trim();
+            match self.mode {
+                // Distinct addresses (or two model-supplied display names) can
+                // have the same slug. Never replace another correspondent's card.
+                Mode::Record => format!("item-{}", &kernel::ledger::digest(&self.from)[..16]),
+                // One name written two ways is a pair to ask about (#186).
+                Mode::Thing | Mode::Number
+                    if taken.entity.kind.as_str() == self.kind_id(i)
+                        && other_name(taken)
+                        && crate::alike::alike(&taken.name, &self.name).is_some() =>
+                {
+                    (2..)
+                        .map(|n| format!("{id}-{n}"))
+                        .find(|id| i.profiles.get(id).is_none_or(|p| !other_name(p)))
+                        .expect("some number is free")
+                }
+                _ => id,
+            }
         }
     }
 
@@ -148,6 +190,19 @@ impl Interview {
             "Complete the interview first"
         );
         let a = &self.answers;
+        if !self.identifiers.is_empty() {
+            ensure!(
+                matches!(self.mode, Mode::Thing | Mode::Number),
+                "Add identifiers to an entity"
+            );
+            let kind = self.kind_id(i);
+            let def = i
+                .schema
+                .kinds
+                .get(&kind.as_str().into())
+                .ok_or_else(|| anyhow::anyhow!("This kind has no record identifiers"))?;
+            crate::identifiers::validate(def, self.identifiers.iter())?;
+        }
         if self.mode == Mode::Link {
             ensure!(
                 self.from != self.to
@@ -173,7 +228,7 @@ impl Interview {
             ensure!(!known, "That kind already exists");
         } else {
             ensure!(
-                !i.profiles.contains_key(&self.entity_id()),
+                !i.profiles.contains_key(&self.entity_id(i)),
                 "That name is already in use"
             );
         }
@@ -239,7 +294,7 @@ impl Intake<'_> {
                 relations: Default::default(),
             });
         let mut entity = Entity {
-            id: input.entity_id().as_str().into(),
+            id: input.entity_id(self).as_str().into(),
             kind: key.clone(),
             keys: Default::default(),
             stated: Default::default(),
@@ -289,9 +344,12 @@ impl Intake<'_> {
                 prediction = Some(a[2].clone());
                 sources.push(a[3].clone());
             }
-            Mode::Record => {
-                identify(&mut entity, &input.from);
-            }
+            Mode::Record => match crate::named::identifier(&def) {
+                Some(key) => {
+                    entity.keys.insert(key.to_owned(), input.from.clone());
+                }
+                None => identify(&mut entity, &input.from),
+            },
             Mode::Link => unreachable!(),
         }
         if matches!(input.mode, Mode::Thing | Mode::Number) && !input.from.is_empty() {
@@ -333,8 +391,14 @@ impl Intake<'_> {
                 range,
                 prediction,
                 statements,
+                statuses: vec![],
                 closed: vec![],
                 links: vec![],
+                identifiers: input
+                    .identifiers
+                    .into_iter()
+                    .map(|key| key.stated(self.now))
+                    .collect(),
             }),
         ))
     }

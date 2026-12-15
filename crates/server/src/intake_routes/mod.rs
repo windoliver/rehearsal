@@ -4,7 +4,13 @@ pub(crate) mod access;
 pub(crate) mod card;
 mod world;
 
-use crate::{Route, RouteModule, Shared, context_items::ContextItems, map::Wanted, wire};
+use crate::{
+    Route, RouteModule, Shared,
+    context_items::ContextItems,
+    map::{Wanted, filter::Filter},
+    wire,
+};
+use advisor::situations::asks::PERSON;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -12,12 +18,16 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use intake::alike::Choice;
 use intake::{Intake, Interview, Statement};
-use kernel::nouns::{BeliefId, BeliefState};
+use kernel::nouns::{BeliefId, BeliefState, EntityId};
 use memory::Memory;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Default)]
 pub(crate) struct Routes {
@@ -40,13 +50,17 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
     RouteModule {
         name: "intake",
         routes: vec![
-            Route::get("/view/world", move |State(s)| {
-                world.run(s, |s, i| world::view::<D>(s, i))
+            Route::get("/view/world", move |State(s), RawQuery(query)| {
+                world.run(s, move |s, i| {
+                    world::view::<D>(s, i, Filter::of(query.as_deref())?)
+                })
             }),
             Route::get(
                 "/view/entity/{entity}",
-                move |State(s), Path(id): Path<String>| {
-                    card.run(s, move |s, i| card::view(s, i, &id, items))
+                move |State(s), Path(id): Path<String>, RawQuery(query)| {
+                    card.run(s, move |s, i| {
+                        card::view(s, i, &id, Filter::of(query.as_deref())?, items)
+                    })
                 },
             ),
             Route::get(
@@ -54,7 +68,8 @@ pub fn routes_with<D: crate::remember::Door>(items: ContextItems) -> RouteModule
                 move |State(s), Path((id, kind)): Path<(String, String)>, RawQuery(query)| {
                     attached.run(s, move |s, i| {
                         let page = card::page(query.as_deref())?;
-                        card::attached(s, i, &id, items, &Wanted { kind, page })
+                        let filter = Filter::of_page(query.as_deref())?;
+                        card::attached(s, i, &id, filter, items, &Wanted { kind, page })
                     })
                 },
             ),
@@ -119,7 +134,11 @@ enum Action {
     Draft {
         input: Interview,
         replace: Option<String>,
+        /// The lead it is drafted from.
+        lead: Option<String>,
     },
+    /// Your agent's drafts of what stored records name.
+    Things(intake::things::Drafting),
     List,
     Confirm {
         id: String,
@@ -127,11 +146,35 @@ enum Action {
     Ignore {
         id: String,
     },
+    Review {
+        kind: String,
+        reviews: Vec<String>,
+        decision: intake::Decision,
+    },
+    Identify {
+        entity: String,
+        identifier: intake::world_import::RecordIdentifier,
+    },
+    Tie {
+        entity: String,
+        id: String,
+    },
+    Dismiss {
+        id: String,
+    },
+    Untie {
+        entity: String,
+        previous: intake::world_import::ConfirmedIdentifier,
+    },
     Merge {
         id: String,
     },
     Undo {
         id: String,
+    },
+    Settle {
+        id: String,
+        choice: Choice,
     },
     Connection {
         entity: String,
@@ -171,6 +214,7 @@ fn change<D: crate::remember::Door>(
     action: Action,
 ) -> Result<Value> {
     let mut out = json!({"ok":true});
+    let known = people(i);
     match action {
         Action::Import { world, apply } => {
             out = i.import_world(world, apply)?;
@@ -178,24 +222,69 @@ fn change<D: crate::remember::Door>(
                 return Ok(out);
             }
         }
-        Action::Draft { input, replace } => {
-            out = json!(i.revise(input, replace.as_deref())?);
+        Action::Draft {
+            input,
+            replace,
+            lead,
+        } => {
+            let sources = match lead {
+                Some(id) => crate::map::read(s, i, &i.records()?)?.lead_sources(s, i, &id)?,
+                None => Default::default(),
+            };
+            let draft = i.revise(input, replace.as_deref(), sources)?;
+            out = world::reviewed(i, vec![json!(draft)])?.remove(0);
+            out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }
+        Action::Things(drafting) => out = json!(i.hand_in(drafting)?),
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
-            return Ok(json!(pending));
+            let rows = pending.iter().map(|d| json!(d)).collect();
+            let mut rows = world::reviewed(i, rows)?;
+            rows.extend(world::offered(s, i)?);
+            return Ok(json!(rows));
         }
         Action::Confirm { id } => {
             if let Some(entity) = i.confirm_with_entity(&id)? {
                 out["entity"] = json!(entity);
             }
         }
-        Action::Ignore { id } => i.ignore(&id)?,
+        Action::Ignore { id } => {
+            let records = i.records()?;
+            if crate::map::read(s, i, &records)?.is_lead(s, i, &id)? {
+                i.ignore_lead(&id)?;
+            } else {
+                i.ignore(&id)?;
+            }
+        }
+        Action::Review {
+            kind,
+            reviews,
+            decision,
+        } => {
+            i.review(&kind, &reviews, decision)?;
+            let verb = match decision {
+                intake::Decision::Add => "Added",
+                intake::Decision::Ignore => "Ignored",
+            };
+            out["message"] = json!(format!("{verb} {} proposals.", reviews.len()));
+        }
+        Action::Identify { entity, identifier } => i.add_identifier(&entity, identifier)?,
+        Action::Tie { entity, id } => i.review_identifier(&id, Some(&entity))?,
+        Action::Dismiss { id } => i.review_identifier(&id, None)?,
+        Action::Untie { entity, previous } => i.remove_identifier(&entity, &previous)?,
         Action::Merge { id } => {
             i.merge(&id)?;
         }
         Action::Undo { id } => i.undo(&id)?,
+        Action::Settle { id, choice } => {
+            i.settle(&id, choice)?;
+            out["message"] = json!(match choice {
+                Choice::Same => "Merged. You can undo it in Found in your records.",
+                Choice::PartOf => "Linked as part of.",
+                Choice::Different => "Kept as two.",
+            });
+        }
         Action::Connection {
             entity,
             previous,
@@ -230,7 +319,7 @@ fn change<D: crate::remember::Door>(
                 ensure!(
                     crate::decision::attention::list(s.db(), s.now(), Some(&entity), &[])?
                         .iter()
-                        .any(|n| &n.token == token),
+                        .any(|n| !n.reviewed && &n.token == token),
                     "The source changed. Reopen the card and check the latest evidence."
                 );
             }
@@ -280,8 +369,23 @@ fn change<D: crate::remember::Door>(
         } => edit(s, i, &entity, id, Some(Statement { when, then }))?,
         Action::Delete { entity, id } => edit(s, i, &entity, id, None)?,
     }
+    let added = &people(i) - &known;
+    // The choice is saved. If this cannot read the records, the next pass still will.
+    if !added.is_empty()
+        && let Ok(stored) = i.records()
+    {
+        crate::situations::people_added(s, &added, &stored);
+    }
     s.events().publish("intake", json!({}));
     Ok(out)
+}
+
+fn people(i: &Intake<'_>) -> BTreeSet<EntityId> {
+    let entities = i.profiles.values().map(|p| &p.entity);
+    entities
+        .filter(|e| e.kind.as_str() == PERSON)
+        .map(|e| e.id.clone())
+        .collect()
 }
 
 fn edit(

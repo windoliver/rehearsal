@@ -1,9 +1,9 @@
-import type { Figure, Panel, Percent, ScreenBase, Text } from "./common";
+import type { At, Figure, Line, Panel, Percent, ScreenBase, Text } from "./common";
 
 export interface Tile {
   label: Text;
   value: Text;
-  note: Text;
+  note: Line;
 }
 
 export interface Tiles {
@@ -22,7 +22,7 @@ interface RowBase {
   text: Text;
   context?: Text;
   said: Said;
-  due: Text;
+  due: At;
 }
 
 export interface OpenRow extends RowBase {
@@ -35,14 +35,25 @@ export interface VoidRow extends RowBase {
   reason: Text;
 }
 
+/** Exact amounts, each a decimal string in `unit`, a currency's code. */
+export interface ExactMoney {
+  unit: Text;
+  outcome: Text;
+  score?: Text;
+  best?: { name: Text; score: Text };
+}
+
 export interface ScoredRow extends RowBase {
   /** `value`: a number question, settled on the value read. */
   result: "yes" | "no" | "silent" | "value";
   outcome: Text;
-  outcomeNote?: Text;
+  outcomeNote?: Line;
   score: Text;
   /** The best baseline's score on the same forecast, and which baseline it is. */
   baseline?: Text;
+  /** A forecast of money: the amounts behind `outcome`, `score` and `baseline`, for the
+   * screen to write in the currency's format. */
+  money?: ExactMoney;
   changed: Text;
   /** A correction that replaced an earlier row in every score. */
   correction?: boolean;
@@ -109,7 +120,7 @@ export interface Reliability {
 
 export interface Detection {
   /** Absent until a choice is detected. */
-  text?: Text;
+  text?: Line;
 }
 
 /** One judged result in twenty, put to you. */

@@ -1,3 +1,4 @@
+import { shotTheme } from "./shotTheme";
 import { test as base, expect as check, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -73,6 +74,7 @@ test("a project without a common outcome can be reviewed without waiting for a n
     rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+const replyTiming = /how long until they reply/i;
 async function capture(page: Page, name: string) {
   const desktop = page.viewportSize()!;
   async function shot(label: string) {
@@ -84,11 +86,13 @@ async function capture(page: Page, name: string) {
       animations: "disabled",
     });
   }
-  await page.emulateMedia({ colorScheme: "light" });
-  await shot("light");
-  await page.emulateMedia({ colorScheme: "dark" });
-  await shot("dark");
-  await page.emulateMedia({ colorScheme: "light" });
+  if (process.env.DECISION_SHOTS) {
+    await shotTheme(page, "light");
+    await shot("light");
+    await shotTheme(page, "dark");
+    await shot("dark");
+    await shotTheme(page, "light");
+  }
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(width);
@@ -97,7 +101,7 @@ async function capture(page: Page, name: string) {
       await expect(bars).toHaveCount(3);
       for (const bar of await bars.all()) await expect(bar).toBeInViewport({ ratio: 1 });
       await expect(page.getByText("Your own record", { exact: true })).toBeInViewport();
-      const timing = page.locator(".cmp").getByText(/how many hours until/i);
+      const timing = page.locator(".cmp").getByText(replyTiming);
       await button(page, "Show other outcomes").click();
       await expect(timing).toBeVisible();
       await button(page, "Hide other outcomes").click();
@@ -107,7 +111,7 @@ async function capture(page: Page, name: string) {
       await expect(page.locator(".tl .glyph").last()).toBeVisible();
       await expect(page.locator('[data-panel="runs.tree"]')).not.toContainText("people/replied");
     }
-    if (width === 390 && ["today", "compare", "runs", "rehearse", "describe", "evidence", "draft-reference"].includes(name)) await shot("phone");
+    if (width === 390 && ["today", "compare", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft"].includes(name)) await shot("phone");
   }
   await page.setViewportSize(desktop);
 }
@@ -232,11 +236,11 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "today");
   await link(page, "Compare choices").first().click();
   await expect(page.locator("main")).toContainText("80% interval", { timeout: 180000 });
-  await expect(page.locator("main")).toContainText("untested", { timeout: 180000 });
+  await expect(page.locator(".comparison-gap").first()).toContainText("Still need outcomes for one or both choices", { timeout: 180000 });
   await expect(
     page
       .locator(".cmp tr")
-      .filter({ hasText: /how many hours until/i })
+      .filter({ hasText: replyTiming })
       .locator("small")
       .filter({ hasText: "80% interval ·" })
       .first(),
@@ -258,11 +262,28 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page.locator("[data-grounded]")).toContainText("Ann · mail");
   await expect(page.locator("[data-grounded]")).not.toContainText("ann-1");
   await expect(page.locator("main")).toContainText("The later date works.");
+  const scene = page.locator('[data-panel="runs.run"] .story-scene');
+  await page.getByLabel("Through step").selectOption("2");
+  await button(page, "Replay run").click({ timeout: 4000 });
+  await expect(scene).toHaveAttribute("data-phase", "outbound");
+  await expect(scene.locator("[data-acting=true]")).toHaveAttribute("data-actor", "you", {timeout: 1500});
+  expect(await page.getByLabel("Through step").inputValue()).toBe("2");
+  await button(page, "Skip to result").click({ timeout: 2500 });
+  await expect(scene).toHaveAttribute("data-phase", "reply");
+  await expect(scene.locator("[data-acting=true]")).toHaveAttribute("data-actor", "model");
+  await button(page, "Previous step").click();
+  await expect(scene).toHaveAttribute("data-phase", "outbound");
+  await button(page, "Next step").click();
+  await expect(scene).toHaveAttribute("data-phase", "reply");
+  await expect(page.locator("main")).toContainText("The later date works.");
+  expect(await change("count")).toBe(0);
   await page.getByLabel("Through step").selectOption("1");
   await expect(page.locator("[data-grounded]")).toHaveCount(0);
   await expect(page.locator("[data-state-line]")).toHaveCount(1);
+  await expect(page.locator('[data-panel="runs.run"] .story-scene')).toHaveAttribute("data-phase", "outbound");
   await page.getByLabel("Through step").selectOption("2");
   await expect(page.locator("[data-grounded]")).toContainText("Ann · mail");
+  await expect(page.locator('[data-panel="runs.run"] .story-scene')).toHaveAttribute("data-phase", "reply");
   await expect(page.locator('[data-panel="runs.tree"]')).toContainText(/send them the message now/i);
   await capture(page, "runs");
   await button(page, "Fork from a step").click();
@@ -283,7 +304,8 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "ledger");
   await expect(judge.getByRole("button", { name: /^5.*agrees/ })).toBeVisible();
   await judge.getByRole("button", { name: /^5/ }).click();
-  await expect(judge).toContainText("No judged result");
+  await expect(judge).toContainText("No replies need a review");
+  await expect(judge).toContainText("Review a reply");
   // Ann still passes, but a second speaker in the job does not.
   expect(await change("second speaker")).toBe(0);
   for (const url of [run.href, fork]) {
@@ -314,13 +336,84 @@ test("World reviews recalled statements as drafts before use", async ({ page, ch
   await methods.getByRole("button", { name: "Accept", exact: true }).first().click();
   await expect(methods).toContainText("Assumed belief");
   await page.reload();
+  await link(page, "Methods").click();
+  await expect(methods).toBeVisible();
   await expect(methods).toContainText("Assumed belief");
+  await expect(methods).toContainText("Methods only");
   await expect(methods).toContainText("Helped 0");
-  await capture(page, "world");
+  await expect(button(page, "Draft pack")).toHaveCount(0);
+  await capture(page, "claim-note");
+  await methods.locator(".point-list").getByText("Offer two dates.").click();
+  await methods.getByText("Edit mapping").click();
+  await methods.getByLabel("Pack template").selectOption("people/person_send_now");
+  await methods.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(methods).toContainText("Choice · Send now · People");
   await page.goto(new URL("/world/person/ann", page.url()).href);
   await expect(page.locator("main")).toContainText("0 untested");
   await expect(page.locator("main")).not.toContainText("A choice you passed over cited these rows");
+  await page.getByText("How this is modeled", { exact: true }).click();
+  await expect(page.getByLabel("Review with")).toContainText("Offer two dates.");
+  await expect(page.getByLabel("Review with")).not.toContainText("Date ranges help.");
   await capture(page, "entity");
+});
+
+test("older claims stay visible until reviewed and each choice starts with three matches", async ({ page, change }) => {
+  await change("legacy claim");
+  await button(page, "Describe a situation").click();
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Sort it").click();
+  await button(page, "Confirm and save").click();
+  await link(page, "Compare choices").first().click();
+  const take = page.locator('[data-panel="compare.take"]');
+  await take.getByText("Guidance used").click();
+  const compare = page.url();
+  await expect(take.getByRole("checkbox", { name: /Brief reminders/ })).toBeVisible();
+  const choose = take.getByRole("link", { name: "Choose where this claim applies" });
+  await expect(choose).toBeVisible();
+  await choose.click();
+  const methods = page.locator('[data-panel="world.methods"]');
+  await expect(methods).toContainText("all decisions");
+  await capture(page, "claim-tie");
+  await methods.getByLabel("Applies to").selectOption("person:cal");
+  await button(page, "Save tie").click();
+  await expect(methods).not.toContainText("all decisions");
+  await page.reload();
+  await expect(methods.getByLabel("Applies to")).toHaveValue("person:cal");
+  await button(page, "Add a method").click();
+  await page.getByLabel("Method name").fill("Review guide");
+  const claims = ["Dates help.", "A short ask helps.", "Examples help.", "Context helps.", "A spare day helps."];
+  await page.getByLabel("Text or recalled guidance").fill(claims.map((s) => "Claim: " + s).join("\n"));
+  await button(page, "Draft statements").click();
+  for (const [i, text] of claims.entries()) {
+    await methods.locator(".point-list").getByText(text, { exact: true }).click();
+    if (i < 3) await methods.getByLabel("Applies to").selectOption(
+      ["person:ann", "kind:people/person", "question:people/reply_after-v1"][i],
+    );
+    await button(page, "Accept").click();
+    await expect(methods.locator(".method")).toContainText("Helped 0");
+    if (i === 3) {
+      await methods.getByLabel("Applies to").selectOption("person:ann");
+      await button(page, "Save tie").click();
+      await expect(methods.locator(".method-head")).not.toContainText("Methods only");
+    }
+  }
+  await page.goto(compare);
+  await take.getByRole("radio", { name: /send them the message now/i }).check();
+  await take.getByText("Guidance used").click();
+  await expect(take.getByRole("checkbox")).toHaveCount(3);
+  await expect(page.locator(".cmp")).toContainText(replyTiming, { timeout: 180000 });
+  await capture(page, "claim-limit");
+  await take.getByRole("button", { name: "Show all" }).click();
+  await expect(take.getByRole("checkbox")).toHaveCount(4);
+  await expect(take).not.toContainText(/Brief reminders|spare day/);
+  await take.getByRole("checkbox", { name: /Context helps/ }).check();
+  await expect(take.getByRole("checkbox", { name: /Context helps/ })).toBeChecked();
+  await take.getByRole("radio", { name: /do nothing/i }).check();
+  await take.getByText("Guidance used").click();
+  await expect(take.getByRole("checkbox")).toHaveCount(3);
+  await expect(take.getByRole("button", { name: "Show all" })).toHaveCount(0);
+  await expect(take).not.toContainText("Examples help.");
+  await expect(take.locator('input[name="method"]:checked')).toHaveCount(0);
 });
 
 test("past evidence stays separate from a rehearsal and available while drafting", async ({ page, change }) => {
@@ -342,8 +435,10 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await expect(history).toContainText("Other messages");
   await expect(history).toContainText("Put the review time in writing, please.");
   await expect(history).not.toContainText(/ann-\d/);
-  // Use the same UTC day as the card even for readers west of Greenwich.
-  await expect(history.locator("li").filter({ hasText: "Which week, at the latest?" })).toContainText(/Ann · mail · (Apr 22, 2027|22 Apr 2027)/);
+  // One day in the reader's zone, in the row and on the quote behind it.
+  const quoted = history.locator("li").filter({ hasText: "Which week, at the latest?" });
+  const on = (await quoted.locator(".src").innerText()).match(/Ann · mail · (\d+ Nov(?: 2026)?)/)![1];
+  await expect(history).toContainText("from " + on + " to ");
   await expect(history).not.toContainText("escalates to her manager");
   await capture(page, "evidence");
 
@@ -404,6 +499,54 @@ test("a send-now choice fills the draft box with a first draft to copy", async (
   expect(new URL(page.url()).searchParams.get("id")).toBeNull();
 });
 
+// #232: on a decision raised by a message, you confirm the exact words in the draft box
+// for your own agent to send. Editing them withdraws them, and they are still in the box
+// when you come back.
+test("a draft is confirmed for your agent to send, and editing it withdraws it", async ({ page, change }) => {
+  await change("ask");
+  await page.goto(new URL("/", page.url()).href);
+  await link(page, "Compare choices").first().click();
+  await page.getByRole("form", { name: /send them the message now/i }).getByRole("link", { name: "Rehearse" }).click();
+  const here = page.url();
+  const editor = page.getByLabel("Your draft");
+  const block = page.getByRole("region", { name: "Send with your agent" });
+  await expect(block).toContainText("for ann, as a reply in “Launch dates”");
+  await expect(block).toContainText("Rehearsal sends nothing.");
+
+  // A draft that still holds a placeholder.
+  await editor.fill("The launch dates are [dates].");
+  await button(page, "Confirm draft").click();
+  await expect(block.getByRole("alert")).toContainText("Fill in or remove [dates] first.");
+  await expect(block).not.toContainText("Confirmed for");
+
+  const words = "The launch dates are 4 and 11 May.";
+  await editor.fill(words);
+  await expect(block.getByRole("alert")).toHaveCount(0);
+  await button(page, "Confirm draft").click();
+  await expect(block.getByRole("status")).toContainText("Confirmed for ann");
+  await expect(button(page, "Confirm draft")).toHaveCount(0);
+  await capture(page, "confirmed-draft");
+  await page.goto(here);
+  await expect(editor).toHaveValue(words);
+  await expect(block.getByRole("status")).toContainText("Confirmed for ann");
+
+  // Practising empties the box and keeps what you confirmed, in full.
+  await button(page, "Practise draft").click();
+  await expect(page.locator(".msg.me").getByText(words, { exact: true })).toBeVisible();
+  await expect(block).toContainText(words);
+
+  await page.goto(here);
+  await expect(editor).toHaveValue(words);
+  await editor.press("End");
+  await editor.pressSequentially(" Sam");
+  await expect(block.getByRole("status")).toHaveCount(0);
+  await expect(button(page, "Confirm draft")).toBeEnabled();
+  await expect(editor).toHaveValue(words + " Sam");
+  await page.goto(here);
+  await expect(editor).not.toHaveValue(words);
+  await expect(block.getByRole("status")).toHaveCount(0);
+});
+
 test("Today offers editable examples for the selected subject without replacing my words", async ({ page, change }) => {
   void change;
   await button(page, "Describe a situation").click();
@@ -429,6 +572,129 @@ test("Today offers editable examples for the selected subject without replacing 
   await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Ann");
   await button(page, "Confirm and save").click();
   await expect(page.getByRole("heading", { name: /Should I send them the message now/ })).toBeVisible();
+});
+
+test("live chat shows one checked response before all samples finish and carries it into the next turn", async ({ page, change }) => {
+  await page.goto(new URL("/chat/ann", page.url()).href);
+  const editor = page.getByLabel("Your draft");
+  const pause = async () => {
+    if (process.env.REHEARSAL_RECORD_DEMOS === "1") await page.waitForTimeout(2600);
+  };
+  await editor.fill("Could we move the review? I’d like two more weeks.");
+  await pause();
+  await change("pause");
+  let first = "";
+  try {
+    await button(page, "Practise draft").click();
+    await expect(page.locator(".msg.me")).toContainText("Could we move the review?");
+    await expect(page.locator(".msg:not(.me)")).toContainText("Friday");
+    first = await page.locator(".msg:not(.me) p").innerText();
+    await expect(page.locator(".story-scene")).toHaveAttribute("data-phase", "reply");
+    await expect(page.locator(".story-scene [data-acting=true]")).toHaveAttribute("data-actor", "model", {timeout: 3000});
+    const actors = page.locator(".story-scene [data-actor] img");
+    await expect(actors).toHaveCount(2);
+    for (const sheet of await actors.all()) {
+      await expect(sheet).toHaveJSProperty("naturalWidth", 256);
+      await expect(sheet).toHaveJSProperty("naturalHeight", 128);
+      await expect(sheet).toHaveCSS("image-rendering", "pixelated");
+    }
+    await expect(page.locator(".story-scene [data-sample]")).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: /checking.*samples/i })).toBeVisible();
+    await expect(page.locator(".dist")).toHaveCount(0);
+    expect(await change("count")).toBe(1);
+    await expect(page.getByRole("button", { name: "Practise draft" })).toBeDisabled();
+    await expect(editor).toBeEditable();
+    if (process.env.CHAT_SHOT) await page.screenshot({ path: process.env.CHAT_SHOT });
+    await pause();
+    await editor.fill("I can do Monday.");
+    await pause();
+  } finally {
+    await change("resume");
+  }
+  await expect(page.locator(".dist > .src")).toContainText("20 samples");
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(1);
+  await expect(page.locator(".msg:not(.me) p")).toHaveText(first);
+  await expect(page.locator(".story-scene [data-sample]")).toHaveCount(20);
+  await expect(page.locator(".story-scene [data-acting=true]")).toHaveCount(0);
+  for (const [i, bar] of (await page.locator(".dist .share").all()).entries()) {
+    const count = Number((await bar.getAttribute("aria-label"))!.match(/(\d+) of 20 samples/)![1]);
+    await expect(page.locator(`.story-scene [data-sample="${i}"]`)).toHaveCount(count);
+  }
+  await expect(page.locator(".conversation-turn")).toContainText(/14 Dec|15 Dec/);
+  await expect(page.locator(".conversation-turn")).not.toContainText(/2027|\d+\.\d+ hours/);
+  const url = page.url();
+  await expect(editor).toHaveValue("I can do Monday.");
+  await expect(editor).toBeFocused();
+  await pause();
+  await editor.press("Shift+Enter");
+  await expect(editor).toHaveValue("I can do Monday.\n");
+  await editor.press("Enter");
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(2);
+  await expect(page.locator(".dist > .src")).toContainText("20 samples");
+  await expect(page.locator(".msg:not(.me)").last()).toContainText("Monday");
+  await expect(editor).toBeEditable();
+  expect(page.url()).toBe(url);
+  expect(await change("check-history")).toBe(40);
+  await pause();
+  await page.reload();
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(2);
+  await expect(page.locator("main")).toContainText("Nothing is sent");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".story-scene")).toBeVisible();
+  expect(await page.locator(".story-scene").evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(editor).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test("a live preview disappears when the active model changes mid-turn", async ({ page, change }) => {
+  await page.goto(new URL("/chat/ann", page.url()).href);
+  await page.getByLabel("Your draft").fill(draft);
+  await change("pause");
+  try {
+    await button(page, "Practise draft").click();
+    await expect(page.locator(".msg:not(.me)")).toContainText("Friday");
+    expect(await change("B")).toBe(1);
+    await closed(page);
+    await expect(page.locator(".story-scene")).toHaveAttribute("data-phase", "practice");
+    await expect(page.locator(".story-scene [data-actor]")).toHaveCount(1);
+    await expect(page.locator(".story-scene [data-actor]")).toHaveAttribute("data-actor", "you");
+    await expect(page.locator(".story-scene [data-sample]")).toHaveCount(0);
+  } finally {
+    await change("resume");
+  }
+  await expect(page).toHaveURL(/\?id=reh-/);
+  await closed(page);
+});
+
+test("chat shortcut opens private practice when the person has no pass", async ({ page, change }) => {
+  const live: string[] = [];
+  page.on("request", req => { if (req.url().endsWith("/live")) live.push(req.method()); });
+  await page.getByRole("button", { name: "Commands", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "Command" });
+  await input.fill("/chat dee");
+  await input.press("Enter");
+  await expect(page).toHaveURL(/\/chat\/dee$/);
+  await expect(page.locator("main")).toContainText("299 of 300 replies");
+  const editor = page.getByLabel("Your draft");
+  await editor.fill("Could you check the survey soon?");
+  await editor.press("Enter");
+  await expect(page.locator(".msg.me")).toContainText("survey soon");
+  await expect(page.locator(".msg:not(.me)")).toHaveCount(0);
+  await expect(page.locator('[data-panel="rehearse.notes"]')).toContainText("soon");
+  await page.getByLabel("Channel").selectOption("email");
+  await editor.fill("Hello");
+  await editor.press("Enter");
+  await expect(editor).toHaveValue("Hello\n");
+  expect(live).toEqual([]);
+  const id = new URL(page.url()).searchParams.get("id");
+  const url = new URL("/rehearse/" + id + "/live", page.url()).href;
+  const response = await page.request.post(url, { data: { draft: "What about Monday?" } });
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(await response.json()).toEqual({ done: true });
+  const terminal = await page.request.post(url, { data: { draft: "Try it", door: "terminal" } });
+  expect(terminal.status()).toBe(400);
+  expect(await change("count")).toBe(0);
 });
 
 test("an accepted move becomes a choice only after installing the Methods draft", async ({ page }) => {

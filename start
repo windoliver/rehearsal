@@ -8,8 +8,29 @@ if [[ $# -eq 1 && $1 == tour ]]; then
   "$opener" "$PWD/docs/tour.html" || printf 'Open %s/docs/tour.html in a browser.\n' "$PWD"
   exit 0
 fi
-if [[ $# -gt 0 && ( $# != 1 || $1 != demo && $1 != case && $1 != map && $1 != field && $1 != updates && $1 != calibration ) ]]; then
-  echo 'Usage: ./start [demo|map|case|field|updates|tour|calibration]' >&2
+# Guided examples use the same live browser scenarios as the recordings.
+# Select by a fixed test title so no argument is interpreted as a command.
+replay=
+if [[ ${1:-} == replay ]]; then
+  if [[ $# == 2 ]]; then
+    case "$2" in
+      order) replay="a new quoted order reaches" ;;
+      personal) replay="personal walkthrough follows" ;;
+      watch) replay="agent snapshots stay in scope" ;;
+      chat) replay="live chat shows one checked response" ;;
+      policy) replay="tour replay connects the policy" ;;
+      evidence) replay="an earlier reply updates the same forecast" ;;
+      money) replay="a money situation opens Compare" ;;
+    esac
+  fi
+  if [[ -z $replay ]]; then
+    echo 'Usage: ./start replay order|personal|watch|chat|policy|evidence|money' >&2
+    exit 2
+  fi
+  # The examples need the matching local build, including test fixtures.
+  unset REHEARSAL_BIN
+elif [[ $# -gt 0 && ( $# != 1 || $1 != demo && $1 != case && $1 != map && $1 != field && $1 != updates && $1 != calibration ) ]]; then
+  echo 'Usage: ./start [demo|map|case|field|updates|tour|calibration|replay NAME]' >&2
   exit 2
 fi
 
@@ -22,12 +43,30 @@ if [[ -z ${REHEARSAL_BIN:-} ]]; then
     fi
   done
   # Cargo embeds the screens at compile time.
-  npm --prefix web ci --prefer-offline --no-audit --no-fund
+  if [[ -z $replay || ! -x web/node_modules/.bin/playwright || web/package-lock.json -nt web/node_modules/.package-lock.json ]]; then
+    npm --prefix web ci --prefer-offline --no-audit --no-fund
+  fi
   npm --prefix web run build
   cargo build --locked -p cli --target-dir target
-  if [[ ${1:-} == calibration ]]; then
+  if [[ ${1:-} == calibration || ${2:-} == evidence ]]; then
     cargo build --locked -p server --example live_screens --target-dir target
   fi
+fi
+
+if [[ -n $replay ]]; then
+  echo "Guided replay · $2 · invented data only. Chromium closes when the example finishes."
+  if [[ $2 == chat ]]; then echo "Chat uses stored sample replies. No model or account is connected."; fi
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/rehearsal-replay.XXXXXXXX")
+  trap 'rm -rf -- "$scratch"' EXIT
+  # Keep the demo out of any existing folder, system keychain and test output.
+  unset REHEARSAL_HOME REHEARSAL_RECORD_DEMOS AGENT_SHOTS TOUR_SHOTS
+  mkdir "$scratch/keys"
+  export REHEARSAL_KEYCHAIN="$scratch/keys"
+  (cd web && node -e 'process.exit(require("node:fs").existsSync(require("@playwright/test").chromium.executablePath()) ? 0 : 1)' ||
+    ./node_modules/.bin/playwright install chromium)
+  REHEARSAL_GUIDED_REPLAY=1 npm --prefix web run e2e:live -- --workers=1 \
+    --output "$scratch/results" -g "$replay"
+  exit 0
 fi
 
 # The printed commands must also work outside this checkout.
@@ -35,6 +74,17 @@ if [[ $bin != */* ]]; then bin=$(command -v "$bin"); fi
 if [[ $bin != /* ]]; then bin="$PWD/$bin"; fi
 bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 umask 077
+# Only temporary examples get the recorded random streams. The server also
+# checks its folder so that child processes cannot seed a personal world.
+unset REHEARSAL_EXAMPLE_ROOT REHEARSAL_EXAMPLE_SEED
+# Example mail, with its Monday, 7 December 2026, moved to last week's: an ask first read
+# two weeks after it was sent is not listed.
+recent() {
+  local back=$(($(date -u +%u) + 6)) monday tuesday
+  monday=$(days_ago "$back") tuesday=$(days_ago $((back - 1)))
+  sed "s/2026-12-07/$monday/g; s/2026-12-08/$tuesday/g" "integrations/examples/$1"
+}
+days_ago() { date -u -v-"$1"d +%F 2>/dev/null || date -u -d "$1 days ago" +%F; }
 screen=Today
 if [[ ${1:-} == calibration ]]; then
   data=$(mktemp -d "${TMPDIR:-/tmp}/rehearsal-calibration.XXXXXXXX")
@@ -50,6 +100,7 @@ elif [[ ${1:-} == case ]]; then
 elif [[ ${1:-} == field ]]; then
   data=$(mktemp -d "${TMPDIR:-/tmp}/rehearsal-field.XXXXXXXX")
   trap '"$bin" --data "$data" down >/dev/null' EXIT
+  export REHEARSAL_EXAMPLE_ROOT="$data" REHEARSAL_EXAMPLE_SEED=3363905197
   echo 'Preparing the six-hour relay window at Cedar Ridge…'
   "$bin" --data "$data" up >/dev/null
   "$bin" --data "$data" pack add integrations/examples/fieldsite >/dev/null
@@ -62,11 +113,12 @@ elif [[ ${1:-} == demo || ${1:-} == map || ${1:-} == updates ]]; then
   data=$(mktemp -d "${TMPDIR:-/tmp}/rehearsal-demo.XXXXXXXX")
   # A failed demo must not leave its server running.
   trap '"$bin" --data "$data" down >/dev/null' EXIT
+  export REHEARSAL_EXAMPLE_ROOT="$data" REHEARSAL_EXAMPLE_SEED=767289038
   echo 'Preparing an example in a new temporary folder…'
   # Replay exactly what the agent would hand in, without reading any account.
   "$bin" --data "$data" scope add demo-mail >/dev/null
   "$bin" --data "$data" scope allow demo-mail person maya@example.org >/dev/null
-  "$bin" --data "$data" ingest --stdin < integrations/examples/cedar-review.json >/dev/null
+  "$bin" --data "$data" ingest --stdin < <(recent cedar-review.json) >/dev/null
   # Use the same interview as a person at the terminal. Only these invented
   # answers in the fresh demo get an automatic confirmation.
   interview() { printf '%s\n' "$@" yes | "$bin" --data "$data" intake >/dev/null; }
@@ -75,6 +127,7 @@ elif [[ ${1:-} == demo || ${1:-} == map || ${1:-} == updates ]]; then
   interview 'Cedar is the river survey project.' thing Cedar work/project 'A milestone slips' \
     'Maya reviews the draft' 'Will it land on time?' demo-mail
   interview 'Maya reviews Cedar before publication.' link Reviews maya cedar up medium
+  "$bin" --data "$data" intake import integrations/examples/cedar-thread.json --apply >/dev/null
   interview 'Supplies wooden boxes.' thing 'Cedar Mill' vendor 'Dispatches an order' \
     'Number in stock' 'When an order ships' 'Purchase orders'
   interview 'Time to pack a crate.' number 'Packing time' delay 'Minutes per crate' 10 30 20 80
@@ -82,9 +135,9 @@ elif [[ ${1:-} == demo || ${1:-} == map || ${1:-} == updates ]]; then
   if [[ $1 == updates ]]; then
     "$bin" --data "$data" scope add demo-operations >/dev/null
     "$bin" --data "$data" scope allow demo-operations person dispatch@example.org >/dev/null
-    "$bin" --data "$data" ingest --stdin < integrations/examples/cedar-operations.json >/dev/null
+    "$bin" --data "$data" ingest --stdin < <(recent cedar-operations.json) >/dev/null
   else
-    "$bin" --data "$data" recommend "Demo · Should I ask Maya to review section two today?" --about maya --wait 0 >/dev/null
+    "$bin" --data "$data" recommend "Demo · Should I ask Maya to review section two today?" --about maya --project cedar --wait 0 >/dev/null
   fi
 else
   data=${REHEARSAL_HOME:-"$HOME/Rehearsal"}
@@ -102,6 +155,7 @@ if [[ $screen == Ledger || $screen == World ]]; then
   if [[ $screen == World ]]; then page=world; fi
   link="${host%/}/$page?${link#*\?}"
   if [[ ${1:-} == case ]]; then link="$link&focus=one-device"; fi
+  if [[ ${1:-} == map ]]; then link="$link&focus=maya"; fi
 fi
 trap - EXIT
 printf 'Data folder: %s\nStop with: %q --data %q down\n' "$data" "$bin" "$data"

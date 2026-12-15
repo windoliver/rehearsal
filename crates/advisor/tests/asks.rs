@@ -257,6 +257,35 @@ fn sentence_1_5_and_6_an_ask_is_owed_at_once_and_raises_a_situation_when_its_win
     assert_eq!(a.situations().unwrap().len(), 1);
 }
 
+/// Issue #200, acceptance 1 to 3: the title is kept as long as the decision is open, so
+/// it states no age, and it starts with a capital letter.
+#[test]
+fn an_ask_from_seven_days_ago_is_not_titled_two_days_ago() {
+    let db = empty("ask-week-old");
+    let world = world();
+    let a = advisor(&db, &world);
+    message(
+        &db,
+        "m-ask",
+        start(),
+        MAYA,
+        &[YOU],
+        "budget",
+        "Sam, can you send me the survey budget by Thursday? I need it for the review.",
+    );
+    let now = start().plus(Span(7 * 86_400));
+    read_to(&db, now, now);
+
+    a.pass(now).unwrap();
+    let all = a.situations().unwrap();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].trigger, UNANSWERED);
+    assert_eq!(all[0].raised_by_at, Some(start()));
+    let title = &all[0].text;
+    assert!(!title.contains("two days"), "{title}");
+    assert!(title.starts_with(char::is_uppercase), "{title}");
+}
+
 #[test]
 fn sentence_2_your_message_in_the_conversation_answers_the_ask_and_nothing_is_raised() {
     let db = empty("ask-answered");
@@ -710,5 +739,184 @@ fn an_automatic_reply_is_not_read_for_an_ask_until_you_say_its_sender_is_a_perso
     assert_eq!(
         cited(&read_off(&db, "people/asked_you", early.plus(HOUR))),
         ["m-away"]
+    );
+
+    // Undone and said again, the ask is back, and it raises one situation. Dismissing its
+    // item dismisses that, as for any ask.
+    for (hour, person, asks) in [(2, None, 0), (3, Some(false), 1)] {
+        let now = early.plus(Span(hour * HOUR.0));
+        ingest::Senders::open(&db)
+            .unwrap()
+            .overrule(MAYA, person, now)
+            .unwrap();
+        a.pass(now).unwrap();
+        assert_eq!(read_off(&db, "people/asked_you", now).len(), asks);
+    }
+    read_to(&db, closed(), closed());
+    a.pass(closed()).unwrap();
+    let raised = a.situations().unwrap();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    let c = Commitments::open(&db).unwrap();
+    let owed = c.lists(&hours(), closed()).unwrap().you_owe;
+    assert_eq!(owed.len(), 1, "{owed:?}");
+    let after = closed().plus(HOUR);
+    c.dismiss(&owed[0].item.id, &NoPeople, after).unwrap();
+    a.pass(after).unwrap();
+    let s = a.situation(&raised[0].id).unwrap();
+    assert_eq!(s.state, State::Dismissed, "{s:?}");
+}
+
+/// Issue #234, sentences 1 and 2: an automatic reply is not their reply, so your message is
+/// still waiting; and yours does not answer their ask. Your word on a sender stands over
+/// the mark.
+#[test]
+fn an_automatic_reply_is_no_reply_and_no_answer_until_you_say_its_sender_is_a_person() {
+    let db = empty("automatic-reply-waits");
+    let world = world();
+    let a = advisor(&db, &world);
+    let away = |id: &str, at: Time, from: &str, to: &str, thread: &str| {
+        let text = |s: &str| Value::Text(s.into());
+        record(
+            &db,
+            id,
+            "message",
+            at,
+            &[],
+            &[
+                ("sender_id", text(from)),
+                (
+                    "recipients",
+                    Value::Text(json!({"to": [to], "cc": []}).to_string()),
+                ),
+                ("thread_id", text(thread)),
+                ("body_text", text("I am away until Monday.")),
+                ("is_from_self", Value::Bool(from == YOU)),
+                ("automated", Value::Bool(true)),
+                ("automated_by", text("Auto-Submitted: auto-replied")),
+            ],
+        );
+    };
+    message(
+        &db,
+        "m-crates",
+        start(),
+        YOU,
+        &[MAYA],
+        "crates",
+        "Here is the list of crates.",
+    );
+    away("m-maya-away", start().plus(HOUR), MAYA, YOU, "crates");
+    message(
+        &db,
+        "m-tomas-asks",
+        start(),
+        TOMAS,
+        &[YOU],
+        "hall",
+        "Can you book the hall?",
+    );
+    away("m-you-away", start().plus(HOUR), YOU, TOMAS, "hall");
+    read_to(&db, closed(), closed());
+
+    let passed = a.pass(closed()).unwrap();
+    assert!(read_off(&db, "people/replied", closed()).is_empty());
+    assert!(read_off(&db, "people/answered", closed()).is_empty());
+    assert_eq!(
+        cited(&read_off(&db, "people/message", closed())),
+        ["m-crates"],
+        "your automatic reply is no message you sent Tomas"
+    );
+    assert_eq!(passed.raised.len(), 1, "Tomas still waits: {passed:?}");
+
+    let config = Config {
+        zone: TimeZone::UTC,
+        review: None,
+        ..Config::default()
+    };
+    let d = Delivery::new(&db, &world, config).unwrap();
+    d.fire_triggers(&templates(), closed()).unwrap();
+    let waiting: Vec<_> = d
+        .check_ins()
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.trigger.as_deref() == Some(NO_REPLY))
+        .map(|c| c.subject)
+        .collect();
+    assert_eq!(waiting, [Some(EntityId::new("maya"))]);
+
+    // Each time you say so: the first time, and again after you undid it. A pass that finds
+    // nothing new to read leaves it as it is.
+    let replied = |hour: i64, person: Option<bool>| {
+        let now = closed().plus(Span(hour * HOUR.0));
+        ingest::Senders::open(&db)
+            .unwrap()
+            .overrule(MAYA, person, now)
+            .unwrap();
+        a.pass(now).unwrap();
+        a.pass(now.plus(Span(60))).unwrap();
+        cited(&read_off(&db, "people/replied", now.plus(Span(60))))
+    };
+    for round in 0..3 {
+        assert_eq!(
+            replied(round * 2 + 1, Some(false)),
+            ["m-maya-away"],
+            "{round}"
+        );
+        assert!(replied(round * 2 + 2, None).is_empty(), "{round}");
+    }
+}
+
+/// Issue #235, sentences 1 and 2: a message first read once its ask would be past its
+/// review date is not read for one, by the rule or the model, so old mail lists and raises
+/// nothing. It stays in the log. An ask read in time is not taken back as it ages.
+#[test]
+fn old_mail_read_for_the_first_time_lists_and_raises_nothing() {
+    let db = empty("old-mail");
+    let world = world();
+    let a = advisor(&db, &world);
+    let day = Span(86_400);
+    let ago = |days: i64| start().plus(Span(-days * day.0));
+    message(
+        &db,
+        "m-old",
+        ago(14),
+        MAYA,
+        &[YOU],
+        "chairs",
+        "Can you order the chairs?",
+    );
+    message(
+        &db,
+        "m-recent",
+        ago(13),
+        MAYA,
+        &[YOU],
+        "lamps",
+        "Can you order the lamps?",
+    );
+    read_to(&db, start(), start());
+
+    assert_eq!(a.read_asks(None, start()).unwrap().asks, 1);
+    a.pass(start()).unwrap();
+    assert_eq!(
+        cited(&read_off(&db, "people/asked_you", start())),
+        ["m-recent"]
+    );
+    let items = Commitments::open(&db).unwrap().all().unwrap();
+    let cites: Vec<&str> = items.iter().map(|i| i.record.as_str()).collect();
+    assert_eq!(cites, ["m-recent"]);
+    assert_eq!(
+        read_off(&db, "message", start()).len(),
+        2,
+        "both records are still there"
+    );
+    let found = db.search("chairs").unwrap();
+    assert_eq!(found.len(), 1, "and the old one can be found: {found:?}");
+
+    let later = start().plus(Span(5 * day.0));
+    a.pass(later).unwrap();
+    assert_eq!(
+        cited(&read_off(&db, "people/asked_you", later)),
+        ["m-recent"]
     );
 }

@@ -139,6 +139,7 @@ impl Memory<'_> {
     pub fn erase(&self, who: &EntityId) -> Result<Erased> {
         let w = self.lock();
         let _g = w.hold();
+        let _held = self.db.hold_snapshots();
         let store = self.db.erase(&Target::Entity(who.clone()))?;
         let mut snapshots = 0;
         for path in self.db.snapshots()? {

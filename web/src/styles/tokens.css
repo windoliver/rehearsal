@@ -1,15 +1,11 @@
-/* The one token file: colour, type and spacing (design section 09, "One look").
-   Taken from the design page's style sheet. Light and dark share the same names;
-   there is no second palette. Every colour in the app is written here and only here.
-
-   Two values differ from the page, to reach 4.5 to 1 text contrast in both themes:
-   --ink-3 is #6e6675 in light (page: #766e7d) and #958d9c in dark (page: #8d8594). */
+/* The Last Ark’s night and daylight palettes share token names. The ink tokens
+   must retain 4.5:1 contrast on every surface in both modes. */
 
 :root {
   color-scheme: light;
-  --paper: #f4f2f5;
+  --paper: #f7f3f6;
   --surface: #ffffff;
-  --surface-2: #ece8ee;
+  --surface-2: #f1e9ef;
   --ink: #1b1620;
   --ink-2: #5a5261;
   --ink-3: #6e6675;
@@ -20,7 +16,7 @@
   --accent-wash: #f6e9f1;
   --mark: #fff1b0;
   --s1: #257de0;
-  --s2: #f47230;
+  --s2: #c44f85;
   --s3: #00b894;
   --good: #0aac23;
   --warn: #fbb315;
@@ -28,6 +24,12 @@
   --crit: #dc3c3d;
   --grid: #e8e4ea;
   --axis: #c4bdc8;
+  --gold: #885212;
+  --mint: #12644d;
+  --observed: #245887;
+  --assumption: #883361;
+  --frame: #ae864c;
+  --frame-muted: #dac8ba;
 
   --f-display: "Archivo Variable", "Helvetica Neue", Arial, system-ui, sans-serif;
   --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -37,10 +39,10 @@
   --t-xs: 11px;
   --t-s: 11.5px;
   --t-sm: 12.5px;
-  --t-md: 13.5px;
+  --t-md: 14px;
   --t-lg: 15px;
-  --t-xl: 21px;
-  --t-2xl: 26px;
+  --t-xl: 28px;
+  --t-2xl: 28px;
 
   --sp-1: 2px;
   --sp-2: 4px;
@@ -53,49 +55,103 @@
   --sp-9: 22px;
 
   --r: 6px;
-  --r-panel: 7px;
+  --r-panel: 10px;
+  --cut: 9px;
+  --frame-shape: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut),
+    100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%,
+    0 calc(100% - var(--cut)), 0 var(--cut));
+  --label-font: 500 var(--t-s)/1.4 var(--f-mono);
+  --heading-font: 720 var(--t-2xl)/1.12 var(--f-display);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --paper: #141116;
-    --surface: #1d1920;
-    --surface-2: #28222c;
-    --ink: #efeaf1;
-    --ink-2: #aba3b1;
-    --ink-3: #958d9c;
-    --rule: #352e39;
-    --rule-2: #4a424f;
-    --accent: #e08bc0;
+    --paper: #140e1e;
+    --surface: #21162c;
+    --surface-2: #30213d;
+    --ink: #faf5f8;
+    --ink-2: #d6c9de;
+    --ink-3: #bdaec9;
+    --rule: #4e3853;
+    --rule-2: #77617f;
+    --accent: #f4a4cf;
     --accent-ink: #1b1620;
-    --accent-wash: #38212f;
+    --accent-wash: #44273e;
     --mark: #5c4b10;
-    --s1: #338ced;
-    --s2: #e76624;
-    --s3: #00a888;
-    --grid: #322c36;
-    --axis: #4a424f;
+    --s1: #75b7ef;
+    --s2: #ff9eba;
+    --s3: #77ebbe;
+    --grid: #473650;
+    --axis: #77617f;
+    --gold: #ffcf83;
+    --mint: #91f6cb;
+    --observed: #99d8ff;
+    --assumption: #ffabd0;
+    --frame: #ce965d;
+    --frame-muted: #60404d;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #141116;
-  --surface: #1d1920;
-  --surface-2: #28222c;
-  --ink: #efeaf1;
-  --ink-2: #aba3b1;
-  --ink-3: #958d9c;
-  --rule: #352e39;
-  --rule-2: #4a424f;
-  --accent: #e08bc0;
+  --paper: #140e1e;
+  --surface: #21162c;
+  --surface-2: #30213d;
+  --ink: #faf5f8;
+  --ink-2: #d6c9de;
+  --ink-3: #bdaec9;
+  --rule: #4e3853;
+  --rule-2: #77617f;
+  --accent: #f4a4cf;
   --accent-ink: #1b1620;
-  --accent-wash: #38212f;
+  --accent-wash: #44273e;
   --mark: #5c4b10;
-  --s1: #338ced;
-  --s2: #e76624;
-  --s3: #00a888;
-  --grid: #322c36;
-  --axis: #4a424f;
+  --s1: #75b7ef;
+  --s2: #ff9eba;
+  --s3: #77ebbe;
+  --grid: #473650;
+  --axis: #77617f;
+  --gold: #ffcf83;
+  --mint: #91f6cb;
+  --observed: #99d8ff;
+  --assumption: #ffabd0;
+  --frame: #ce965d;
+  --frame-muted: #60404d;
+}
+
+/* The pixel scenes keep the same sky and signal colours in both themes. */
+.story-scene {
+  --story-night: #19234b;
+  --story-type: #fff;
+  --story-shade: #091026;
+  --story-star: #ffe8ad;
+  --story-trail: #ffe9b2;
+  --story-veil: #12112dca;
+  --story-rim: #b1c4ff5c;
+  --story-depth: #1819344a;
+  --story-empty: #d1d0e2;
+  --story-outline: #15132d;
+  --story-packet: #8bffeb;
+  --story-envelope: #ffdf86;
+  --story-fold: #291838;
+}
+[data-sample="0"], .reply-spread .share:nth-child(1) { --signal: #fa8981; --c: #ce5556; }
+[data-sample="1"], .reply-spread .share:nth-child(2) { --signal: #ffc46b; --c: #bb7926; }
+[data-sample="2"], .reply-spread .share:nth-child(3) { --signal: #d5b1ff; --c: #9762d1; }
+[data-sample="3"], .reply-spread .share:nth-child(4) { --signal: #7dc8ff; --c: #3e85d4; }
+[data-sample="4"], .reply-spread .share:nth-child(5) { --signal: #68ebc6; --c: #15997c; }
+
+/* The illustrated rail stays dark in daylight. */
+.story-dialog,
+.app {
+  --midnight: #110c1c;
+  --rail-ink: #faf5f8;
+  --rail-type: #d7c8df;
+  --rail-hover: #35203a;
+  --rail-rim: #564367;
+  --starlight: #ffcf83;
+  --rose: #ff9eba;
+  --emerald: #91f6cb;
+  --nebula: #943763;
 }

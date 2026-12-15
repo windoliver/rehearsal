@@ -112,6 +112,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "measure": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The name of the estimate `range` is for."
               }
             },
             "required": [
@@ -122,7 +129,8 @@
               "on",
               "chance",
               "unit",
-              "range"
+              "range",
+              "measure"
             ],
             "additionalProperties": false
           }
@@ -217,7 +225,7 @@
         },
         "why": {
           "$ref": "#/definitions/Text",
-          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 links point to it.\""
+          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 outgoing links.\""
         },
         "details": {
           "$ref": "#/definitions/Details"
@@ -227,7 +235,7 @@
           "items": {
             "$ref": "#/definitions/Linked"
           },
-          "description": "Seen together first, then the links you confirmed."
+          "description": "Those waiting for you first, then those seen together, then the links you confirmed, then those with only something in common."
         },
         "recent": {
           "type": "array",
@@ -235,7 +243,7 @@
             "type": "object",
             "properties": {
               "at": {
-                "type": "string"
+                "$ref": "#/definitions/At"
               },
               "direction": {
                 "type": "string"
@@ -286,18 +294,68 @@
         "observation": {
           "type": "object",
           "properties": {
-            "when": {
-              "type": "string"
+            "sent": {
+              "$ref": "#/definitions/At"
             },
             "then": {
               "type": "string"
             }
           },
           "required": [
-            "when",
+            "sent",
             "then"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "A reply in the same thread as a message you sent at `sent`."
+        },
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/Identifier"
+              },
+              "since": {
+                "$ref": "#/definitions/At"
+              }
+            },
+            "required": [
+              "key",
+              "since"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/At"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "at",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "What records said of it that you confirmed, the newest first (issue 184)."
         },
         "statements": {
           "type": "array",
@@ -506,6 +564,13 @@
         "name": {
           "$ref": "#/definitions/Text"
         },
+        "also": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The names of what was merged into it. A search finds it by these too."
+        },
         "kind": {
           "$ref": "#/definitions/Text",
           "description": "The kind without its pack's prefix, as the address of a card has it."
@@ -513,16 +578,6 @@
         "group": {
           "$ref": "#/definitions/Text",
           "description": "The id of its group."
-        },
-        "col": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid column, from 0."
-        },
-        "row": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid row, from 0."
         },
         "scored": {
           "type": "boolean",
@@ -546,12 +601,21 @@
           "minimum": 0,
           "maximum": 100
         },
+        "place": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Its place among them all by that score, from 1."
+        },
         "totals": {
           "$ref": "#/definitions/Totals"
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
+          "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
+        },
+        "since": {
+          "type": "string",
+          "description": "When its quiet counts from (`At`): its last record or, with none yet, when you added it or last changed it. A quiet entity is quiet since then."
         },
         "sources": {
           "type": "array",
@@ -569,14 +633,14 @@
         "name",
         "kind",
         "group",
-        "col",
-        "row",
         "scored",
         "local",
         "state",
         "score",
+        "place",
         "totals",
         "last",
+        "since",
         "sources"
       ],
       "additionalProperties": false
@@ -749,6 +813,10 @@
           "$ref": "#/definitions/Text",
           "description": "The link in words."
         },
+        "about": {
+          "type": "string",
+          "description": "What a link of this kind means."
+        },
         "known": {
           "$ref": "#/definitions/Known"
         },
@@ -764,24 +832,37 @@
           ]
         },
         "strength": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "weak",
-            "medium",
-            "strong",
-            null
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Strength"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "since": {
           "$ref": "#/definitions/Text",
-          "description": "When it began: the date you gave, or the first record with both."
+          "description": "When it began: the time you gave, the first record with both, when both were first on what they have in common, or when you drafted it."
         },
         "records": {
           "type": "number",
           "description": "Records that name both ends."
+        },
+        "common": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Common"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With no record that names both, this is what links them."
+        },
+        "drawn": {
+          "type": "boolean",
+          "description": "The filters in the address keep it. Without any, every link is drawn."
         },
         "id": {
           "$ref": "#/definitions/Text",
@@ -802,7 +883,10 @@
         }
       },
       "required": [
+        "about",
+        "common",
         "direction",
+        "drawn",
         "id",
         "incoming",
         "kind",
@@ -821,9 +905,44 @@
       "type": "string",
       "enum": [
         "confirmed",
-        "observed"
+        "observed",
+        "assumed"
       ],
-      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
+      "description": "How a link is known. You confirmed it, or both ends are on the same records or their records hold the same thing, and nothing more is claimed, or it is a draft you have neither confirmed nor ignored. Only confirmed links reach a simulation."
+    },
+    "Strength": {
+      "type": "string",
+      "enum": [
+        "weak",
+        "medium",
+        "strong"
+      ],
+      "description": "How strong you said a link is."
+    },
+    "Common": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "In words: \"same channel in 3 records\"."
+        },
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The records that hold it, without those that name both."
+        }
+      },
+      "required": [
+        "label",
+        "records"
+      ],
+      "additionalProperties": false,
+      "description": "What other records of two entities both hold: a file, a link address, a channel or a meeting series."
+    },
+    "At": {
+      "type": "string",
+      "description": "When something happened, in UTC, or the day alone if that is all that is known. The server sends this and never words for it: the screen writes it in the reader's zone.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}Z)?$"
     },
     "Places": {
       "type": "object",
@@ -862,7 +981,7 @@
                 "$ref": "#/definitions/Text"
               },
               "at": {
-                "$ref": "#/definitions/Text"
+                "$ref": "#/definitions/At"
               },
               "source": {
                 "type": "string"
@@ -889,6 +1008,29 @@
       "additionalProperties": false,
       "description": "The newest few, and how many there are. Text from a record: the app opens none."
     },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
+    },
     "Statement": {
       "type": "object",
       "properties": {
@@ -902,18 +1044,18 @@
           "$ref": "#/definitions/Grounding"
         },
         "basis": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "at": {
           "anyOf": [
             {
-              "$ref": "#/definitions/Text"
+              "$ref": "#/definitions/At"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The day it was last seen or stated. Null if its kind models it."
+          "description": "When it was last seen or stated. Null if its kind models it."
         }
       },
       "required": [
@@ -936,6 +1078,76 @@
       ],
       "description": "The closed list of groundings (design section 03)."
     },
+    "Line": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Text"
+        },
+        {
+          "$ref": "#/definitions/Rich"
+        }
+      ],
+      "description": "Text that may have a time or a quote inside it."
+    },
+    "Rich": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/Text"
+          },
+          {
+            "$ref": "#/definitions/Quote"
+          },
+          {
+            "$ref": "#/definitions/Moment"
+          },
+          {
+            "$ref": "#/definitions/Day"
+          }
+        ]
+      },
+      "description": "Text with quoted evidence and times inline: plain runs, quotes from a record and times."
+    },
+    "Quote": {
+      "type": "object",
+      "properties": {
+        "quote": {
+          "$ref": "#/definitions/Text",
+          "description": "The words as they appear in the record, without quotation marks."
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "Moment": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, written with its time of day."
+    },
+    "Day": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, of which only the day is written."
+    },
     "Attached": {
       "anyOf": [
         {
@@ -952,7 +1164,7 @@
                 "type": "object",
                 "properties": {
                   "at": {
-                    "type": "string"
+                    "$ref": "#/definitions/At"
                   },
                   "direction": {
                     "type": "string"
@@ -1545,7 +1757,7 @@
         "citations": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/Text"
+            "$ref": "#/definitions/Line"
           }
         },
         "when": {
@@ -1563,7 +1775,7 @@
           "$ref": "#/definitions/Text"
         },
         "lastSeen": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/At"
         },
         "grounding": {
           "$ref": "#/definitions/Grounding",
@@ -1589,7 +1801,7 @@
       "type": "object",
       "properties": {
         "text": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "tone": {
           "$ref": "#/definitions/Tone"
@@ -1673,7 +1885,7 @@
           "$ref": "#/definitions/Text"
         },
         "source": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [
@@ -1737,7 +1949,7 @@
       "type": "object",
       "properties": {
         "title": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "detail": {
           "$ref": "#/definitions/Rich"
@@ -1752,33 +1964,6 @@
       ],
       "additionalProperties": false,
       "description": "One entry of a plain list: a bold line and the detail under it."
-    },
-    "Rich": {
-      "type": "array",
-      "items": {
-        "anyOf": [
-          {
-            "$ref": "#/definitions/Text"
-          },
-          {
-            "$ref": "#/definitions/Quote"
-          }
-        ]
-      },
-      "description": "Text with quoted evidence inline: plain runs and quotes from a record."
-    },
-    "Quote": {
-      "type": "object",
-      "properties": {
-        "quote": {
-          "$ref": "#/definitions/Text",
-          "description": "The words as they appear in the record, without quotation marks."
-        }
-      },
-      "required": [
-        "quote"
-      ],
-      "additionalProperties": false
     },
     "Panel<Communicates>": {
       "anyOf": [
@@ -1847,7 +2032,7 @@
           "$ref": "#/definitions/Text"
         },
         "value": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [

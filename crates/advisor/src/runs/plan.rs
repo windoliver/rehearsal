@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use forms::voice::{NORMAL_TIERS, NORMAL_WORDINGS, VOICE, WIDER_TIERS, WORDINGS};
 use gateway::Tier;
 use kernel::engine::{Frame, World};
-use kernel::ledger::SetupKey;
+use kernel::ledger::{BehaviourKey, SetupKey};
 use kernel::nouns::{BehaviourId, Choice, ChoiceTemplateId, QuestionTemplateId, Time, Value};
 use kernel::questions::{AnswerShape, Question};
 use kernel::schema::{AssumedRange, Grounding};
@@ -49,6 +49,16 @@ pub struct Weakest {
     pub best: f64,
     pub high: f64,
     pub sure: f64,
+    /// Its name for the reader. [`Runner::shown`](super::Runner::shown) reads it from the
+    /// card and the pack each time; no plan or result saves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<String>,
+}
+
+impl Weakest {
+    pub fn name(&self) -> &str {
+        self.measure.as_deref().unwrap_or(forms::assumed::UNNAMED)
+    }
 }
 
 /// Starting values of the subject's assumed timing model. Capture only
@@ -100,6 +110,10 @@ pub struct Plan {
     /// Questions a choice opens that nothing here can read in a run (a judged one, say).
     pub unread: Vec<QuestionTemplateId>,
     pub lead: Lead,
+    /// The set-up of each other question a choice is ranked on, when the choices ask a
+    /// person and a team (issue #197). The lead's is in the frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<SetupKey>,
     pub weakest: Option<Weakest>,
     // A behaviour may read this subject's numeric input instead of a pack constant.
     // Old plans keep their original pack-wide variant semantics.
@@ -144,7 +158,7 @@ impl Plan {
             return bad("the as-of time is after now".into());
         }
         if !ask.candidates.is_empty() && ask.candidates.len() != ask.choices.len() {
-            return bad("each choice names the person it asks, or none does".into());
+            return bad("each choice names whom it asks, or none does".into());
         }
         if ask
             .candidates
@@ -170,7 +184,12 @@ impl Plan {
             }
             choices.push(template.fill(who.clone()));
             let mut opened = Vec::new();
-            for q in &template.opens {
+            let own = ask.candidates.get(i).and_then(|c| c.question.as_ref());
+            let opens = match own {
+                Some(q) if !template.opens.contains(q) => std::slice::from_ref(q),
+                _ => &template.opens[..],
+            };
+            for q in opens {
                 let Some(qt) = schema.questions.get(q) else {
                     return bad(format!("{id} opens {q}, which no pack declares"));
                 };
@@ -189,18 +208,18 @@ impl Plan {
             None => default_lead(&questions)
                 .ok_or_else(|| Error::Invalid("no question with outcomes is opened by every choice and read in a run: name the lead".into()))?,
         };
-        let names = outcomes_of(&questions, &lead.question);
-        if !questions
-            .iter()
-            .all(|qs| qs.iter().any(|q| q.template == lead.question))
-        {
-            return bad(format!("not every choice opens {}", lead.question));
-        }
-        if !names.contains(&lead.outcome) {
-            return bad(format!(
-                "{} is not an outcome of {}",
-                lead.outcome, lead.question
-            ));
+        let mut also: Vec<&QuestionTemplateId> = Vec::new();
+        for (i, qs) in questions.iter().enumerate() {
+            let ranked = ranked(ask, &lead, i);
+            if !qs.iter().any(|q| q.template == *ranked) {
+                return bad(format!("not every choice opens {ranked}"));
+            }
+            if !outcomes_of(&questions, ranked).contains(&lead.outcome) {
+                return bad(format!("{} is not an outcome of {ranked}", lead.outcome));
+            }
+            if *ranked != lead.question && !also.contains(&ranked) {
+                also.push(ranked);
+            }
         }
         for key in ask.weights.keys() {
             let Some((template, outcome)) = key.rsplit_once('/') else {
@@ -237,14 +256,24 @@ impl Plan {
             (NORMAL_WORDINGS, NORMAL_TIERS.to_vec())
         };
         // The lead is read by its predicate in every run: no named observer settles it.
-        let mut setup = SetupKey::for_template(schema, &lead.question, &[], None, None)
-            .map_err(Error::Invalid)?;
-        let voiced = setup.behaviours.iter().any(|b| b.form == VOICE.form);
-        if voiced {
-            setup.model = model;
-            setup.prompts = Some(format!("{}@{} x{wordings}", VOICE.form, VOICE.version));
-        }
-        let (weakest, subject_input) = weakest(world, &setup, subject, estimate)
+        let setup_of = |question: &QuestionTemplateId| {
+            let mut setup = SetupKey::for_template(schema, question, &[], None, None)
+                .map_err(Error::Invalid)?;
+            if setup.behaviours.iter().any(|b| b.form == VOICE.form) {
+                setup.model = model.clone();
+                setup.prompts = Some(format!("{}@{} x{wordings}", VOICE.form, VOICE.version));
+            }
+            Ok::<_, Error>(setup)
+        };
+        let setup = setup_of(&lead.question)?;
+        let also = also
+            .into_iter()
+            .map(setup_of)
+            .collect::<Result<Vec<_>, _>>()?;
+        let behaviours = std::iter::once(&setup)
+            .chain(&also)
+            .flat_map(|k| &k.behaviours);
+        let (weakest, subject_input) = weakest(world, behaviours, subject, estimate)
             .map_or((None, None), |(w, attr)| (Some(w), attr));
         Ok(Plan {
             frame: Frame {
@@ -259,6 +288,7 @@ impl Plan {
             questions,
             unread: unread.into_iter().collect(),
             lead,
+            also,
             timing: weakest
                 .as_ref()
                 .and_then(|input| Timing::for_subject(world, ask, input)),
@@ -290,8 +320,23 @@ impl Plan {
         world
     }
 
+    /// The set-up of every question the choices are ranked on, the lead's first.
+    pub fn setups(&self) -> impl Iterator<Item = &SetupKey> {
+        std::iter::once(&self.frame.setup).chain(&self.also)
+    }
+
+    /// Every behaviour an answer the choices are ranked on can depend on.
+    pub fn behaviours(&self) -> impl Iterator<Item = &BehaviourKey> {
+        self.setups().flat_map(|k| &k.behaviours)
+    }
+
+    /// The question choice `i` is ranked on: the lead's, or its candidate's own.
+    pub fn ranked(&self, i: usize) -> &QuestionTemplateId {
+        ranked(&self.ask, &self.lead, i)
+    }
+
     /// The world choice `i` plays in, in a variant: when the choice asks a candidate, the
-    /// `chance` of each behaviour of their kind that the lead depends on is their reply
+    /// `chance` of each behaviour of their kind that the ranking depends on is their reply
     /// rate. A run asks only that candidate, so no one else's reply is changed by it.
     pub fn world_for(&self, base: &World, variant: Variant, i: usize) -> World {
         let mut world = self.world(base, variant);
@@ -301,7 +346,7 @@ impl Plan {
         let Some(kind) = world.entities.get(&c.subject).map(|e| e.kind.clone()) else {
             return world;
         };
-        for b in &self.frame.setup.behaviours {
+        for b in self.behaviours() {
             if let Some(def) = world.schema.behaviours.get_mut(&b.behaviour)
                 && def.kind == kind
                 && def.params.contains_key("chance")
@@ -314,7 +359,7 @@ impl Plan {
     }
 
     /// What choice `i` is called in what the run set shows: its template, or
-    /// `template@person` when the choices ask different people.
+    /// `template@entity` when the choices ask different people or teams.
     pub fn name(&self, i: usize) -> ChoiceTemplateId {
         let c = &self.choices[i];
         if self.ask.candidates.is_empty() {
@@ -332,6 +377,18 @@ impl Plan {
         }
     }
 
+    /// The weights choice `i` is scored on: the ranking's, with the lead's question read
+    /// as the one this choice is ranked on.
+    pub fn weights_for(&self, i: usize) -> Vec<(QuestionTemplateId, String, f64)> {
+        let mut weights = self.weights();
+        for (question, _, _) in &mut weights {
+            if *question == self.lead.question {
+                *question = self.ranked(i).clone();
+            }
+        }
+        weights
+    }
+
     /// The weights the ranking uses.
     pub fn weights(&self) -> Vec<(QuestionTemplateId, String, f64)> {
         if self.ask.weights.is_empty() {
@@ -346,6 +403,14 @@ impl Plan {
             })
             .collect()
     }
+}
+
+/// The question choice `i` of `ask` is ranked on.
+fn ranked<'p>(ask: &'p Ask, lead: &'p Lead, i: usize) -> &'p QuestionTemplateId {
+    ask.candidates
+        .get(i)
+        .and_then(|c| c.question.as_ref())
+        .unwrap_or(&lead.question)
 }
 
 /// The named outcomes of a question, as any choice opens it.
@@ -383,17 +448,15 @@ fn default_lead(questions: &[Vec<Question>]) -> Option<Lead> {
     })
 }
 
-/// The assumed parameter the lead depends on that you are least sure of; the first by
+/// The assumed parameter the ranking depends on that you are least sure of; the first by
 /// name on a tie.
-fn weakest(
+fn weakest<'k>(
     world: &World,
-    setup: &SetupKey,
+    behaviours: impl Iterator<Item = &'k BehaviourKey>,
     subject: &kernel::nouns::Entity,
     estimate: Option<&AssumedRange>,
 ) -> Option<(Weakest, Option<String>)> {
-    setup
-        .behaviours
-        .iter()
+    behaviours
         .filter(|b| b.class == Grounding::Assumed)
         .filter_map(|b| {
             let def = world.schema.behaviours.get(&b.behaviour)?;
@@ -417,6 +480,7 @@ fn weakest(
                     best: attr.map_or(range.best, |(_, v)| v),
                     high: bounds.high,
                     sure: bounds.sure,
+                    measure: None,
                 },
                 attr.map(|(name, _)| name.to_owned()),
             ))

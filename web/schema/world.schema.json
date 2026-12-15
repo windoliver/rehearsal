@@ -180,12 +180,12 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 3,
+          "const": 7,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
           "$ref": "#/definitions/Text",
-          "description": "The graph in words, for a screen reader."
+          "description": "The groups in words, for a screen reader."
         },
         "start": {
           "anyOf": [
@@ -201,11 +201,15 @@
         "caps": {
           "$ref": "#/definitions/MapCaps"
         },
+        "importance": {
+          "$ref": "#/definitions/Importance"
+        },
         "groups": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/GraphGroup"
-          }
+          },
+          "description": "The one that had an entity first comes first, so a new group takes the next place."
         },
         "nodes": {
           "type": "array",
@@ -218,12 +222,24 @@
           "items": {
             "$ref": "#/definitions/GraphLink"
           },
-          "description": "Every confirmed link, then the pairs with the most records together."
+          "description": "Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common."
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The kinds of link there are, for a filter to name."
+        },
+        "hidden": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Links the filters in the address leave undrawn, in `links` or not."
         },
         "unlisted": {
           "type": "number",
           "minimum": 0,
-          "description": "The other pairs seen together. The card of each end still lists them."
+          "description": "The other pairs seen in records. The card of each end still lists them."
         },
         "contacts": {
           "type": "array",
@@ -238,9 +254,12 @@
         "description",
         "start",
         "caps",
+        "importance",
         "groups",
         "nodes",
         "links",
+        "relations",
+        "hidden",
         "unlisted",
         "contacts"
       ],
@@ -288,6 +307,16 @@
           "type": "number",
           "minimum": 0
         },
+        "group": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Entities drawn in a group before \"show all\"."
+        },
+        "outside": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Entities of other groups drawn at its edge."
+        },
         "attached": {
           "type": "number",
           "minimum": 0,
@@ -296,12 +325,12 @@
         "crowd": {
           "type": "number",
           "minimum": 0,
-          "description": "The most entities on one record that links each pair of them."
+          "description": "The most entities on one record, or with one thing in common, that links each pair of them."
         },
         "pairs": {
           "type": "number",
           "minimum": 0,
-          "description": "Pairs seen together in `links`."
+          "description": "Pairs seen in records in `links`."
         }
       },
       "required": [
@@ -314,12 +343,61 @@
         "page",
         "records",
         "topics",
+        "group",
+        "outside",
         "attached",
         "crowd",
         "pairs"
       ],
       "additionalProperties": false,
       "description": "How many of each thing a reader shows before it says how many more there are."
+    },
+    "Importance": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "$ref": "#/definitions/Text"
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "$ref": "#/definitions/Text"
+              },
+              "worth": {
+                "type": "number",
+                "minimum": 0,
+                "description": "The most it adds to the score."
+              },
+              "full": {
+                "$ref": "#/definitions/Text",
+                "description": "What it takes to add all of that."
+              }
+            },
+            "required": [
+              "counts",
+              "worth",
+              "full"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        }
+      },
+      "required": [
+        "about",
+        "signals",
+        "limits"
+      ],
+      "additionalProperties": false,
+      "description": "How the score works: what it counts and what it does not say. The server writes it."
     },
     "GraphGroup": {
       "type": "object",
@@ -352,6 +430,20 @@
         "quiet": {
           "type": "number",
           "minimum": 0
+        },
+        "inside": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "Its entities by place. The first `caps.group` are the active ones that matter most. A new one takes the next place, or that of the one it replaces there, so no other moves."
+        },
+        "outside": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The entities of other groups with a link into this one, placed the same way."
         }
       },
       "required": [
@@ -361,7 +453,9 @@
         "kinds",
         "entities",
         "active",
-        "quiet"
+        "quiet",
+        "inside",
+        "outside"
       ],
       "additionalProperties": false,
       "description": "The entities of one kind, or of the kinds a pack puts in one group."
@@ -375,6 +469,13 @@
         "name": {
           "$ref": "#/definitions/Text"
         },
+        "also": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The names of what was merged into it. A search finds it by these too."
+        },
         "kind": {
           "$ref": "#/definitions/Text",
           "description": "The kind without its pack's prefix, as the address of a card has it."
@@ -382,16 +483,6 @@
         "group": {
           "$ref": "#/definitions/Text",
           "description": "The id of its group."
-        },
-        "col": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid column, from 0."
-        },
-        "row": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid row, from 0."
         },
         "scored": {
           "type": "boolean",
@@ -415,12 +506,21 @@
           "minimum": 0,
           "maximum": 100
         },
+        "place": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Its place among them all by that score, from 1."
+        },
         "totals": {
           "$ref": "#/definitions/Totals"
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
+          "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
+        },
+        "since": {
+          "type": "string",
+          "description": "When its quiet counts from (`At`): its last record or, with none yet, when you added it or last changed it. A quiet entity is quiet since then."
         },
         "sources": {
           "type": "array",
@@ -438,14 +538,14 @@
         "name",
         "kind",
         "group",
-        "col",
-        "row",
         "scored",
         "local",
         "state",
         "score",
+        "place",
         "totals",
         "last",
+        "since",
         "sources"
       ],
       "additionalProperties": false
@@ -532,6 +632,10 @@
           "$ref": "#/definitions/Text",
           "description": "The link in words."
         },
+        "about": {
+          "type": "string",
+          "description": "What a link of this kind means."
+        },
         "known": {
           "$ref": "#/definitions/Known"
         },
@@ -547,25 +651,38 @@
           ]
         },
         "strength": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "weak",
-            "medium",
-            "strong",
-            null
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Strength"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "since": {
           "$ref": "#/definitions/Text",
-          "description": "When it began: the date you gave, or the first record with both."
+          "description": "When it began: the time you gave, the first record with both, when both were first on what they have in common, or when you drafted it."
         },
         "records": {
           "type": "number",
           "minimum": 0,
           "description": "Records that name both ends."
+        },
+        "common": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Common"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With no record that names both, this is what links them."
+        },
+        "drawn": {
+          "type": "boolean",
+          "description": "The filters in the address keep it. Without any, every link is drawn."
         }
       },
       "required": [
@@ -573,11 +690,14 @@
         "to",
         "kind",
         "label",
+        "about",
         "known",
         "direction",
         "strength",
         "since",
-        "records"
+        "records",
+        "common",
+        "drawn"
       ],
       "additionalProperties": false
     },
@@ -585,9 +705,39 @@
       "type": "string",
       "enum": [
         "confirmed",
-        "observed"
+        "observed",
+        "assumed"
       ],
-      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
+      "description": "How a link is known. You confirmed it, or both ends are on the same records or their records hold the same thing, and nothing more is claimed, or it is a draft you have neither confirmed nor ignored. Only confirmed links reach a simulation."
+    },
+    "Strength": {
+      "type": "string",
+      "enum": [
+        "weak",
+        "medium",
+        "strong"
+      ],
+      "description": "How strong you said a link is."
+    },
+    "Common": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "In words: \"same channel in 3 records\"."
+        },
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The records that hold it, without those that name both."
+        }
+      },
+      "required": [
+        "label",
+        "records"
+      ],
+      "additionalProperties": false,
+      "description": "What other records of two entities both hold: a file, a link address, a channel or a meeting series."
     },
     "Panel<Kinds>": {
       "anyOf": [
@@ -642,6 +792,12 @@
     "Kind": {
       "type": "object",
       "properties": {
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
         "about": {
           "type": "string"
         },
@@ -730,7 +886,7 @@
       "type": "object",
       "properties": {
         "text": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "tone": {
           "$ref": "#/definitions/Tone"
@@ -742,6 +898,81 @@
       ],
       "additionalProperties": false,
       "description": "A state badge: a word or two, with a tone."
+    },
+    "Line": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Text"
+        },
+        {
+          "$ref": "#/definitions/Rich"
+        }
+      ],
+      "description": "Text that may have a time or a quote inside it."
+    },
+    "Rich": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/Text"
+          },
+          {
+            "$ref": "#/definitions/Quote"
+          },
+          {
+            "$ref": "#/definitions/Moment"
+          },
+          {
+            "$ref": "#/definitions/Day"
+          }
+        ]
+      },
+      "description": "Text with quoted evidence and times inline: plain runs, quotes from a record and times."
+    },
+    "Quote": {
+      "type": "object",
+      "properties": {
+        "quote": {
+          "$ref": "#/definitions/Text",
+          "description": "The words as they appear in the record, without quotation marks."
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "Moment": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, written with its time of day."
+    },
+    "At": {
+      "type": "string",
+      "description": "When something happened, in UTC, or the day alone if that is all that is known. The server sends this and never words for it: the screen writes it in the reader's zone.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}Z)?$"
+    },
+    "Day": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, of which only the day is written."
     },
     "Tone": {
       "type": "string",
@@ -792,18 +1023,52 @@
     "Found": {
       "type": "object",
       "properties": {
+        "things": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DraftedThing"
+          }
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SaidStatus"
+          }
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IdentifierSuggestion"
+          }
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/Text"
+            }
+          }
+        },
         "items": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/Proposal"
           }
         },
+        "held": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Proposal"
+          },
+          "description": "One-way addresses are decided on individually."
+        },
         "merges": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/Proposal"
           },
-          "description": "Merge proposals: the same thing twice."
+          "description": "The same thing twice: merge proposals, and names that are alike."
         },
         "unclassified": {
           "type": "array",
@@ -811,12 +1076,169 @@
             "$ref": "#/definitions/Proposal"
           },
           "description": "Things that fit no kind."
+        },
+        "leads": {
+          "type": "object",
+          "properties": {
+            "missing_link": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "not_in_world": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "much_depends": {
+              "$ref": "#/definitions/LeadList"
+            },
+            "should_talk": {
+              "$ref": "#/definitions/LeadList"
+            }
+          },
+          "required": [
+            "missing_link",
+            "not_in_world",
+            "much_depends",
+            "should_talk"
+          ],
+          "additionalProperties": false,
+          "description": "Recurring names are in `items`, so `not_in_world` has the subjects and files."
         }
       },
       "required": [
         "items",
         "merges",
-        "unclassified"
+        "unclassified",
+        "leads"
+      ],
+      "additionalProperties": false
+    },
+    "DraftedThing": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        },
+        "summary": {
+          "$ref": "#/definitions/Text",
+          "description": "In the words of one of its records."
+        },
+        "count": {
+          "type": "number",
+          "description": "The records behind it.",
+          "minimum": 2
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Identifier"
+          },
+          "description": "Adding it ties these to it."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "summary",
+        "count",
+        "identifiers"
+      ],
+      "additionalProperties": false,
+      "description": "A thing that two or more records name, drafted by an agent or a model (issue 184)."
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "SaidStatus": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "entity": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "status": {
+          "$ref": "#/definitions/Text"
+        },
+        "at": {
+          "$ref": "#/definitions/At"
+        },
+        "quote": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "entity",
+        "name",
+        "status",
+        "at",
+        "quote",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "What a record said of an entity on its day, for you to confirm (issue 184)."
+    },
+    "IdentifierSuggestion": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "count": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "count",
+        "field",
+        "id",
+        "source",
+        "value"
       ],
       "additionalProperties": false
     },
@@ -825,6 +1247,10 @@
       "properties": {
         "id": {
           "$ref": "#/definitions/Text"
+        },
+        "review": {
+          "type": "string",
+          "description": "Identifies the version shown in a review of one kind."
         },
         "identifier": {
           "type": "string"
@@ -859,6 +1285,146 @@
         "detail"
       ],
       "additionalProperties": false
+    },
+    "LeadList": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "first": {
+          "type": "number",
+          "description": "How many to draw before \"Show all\".",
+          "minimum": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FoundLead"
+          },
+          "description": "The most important ones first."
+        }
+      },
+      "required": [
+        "total",
+        "first",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "FoundLead": {
+      "type": "object",
+      "properties": {
+        "lead": {
+          "type": "string",
+          "enum": [
+            "missing_link",
+            "not_in_world",
+            "much_depends",
+            "should_talk"
+          ]
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Named"
+          }
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is not in World yet, in the words of the records."
+        },
+        "count": {
+          "type": "number",
+          "minimum": 0
+        },
+        "why": {
+          "$ref": "#/definitions/Text"
+        },
+        "said": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/At"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The newest statement about what much depends on. Null for another lead, or with none."
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/At"
+              },
+              "kind": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The newest records behind it."
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "count",
+        "entities",
+        "id",
+        "lead",
+        "name",
+        "records",
+        "said",
+        "why"
+      ],
+      "additionalProperties": false,
+      "description": "A lead the map counts (issue 170). Its `id` opens its records, and Ignore takes it."
+    },
+    "Named": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "kind": {
+          "$ref": "#/definitions/Text"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "An entity by name, where an answer points to it."
     },
     "Panel<Packs>": {
       "anyOf": [
@@ -1068,6 +1634,13 @@
         "id": {
           "$ref": "#/definitions/Text"
         },
+        "alike": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Alike"
+          },
+          "description": "The entities this draft may already be. It waits for a choice on each."
+        },
         "input": {
           "type": "object",
           "properties": {
@@ -1087,6 +1660,12 @@
               "type": "array",
               "items": {
                 "$ref": "#/definitions/Text"
+              }
+            },
+            "identifiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Identifier"
               }
             },
             "from": {
@@ -1128,6 +1707,53 @@
         "sources"
       ],
       "additionalProperties": false
+    },
+    "Alike": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "draft": {
+          "$ref": "#/definitions/Text"
+        },
+        "entity": {
+          "$ref": "#/definitions/Text"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "other": {
+          "$ref": "#/definitions/Text"
+        },
+        "other_name": {
+          "$ref": "#/definitions/Text"
+        },
+        "why": {
+          "$ref": "#/definitions/Text"
+        },
+        "detail": {
+          "$ref": "#/definitions/Text"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "entity",
+        "name",
+        "other",
+        "other_name",
+        "why",
+        "detail",
+        "actions"
+      ],
+      "additionalProperties": false,
+      "description": "Two names that may be one thing, with the choices you have."
     },
     "InterviewMode": {
       "type": "string",
@@ -1273,7 +1899,7 @@
       "type": "object",
       "properties": {
         "title": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "detail": {
           "$ref": "#/definitions/Rich"
@@ -1288,33 +1914,6 @@
       ],
       "additionalProperties": false,
       "description": "One entry of a plain list: a bold line and the detail under it."
-    },
-    "Rich": {
-      "type": "array",
-      "items": {
-        "anyOf": [
-          {
-            "$ref": "#/definitions/Text"
-          },
-          {
-            "$ref": "#/definitions/Quote"
-          }
-        ]
-      },
-      "description": "Text with quoted evidence inline: plain runs and quotes from a record."
-    },
-    "Quote": {
-      "type": "object",
-      "properties": {
-        "quote": {
-          "$ref": "#/definitions/Text",
-          "description": "The words as they appear in the record, without quotation marks."
-        }
-      },
-      "required": [
-        "quote"
-      ],
-      "additionalProperties": false
     }
   },
   "$id": "world.schema.json",

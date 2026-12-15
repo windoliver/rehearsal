@@ -50,6 +50,14 @@ impl ContextItems {
     /// Append these figures to the Entity card's existing “Between you” panel.
     /// Each direction has one label, even when it covers several promises.
     pub fn between(self, db: &Db, entity: &EntityId) -> Result<Vec<Figure>, StoreError> {
+        let figure = |(label, said): (&str, String)| Figure {
+            label: label.into(),
+            value: said.into(),
+        };
+        Ok(self.owed(db, entity)?.into_iter().map(figure).collect())
+    }
+
+    fn owed(self, db: &Db, entity: &EntityId) -> Result<Vec<(&'static str, String)>, StoreError> {
         let Self::Registered(read) = self else {
             return Ok(Vec::new());
         };
@@ -68,10 +76,7 @@ impl ContextItems {
         Ok([("You owe", outgoing), ("Owed to you", incoming)]
             .into_iter()
             .filter(|(_, sentences)| !sentences.is_empty())
-            .map(|(label, sentences)| Figure {
-                label: label.into(),
-                value: sentences.join(" · "),
-            })
+            .map(|(label, sentences)| (label, sentences.join(" · ")))
             .collect())
     }
 
@@ -88,13 +93,13 @@ impl ContextItems {
             return Ok(link.to_string());
         }
         let mut text = base_card()?;
-        for row in self.between(db, entity)? {
+        for (label, said) in self.owed(db, entity)? {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
             }
-            text.push_str(&row.label);
+            text.push_str(label);
             text.push_str("  ");
-            text.push_str(&row.value);
+            text.push_str(&said);
         }
         Ok(text)
     }

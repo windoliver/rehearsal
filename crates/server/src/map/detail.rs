@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::join::Part;
 use super::records::{self, Places};
-use super::{CAPS, Known, Model, Node, day, plain, rank, seen_together};
+use super::{CAPS, Common, Known, Link, Model, Node, plain, rank, when};
 use crate::Shared;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -24,7 +24,8 @@ pub struct Entity {
     /// Why it ranks where it does, in counts.
     pub why: String,
     pub details: Details,
-    /// Seen together first, then the links you confirmed.
+    /// Those waiting for you first, then those seen together, then the links you confirmed,
+    /// then those with only something in common.
     pub links: Vec<Linked>,
     /// Its newest records.
     pub recent: Vec<Recent>,
@@ -78,12 +79,24 @@ pub struct Linked {
     /// What kind of link it is.
     pub relation: String,
     pub label: String,
+    /// What a link of this kind means.
+    pub about: String,
     pub incoming: bool,
     pub known: Known,
     pub direction: Option<String>,
     pub strength: Option<String>,
     pub since: String,
     pub records: usize,
+    pub common: Option<Common>,
+    /// The filters in the address keep it.
+    pub drawn: bool,
+}
+
+impl Linked {
+    /// The records that name both ends, then those that hold what the two have in common.
+    pub(super) fn weight(&self) -> (usize, usize) {
+        (self.records, self.common.as_ref().map_or(0, |c| c.records))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -103,7 +116,8 @@ pub struct Topic {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Observation {
-    pub when: String,
+    /// When you sent the message it answered.
+    pub sent: Time,
     pub then: String,
 }
 
@@ -123,7 +137,7 @@ pub(super) fn excerpt(raw: &str, n: usize) -> String {
     s
 }
 
-fn sentence(s: &str) -> String {
+pub(super) fn sentence(s: &str) -> String {
     let mut chars = s.chars();
     chars
         .next()
@@ -217,7 +231,7 @@ fn response(sent: &Event, reply: &Event) -> Option<Observation> {
         format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
     };
     Some(Observation {
-        when: format!("I sent a message on {}", day(sent.at)),
+        sent: sent.at,
         then: format!("Replied {delay} later in the same thread"),
     })
 }
@@ -227,17 +241,17 @@ impl<'a> Model<'a> {
     pub fn entity(&self, s: &Shared, i: &Intake<'_>, id: &str) -> Result<Entity> {
         let node = self.map.nodes.iter().find(|n| n.id == id);
         let node = node.context("No such entity")?.clone();
-        let mut newest: Vec<(&Event, Recent)> = vec![];
-        let mut happened: BTreeMap<&EventType, (usize, Time)> = BTreeMap::new();
+        let mut newest: Vec<(&Event, &Part, Recent)> = vec![];
+        let mut happened: BTreeMap<&EventType, (usize, String)> = BTreeMap::new();
         let mut mine: Vec<Event> = vec![];
         for (e, parties) in self.records.iter().zip(&self.parties) {
             let Some(part) = parties.get(id) else {
                 continue;
             };
             if !is_record_type(&e.kind) {
-                let (count, last) = happened.entry(&e.kind).or_insert((0, e.at));
+                let (count, last) = happened.entry(&e.kind).or_default();
                 *count += 1;
-                *last = (*last).max(e.at);
+                *last = when(e).max(std::mem::take(last));
                 // The attributes below read the events that name this entity. One that
                 // names it by a key, or by an id since merged into it, names it too.
                 let mut e = e.clone();
@@ -246,17 +260,17 @@ impl<'a> Model<'a> {
                 }
                 mine.push(e);
             }
-            if self.source_of(e).is_some() || !part.exchange(e) {
+            if self.source_of(e).is_some() || !part.evidence(e) {
                 continue;
             }
             for item in recent(i, e, part, subject(e)) {
-                let at = newest.partition_point(|(prior, _)| prior.at >= e.at);
-                newest.insert(at, (e, item));
+                let at = newest.partition_point(|(prior, ..)| prior.at >= e.at);
+                newest.insert(at, (e, part, item));
                 newest.truncate(CAPS.records);
             }
         }
         let observation = match &newest[..] {
-            [latest, before, ..] => response(before.0, latest.0),
+            [(latest, Part::Received, _), (before, Part::Sent, _), ..] => response(before, latest),
             _ => None,
         };
         let mut topics = self.topics_of(id);
@@ -266,9 +280,9 @@ impl<'a> Model<'a> {
             why: rank::why(signals, *place, self.map.nodes.len()),
             details: details(i, &self.tuning, &node, &happened, &mine, s.now()),
             links: self.links_of(i, id),
-            places: records::places(&self.records_of(id)),
+            places: records::places(&self.records_of(id, None)),
             node,
-            recent: newest.into_iter().map(|(_, item)| item).collect(),
+            recent: newest.into_iter().map(|(_, _, item)| item).collect(),
             topics,
             observation,
         })
@@ -277,9 +291,9 @@ impl<'a> Model<'a> {
     /// The subjects of its exchanges, most used first.
     pub(super) fn topics_of(&self, id: &str) -> Vec<Topic> {
         let mut topics: BTreeMap<String, usize> = BTreeMap::new();
-        for (e, part) in self.records_of(id) {
+        for (e, part) in self.records_of(id, None) {
             let title = subject(e);
-            if part.exchange(e) && !title.is_empty() {
+            if part.evidence(e) && !title.is_empty() {
                 *topics.entry(title).or_default() += 1;
             }
         }
@@ -292,67 +306,42 @@ impl<'a> Model<'a> {
     }
 
     pub(super) fn links_of(&self, i: &Intake<'_>, id: &str) -> Vec<Linked> {
-        let end = |other: &str| {
+        let linked = |l: &Link| {
+            let other = if l.to == id { &l.from } else { &l.to };
             let p = &i.profiles[other];
-            (
-                p.name.clone(),
-                super::kind_name(p.entity.kind.as_str()).to_owned(),
-            )
+            Linked {
+                id: other.clone(),
+                name: p.name.clone(),
+                kind: super::kind_name(p.entity.kind.as_str()).to_owned(),
+                relation: l.kind.clone(),
+                label: l.label.clone(),
+                about: l.about.clone(),
+                incoming: l.known != Known::Observed && l.to == id,
+                known: l.known,
+                direction: l.direction.clone(),
+                strength: l.strength.clone(),
+                since: l.since.clone(),
+                records: l.records,
+                common: l.common.clone(),
+                drawn: l.drawn,
+            }
         };
-        let mut out: Vec<Linked> = self
-            .map
-            .links
-            .iter()
+        let listed = self.map.links.iter();
+        let mut out: Vec<Linked> = listed
             .filter(|l| l.from == id || l.to == id)
-            .map(|l| {
-                let confirmed = l.known == Known::Confirmed;
-                let incoming = confirmed && l.to == id;
-                let other = if l.to == id { &l.from } else { &l.to };
-                let (name, kind) = end(other);
-                Linked {
-                    id: other.clone(),
-                    name,
-                    kind,
-                    relation: l.kind.clone(),
-                    label: l.label.clone(),
-                    incoming,
-                    known: l.known,
-                    direction: l.direction.clone(),
-                    strength: l.strength.clone(),
-                    since: l.since.clone(),
-                    records: l.records,
-                }
-            })
+            .map(linked)
             .collect();
         // The whole map leaves some pairs out. Here there is one side, so each of them has
         // room.
-        for (a, b) in self.unlisted.iter().filter(|(a, b)| *a == id || *b == id) {
-            let other = if *a == id { b } else { a };
-            let (name, kind) = end(other);
-            let pair = &self.pairs[&(*a, *b)];
-            out.push(Linked {
-                id: (*other).to_owned(),
-                name,
-                kind,
-                relation: super::SEEN.into(),
-                label: seen_together(pair.records),
-                incoming: false,
-                known: Known::Observed,
-                direction: None,
-                strength: None,
-                since: pair.since.to_string(),
-                records: pair.records,
-            });
-        }
-        out.sort_by(|a, b| {
-            let first = |l: &Linked| l.known == Known::Confirmed;
-            first(a).cmp(&first(b)).then_with(|| {
-                if first(a) {
-                    std::cmp::Ordering::Equal
-                } else {
-                    a.id.cmp(&b.id)
-                }
-            })
+        let unlisted = self.unlisted.iter().filter(|(a, b)| *a == id || *b == id);
+        out.extend(unlisted.map(|(a, b)| linked(&self.seen(a, b))));
+        // Links you stated keep the order you made them in. Of those only seen, the ones to
+        // what matters most lead, because the screen draws the first few.
+        out.sort_by_key(|l| match (l.known, l.records) {
+            (Known::Assumed, _) => (0, 0),
+            (Known::Confirmed, _) => (2, 0),
+            (Known::Observed, 0) => (3, self.standing[&l.id].1),
+            (Known::Observed, _) => (1, self.standing[&l.id].1),
         });
         out
     }
@@ -366,6 +355,7 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
         Part::Sent => "Sent",
         Part::Received => "Received",
         Part::Invited => "Meeting",
+        Part::Subject => "Message",
         Part::Named if kind == MESSAGE => "Message",
         Part::Named if kind == EVENT => "Meeting",
         Part::Named if kind == DOCUMENT => "Document",
@@ -387,7 +377,7 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
         .rev()
         .take(CAPS.records)
         .map(|line| Recent {
-            at: e.at.to_string(),
+            at: when(e),
             source: intake::sources(e).into_iter().next().unwrap_or_default(),
             direction: direction.into(),
             title: title.clone(),
@@ -404,7 +394,7 @@ fn details(
     i: &Intake<'_>,
     tuning: &Tuning,
     node: &Node,
-    happened: &BTreeMap<&EventType, (usize, Time)>,
+    happened: &BTreeMap<&EventType, (usize, String)>,
     mine: &[Event],
     now: Time,
 ) -> Details {
@@ -457,16 +447,14 @@ fn details(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(|id| {
-            let (count, last) = happened
-                .get(id)
-                .map_or((0, None), |(n, at)| (*n, Some(*at)));
+            let (count, last) = happened.get(id).cloned().unwrap_or_default();
             let def = i.schema.event_types.get(id);
             Happened {
                 kind: id.to_string(),
                 name: plain(id.as_str()),
                 about: def.map(|d| d.about.clone()).unwrap_or_default(),
                 count,
-                last: last.map(day).unwrap_or_default(),
+                last,
             }
         })
         .collect();

@@ -340,7 +340,8 @@ fn terminal_shows_every_tile(view: &Json, table: &str) {
         let (label, value, note) = (
             t["label"].as_str().unwrap(),
             t["value"].as_str().unwrap(),
-            t["note"].as_str().unwrap(),
+            // The only time in a tile's note is when the next forecast is due.
+            t["note"].as_str().unwrap_or("next due "),
         );
         let line = table
             .lines()
@@ -350,7 +351,13 @@ fn terminal_shows_every_tile(view: &Json, table: &str) {
         let after = rest
             .strip_prefix(value)
             .unwrap_or_else(|| panic!("{label} is not {value} in: {line}"));
-        assert_eq!(after.trim(), note, "{line}");
+        if t["note"].is_array() {
+            assert!(t["note"][1]["at"].is_string(), "{t}");
+            assert!(after.trim().starts_with(note), "{line}");
+            assert!(!after.contains('Z'), "the time is written out: {line}");
+        } else {
+            assert_eq!(after.trim(), note, "{line}");
+        }
     }
 }
 
@@ -566,4 +573,48 @@ fn with_only_numbers_scored_there_is_no_brier_score_to_show() {
         )
     );
     terminal_shows_every_tile(&view, &table);
+}
+
+/// #203. The screen writes money in its currency's format, so a row carries each amount
+/// exact, the best baseline's too. The terminal prints them as they are.
+#[test]
+fn a_money_row_carries_its_exact_amounts_and_the_terminal_prints_them() {
+    let db = folder("money");
+    let l = Ledger { db: &db };
+    let usd = |amount: &str| -> Distribution {
+        serde_json::from_value(serde_json::json!({
+            "decimal": {"unit": "USD", "points": ([amount; 5])}
+        }))
+        .unwrap()
+    };
+    let f = l.forecast(
+        "fx/balance-v1",
+        "everyday",
+        AnswerShape::Number {
+            unit: "decimal:USD".into(),
+        },
+        usd("6845.30"),
+        t("2026-12-08T09:00:00Z"),
+    );
+    let found = serde_json::json!({"unit": "USD", "amount": "6535.15"});
+    l.settle(
+        &f,
+        serde_json::from_value(found).unwrap(),
+        t("2026-12-09T10:00:00Z"),
+        None,
+        [usd("6000"), usd("6500"), usd("6845.30")],
+    );
+
+    let (view, table) = screen_and_terminal(&db, t("2026-12-10T12:00:00Z"));
+    assert_eq!(
+        rows(&view)[0]["money"],
+        serde_json::json!({
+            "unit": "USD", "outcome": "6535.15", "score": "155.075",
+            "best": {"name": "past frequency", "score": "17.575"},
+        })
+    );
+    assert!(
+        table.contains("155.075 USD · best baseline 17.575 USD (past frequency)"),
+        "{table}"
+    );
 }

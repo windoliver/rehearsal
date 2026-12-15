@@ -1,6 +1,7 @@
 //! Attribute changes by the settlement, forecast or cited evidence that
 //! actually moved a row. Sharing a subject or date is insufficient.
 use super::*;
+use crate::views::{Part, Words};
 use std::collections::BTreeMap;
 use store::{
     Db,
@@ -17,7 +18,7 @@ pub(super) fn present(db: &Db, table: &str) -> Result<bool> {
     })?)
 }
 
-pub(crate) fn detection(db: &Db, now: Time) -> Result<Option<String>> {
+pub(crate) fn detection(db: &Db, now: Time) -> Result<Option<Words>> {
     if !situations::present(db)? {
         return Ok(None);
     }
@@ -39,7 +40,8 @@ pub(crate) fn detection(db: &Db, now: Time) -> Result<Option<String>> {
             "deadline" => "The deadline passed without a match, so the choice was do nothing.",
             _ => "You confirmed this choice in the app.",
         };
-        format!("{} · {}. {why}", format::moment(Time(at), now), choice.unwrap_or_else(|| "Other".into()))
+        let choice = choice.unwrap_or_else(|| "Other".into());
+        Words::Parts(vec![Part::At { at: Time(at) }, format!(" · {choice}. {why}").into()])
     }))
 }
 
@@ -119,9 +121,9 @@ pub(crate) fn changes(
         .collect())
 }
 
-pub(super) fn week(db: &Db, ledger: &Ledger, now: Time) -> Result<Vec<String>> {
+pub(super) fn week(db: &Db, ledger: &Ledger, now: Time) -> Result<Vec<Words>> {
     let from = now.0 - 7 * 86400;
-    let mut changes: Vec<String> = db.read_sql(|c| {
+    let said: Vec<String> = db.read_sql(|c| {
         let mut q = c.prepare(
             "SELECT a.about || ' · ' || a.behaviour || ' · ' || m.why
             FROM memory_changes m JOIN memory_claims a USING(belief)
@@ -129,6 +131,7 @@ pub(super) fn week(db: &Db, ledger: &Ledger, now: Time) -> Result<Vec<String>> {
         )?;
         q.query_map(params![from, now.0], |r| r.get(0))?.collect()
     })?;
+    let mut changes: Vec<Words> = said.into_iter().map(Words::from).collect();
     for correction in ledger
         .corrections()
         .iter()
@@ -139,12 +142,12 @@ pub(super) fn week(db: &Db, ledger: &Ledger, now: Time) -> Result<Vec<String>> {
             .iter()
             .find(|f| f.id == correction.forecast)
         {
-            changes.push(format!(
-                "{} · {} · corrected {}",
-                f.question.subject,
-                f.question.template,
-                format::moment(correction.recorded_at, now)
-            ));
+            let what = format!(
+                "{} · {} · corrected ",
+                f.question.subject, f.question.template
+            );
+            let at = correction.recorded_at;
+            changes.push(Words::Parts(vec![what.into(), Part::At { at }]));
         }
     }
     Ok(changes)
@@ -169,6 +172,7 @@ fn a_detected_choice_describes_the_message_without_its_storage_key() {
     })
     .unwrap();
     let line = detection(&db, Time(20)).unwrap().unwrap();
+    let line = serde_json::to_string(&line).unwrap();
     assert!(
         line.contains("sent message") && !line.contains(&key),
         "{line}"

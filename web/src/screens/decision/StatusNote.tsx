@@ -3,7 +3,15 @@ import { Section, useRemote } from "./shared";
 import { Citation, type Source } from "./Citation";
 
 /** What `GET /status-note` returns (issue 137). */
-type Note = { limit: number; order: string; left_out: number; text: string; sources: (Source | null)[] };
+type Note = {
+  limit: number;
+  order: string;
+  left_out: number;
+  text: string;
+  sources: (Source | null)[];
+  /** The record key behind each numbered source, for the closed disclosure. */
+  keys?: string[];
+};
 
 /** Rows for a browser that cannot size the box to its text: each line, wrapped at about
  * the narrow column's width. */
@@ -71,7 +79,11 @@ export function StatusNote() {
             {note.left_out} more {note.left_out === 1 ? "line is" : "lines are"} left out, past the limit of {note.limit}.
           </p>
         )}
-        <p className="src">{note.order}</p>
+        <details className="src" style={{ overflowWrap: "anywhere" }}>
+          <summary>Order and sources</summary>
+          <p>{note.order}</p>
+          {note.keys?.map((id, i) => <p key={id}>Source {i + 1} · <code>{id}</code></p>)}
+        </details>
       </div>
     </Section>
   );

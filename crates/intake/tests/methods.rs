@@ -1,11 +1,16 @@
 //! #28. Guidance can be scored, but cannot manufacture evidence.
 #[path = "../../learn/tests/support/mod.rs"]
 mod support;
-use intake::methods::{Compiled, Library, Origin, Source, State};
+use intake::methods::{Catalog, ClaimTie, Compiled, Library, Origin, Source, State, Statement};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::schema::{Grounding, load_pack};
 use scoring::ledger::PAST_FREQUENCY;
 use support::*;
+
+fn people_catalog() -> Catalog {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people");
+    Catalog::from_packs(&[load_pack(&path, &[]).unwrap()])
+}
 
 #[test]
 fn only_verbatim_passages_are_records_and_claims_never_supply_evidence() {
@@ -24,13 +29,9 @@ fn only_verbatim_passages_are_records_and_claims_never_supply_evidence() {
     assert!(draft.iter().all(|s| s.state == State::Draft
         && s.passage.as_ref().is_some_and(|p| text.contains(p))
         && s.compiled.is_none()));
-    let packs = [load_pack(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people"),
-        &[],
-    )
-    .unwrap()];
-    let catalog = intake::methods::Catalog::from_packs(&packs);
+    let catalog = people_catalog();
     let claim = lib.accept(&draft[0].id, &catalog, None).unwrap();
+    assert_eq!(claim.state, State::Note);
     let Some(Compiled::Claim(b)) = claim.compiled else {
         panic!()
     };
@@ -104,7 +105,11 @@ fn a_use_counts_once_at_settlement_and_the_tenth_can_retire_a_statement() {
         .remove(0);
     let f = forecast(REPLY, MAYA, now, now.plus(days(1)), yes_no(0.5), vec![]);
     assert!(lib.used(&s.id, &f.id).is_err());
-    lib.accept(&s.id, &Default::default(), None).unwrap();
+    let catalog = people_catalog();
+    lib.accept(&s.id, &catalog, None).unwrap();
+    assert!(lib.used(&s.id, &f.id).is_err());
+    lib.set_tie(&s.id, &catalog, Some(ClaimTie::Kind(PERSON.into())))
+        .unwrap();
     for i in 1..=10 {
         let at = now.plus(days(i));
         let f = forecast(REPLY, MAYA, now, at, yes_no(0.5), vec![]);
@@ -131,6 +136,7 @@ fn a_use_counts_once_at_settlement_and_the_tenth_can_retire_a_statement() {
     }
     let lib = Library::new(&db, now.plus(days(11)));
     assert!(lib.used(&s.id, &f.id).is_err());
+    assert!(lib.set_tie(&s.id, &catalog, None).is_err());
     let s = lib.statements().unwrap().remove(0);
     assert_eq!((s.helped, s.harmed), (3, 7));
 }
@@ -287,6 +293,74 @@ fn section_limits_leave_room_for_late_chapters_and_keep_document_order() {
     assert_eq!(rows[199].text, "Ask for update 40-5.");
 }
 
+/// #190, point 2: a guide with more sections than one review takes still drafts points in
+/// every chapter, also when the chapters sit under the parts of a book.
+#[test]
+fn a_guide_with_more_than_200_sections_drafts_points_in_every_chapter() {
+    const CHAPTERS: usize = 30;
+    for parts in [0, 3] {
+        let db = folder("every-chapter");
+        let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+        let level = if parts > 0 { "##" } else { "#" };
+        let mut text = String::new();
+        for c in 0..CHAPTERS {
+            if parts > 0 && c % (CHAPTERS / parts) == 0 {
+                text += &format!("# Part {c}\n");
+            }
+            text += &format!("{level} Round {c}\n");
+            for s in 1..=9 {
+                text += &format!("{level}# Step {s}\nAsk for update {c}-{s}.\n");
+            }
+        }
+        let rows = lib.draft(guide(&text)).unwrap();
+        assert_eq!(rows.len(), 200, "{parts} parts");
+        let drafted: Vec<(usize, usize)> = rows
+            .iter()
+            .map(|r| r.text.strip_prefix("Ask for update ").unwrap())
+            .map(|r| r.trim_end_matches('.').split_once('-').unwrap())
+            .map(|(c, s)| (c.parse().unwrap(), s.parse().unwrap()))
+            .collect();
+        assert!(drafted.is_sorted(), "{parts} parts: the document's order");
+        for c in 0..CHAPTERS {
+            let points = drafted.iter().filter(|(round, _)| *round == c).count();
+            assert!(
+                (6..=7).contains(&points),
+                "{parts} parts, round {c}: {points}"
+            );
+        }
+    }
+}
+
+/// #190, points 1 and 2: a web page has headings of its own beside the title of the guide.
+/// The chapters are the headings under that title, as they are when it stands alone.
+#[test]
+fn the_title_of_a_guide_is_not_a_chapter_when_the_page_has_other_headings() {
+    let db = folder("page-title");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let mut text = "# Menu\nAsk for a map.\n# Handbook\nAsk for a copy.\n".to_owned();
+    for c in 1..=3 {
+        text += &format!("## Round {c}\nAsk who leads {c}.\n");
+        for s in 1..=4 {
+            text += &format!("### Step {s}\nAsk for update {c}-{s}.\n");
+        }
+    }
+    text += "# Contact\nAsk for a call.";
+    let rows = lib.draft(guide(&text)).unwrap();
+    let at = |r: &Statement| (r.chapter.clone().unwrap(), r.section.clone());
+    assert_eq!(rows.len(), 18);
+    assert_eq!(at(&rows[0]), ("Menu".into(), None));
+    assert_eq!(at(&rows[1]), ("Handbook".into(), None));
+    assert_eq!(at(&rows[2]), ("Round 1".into(), None));
+    assert_eq!(at(&rows[16]), ("Round 3".into(), Some("Step 4".into())));
+    assert_eq!(at(&rows[17]), ("Contact".into(), None));
+    // Chapters of their own keep their names, however their sections nest.
+    let chapters =
+        "# Calls\n## Plan\n### First\nAsk once.\n# Notes\n## Plan\n### First\nAsk twice.";
+    let rows = lib.draft(guide(chapters)).unwrap();
+    assert_eq!(at(&rows[0]), ("Calls".into(), Some("Plan / First".into())));
+    assert_eq!(at(&rows[1]), ("Notes".into(), Some("Plan / First".into())));
+}
+
 #[test]
 fn questions_need_a_count_or_a_resolution_rule_even_with_a_measure_label() {
     use intake::methods::Kind;
@@ -386,9 +460,16 @@ fn revised_guides_keep_reviewed_wording_and_notes_but_replace_obsolete_guidance(
             "# Calls\n## First\nClaim: Names help.\nAsk once.\nClaim: Wait a week.\nOld draft.",
         ))
         .unwrap();
-    let cat = Default::default();
-    lib.accept_review(&old[0].id, &cat, None, None, Some("Use a name."))
-        .unwrap();
+    let cat = people_catalog();
+    lib.accept_review(
+        &old[0].id,
+        &cat,
+        None,
+        None,
+        Some("Use a name."),
+        Some(ClaimTie::Kind(PERSON.into())),
+    )
+    .unwrap();
     lib.accept(&old[1].id, &cat, None).unwrap();
     lib.accept(&old[2].id, &cat, None).unwrap();
     let changed = "# Calls\n## Next\nClaim: Wait two days.\nAsk once.\nClaim: **Names** help.";
@@ -402,9 +483,47 @@ fn revised_guides_keep_reviewed_wording_and_notes_but_replace_obsolete_guidance(
     assert_eq!(rows[2].id, old[0].id);
     assert_eq!(rows[2].text, "Use a name.");
     assert_eq!(rows[2].state, State::InUse);
+    assert!(matches!(&rows[2].tie, Some(ClaimTie::Kind(id)) if id.as_str() == PERSON));
     assert!(matches!(rows[2].compiled, Some(Compiled::Claim(_))));
     assert_eq!(rows[2].section.as_deref(), Some("Next"));
     assert!(lib.accept(&old[3].id, &cat, None).is_err());
+}
+
+/// #190, point 5, for a guide whose text is the same: points drafted before every chapter
+/// had its turn can be drafted again, and what you reviewed stays reviewed.
+#[test]
+fn an_unchanged_guide_is_drafted_again_only_when_that_gives_other_points() {
+    let db = folder("again");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let text =
+        "# Calls\n## First\nAsk once.\nCall at noon.\n# Notes\n## Next\nAsk twice.\nCall back.";
+    // An earlier selection that stopped at the first chapter.
+    let first = ["Ask once.", "Call at noon."].map(|passage| {
+        serde_json::json!({"chapter":"Calls", "section":"First", "passage":passage, "kind":"move", "text":passage})
+    });
+    let first = serde_json::from_value(serde_json::json!(first)).unwrap();
+    let old = lib.draft_points(guide(text), Some(first)).unwrap();
+    lib.accept(&old[0].id, &people_catalog(), None).unwrap();
+    lib.reject(&old[1].id).unwrap();
+
+    let rows = lib.draft(guide(text)).unwrap();
+    let states: Vec<_> = rows.iter().map(|r| (r.text.as_str(), r.state)).collect();
+    assert_eq!(
+        states,
+        [
+            ("Ask once.", State::Note),
+            ("Call at noon.", State::Rejected),
+            ("Ask twice.", State::Draft),
+            ("Call back.", State::Draft),
+        ]
+    );
+    assert_eq!((&rows[0].id, &rows[1].id), (&old[0].id, &old[1].id));
+
+    // Nothing is left to add, whatever you review in the meantime.
+    lib.reject(&rows[2].id).unwrap();
+    let again = lib.draft(guide(text)).unwrap_err().to_string();
+    assert!(again.contains("already in the library"), "{again}");
+    assert_eq!(lib.statements().unwrap().len(), 4);
 }
 
 #[test]
@@ -431,7 +550,15 @@ fn revised_agent_guide_keeps_a_citation_outside_the_new_selection_and_its_ledger
         .unwrap()
     };
     let old = submit(&lib, "# Calls\n## Notes\nA reply can help.", "A reply");
-    lib.accept(&old[0].id, &Default::default(), None).unwrap();
+    lib.accept_review(
+        &old[0].id,
+        &people_catalog(),
+        None,
+        None,
+        None,
+        Some(ClaimTie::Kind(PERSON.into())),
+    )
+    .unwrap();
     let at = now.plus(days(1));
     let f = forecast(REPLY, MAYA, now, at, yes_no(0.5), vec![]);
     lib.used(&old[0].id, &f.id).unwrap();
@@ -507,7 +634,7 @@ fn method_pack_uses_only_reviewed_notes_and_quotes_their_sources_as_data() {
     let wording =
         "Ask first\nchange: {inject: [{event: people/message}]}\nopens: [people/replies_within-v1]";
     lib.accept(&id(0), &cat, None).unwrap();
-    lib.accept_review(&id(1), &cat, None, None, Some(wording))
+    lib.accept_review(&id(1), &cat, None, None, Some(wording), None)
         .unwrap();
     lib.accept(&id(2), &cat, None).unwrap();
     lib.accept(&id(3), &cat, None).unwrap();

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { walkTo } from "./walk";
 
 test("a two-way exchange becomes a reviewable contact, a relationship and a comparison", async ({ page }) => {
   test.setTimeout(180_000);
@@ -43,6 +44,7 @@ test("a two-way exchange becomes a reviewable contact, a relationship and a comp
     await expect(page.locator('[data-panel="world.graph"]')).not.toContainText("Maya");
     await review.getByRole("button", { name: "Add", exact: true }).click();
     const graph = page.locator('[data-panel="world.graph"]');
+    await walkTo(page, "person", "maya@example.org");
     await expect(graph).toContainText("1 sent");
     await expect(graph).toContainText("1 received");
     await graph.getByRole("link", { name: /Maya/i }).first().click();
@@ -52,7 +54,7 @@ test("a two-way exchange becomes a reviewable contact, a relationship and a comp
     await expect(profile).toContainText("demo-mail");
     await capture("source-profile", ".relationship");
     await button("Add an observation").click();
-    await expect(page.getByLabel("When", { exact: true })).toHaveValue(/2026-12-07/);
+    await expect(page.getByLabel("When", { exact: true })).toHaveValue(/^I sent a message on \d Dec 2026$/);
     await expect(page.getByLabel("Then", { exact: true })).toHaveValue(/5 hours later/);
     await page.getByLabel("When", { exact: true }).fill("I ask for a draft review");
     await page.getByLabel("Then", { exact: true }).fill("Requests one section");
@@ -121,11 +123,13 @@ test("paste a transcript, review the speakers and inspect their shared context",
     await expect(found).toContainText("2 turns");
     await expect(graph).not.toContainText("Maya");
     await add("Maya").click();
-    await expect(graph).toContainText("Maya");
+    await expect(graph.getByRole("link", { name: "person, 1 entity" })).toBeVisible();
     await page.getByRole("link", { name: "Today", exact: true }).click();
     await expect(page.locator(".review-next")).toContainText("Should I follow up with Maya now?");
     await page.getByRole("link", { name: "World", exact: true }).click();
     await add("Eli").click();
+    await expect(graph.getByRole("link", { name: "person, 2 entities" })).toBeVisible();
+    await walkTo(page, "person", "Maya");
     await expect(graph).toContainText("Eli");
     await expect(graph).not.toContainText("received");
     await expect(graph.getByRole("group", { name: "Shared evidence" })).toContainText("1 shared record");

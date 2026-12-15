@@ -1,0 +1,660 @@
+//! Issues 170 and 187: what the records suggest and World does not hold. Over real HTTP, on
+//! the people pack and invented people, with a clock that moves only when told.
+//! `cli/tests/map.rs` holds that the CLI, the agent tool and the route give the same leads.
+
+mod support;
+
+use std::cell::Cell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use kernel::api::{LogId, Row, Store};
+use kernel::nouns::{Entity, Event, Value as Field};
+use schedule::ManualClock;
+use serde_json::{Value, json};
+use server::context_items::ContextItems;
+use server::{Running, wire};
+use store::Db;
+use support::*;
+
+const KINDS: [&str; 4] = [
+    "missing_link",
+    "not_in_world",
+    "much_depends",
+    "should_talk",
+];
+const DOC: &str = "https://docs.example.invalid/d/harbour-plan";
+
+fn repo(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let (path, to) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copy_dir(&path, &to);
+        } else {
+            fs::copy(&path, to).unwrap();
+        }
+    }
+}
+
+struct World {
+    running: Running,
+    clock: Arc<ManualClock>,
+    next: Cell<usize>,
+}
+
+impl World {
+    /// These people, by id, and no record.
+    fn new(name: &str, people: &[&str]) -> World {
+        let root = folder(name);
+        copy_dir(&repo("packs/people"), &root.join("packs/people"));
+        let db = Db::open(&root).unwrap();
+        let at = t("2026-11-01T09:00:00Z");
+        for kind in wire::packs(&root).unwrap()[0].schema.kinds.values() {
+            db.put_kind(kind, at).unwrap();
+        }
+        for id in people {
+            let person = Entity {
+                id: (*id).into(),
+                kind: "people/person".into(),
+                keys: [("email".to_owned(), address(id))].into(),
+                stated: Default::default(),
+            };
+            db.put_entity(&person, at).unwrap();
+        }
+        drop(db);
+        let clock = clock();
+        let running = start(options(&root, &clock).routes(vec![
+            server::core_routes(),
+            server::intake_routes::routes(ContextItems::Absent),
+            server::map_routes::routes(),
+        ]));
+        World {
+            running,
+            clock,
+            next: Cell::new(0),
+        }
+    }
+
+    /// One message, as an import leaves it.
+    fn message(&self, from: &str, to: &[&str], subject: &str, more: &[(&str, Field)]) {
+        let to: Vec<String> = to.iter().map(|who| address(who)).collect();
+        let text = |s: &str| Field::Text(s.to_owned());
+        let mut fields = vec![
+            ("sender_id", text(&address(from))),
+            ("recipients", text(&json!(to).to_string())),
+            ("is_from_self", Field::Bool(from == "sam")),
+            ("subject", text(subject)),
+            ("body_text", text("An invented line.")),
+            ("source", text("mail")),
+        ];
+        fields.extend(more.iter().cloned());
+        self.record("message", fields);
+    }
+
+    /// One chat message, which names who wrote it and no one else.
+    fn chat(&self, from: &str, channel: &str, thread: &str, body: &str) {
+        let text = |s: &str| Field::Text(s.to_owned());
+        let fields = vec![
+            ("sender_id", text(&address(from))),
+            ("is_from_self", Field::Bool(false)),
+            ("channel_id", text(channel)),
+            ("thread_id", text(thread)),
+            ("body_text", text(body)),
+            ("source", text("chat")),
+        ];
+        self.record("message", fields);
+    }
+
+    /// One record. Each is a minute after the last.
+    fn record(&self, kind: &str, fields: Vec<(&str, Field)>) {
+        let at = format!("2026-11-20T10:{:02}:00Z", self.next.get());
+        self.record_at(&at, kind, fields);
+    }
+
+    fn record_at(&self, at: &str, kind: &str, fields: Vec<(&str, Field)>) {
+        let n = self.next.get();
+        self.next.set(n + 1);
+        let mut e = Event::draft(
+            kind,
+            t(at),
+            vec![],
+            fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        );
+        e.id = format!("rec-{n:03}").as_str().into();
+        e.content_key = Some(e.id.to_string());
+        let (db, now) = (self.running.shared().db(), self.running.shared().now());
+        e.recorded_at = now;
+        db.append(LogId::Observed, now, &[Row::Event(e)], None)
+            .unwrap();
+    }
+
+    fn send(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        send_json(self.running.info(), method, path, body)
+    }
+
+    fn act(&self, body: Value) -> Value {
+        let (code, v) = self.send("POST", "/intake", &body);
+        assert_eq!(code, 200, "{body} {v}");
+        v
+    }
+
+    /// World, checked against the screen's schema.
+    fn view(&self) -> Value {
+        let (code, v) = self.send("GET", "/view/world", &Value::Null);
+        assert_eq!(code, 200, "{v}");
+        let schema = fs::read_to_string(repo("web/schema/world.schema.json")).unwrap();
+        let schema: Value = serde_json::from_str(&schema).unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        if let Some(e) = validator.iter_errors(&v).next() {
+            panic!("{e} at {} in {v}", e.instance_path())
+        }
+        v["panels"].clone()
+    }
+
+    fn leads(&self) -> Value {
+        self.view()["found"]["data"]["leads"].clone()
+    }
+
+    /// How many of each kind there are, in the order of [`KINDS`].
+    fn totals(&self) -> [u64; 4] {
+        let leads = self.leads();
+        KINDS.map(|kind| leads[kind]["total"].as_u64().unwrap())
+    }
+
+    /// The subjects of the records behind a lead, and how many there are.
+    fn behind(&self, lead: &Value) -> (u64, Vec<String>) {
+        let path = format!("/view/world/lead/{}/records", lead["id"].as_str().unwrap());
+        let (code, v) = self.send("GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{v}");
+        let titles = v["items"].as_array().unwrap().iter();
+        let titles = titles.map(|r| r["title"].as_str().unwrap().to_owned());
+        (v["total"].as_u64().unwrap(), titles.collect())
+    }
+
+    fn draft_link(&self, from: &str, to: &str) -> String {
+        let input = json!({"mode":"link","name":"works with","sentence":"They work together.",
+            "kind":"","answers":["up","strong"],"from":from,"to":to});
+        let draft = self.act(json!({"action":"draft","input":input}));
+        draft["id"].as_str().unwrap().to_owned()
+    }
+
+    fn link(&self, from: &str, to: &str) {
+        let id = self.draft_link(from, to);
+        self.act(json!({"action":"confirm","id":id}));
+    }
+}
+
+fn address(who: &str) -> String {
+    format!("{who}@example.invalid")
+}
+
+fn rows(list: &Value) -> &Vec<Value> {
+    list["items"].as_array().unwrap()
+}
+
+fn names(list: &Value) -> Vec<&str> {
+    rows(list)
+        .iter()
+        .map(|l| l["name"].as_str().unwrap())
+        .collect()
+}
+
+fn ends(lead: &Value) -> Vec<&str> {
+    let ends = lead["entities"].as_array().unwrap().iter();
+    ends.map(|e| e["id"].as_str().unwrap()).collect()
+}
+
+/// Point 10, and the machine's messages of point 9.
+#[test]
+fn five_shared_records_and_no_link_are_one_lead_until_you_add_the_link() {
+    let w = World::new("leads-link", &["maya", "pia", "dan"]);
+    for n in 1..=5 {
+        w.message("maya", &["sam", "pia"], &format!("Note {n}"), &[]);
+    }
+    // Two are too few, and what a machine sent to both is no tie.
+    for n in 1..=2 {
+        w.message("maya", &["sam", "dan"], &format!("Plan {n}"), &[]);
+    }
+    for _ in 0..5 {
+        let sent = [("automated", Field::Bool(true))];
+        w.message("robot", &["maya", "pia", "dan"], "Digest", &sent);
+    }
+    assert_eq!(w.totals(), [1, 0, 0, 0], "{}", w.leads());
+    let leads = w.leads();
+    let lead = &rows(&leads["missing_link"])[0];
+    assert_eq!(ends(lead), ["maya", "pia"]);
+    assert_eq!(lead["count"], 5);
+    let newest = ["Note 5", "Note 4", "Note 3", "Note 2", "Note 1"];
+    assert_eq!(w.behind(lead), (5, newest.map(str::to_owned).to_vec()));
+
+    // A draft links nothing. The lead is put away while the draft waits for you, so that
+    // one link is not drafted twice, and it is back if you discard the draft.
+    let confirmed = || {
+        let map = w.view()["graph"]["data"]["links"].clone();
+        let links = map.as_array().unwrap().iter();
+        links.filter(|l| l["known"] == "confirmed").count()
+    };
+    let draft = w.draft_link("pia", "maya");
+    assert_eq!((w.totals(), confirmed()), ([0, 0, 0, 0], 0));
+    w.act(json!({"action":"ignore","id":draft}));
+    assert_eq!(rows(&w.leads()["missing_link"])[0]["id"], lead["id"]);
+
+    w.link("pia", "maya");
+    assert_eq!((w.totals(), confirmed()), ([0, 0, 0, 0], 1));
+    let gone = format!("/view/world/lead/{}/records", lead["id"].as_str().unwrap());
+    let (code, v) = w.send("GET", &gone, &Value::Null);
+    assert_eq!(code, 400, "{v}");
+}
+
+/// Point 3.
+#[test]
+fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
+    let w = World::new("leads-new", &["maya", "eli"]);
+    let file = |name: &str| {
+        let listed =
+            json!([{"name": name, "media_type": "text/csv", "raw_ref": format!("blob://{name}")}]);
+        [("attachments", Field::Text(listed.to_string()))]
+    };
+    // An import keeps a file it can read as a document too.
+    let copy = |name: &str| {
+        let text = |s: String| Field::Text(s);
+        let fields = vec![
+            ("title", text(name.to_owned())),
+            ("body_text", text("site,depth".into())),
+            ("raw_ref", text(format!("blob://{name}"))),
+        ];
+        w.record("document", fields);
+    };
+    // `Eli` is inside the word `Delivery`, and is not what the records are about.
+    for subject in ["Delivery dates", "Re: Delivery dates", "delivery dates"] {
+        w.message("maya", &["sam"], subject, &[]);
+        w.message("maya", &["sam"], "Eli's leave", &[]);
+    }
+    for subject in ["Depths", "Soundings", "harbour-depths.csv", "Charts"] {
+        w.message("maya", &["sam"], subject, &file("harbour-depths.csv"));
+    }
+    for _ in 0..2 {
+        w.message("maya", &["sam"], "Roof", &file("roof.csv"));
+        w.message("bo", &["sam"], "", &[]);
+    }
+    copy("harbour-depths.csv");
+    copy("roof.csv");
+    let leads = w.leads();
+    let new = &leads["not_in_world"];
+    assert_eq!(names(new), ["harbour-depths.csv", "Delivery dates"]);
+    assert_eq!(
+        rows(new)[0]["count"],
+        4,
+        "a record counts once, and a file once where it was sent"
+    );
+    assert_eq!(
+        rows(new)[0]["why"],
+        "A file in 4 records. No entity matches it."
+    );
+    assert_eq!(
+        rows(new)[1]["why"],
+        "The subject of 3 records. No entity matches it."
+    );
+    assert_eq!(w.behind(&rows(new)[0]).0, 4);
+    assert_eq!(w.behind(&rows(new)[1]).0, 3);
+
+    // A name that recurs is beside them, with its own records.
+    let view = w.view();
+    let found = &view["found"]["data"];
+    assert_eq!(found["items"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["items"][0]["identifier"], address("bo"));
+    assert_eq!(w.behind(&found["items"][0]).0, 2);
+
+    let input = json!({"mode":"thing","name":"Delivery dates","kind":"topic",
+        "sentence":"When each delivery is due.","answers":["a","b","c","d"]});
+    let draft = w.act(json!({"action":"draft","input":input}));
+    assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
+    w.act(json!({"action":"confirm","id":draft["id"]}));
+    assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
+}
+
+/// Point 4.
+#[test]
+fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
+    let w = World::new("leads-rest", &["noor", "maya", "pia", "dan"]);
+    w.message("noor", &["sam"], "Lighthouse", &[]);
+    w.link("maya", "noor");
+    w.link("pia", "noor");
+    assert_eq!(w.totals(), [0, 0, 0, 0], "two links are too few");
+    w.link("dan", "noor");
+    let leads = w.leads();
+    let lead = &rows(&leads["much_depends"])[0];
+    assert_eq!(w.totals(), [0, 0, 1, 0], "{leads}");
+    assert_eq!(ends(lead), ["noor"]);
+    assert_eq!(lead["count"], 3);
+    assert_eq!(lead["why"], "3 links point to it. It has no statement.");
+    assert_eq!(w.behind(lead), (1, vec!["Lighthouse".to_owned()]));
+
+    let said = json!({"action":"observe","entity":"noor","when":"asked about the lighthouse",
+        "then":"replies within two days"});
+    w.act(said);
+    assert_eq!(w.totals(), [0, 0, 0, 0], "a new statement settles it");
+    w.clock.set(t("2027-02-28T09:00:00Z"));
+    assert_eq!(w.totals(), [0, 0, 0, 0], "89 days on it still does");
+    w.clock.set(t("2027-03-01T09:00:00Z"));
+    let leads = w.leads();
+    let lead = &rows(&leads["much_depends"])[0];
+    assert_eq!(lead["why"], "3 links point to it.");
+    let said = lead["said"].as_str().unwrap();
+    assert!(said.starts_with("2026-12-01T"), "a time, not words: {said}");
+}
+
+/// Point 6. More of the same records do not bring a lead back.
+#[test]
+fn a_lead_you_ignored_stays_ignored() {
+    let w = World::new("leads-ignore", &["maya", "pia", "noor", "dan", "rowan"]);
+    let shared = || w.message("maya", &["sam", "pia"], "Regatta", &[]);
+    (0..3).for_each(|_| shared());
+    for id in ["dan", "rowan", "pia"] {
+        w.link(id, "noor");
+    }
+    let apart = || {
+        w.chat("dan", "C-tide", "one", "An invented line.");
+        w.chat("rowan", "C-tide", "two", "An invented line.");
+    };
+    apart();
+    assert_eq!(w.totals(), [1, 1, 1, 1], "{}", w.leads());
+    let leads = w.leads();
+    for (n, kind) in KINDS.into_iter().enumerate() {
+        let id = &rows(&leads[kind])[0]["id"];
+        w.act(json!({"action":"ignore","id":id}));
+        let left = KINDS.map(|k| u64::from(KINDS.iter().position(|x| *x == k) > Some(n)));
+        assert_eq!(w.totals(), left, "ignoring one leaves the others");
+    }
+    shared();
+    apart();
+    w.link("maya", "noor");
+    assert_eq!(w.totals(), [0, 0, 0, 0]);
+    let (code, all) = w.send("POST", "/map/leads", &json!({}));
+    assert_eq!((code, &all["matched"]), (200, &json!(0)), "{all}");
+    let none = json!({"action":"ignore","id":"no-such-lead"});
+    let (code, v) = w.send("POST", "/intake", &none);
+    assert_eq!(code, 400, "{v}");
+}
+
+/// Points 3 and 6. One address can be who wrote and what the records are about.
+#[test]
+fn a_name_world_already_offers_or_you_ignored_is_not_a_subject_too() {
+    // `Cedar` writes to you. You write to `crew`, which never answers.
+    for (from, to, named) in [("cedar", "sam", "items"), ("sam", "crew", "held")] {
+        let who = if from == "sam" { to } else { from };
+        let w = World::new(&format!("leads-name-{who}"), &[]);
+        let add = || w.message(from, &[to], &address(who), &[]);
+        (0..3).for_each(|_| add());
+        let view = w.view();
+        let found = &view["found"]["data"];
+        assert_eq!(found[named][0]["identifier"], address(who), "{found}");
+        assert_eq!(w.totals(), [0, 0, 0, 0], "{who} is listed once: {found}");
+        let (_, all) = w.send("POST", "/map/leads", &json!({}));
+        assert_eq!(all["matched"], 1, "{all}");
+
+        w.act(json!({"action":"ignore","id":found[named][0]["id"]}));
+        add();
+        assert_eq!(w.totals(), [0, 0, 0, 0], "{who} stays ignored");
+        let (_, all) = w.send("POST", "/map/leads", &json!({}));
+        assert_eq!(all["matched"], 0, "{all}");
+    }
+}
+
+/// Points 3 and 5. A draft keeps every source behind its lead, not only those of the newest
+/// records on the screen.
+#[test]
+fn a_draft_from_a_lead_keeps_the_sources_of_all_its_records() {
+    let w = World::new("leads-sources", &["maya", "pia"]);
+    for source in ["private", "mail", "mail", "mail", "mail", "mail"] {
+        let from = [("source", Field::Text(source.into()))];
+        w.message("maya", &["sam", "pia"], "Harbour plans", &from);
+    }
+    let leads = w.leads();
+    let thing = json!({"mode":"thing","name":"Harbour plans","kind":"topic",
+        "sentence":"A survey.","answers":["Review","Weather","When will it finish?","mail"]});
+    let link = json!({"mode":"link","name":"works with","kind":"","sentence":"They work together.",
+        "answers":["up","strong"],"from":"maya","to":"pia"});
+    for (kind, input) in [("not_in_world", thing), ("missing_link", link)] {
+        let lead = &rows(&leads[kind])[0]["id"];
+        let draft = json!({"action":"draft","input":input,"lead":lead});
+        let saved = w.act(draft.clone());
+        assert_eq!(saved["sources"], json!(["mail", "private"]), "{kind}");
+        let edit = json!({"action":"draft","input":input,"replace":saved["id"]});
+        assert_eq!(
+            w.act(edit)["sources"],
+            saved["sources"],
+            "an edit drops none"
+        );
+        let (code, v) = w.send("POST", "/intake", &draft);
+        assert_eq!(code, 400, "a lead a draft covers starts no other: {v}");
+    }
+}
+
+/// Points 1 and 8.
+#[test]
+fn leads_come_by_importance_then_by_count_and_none_is_left_out_without_a_count() {
+    let ids: Vec<String> = (0..9).map(|n| format!("p{n}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let people = [&ids[..], &["maya", "pia", "dan", "noor"]].concat();
+    let w = World::new("leads-order", &people);
+    // Nine people on three records are 36 pairs.
+    for n in 0..3 {
+        w.message("sam", &ids, &format!("Regatta {n}"), &[]);
+    }
+    for n in 0..4 {
+        w.message("maya", &["sam", "pia"], &format!("Note {n}"), &[]);
+    }
+    let leads = w.leads();
+    let pairs = &leads["missing_link"];
+    assert_eq!(pairs["total"], 37);
+    assert_eq!(rows(pairs).len(), 25);
+    assert_eq!(pairs["first"], 3);
+    assert_eq!(ends(&rows(pairs)[0]), ["maya", "pia"], "most records first");
+
+    // Two links point to `p8`, so it matters more than the pair with one more record.
+    w.link("dan", "p8");
+    w.link("noor", "p8");
+    let leads = w.leads();
+    let pairs = rows(&leads["missing_link"]);
+    let top: Vec<_> = pairs.iter().take(8).map(ends).collect();
+    assert!(top.iter().all(|pair| pair.contains(&"p8")), "{top:?}");
+    assert_eq!(ends(&pairs[8]), ["maya", "pia"]);
+}
+
+/// Issue 187, points 3 and 5.
+#[test]
+fn two_people_on_one_document_who_never_write_to_each_other_should_talk() {
+    let w = World::new("leads-talk", &["ann", "cal", "maya"]);
+    w.chat("ann", "C-harbour", "one", &format!("My notes: {DOC}."));
+    w.chat(
+        "cal",
+        "C-billing",
+        "two",
+        &format!("The dates in {DOC} moved"),
+    );
+    w.message("maya", &["sam"], "Lunch", &[]);
+    assert_eq!(w.totals(), [0, 0, 0, 1], "{}", w.leads());
+    let leads = w.leads();
+    let lead = &rows(&leads["should_talk"])[0];
+    assert_eq!(ends(lead), ["ann", "cal"]);
+    assert_eq!(lead["count"], 2);
+    assert_eq!(
+        lead["why"],
+        format!("They share the link {DOC} in 2 records. No record between them in 60 days.")
+    );
+    assert_eq!(w.behind(lead).0, 2);
+    assert_eq!(leads["should_talk"]["first"], 3);
+
+    w.message("ann", &["sam", "cal"], "Harbour plan", &[]);
+    assert_eq!(w.totals(), [0; 4], "one message between them is enough");
+}
+
+/// Issue 187, point 3: what two people share is what each of them wrote.
+#[test]
+fn people_share_a_subject_a_channel_or_a_file_that_both_wrote_about() {
+    let people = [
+        "ann", "cal", "dan", "eli", "maya", "pia", "noor", "rowan", "bo",
+    ];
+    let w = World::new("leads-share", &people);
+    let crew = Entity {
+        id: "crew".into(),
+        kind: "people/team".into(),
+        keys: [("email".to_owned(), address("crew"))].into(),
+        stated: Default::default(),
+    };
+    let shared = w.running.shared();
+    shared.db().put_entity(&crew, shared.now()).unwrap();
+    let file = |name: &str, media: &str| {
+        let listed =
+            json!([{"name": name, "media_type": media, "raw_ref": format!("blob://{name}")}]);
+        [("attachments", Field::Text(listed.to_string()))]
+    };
+    w.message("ann", &["sam"], "Re: Slipway", &[]);
+    w.message("cal", &["sam"], "slipway", &[]);
+    // A team is not a person.
+    w.message("crew", &["sam"], "Slipway", &[]);
+    w.chat("dan", "C-tide", "one", "High water at noon.");
+    w.chat("dan", "C-tide", "two", "And again at midnight.");
+    w.chat("eli", "C-tide", "three", "The buoy is back.");
+    let depths = file("harbour-depths.csv", "text/csv");
+    w.message("maya", &["sam"], "Depths", &depths);
+    w.message("pia", &["sam"], "Soundings", &depths);
+
+    // None of this shows that Noor and Rowan work on one thing.
+    for who in ["noor", "rowan"] {
+        let text = |s: &str| Field::Text(s.to_owned());
+        // The front page of a site, and a logo, as a signature has them.
+        let signed = [("body_text", text("See https://harbour.example.invalid/"))];
+        w.message(who, &["sam"], &format!("Signed {who}"), &signed);
+        let logo = file("image001.png", "image/png");
+        w.message(who, &["sam"], &format!("Logo {who}"), &logo);
+        // What you wrote to each, what each was copied on, and what a machine sent.
+        w.message("sam", &[who], "Your own words", &[]);
+        w.message("bo", &["sam", who], "For information", &[]);
+        let machine = [("automated", Field::Bool(true))];
+        w.message(who, &["sam"], "Out of office", &machine);
+        // A series is what they go to, and not what they work on.
+        let series = [("series", text("weekly works"))];
+        w.message(who, &["sam"], &format!("Notes {who}"), &series);
+        // Their own meeting with you.
+        let invited = vec![
+            ("title", text("Weekly")),
+            ("description", text(DOC)),
+            ("organiser", text(&address("sam"))),
+            ("attendees", text(&json!([address(who)]).to_string())),
+            ("source", text("calendar")),
+        ];
+        w.record("event", invited);
+    }
+    let leads = w.leads();
+    let said: Vec<_> = rows(&leads["should_talk"])
+        .iter()
+        .map(|l| (ends(l), l["why"].as_str().unwrap()))
+        .collect();
+    let quiet = "No record between them in 60 days.";
+    assert_eq!(
+        said,
+        [
+            (
+                vec!["dan", "eli"],
+                &*format!("They share the channel C-tide in 3 records. {quiet}")
+            ),
+            (
+                vec!["ann", "cal"],
+                &*format!("They share the subject “Slipway” in 2 records. {quiet}")
+            ),
+            (
+                vec!["maya", "pia"],
+                &*format!("They share the file harbour-depths.csv in 2 records. {quiet}")
+            ),
+        ]
+    );
+
+    // One row says all that two people share, most records first.
+    w.message("dan", &["sam"], "Moorings", &depths);
+    w.message("eli", &["sam"], "Moorings", &depths);
+    let leads = w.leads();
+    let talk = rows(&leads["should_talk"]).iter();
+    let both = talk.clone().find(|l| ends(l) == ["dan", "eli"]).unwrap();
+    assert_eq!(
+        both["why"],
+        format!(
+            "They share the channel C-tide, the file harbour-depths.csv and the subject “Moorings” in 5 records. {quiet}"
+        )
+    );
+    assert_eq!((&both["count"], w.behind(both).0), (&json!(5), 5));
+}
+
+/// Issue 187, point 3: what counts as a record between two people, and for how long.
+#[test]
+fn a_record_between_two_people_counts_for_sixty_days() {
+    let people = ["ann", "cal", "dan", "eli", "maya", "pia", "noor", "rowan"];
+    let w = World::new("leads-between", &people);
+    let on = |day: &str, from: &str, to: &[&str], subject: &str| {
+        let to: Vec<String> = to.iter().map(|who| address(who)).collect();
+        let text = |s: &str| Field::Text(s.to_owned());
+        let fields = vec![
+            ("sender_id", text(&address(from))),
+            ("recipients", text(&json!(to).to_string())),
+            ("is_from_self", Field::Bool(false)),
+            ("subject", text(subject)),
+            ("source", text("mail")),
+        ];
+        w.record_at(&format!("{day}T10:00:00Z"), "message", fields);
+    };
+    let pairs = || {
+        let leads = w.leads();
+        let mut found: Vec<String> = rows(&leads["should_talk"])
+            .iter()
+            .map(|l| ends(l).join(" "))
+            .collect();
+        found.sort();
+        found
+    };
+    // It is December 1. A record from October 2 is 60 days old.
+    for (a, b, subject) in [("dan", "eli", "Moorings"), ("maya", "pia", "Buoys")] {
+        on("2026-11-20", a, &["sam"], subject);
+        on("2026-11-20", b, &["sam"], subject);
+    }
+    on("2026-10-02", "dan", &["sam", "eli"], "Long ago");
+    on("2026-10-03", "maya", &["sam", "pia"], "Not so long ago");
+    // Noor wrote of it too long ago to share it now.
+    on("2026-10-02", "noor", &["sam"], "Lighthouse");
+    on("2026-11-20", "rowan", &["sam"], "Lighthouse");
+    assert_eq!(pairs(), ["dan eli"]);
+
+    // A chat message names only who wrote it. An answer in the same thread is still one
+    // to whoever is in it, and another thread of the channel is not.
+    w.chat("ann", "C-tide", "one", "Is the buoy back?");
+    w.chat("cal", "C-tide", "two", "High water at noon.");
+    assert_eq!(pairs(), ["ann cal", "dan eli"]);
+    w.chat("cal", "C-tide", "one", "It is.");
+    assert_eq!(pairs(), ["dan eli"]);
+    // Some agents hand in every message of a channel under one thread, named like it.
+    w.chat("ann", "C-quay", "C-quay", "An invented line.");
+    w.chat("maya", "C-quay", "C-quay", "An invented line.");
+    assert_eq!(pairs(), ["ann maya", "dan eli"]);
+}
+
+/// Issue 187: what everyone is on says nothing of two of them.
+#[test]
+fn a_channel_with_a_crowd_in_it_makes_no_pair() {
+    let ids: Vec<String> = (0..13).map(|n| format!("p{n:02}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let w = World::new("leads-crowd", &ids);
+    for who in &ids[..12] {
+        w.chat(who, "C-all", who, "An invented line.");
+    }
+    assert_eq!(w.totals()[3], 66);
+    w.chat(ids[12], "C-all", "last", "An invented line.");
+    assert_eq!(w.totals()[3], 0);
+}

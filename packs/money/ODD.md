@@ -26,7 +26,8 @@ contract. A month is a twelfth of a 365-day year.
 - `money/net_flow-v1` (fitted, amount form): over the month after each balance, money in
   less money out is drawn from the fit's knots and rounded once to the cent, plus any cut
   you chose. Fitted on the eleven monthly net flows between the fixtures' month-end
-  balances. There is no refit of the amount form on your own statements yet; one fit
+  balances, and drawn in US dollars, as they are; so an account's first statement plays
+  a month too. There is no refit of the amount form on your own statements yet; one fit
   serves every account.
 - `money/next_balance-v1` (rule, arithmetic form with a currency): a month after each
   flow, the balance is the balance it had plus that flow, added exactly.

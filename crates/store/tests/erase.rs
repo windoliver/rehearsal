@@ -6,9 +6,12 @@
 //! Everything about the person forgotten here is invented, and each piece of it holds a
 //! word that appears nowhere else, so a scan of the bytes on disk can look for it.
 
+#[path = "support/overlap.rs"]
+mod overlap;
 mod support;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::Resolved;
@@ -259,6 +262,33 @@ fn erasure_leaves_no_text_behind_in_any_table_index_vector_or_snapshot() {
     // The full-text index no longer finds her, and still finds him.
     assert!(w.db.search("zanzibar").unwrap().is_empty());
     assert_eq!(w.db.search("harbour").unwrap(), vec![w.e3.clone()]);
+}
+
+#[test]
+fn a_snapshot_asked_for_during_an_erasure_holds_none_of_it() {
+    let db = Arc::new(world().db);
+    let (erased, taken) = overlap::asking_for_snapshots(&db, t("2026-03-05T09:00:00Z"), || {
+        db.erase(&Target::Entity(EntityId::new(ODILE)))
+    });
+    erased.unwrap();
+    for path in taken {
+        let cells = every_cell(&path);
+        for word in HERS {
+            let left: Vec<_> = cells
+                .iter()
+                .filter(|(_, cell)| cell.to_lowercase().contains(word))
+                .collect();
+            assert!(
+                left.is_empty(),
+                "{word} is left in {}: {left:?}",
+                path.display()
+            );
+        }
+        assert!(
+            cells.iter().any(|(_, cell)| cell.contains("harbour room")),
+            "it is a snapshot of the rest"
+        );
+    }
 }
 
 #[test]

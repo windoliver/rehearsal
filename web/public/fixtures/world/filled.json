@@ -12,8 +12,8 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 3,
-        "description": "Ten entities of six kinds. You report to Maya, own the Atlas project and are tenant of a lease. Priya is product manager of Atlas. Atlas depends on the Storage team, which Daniel leads. The vendor Northwind supplies Atlas and is paid from the Ops budget account. The Checking account pays the lease.",
+        "version": 7,
+        "description": "6 groups. person, 4 entities. account, 2 entities. contract, 1 entity. project, 1 entity. vendor, 1 entity. team, 1 entity.",
         "start": "maya",
         "caps": {
           "results": 25,
@@ -25,11 +25,63 @@
           "page": 20,
           "records": 4,
           "topics": 4,
+          "group": 24,
+          "outside": 8,
           "attached": 3,
           "crowd": 12,
           "pairs": 500
         },
+        "importance": {
+          "about": "Each entity gets a score from 0 to 100, worked out on this machine from what is stored here. Nobody types it in and no model sets it. The highest scores come first in search and in lists. An entity's mark on the map grows with its score.",
+          "signals": [
+            {
+              "counts": "Open decisions about it, and open requests and promises with it",
+              "worth": 40,
+              "full": "5"
+            },
+            {
+              "counts": "Confirmed links, by their strength. A link that points to it counts for up to twice as much, by the score of what it comes from.",
+              "worth": 30,
+              "full": "10 strong links"
+            },
+            {
+              "counts": "Open forecasts about it",
+              "worth": 15,
+              "full": "5"
+            },
+            {
+              "counts": "Records in the last 30 days",
+              "worth": 15,
+              "full": "30"
+            }
+          ],
+          "limits": [
+            "Records alone, with nothing open, no forecast and no link behind them, count for a third.",
+            "Links to evidence count for the claim, not for the evidence. A pack can leave a kind of link out.",
+            "It ranks what needs a look in your world now. It does not measure anyone.",
+            "Activity is not closeness or influence.",
+            "A world with few records, links and open items gives a flat ranking, which says little."
+          ]
+        },
         "groups": [
+          {
+            "id": "person",
+            "name": "person",
+            "about": "",
+            "kinds": [
+              "person"
+            ],
+            "entities": 4,
+            "active": 4,
+            "quiet": 0,
+            "inside": [
+              "maya",
+              "priya",
+              "you",
+              "daniel"
+            ],
+            "outside": []
+          },
           {
             "id": "account",
             "name": "account",
@@ -39,7 +91,12 @@
             ],
             "entities": 2,
             "active": 2,
-            "quiet": 0
+            "quiet": 0,
+            "inside": [
+              "ops",
+              "checking"
+            ],
+            "outside": []
           },
           {
             "id": "contract",
@@ -50,18 +107,14 @@
             ],
             "entities": 1,
             "active": 1,
-            "quiet": 0
-          },
-          {
-            "id": "person",
-            "name": "person",
-            "about": "",
-            "kinds": [
-              "person"
+            "quiet": 0,
+            "inside": [
+              "lease"
             ],
-            "entities": 4,
-            "active": 4,
-            "quiet": 0
+            "outside": [
+              "you",
+              "checking"
+            ]
           },
           {
             "id": "project",
@@ -72,18 +125,15 @@
             ],
             "entities": 1,
             "active": 1,
-            "quiet": 0
-          },
-          {
-            "id": "team",
-            "name": "team",
-            "about": "",
-            "kinds": [
-              "team"
+            "quiet": 0,
+            "inside": [
+              "atlas"
             ],
-            "entities": 1,
-            "active": 1,
-            "quiet": 0
+            "outside": [
+              "priya",
+              "you",
+              "northwind"
+            ]
           },
           {
             "id": "vendor",
@@ -94,7 +144,31 @@
             ],
             "entities": 1,
             "active": 1,
-            "quiet": 0
+            "quiet": 0,
+            "inside": [
+              "northwind"
+            ],
+            "outside": [
+              "ops"
+            ]
+          },
+          {
+            "id": "team",
+            "name": "team",
+            "about": "",
+            "kinds": [
+              "team"
+            ],
+            "entities": 1,
+            "active": 1,
+            "quiet": 0,
+            "inside": [
+              "storage"
+            ],
+            "outside": [
+              "atlas",
+              "daniel"
+            ]
           }
         ],
         "nodes": [
@@ -103,12 +177,11 @@
             "name": "Maya Okafor",
             "kind": "person",
             "group": "person",
-            "col": 1,
-            "row": 0,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 1,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -122,6 +195,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -129,12 +203,11 @@
             "name": "Priya Nair",
             "kind": "person",
             "group": "person",
-            "col": 2,
-            "row": 0,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 2,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -148,6 +221,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -155,12 +229,11 @@
             "name": "Ops budget",
             "kind": "account",
             "group": "account",
-            "col": 3,
-            "row": 0,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 3,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -174,6 +247,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -181,12 +255,11 @@
             "name": "Lease, Elm St",
             "kind": "contract",
             "group": "contract",
-            "col": 0,
-            "row": 1,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 4,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -200,6 +273,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -207,12 +281,11 @@
             "name": "You",
             "kind": "person",
             "group": "person",
-            "col": 1,
-            "row": 1,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 5,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -226,6 +299,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": [],
             "you": true
           },
@@ -234,12 +308,11 @@
             "name": "Atlas",
             "kind": "project",
             "group": "project",
-            "col": 2,
-            "row": 1,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 6,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -253,6 +326,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -260,12 +334,11 @@
             "name": "Northwind",
             "kind": "vendor",
             "group": "vendor",
-            "col": 3,
-            "row": 1,
             "scored": false,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 7,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -279,6 +352,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -286,12 +360,11 @@
             "name": "Checking",
             "kind": "account",
             "group": "account",
-            "col": 0,
-            "row": 2,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 8,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -305,6 +378,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -312,12 +386,11 @@
             "name": "Storage",
             "kind": "team",
             "group": "team",
-            "col": 2,
-            "row": 2,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 9,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -331,6 +404,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -338,12 +412,11 @@
             "name": "Daniel Reyes",
             "kind": "person",
             "group": "person",
-            "col": 3,
-            "row": 2,
             "scored": true,
             "local": false,
             "state": "active",
             "score": 0,
+            "place": 10,
             "totals": {
               "records": 0,
               "sent": 0,
@@ -357,6 +430,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           }
         ],
@@ -366,101 +440,139 @@
             "to": "maya",
             "kind": "reports to",
             "label": "reports to",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "priya",
             "to": "atlas",
             "kind": "PM of",
             "label": "PM of",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "ops",
             "to": "northwind",
             "kind": "pays",
             "label": "pays",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "you",
             "to": "lease",
             "kind": "tenant of",
             "label": "tenant of",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "you",
             "to": "atlas",
             "kind": "owns",
             "label": "owns",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "northwind",
             "to": "atlas",
             "kind": "supplies",
             "label": "supplies",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "checking",
             "to": "lease",
             "kind": "pays",
             "label": "pays",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "atlas",
             "to": "storage",
             "kind": "depends on",
             "label": "depends on",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "daniel",
             "to": "storage",
             "kind": "leads",
             "label": "leads",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           }
         ],
+        "relations": [
+          "PM of",
+          "depends on",
+          "leads",
+          "owns",
+          "pays",
+          "reports to",
+          "supplies",
+          "tenant of"
+        ],
+        "hidden": 0,
         "unlisted": 0,
         "contacts": []
       }
@@ -626,7 +738,29 @@
               "Ignore"
             ]
           }
-        ]
+        ],
+        "leads": {
+          "missing_link": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "not_in_world": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "much_depends": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "should_talk": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          }
+        }
       }
     },
     "packs": {

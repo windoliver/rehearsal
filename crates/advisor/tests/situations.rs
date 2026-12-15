@@ -20,7 +20,7 @@ use kernel::nouns::{
     Belief, BeliefId, BeliefState, ChoiceTemplateId, EntityId, EventId, Span, Time, Value,
 };
 use kernel::questions::Distribution;
-use kernel::schema::Grounding;
+use kernel::schema::{Grounding, Pack, load_pack};
 use scoring::ledger::Ledger;
 use situation_support::*;
 
@@ -341,6 +341,12 @@ fn a_pick_needs_thirty_scored_forecasts_that_beat_baselines_a_clear_gap_and_a_le
         f.flips = true;
         flips.sensitivity.low = Some(f);
         held(&flips, &earned);
+        // #202: it names the input as the card and Compare do, never by id.
+        let why = gate::verdict(&flips, &earned, None).why().to_owned();
+        assert!(
+            why.contains("the weakest input, Time to reply, is"),
+            "{why}"
+        );
     }
 }
 
@@ -1040,4 +1046,70 @@ fn describing_a_situation_opens_it_through_the_same_templates() {
             "{words}: {refused:?}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Issue #200: a title states no age, and starts with a capital letter.
+
+#[test]
+fn no_shipped_trigger_title_states_an_age_and_each_starts_with_a_capital() {
+    let packs = pack_dir().join("..");
+    let load = |name: &str, uses: &[&Pack]| load_pack(&packs.join(name), uses).unwrap();
+    let people = load("people", &[]);
+    let work = load("work", &[&people]);
+    let (found, problems) =
+        triggers::load(&[load("delivery", &[]), load("money", &[]), people, work]);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(found.len(), 7, "{found:?}");
+    for t in found {
+        let aged = t
+            .text
+            .split(|c: char| !c.is_alphabetic())
+            .any(|w| ["ago", "hour", "hours", "day", "days", "week", "weeks"].contains(&w));
+        assert!(!aged, "{}: {}", t.trigger, t.text);
+        assert!(
+            t.text.starts_with(char::is_uppercase),
+            "{}: {}",
+            t.trigger,
+            t.text
+        );
+    }
+}
+
+#[test]
+fn your_own_words_are_titled_with_a_capital_and_stored_as_you_wrote_them() {
+    let db = fresh("describe-capital");
+    let world = world();
+    let words = "élan is low: should I ask Tomas to swap weeks?";
+    let s = advisor(&db, &world)
+        .describe(words, None, raised())
+        .unwrap();
+    assert_eq!(s.text, "Élan is low: should I ask Tomas to swap weeks?");
+    let (events, _) = triggers::observed(&db, raised()).unwrap();
+    let described = events
+        .iter()
+        .find(|e| e.kind.as_str() == DESCRIBED_EVENT)
+        .unwrap();
+    assert_eq!(fields(described)["words"], words);
+}
+
+#[test]
+fn an_open_situation_raised_under_an_older_title_takes_the_current_one() {
+    let db = fresh("older-title");
+    let world = world();
+    let mut older = templates();
+    for t in &mut older {
+        t.text = "they asked you for something two days ago".into();
+    }
+    Advisor::new(&db, &world, older)
+        .unwrap()
+        .with_runs(runs())
+        .pass(raised())
+        .unwrap();
+    let advisor = advisor(&db, &world);
+    assert!(the_situation(&advisor).text.contains("two days ago"));
+
+    advisor.pass(later(1)).unwrap();
+    let current = templates().into_iter().find(|t| t.trigger == TRIGGER);
+    assert_eq!(the_situation(&advisor).text, current.unwrap().text);
 }

@@ -3,12 +3,14 @@
 //! only the project folders you chose (2). A closing message that asks you to decide or
 //! approve carries the question (3), and your answer to it is marked as a decision (4).
 //! Ingest masks credentials (5): the server's session tests check it. Every transcript
-//! here is invented (6).
+//! here is invented (6). Issue #236: a question the agent asks through its question tool
+//! is kept, with your answer, and nothing else of the call.
 
 mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use kernel::api::{Cursor, Source};
@@ -301,6 +303,184 @@ fn what_you_typed_after_a_question_is_marked_as_your_decision() {
     let codex = read("codex");
     let decided: Vec<bool> = codex.iter().map(decision).collect();
     assert_eq!(decided, vec![false, false, true, false]);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #236. A question the agent asks through its question tool, and your answer
+
+/// Who said it, what, the question it asks, and whether it is marked your decision.
+fn turns(es: &[Event]) -> Vec<(bool, &str, Option<&str>, bool)> {
+    es.iter()
+        .map(|e| {
+            (
+                e.fields.get("is_from_self") == Some(&Value::Bool(true)),
+                text(e, "body_text").unwrap(),
+                text(e, "asks"),
+                decision(e),
+            )
+        })
+        .collect()
+}
+
+/// A fixture with `more` lines after it.
+fn followed_by(name: &str, more: &[serde_json::Value]) -> Vec<Event> {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let dir = scratch(&format!("followed-{name}-{call}"));
+    let mut whole = fs::read_to_string(fixture(&format!("sessions/{name}.jsonl"))).unwrap();
+    for line in more {
+        whole.push_str(&line.to_string());
+        whole.push('\n');
+    }
+    let path = dir.join("more.jsonl");
+    fs::write(&path, whole).unwrap();
+    import(&path)
+}
+
+const PHOTO: &str = "Which photo goes at the top?";
+const SIGN_UPS: &str = "Where should sign-ups go?\nPick a colour for the button";
+
+/// Sentences 1 and 2: the question is the agent's message, its words are what it asks,
+/// and your answer is yours, marked as a decision. Nothing else of the call is imported.
+#[test]
+fn a_question_asked_through_claude_codes_tool_is_kept_with_your_answer() {
+    let es = read("claude-code-question");
+    assert_eq!(
+        turns(&es),
+        vec![
+            (true, "Plan the picnic page for the kite shop.", None, false),
+            (false, PHOTO, Some(PHOTO), false),
+            (true, "The red kite", None, true),
+            (false, "The page now opens with the red kite.", None, false),
+            (true, "Now the sign-up page.", None, false),
+            // The last turn waits on this: the text before it is no closing message.
+            (
+                false,
+                SIGN_UPS,
+                Some("Where should sign-ups go? Pick a colour for the button"),
+                false
+            ),
+        ]
+    );
+    let all = all_text(&es);
+    for never in ["never imported", "The beach", "Teal", "Two photos"] {
+        assert!(!all.contains(never), "{never:?} was imported");
+    }
+}
+
+/// One line of a Claude Code log that answers the call the fixture ends on.
+fn claude_result(result: serde_json::Value, content: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "user", "uuid": "u9", "timestamp": "2026-12-10T12:00:00.000Z",
+        "sessionId": "5f0c1d2e-0000-4000-8000-00000000c1a5",
+        "cwd": "/home/sam/projects/kite", "isSidechain": false,
+        "message": {"role": "user", "content": [
+            {"tool_use_id": "toolu_q2", "type": "tool_result", "content": content}
+        ]},
+        "toolUseResult": result
+    })
+}
+
+/// Sentence 2: two questions answered at once keep both, each beside its question; a log
+/// that names the answers only in the result's text is read too.
+#[test]
+fn your_answers_to_several_questions_are_one_decision() {
+    let text = "Your questions have been answered: \"Where should sign-ups go?\"=\"The mail \
+                list\", \"Pick a colour for the button\"=\"Teal\". You can now continue.";
+    let answers = serde_json::json!({"answers": {
+        "Pick a colour for the button": "Teal",
+        "Where should sign-ups go?": "The mail list"
+    }});
+    for result in [answers, serde_json::Value::Null] {
+        let es = followed_by("claude-code-question", &[claude_result(result, text)]);
+        assert_eq!(es.len(), 7, "{:?}", said(&es));
+        assert_eq!(
+            turns(&es)[6],
+            (
+                true,
+                "Where should sign-ups go? The mail list\nPick a colour for the button Teal",
+                None,
+                true
+            )
+        );
+        assert_eq!(es[6].at, t("2026-12-10T12:00:00Z"));
+    }
+}
+
+/// A question you turned away without an answer is not one it still asks. An earlier read
+/// may have stored it, so it is handed over as deleted, with no words.
+#[test]
+fn a_question_turned_away_is_no_longer_asked() {
+    let away = "The user doesn't want to proceed with this tool use.";
+    let es = followed_by(
+        "claude-code-question",
+        &[claude_result(serde_json::json!(away), away)],
+    );
+    let (withdrawn, kept) = es.split_last().unwrap();
+    assert_eq!(kept.len(), 5, "{:?}", said(&es));
+    assert!(kept.iter().all(|e| !e.deleted));
+    assert_eq!(text(&kept[4], "body_text"), Some("Now the sign-up page."));
+    assert!(withdrawn.deleted);
+    assert_eq!(text(withdrawn, "body_text"), Some(""));
+    assert_eq!(text(withdrawn, "asks"), None);
+}
+
+/// Sentence 4: Codex's two question tools. One goes on working: your answer comes as a
+/// message in the same turn, and a question left open when the turn ends is what the
+/// session still waits on. The other waits for its answer. One marked secret is not read.
+#[test]
+fn a_question_asked_through_codexs_tools_is_kept_with_your_answer() {
+    let es = read("codex-question");
+    assert_eq!(
+        turns(&es),
+        vec![
+            (true, "Set up the shop's delivery page.", None, false),
+            (
+                false,
+                "Do we deliver on Sundays?",
+                Some("Do we deliver on Sundays?"),
+                false
+            ),
+            (true, "Only in December", None, true),
+            (
+                false,
+                "The delivery page offers Sundays in December.",
+                None,
+                false
+            ),
+            (true, "Now the returns page.", None, false),
+            (
+                false,
+                "How many days do people have to return a kite?",
+                Some("How many days do people have to return a kite?"),
+                false
+            ),
+            (true, "30 days", None, true),
+            (
+                false,
+                "Who pays the return postage?",
+                Some("Who pays the return postage?"),
+                false
+            ),
+            (
+                false,
+                "The returns page is ready but for the postage line.",
+                Some("Who pays the return postage?"),
+                false
+            ),
+        ]
+    );
+    let all = all_text(&es);
+    for never in [
+        "never imported",
+        "Never imported",
+        "invented-secret-answer",
+        "test shop",
+        "send_user_message_question_reply",
+        "accepted",
+    ] {
+        assert!(!all.contains(never), "{never:?} was imported");
+    }
 }
 
 // ---------------------------------------------------------------------------

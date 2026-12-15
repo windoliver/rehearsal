@@ -56,8 +56,8 @@ pub struct Opened {
     pub why_not: Option<String>,
 }
 
-/// The person a choice asks, when a situation's choices ask different people
-/// (issue #134), and their own record: the asks you sent them whose reply window has
+/// The person or team a choice asks, when a situation's choices ask different ones
+/// (issues #134 and #197), and their own record: the asks you sent them whose reply window has
 /// passed, and how many they answered inside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Candidate {
@@ -75,8 +75,8 @@ pub struct Candidate {
 /// A drafted choice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drafted {
-    /// Its name among the situation's choices: its template, or `template@person` when
-    /// the choices ask different people.
+    /// Its name among the situation's choices: its template, or `template@entity` when
+    /// the choices ask different people or teams.
     pub choice: ChoiceTemplateId,
     /// What it does, in the template's words.
     pub about: String,
@@ -112,6 +112,12 @@ impl Drafted {
             .filter(|o| o.forecast)
             .map(|o| &o.template)
     }
+}
+
+/// Whether a choice puts a message to them: it injects a pack's `message` or `question`.
+pub fn writes_to_them(c: &ChoiceTemplate) -> bool {
+    matches!(&c.change, Change::Inject(events)
+        if events.iter().any(|e| matches!(e.event.as_str().rsplit('/').next(), Some("message" | "question"))))
 }
 
 /// Whether a choice template asks the subject first: it injects an event of a pack's

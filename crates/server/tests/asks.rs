@@ -20,7 +20,7 @@ use ingest::Unwired;
 use kernel::nouns::Time;
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
-use schedule::{JobContext, ManualClock};
+use schedule::{Clock, JobContext, ManualClock};
 use serde_json::{Value, json};
 use server::{ServerFile, wire};
 use store::Db;
@@ -75,9 +75,9 @@ impl Notify for Quiet {
 fn tick(root: &Path, now: Time) {
     let db = Db::open(root).unwrap();
     let pass = server::situations::jobs().jobs.remove(0);
-    (pass.run)(&JobContext { db: &db, now }).unwrap();
+    (pass.run)(&JobContext::new(&db, now)).unwrap();
     let deliver = server::delivery::jobs::<Quiet>().jobs.remove(0);
-    (deliver.run)(&JobContext { db: &db, now }).unwrap();
+    (deliver.run)(&JobContext::new(&db, now)).unwrap();
 }
 
 fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {
@@ -88,6 +88,7 @@ fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {
         server::commitments_routes::routes(),
         server::delivery::routes(),
         server::decision::routes::<advisor::rehearse::Unwired>(),
+        server::intake_routes::routes(server::context_items::ContextItems::Absent),
     ]))
 }
 
@@ -143,6 +144,161 @@ fn check_ins(file: &ServerFile) -> Vec<(String, String)> {
 
 fn pair(a: &str, b: &str) -> (String, String) {
     (a.to_owned(), b.to_owned())
+}
+
+#[test]
+fn a_hand_off_leaves_rule_misses_for_the_next_budgeted_model_read() {
+    use advisor::situations::Advisor;
+    use advisor::situations::asks::{Ask, MODEL_READS, Recognise, You};
+    use commitments::extract::Failed;
+    use commitments::records::Record;
+
+    // Replay an exhausted daily budget, then a model returning no asks.
+    struct Replay {
+        spent: bool,
+    }
+    impl Recognise for Replay {
+        fn recognise(&self, _: &Record, _: &You) -> Result<Vec<Ask>, Failed> {
+            if self.spent {
+                Err(Failed::Stop("daily budget".into()))
+            } else {
+                Ok(vec![])
+            }
+        }
+    }
+
+    let root = people("hand-off-budget");
+    let now = t("2026-11-30T12:00:00Z");
+    let running = serve(&root, &Arc::new(ManualClock::new(now)));
+    let file = running.info();
+    for change in [
+        json!({"action":"add","source":"chat"}),
+        json!({"action":"allow","source":"chat","on":"all"}),
+    ] {
+        let (code, body) = send_json(file, "POST", "/scope", &change);
+        assert_eq!(code, 200, "{body}");
+    }
+    let count = MODEL_READS + 1;
+    let mut records = (0..count)
+        .map(|n| {
+            json!({
+                "type":"message", "native_id":n.to_string(), "source_ts":"2026-11-30T11:00:00Z",
+                "sender_id":"tomas", "body_text":format!("Survey note {n}.")
+            })
+        })
+        .collect::<Vec<_>>();
+    records.push(
+        json!({"type":"message", "native_id":"auto", "source_ts":"2026-11-30T11:01:00Z",
+        "sender_id":"tomas", "automated":true, "body_text":"Can you confirm receipt?"}),
+    );
+    let page = json!({"source":"chat", "account_id":"sam", "records":records});
+    let (code, receipt) = send_json(file, "POST", "/ingest", &page);
+    assert_eq!(code, 200, "{receipt}");
+    assert_eq!(
+        receipt["pass"],
+        json!({"records":count, "model_reads":"next_scheduled_run"})
+    );
+    assert_eq!(read(file, "/view/today")["pendingRecords"], count);
+    eventually("the rule reads the hand-off", || {
+        read(file, "/view/today")["pendingRecords"] == 0
+    });
+    assert!(owed(file).is_empty());
+    let (_, replay) = send_json(file, "POST", "/ingest", &page);
+    assert_eq!(replay["counts"]["unchanged"], count + 1);
+    assert!(replay.get("pass").is_none());
+    assert_eq!(read(file, "/view/today")["pendingRecords"], 0);
+
+    let db = running.shared().db();
+    let world = wire::world(db).unwrap();
+    let a = Advisor::new(db, &world, vec![]).unwrap();
+    let stopped = a.read_asks(Some(&Replay { spent: true }), now).unwrap();
+    assert!(stopped.stopped);
+    assert_eq!((stopped.by_rule, stopped.by_model), (0, 0));
+    let later = || {
+        a.read_asks(Some(&Replay { spent: false }), now)
+            .unwrap()
+            .by_model
+    };
+    assert_eq!([later(), later(), later()], [MODEL_READS, 1, 0]);
+}
+
+/// #188, point 1, in the order World asks for: the records come first, and the person is
+/// added from them.
+#[test]
+fn adding_a_person_reads_the_asks_already_stored_from_them() {
+    let root = people("asks-before-person");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::ingest_routes::routes::<Unwired>(),
+        server::situations::routes::<Unwired>(),
+        server::commitments_routes::routes(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+        server::intake_routes::routes(server::context_items::ContextItems::Absent),
+    ]));
+    let file = running.info();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = send_json(file, "POST", path, &body);
+        assert_eq!(code, 200, "{body} → {reply}");
+        reply
+    };
+    post("/scope", json!({"action":"add","source":"chat"}));
+    post(
+        "/scope",
+        json!({"action":"allow","source":"chat","on":"all"}),
+    );
+    let said = |id: &str, from: &str, machine: bool, text: &str| {
+        json!({"type":"message", "native_id":id, "source_ts":"2026-11-30T09:00:00Z",
+            "thread_id":format!("dm-{from}"), "sender_id":from, "is_from_self":from == YOU,
+            "automated":machine, "recipients":{"to":[if from == YOU { "wren" } else { YOU }], "cc":[]},
+            "body_text":text})
+    };
+    let ask = "Can you check the trailer lights before Saturday?";
+    let mut old = said("7", "wren", false, ask);
+    old["source_ts"] = json!("2026-11-01T09:00:00Z");
+    let receipt = post(
+        "/ingest",
+        json!({"source":"chat", "account_id":YOU, "records":[
+            said("1", "wren", false, "The trailer is back in the yard."),
+            said("2", "wren", false, ask),
+            said("3", "wren", true, ask),
+            said("4", "ode", false, "The oars arrived."),
+            said("5", "ode", false, ask),
+            said("6", YOU, false, "Thanks, I saw it."),
+            old,
+        ]}),
+    );
+    // Neither sender is in World, so no pass was due, and none is now.
+    assert!(receipt.get("pass").is_none(), "{receipt}");
+    let pending = || read(file, "/view/today")["pendingRecords"].clone();
+    assert_eq!(pending(), 0);
+    assert!(owed(file).is_empty());
+
+    let drafts = post("/intake", json!({"action":"list"}));
+    let draft = |name: &str| {
+        let rows = drafts.as_array().unwrap();
+        let row = rows.iter().find(|d| d["input"]["name"] == name);
+        row.unwrap_or_else(|| panic!("{drafts}"))["id"].clone()
+    };
+    post("/intake", json!({"action":"confirm","id":draft("wren")}));
+    // Today counts the two messages Wren wrote: not the machine's, not yours, not Ode's,
+    // and not one too old to be read for an ask.
+    assert_eq!(pending(), 2);
+    eventually("Today lists the ask Wren sent earlier", || {
+        owed(file) == ["wren"] && pending() == 0
+    });
+
+    // With nothing stored from someone, adding them leaves nothing to read.
+    let draft = post(
+        "/intake",
+        json!({"action":"draft", "input":{
+        "mode":"person", "name":"Ines Vale", "kind":"person", "sentence":"Ines keeps the yard keys.",
+        "answers":["I asked for the keys.", "When the yard was shut", "Opened it", "ines-vale", "chat"],
+        "from":"", "to":""}}),
+    );
+    post("/intake", json!({"action":"confirm","id":draft["id"]}));
+    assert_eq!(pending(), 0);
+    running.stop();
 }
 
 #[test]
@@ -255,5 +411,150 @@ fn sentence_2_a_hand_off_raises_both_triggers_end_to_end() {
     );
     assert_eq!(check_ins(&file), vec![pair("people/no_reply-v1", "tomas")]);
 
+    running.stop();
+}
+
+/// Issue #197: a hand-off of a channel that a confirmed identifier says is the storage
+/// team's. The scheduled situations and delivery jobs both run a pass, and both must know
+/// the channel, or one takes back what the other read. Compare then shows a person and the
+/// team side by side, each on their own question.
+#[test]
+fn a_handed_off_team_channel_gives_the_team_its_own_record_beside_a_person() {
+    let root = people("team-channel");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let send = |path: &str, body: Value| {
+        let (code, reply) = send_json(&file, "POST", path, &body);
+        assert_eq!(code, 200, "{path} {body} → {reply}");
+        reply
+    };
+    send("/scope", json!({"action": "add", "source": "chat"}));
+    send(
+        "/scope",
+        json!({"action": "allow", "source": "chat", "on": "all"}),
+    );
+    send(
+        "/intake",
+        json!({"action": "import", "apply": true, "world": {"identifiers": [
+            {"entity": "storage", "source": "chat", "account_id": "sam",
+             "field": "channel_id", "value": "C0STORE"}]}}),
+    );
+    let said = |id: &str, at: &str, from: &str, to: &str, channel: &str, thread: &str| {
+        let mut m = json!({"type": "message", "native_id": id, "source_ts": at,
+            "thread_id": thread, "sender_id": from, "is_from_self": from == "sam",
+            "body_text": "The shelf plan."});
+        if !to.is_empty() {
+            m["recipients"] = json!({"to": [to], "cc": []});
+        }
+        if !channel.is_empty() {
+            m["channel_id"] = json!(channel);
+        }
+        m
+    };
+    let page = |watermark: &str, records: Value| {
+        json!({"source": "chat", "account_id": "sam",
+               "cursor": {"position": watermark, "watermark": watermark},
+               "records": records})
+    };
+    let maya_mail = "maya@example.invalid";
+    // Two asks in the channel, the first answered by someone the world does not have.
+    // One ask to Maya, answered. A message in the channel after it is not her answer.
+    send(
+        "/ingest",
+        page(
+            "2026-11-30T12:00:00Z",
+            json!([
+                said(
+                    "a1",
+                    "2026-11-30T08:00:00Z",
+                    "sam",
+                    maya_mail,
+                    "C0STORE",
+                    "plan"
+                ),
+                said("a2", "2026-11-30T09:00:00Z", "noor", "", "C0STORE", "plan"),
+                said("b1", "2026-11-30T09:30:00Z", "sam", "", "C0STORE", "key"),
+                said("m1", "2026-11-30T10:00:00Z", "sam", maya_mail, "", "dm"),
+                said("m2", "2026-11-30T11:00:00Z", maya_mail, "sam", "", "dm"),
+            ]),
+        ),
+    );
+    tick(&root, clock.now());
+    let later = t("2026-12-03T12:00:00Z");
+    clock.set(later);
+    send("/ingest", page("2026-12-03T12:00:00Z", json!([])));
+    tick(&root, later);
+
+    let record = |now: Time| {
+        clock.set(now);
+        let reply = send(
+            "/recommend",
+            json!({"text": "Who should check the shelf plan?",
+                   "candidates": ["maya", "storage"], "wait_ms": 0}),
+        );
+        let id = reply["described"].as_str().unwrap().to_owned();
+        let card = read(&file, &format!("/situations/{id}"));
+        let own: Vec<(u64, u64)> = card["situation"]["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let c = &c["candidate"];
+                (c["asks"].as_u64().unwrap(), c["replied"].as_u64().unwrap())
+            })
+            .collect();
+        (id, own)
+    };
+    let (id, own) = record(later);
+    assert_eq!(own, [(1, 1), (2, 1)], "maya, then the storage team");
+
+    let compare = format!("/view/compare/{id}");
+    eventually("the choices are played", || {
+        read(&file, &compare)["progress"]["state"] == "done"
+    });
+    let view = read(&file, &compare);
+    let maya = "people/person_ask_them@maya";
+    let storage = "people/team_ask_them@storage";
+    assert_eq!(view["rehearsable"], json!([maya]), "{view}");
+    let team_question = "people/team_replies_within-v1";
+    let shown = &view["shown"];
+    assert_eq!(shown["lead"]["question"], "people/replies_within-v1");
+    assert_eq!(shown["choices"][0]["choice"], maya);
+    assert!(shown["choices"][0].get("question").is_none(), "{shown}");
+    assert_eq!(shown["choices"][1]["choice"], storage);
+    assert_eq!(shown["choices"][1]["question"], team_question);
+    assert_eq!(
+        view["questionText"][team_question],
+        "does anyone on the team reply within two days?"
+    );
+    // A run of the team's choice is the team's, and no one is there to rehearse with.
+    for (row, who, person) in [(0, "maya", true), (1, "storage", false)] {
+        let seed = &shown["choices"][row]["seeds_done"][0];
+        let run = read(&file, &format!("/view/runs/{id}/{seed}"));
+        assert_eq!(run["person"], who, "{run}");
+        assert_eq!(run["canRehearse"], person, "{run}");
+    }
+
+    // The source deletes the reply, then the second ask.
+    for (n, gone, left) in [(1, "a2", (2, 0)), (2, "b1", (1, 0))] {
+        let now = Time(later.0 + n * 3_600);
+        let at = if gone == "a2" {
+            "2026-11-30T09:00:00Z"
+        } else {
+            "2026-11-30T09:30:00Z"
+        };
+        clock.set(now);
+        send(
+            "/ingest",
+            page(
+                "2026-12-03T12:00:00Z",
+                json!([{"type": "message", "native_id": gone, "source_ts": at, "deleted": true}]),
+            ),
+        );
+        tick(&root, now);
+        let (_, own) = record(now);
+        assert_eq!(own, [(1, 1), left], "{gone} deleted");
+    }
     running.stop();
 }

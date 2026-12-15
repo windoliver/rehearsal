@@ -19,11 +19,13 @@ mod history;
 pub use guidance::{Guidance, Messages, Setup};
 pub(crate) use history::Cache;
 use history::History;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
+use advisor::rehearse::amount_words;
+use advisor::situations::display_name;
 use kernel::engine::World;
 use kernel::ledger::{Loss, Resolved};
-use kernel::nouns::{EntityId, QuestionTemplateId, Time, Value};
+use kernel::nouns::{EntityId, ForecastId, QuestionTemplateId, Time, Value};
 use kernel::questions::{AnswerShape, Distribution, Question};
 use scoring::ledger::{
     GLOBAL_BASE_RATE, LAST_OUTCOME, Ledger, PAST_FREQUENCY, Settlement, best, binary, void_named,
@@ -32,8 +34,8 @@ use scoring::observe::REPLY;
 use serde::Serialize;
 use store::Db;
 
-use super::format;
 use super::{Caveat, Figure, Panel, SettingLine, setting_lines};
+use super::{Part, Words, format};
 
 /// The days the "Scored" tile and the score tiles look back over.
 pub const PERIOD_DAYS: i64 = 30;
@@ -58,7 +60,7 @@ pub struct Panels {
 pub struct Tile {
     pub label: String,
     pub value: String,
-    pub note: String,
+    pub note: Words,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -86,6 +88,24 @@ pub enum Said {
     },
 }
 
+/// The amounts of a forecast of money, exact, for the screen to write in the currency's
+/// format. The row's `outcome`, `score` and `baseline` say the same in words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Money {
+    pub unit: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub best: Option<BestScore>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BestScore {
+    pub name: String,
+    pub score: String,
+}
+
 /// One row of the forecasts table: open, void, or a resolution or correction row.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,7 +117,7 @@ pub struct LedgerRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     pub said: Said,
-    pub due: String,
+    pub due: Time,
     /// `open`, `void`, `yes`, `no`, `silent` or `value`.
     pub result: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,11 +125,13 @@ pub struct LedgerRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome_note: Option<String>,
+    pub outcome_note: Option<Words>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub score: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub money: Option<Money>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,7 +184,7 @@ pub struct Reliability {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Detection {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub text: Option<Words>,
 }
 
 /// The judge's spot check comes with package 4.5.
@@ -184,6 +206,8 @@ pub struct Line {
     pub due: Time,
     pub score: Option<Loss>,
     pub best: Option<(String, Loss)>,
+    /// What was found, unrounded. The row's `outcome` writes a time in words.
+    pub found: Option<String>,
     /// `open`, `void`, `resolved`, `correction` or `superseded`.
     pub kind: &'static str,
 }
@@ -207,17 +231,29 @@ struct Names<'w> {
 }
 
 impl Names<'_> {
-    fn subject(&self, id: &EntityId) -> String {
-        let stated = self
-            .world
-            .and_then(|w| w.entities.get(id))
-            .and_then(|e| e.stated.get("name"))
-            .and_then(Value::as_text)
-            .filter(|n| !n.trim().is_empty());
-        match stated {
-            Some(name) => name.to_owned(),
-            None => format::capital(id.as_str()),
+    /// A subject as the other screens name it. One with no name reads as its id.
+    fn subject(&self, db: &Db, id: &EntityId) -> Result<String, String> {
+        let Some(world) = self.world.filter(|w| w.entities.contains_key(id)) else {
+            return Ok(format::capital(id.as_str()));
+        };
+        let name = display_name(db, world, id).map_err(|e| e.to_string())?;
+        // A bank key is not a display name, even when the import used it as the id.
+        if let Some(account) = world.entities[id].keys.get("account")
+            && (name == id.as_str() || name.trim() == account)
+        {
+            return Ok(
+                if account.len() > 4 && account.bytes().all(|b| b.is_ascii_digit()) {
+                    format!("Account ending in {}", &account[account.len() - 4..])
+                } else {
+                    "Account".into()
+                },
+            );
         }
+        Ok(if name == id.as_str() {
+            format::capital(&name)
+        } else {
+            name
+        })
     }
 
     fn question(&self, template: &QuestionTemplateId) -> String {
@@ -363,6 +399,15 @@ fn found(
     }
 }
 
+/// A time found, in words: `65 minutes`. `None` for any other value: the row's outcome is
+/// then what the export writes.
+fn time_found(question: &Question, v: &Value) -> Option<String> {
+    let (AnswerShape::Number { unit }, Value::Number(n)) = (&question.answer, v) else {
+        return None;
+    };
+    amount_words(*n, unit)
+}
+
 fn shown_loss(loss: &Loss, places: usize) -> String {
     match loss {
         Loss::Number(n) => format::score(*n, places),
@@ -370,12 +415,28 @@ fn shown_loss(loss: &Loss, places: usize) -> String {
     }
 }
 
-// The row's said and observed values already carry the unit in the CSV.
+// The row's said and observed values already carry the unit in the CSV, and `money` its own.
 fn csv_loss(loss: &Loss) -> String {
     match loss {
         Loss::Number(n) => n.to_string(),
         Loss::Decimal(d) => d.amount.to_string(),
     }
+}
+
+/// The amounts behind a settled row, when the forecast is of money.
+fn money(found: &Value, score: Option<&Loss>, best: &Option<(String, Loss)>) -> Option<Money> {
+    let Value::Decimal(d) = found else {
+        return None;
+    };
+    Some(Money {
+        unit: d.unit.clone(),
+        outcome: d.amount.to_string(),
+        score: score.map(csv_loss),
+        best: best.as_ref().map(|(name, loss)| BestScore {
+            name: baseline_named(name),
+            score: csv_loss(loss),
+        }),
+    })
 }
 
 fn best_note(best: &Option<(String, Loss)>) -> Option<String> {
@@ -391,7 +452,8 @@ fn best_note(best: &Option<(String, Loss)>) -> Option<String> {
 /// Expand only the selected forecast groups, newest first. Corrections and
 /// replaced resolutions are adjacent and never consume a separate page slot.
 fn lines(
-    history: &History,
+    ledger: &Ledger,
+    shown: &[bool],
     groups: &[usize],
     db: &Db,
     now: Time,
@@ -401,10 +463,10 @@ fn lines(
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let ledger = &history.ledger;
     let times = citation_times(db, ledger, groups)?;
     let changes =
         crate::decision::feedback::changes(db, ledger, groups, now).map_err(|e| e.to_string())?;
+    let mut subjects: BTreeMap<&EntityId, String> = BTreeMap::new();
     let mut out = Vec::with_capacity(groups.len());
     for &index in groups.iter().rev() {
         let f = &ledger.forecasts()[index];
@@ -412,28 +474,31 @@ fn lines(
         let text = if question.template.as_str() == advisor::situations::nudge::TEMPLATE {
             NUDGE.to_owned()
         } else {
-            format!(
-                "{}: {}",
-                names.subject(&question.subject),
-                names.question(&question.template)
-            )
+            let subject = match subjects.entry(&question.subject) {
+                Entry::Occupied(name) => name.into_mut(),
+                Entry::Vacant(new) => new.insert(names.subject(db, &question.subject)?),
+            };
+            format!("{subject}: {}", names.question(&question.template))
         };
-        let context = (!history.shown[index])
-            .then(|| "Saved but too uncertain to show at the time".to_owned());
+        // This is the forecast's calibration threshold, not a log of what
+        // Compare displayed or whether the advisor recommended an action.
+        let context = (shown.get(index) == Some(&false)
+            && matches!(f.distribution, Distribution::Outcomes(_)))
+        .then(|| "No single outcome cleared the confidence threshold when saved".to_owned());
         let (said_view, p) = said(&f.distribution, &question.answer);
-        let due = format::moment(question.due, now);
         let base = |result: &'static str, version: usize| LedgerRow {
             row_key: paged.then(|| format!("{index}.{version}")),
             text: text.clone(),
             context: context.clone(),
             said: said_view.clone(),
-            due: due.clone(),
+            due: question.due,
             result,
             reason: None,
             outcome: None,
             outcome_note: None,
             score: None,
             baseline: None,
+            money: None,
             changed: None,
             correction: None,
             superseded: None,
@@ -447,6 +512,7 @@ fn lines(
             due: question.due,
             score,
             best,
+            found: None,
             kind,
         };
         match ledger.current(&f.id).map(|s| &s.found) {
@@ -467,18 +533,19 @@ fn lines(
                         (true, true) => "correction",
                         (true, false) => "resolved",
                     };
-                    let mut row = match &s.found {
+                    let (mut row, exact) = match &s.found {
                         Resolved::Value(v) => {
                             let (result, outcome) = found(question, v, s, &times);
                             let mut row = base(result, i);
-                            row.outcome = Some(outcome);
+                            row.outcome = Some(time_found(question, v).unwrap_or(outcome.clone()));
                             row.score = Some(
                                 score
                                     .map(|s| shown_loss(&s.value, 2))
                                     .unwrap_or_else(|| "not scored".into()),
                             );
                             row.baseline = best_note(&best);
-                            row
+                            row.money = money(v, score.map(|s| &s.value), &best);
+                            (row, outcome)
                         }
                         Resolved::Void(reason) => {
                             let mut row = base("void", i);
@@ -493,8 +560,7 @@ fn lines(
                     match kind {
                         "correction" => {
                             row.correction = Some(true);
-                            row.outcome_note =
-                                Some(format!("found {}", format::moment(s.recorded_at, now)));
+                            row.outcome_note = Some(noted("found ", s.recorded_at));
                             row.changed = Some(if i > 0 && s.revises_evidence(&rows[i - 1]) {
                                 "first reply updated, score unchanged".into()
                             } else {
@@ -503,10 +569,7 @@ fn lines(
                         }
                         "superseded" => {
                             row.superseded = Some(true);
-                            row.outcome_note = Some(format!(
-                                "first recorded {}",
-                                format::moment(s.recorded_at, now)
-                            ));
+                            row.outcome_note = Some(noted("first recorded ", s.recorded_at));
                             row.changed = Some("kept, no longer scored".into());
                         }
                         _ => row.changed = Some("none".into()),
@@ -517,12 +580,62 @@ fn lines(
                             Some(note) => format!("{note} · {change}"),
                         });
                     }
-                    out.push(line(row, kind, score.map(|s| s.value.clone()), best));
+                    out.push(Line {
+                        found: Some(exact),
+                        ..line(row, kind, score.map(|s| s.value.clone()), best)
+                    });
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// A forecast's row as it stands now, and the address that opens the Ledger at it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Placed {
+    pub address: String,
+    pub row: LedgerRow,
+}
+
+/// The rows of these forecasts, by forecast. A page counts from the oldest forecast, so an
+/// address keeps leading to its row as the Ledger grows. The note on the confidence
+/// threshold is left to the Ledger: it takes a pass over the whole history.
+pub(crate) fn placed(
+    db: &Db,
+    ledger: &Ledger,
+    ids: &BTreeSet<&ForecastId>,
+    world: &World,
+    now: Time,
+) -> Result<BTreeMap<String, Placed>, String> {
+    let live = history::live(ledger);
+    let mut groups = vec![];
+    let mut addresses = BTreeMap::new();
+    for (newer, &index) in live.iter().rev().enumerate() {
+        let id = &ledger.forecasts()[index].id;
+        if ids.contains(id) {
+            let through = live.len() - newer / PAGE_SIZE * PAGE_SIZE;
+            addresses.insert(
+                id.to_string(),
+                format!("/ledger?through={through}&row={index}"),
+            );
+            groups.push(index);
+        }
+    }
+    let names = Names { world: Some(world) };
+    Ok(lines(ledger, &[], &groups, db, now, true, &names)?
+        .into_iter()
+        .filter(|line| line.kind != "superseded")
+        .filter_map(|line| {
+            let address = addresses.remove(&line.forecast)?;
+            let row = line.row;
+            Some((line.forecast, Placed { address, row }))
+        })
+        .collect())
+}
+
+fn noted(what: &str, at: Time) -> Words {
+    Words::Parts(vec![what.into(), Part::At { at }])
 }
 
 /// `1 forecast`, `3 forecasts`.
@@ -534,7 +647,7 @@ fn forecasts(n: usize) -> String {
     )
 }
 
-fn tiles(history: &History, now: Time) -> Tiles {
+fn tiles(history: &History) -> Tiles {
     if history.live.is_empty() {
         return Tiles { tiles: Vec::new() };
     }
@@ -546,19 +659,24 @@ fn tiles(history: &History, now: Time) -> Tiles {
                 label: "Open forecasts".into(),
                 value: format::count(s.open),
                 note: match s.next_due {
-                    Some(due) => format!("next due {}", format::moment(due, now)),
+                    Some(due) => noted("next due ", due),
                     None => "none waiting for an answer".into(),
                 },
             },
             Tile {
                 label: format!("Scored, last {PERIOD_DAYS} days"),
                 value: format::count(s.scored),
-                note: format!("{} shadow, {} other", s.shadow, s.other),
+                note: Words::from(match (s.shadow, s.other) {
+                    (0, 0) => "No results scored yet".into(),
+                    (0, _) => "From decisions and other forecasts".into(),
+                    (n, 0) => format!("{n} automatic"),
+                    (n, m) => format!("{n} automatic · {m} other"),
+                }),
             },
             Tile {
                 label: "Brier score".into(),
                 value: s.score.map(|v| format::score(v, 3)).unwrap_or_else(none),
-                note: match (&s.score, &s.best_baseline) {
+                note: Words::from(match (&s.score, &s.best_baseline) {
                     (Some(_), Some((name, value))) => format!(
                         "{} with named outcomes · best baseline {} ({}) · lower is better",
                         forecasts(s.compared),
@@ -575,7 +693,7 @@ fn tiles(history: &History, now: Time) -> Tiles {
                     (None, _) => format!(
                         "no forecast with named outcomes scored in the last {PERIOD_DAYS} days"
                     ),
-                },
+                }),
             },
             Tile {
                 label: "Calibration error".into(),
@@ -583,7 +701,7 @@ fn tiles(history: &History, now: Time) -> Tiles {
                     .calibration_error
                     .map(|v| format::score(v, 2))
                     .unwrap_or_else(none),
-                note: match s.calibration_error {
+                note: Words::from(match s.calibration_error {
                     Some(_) => {
                         let n = s.said_happened.len();
                         format!(
@@ -593,7 +711,7 @@ fn tiles(history: &History, now: Time) -> Tiles {
                         )
                     }
                     None => "needs scored forecasts with two outcomes".into(),
-                },
+                }),
             },
         ],
     }
@@ -704,7 +822,8 @@ impl Cache {
         let names = Names {
             world: world.as_ref(),
         };
-        let lines = lines(&history, groups, db, now, page.is_some(), &names)?;
+        let (ledger, shown) = (&history.ledger, &history.shown);
+        let lines = lines(ledger, shown, groups, db, now, page.is_some(), &names)?;
         let forecasts = Forecasts {
             guidance: if page.is_some() {
                 guidance::for_page(db, now, &history, groups)?
@@ -714,7 +833,7 @@ impl Cache {
             page,
             rows: lines.into_iter().map(|l| l.row).collect(),
         };
-        let mut view = render(&history, forecasts, db, now, stale);
+        let mut view = render(&history, forecasts, db, stale);
         let Panel::Ready { data, .. } = &mut view.panels.reliability;
         for track in &mut data.tracks {
             track.question =
@@ -727,13 +846,7 @@ impl Cache {
     }
 }
 
-fn render(
-    history: &History,
-    forecasts: Forecasts,
-    db: &Db,
-    now: Time,
-    stale: &[String],
-) -> LedgerView {
+fn render(history: &History, forecasts: Forecasts, db: &Db, stale: &[String]) -> LedgerView {
     let settings = std::fs::read_to_string(db.root().join(crate::folder::SETTINGS_FILE))
         .map(|text| setting_lines(&text, |k| k.starts_with("working_hours.")))
         .unwrap_or_default();
@@ -755,7 +868,7 @@ fn render(
         screen: "ledger",
         settings,
         panels: Panels {
-            tiles: Panel::ready(tiles(history, now)),
+            tiles: Panel::ready(tiles(history)),
             reliability: Panel::ready(history.reliability.clone()),
             forecasts: Panel::Ready {
                 caveat,
@@ -788,7 +901,8 @@ impl Cache {
         let names = Names {
             world: world.as_ref(),
         };
-        let lines = lines(&history, &history.live, db, now, false, &names)?;
+        let (ledger, shown) = (&history.ledger, &history.shown);
+        let lines = lines(ledger, shown, &history.live, db, now, false, &names)?;
         Ok(csv_lines(lines))
     }
 }
@@ -806,7 +920,7 @@ fn csv_lines(lines: Vec<Line>) -> String {
         };
         let outcome = match l.kind {
             "void" => l.row.reason.clone().unwrap_or_default(),
-            _ => l.row.outcome.clone().unwrap_or_default(),
+            _ => l.found.clone().unwrap_or_default(),
         };
         let fields = [
             l.forecast.clone(),

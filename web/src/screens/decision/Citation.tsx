@@ -1,4 +1,5 @@
 import { Link } from "../../app/Link";
+import { day } from "../../time";
 import { key, sentence } from "./shared";
 
 export type Source = {
@@ -9,12 +10,9 @@ export type Source = {
   situation?: string;
 };
 
-// Card summaries use UTC dates. Keep each quote on the same day as its summary.
-export const evidenceDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
-
 export function sourceLabel(c: Source) {
   const sender = c.from === "me" ? "You" : c.from && sentence(c.from);
-  return [sender, c.source, evidenceDay.format(new Date(c.at))].filter(Boolean).join(" · ");
+  return [sender, c.source, day(c.at)].filter(Boolean).join(" · ");
 }
 
 /** Only the link target needs the internal key. */

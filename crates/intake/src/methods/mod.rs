@@ -9,7 +9,10 @@ use anyhow::{Context, Result, ensure};
 pub use extract::Point;
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::digest;
-use kernel::nouns::{Belief, BeliefId, BeliefState, EntityId, Event, ForecastId, Time, Value};
+use kernel::nouns::{
+    Belief, BeliefId, BeliefState, EntityId, Event, ForecastId, KindId, QuestionTemplateId, Time,
+    Value,
+};
 use kernel::questions::QuestionTemplate;
 use kernel::schema::{ChoiceTemplate, Grounding, Pack};
 pub use pack::decision_templates;
@@ -114,6 +117,16 @@ pub enum Compiled {
     Measure(QuestionTemplate),
 }
 
+/// A filter for showing an assumption, never evidence about the subject.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", content = "id", rename_all = "snake_case")]
+pub enum ClaimTie {
+    Kind(KindId),
+    Trigger(String),
+    Person(EntityId),
+    Question(QuestionTemplateId),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Statement {
     pub id: String,
@@ -126,13 +139,28 @@ pub struct Statement {
     pub text: String,
     pub state: State,
     pub compiled: Option<Compiled>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie: Option<ClaimTie>,
     #[serde(skip)]
     pub helped: usize,
     #[serde(skip)]
     pub harmed: usize,
+    /// The forecasts its use counts on, and the decisions in which you ticked it. A choice
+    /// that was not forecast is a decision with no forecast. A use from before #193 names
+    /// only its forecasts.
+    #[serde(skip)]
+    pub forecasts: BTreeSet<ForecastId>,
+    #[serde(skip)]
+    pub decisions: BTreeSet<String>,
 }
 
 impl Statement {
+    // Before ties existed every accepted claim was in use. New untied claims
+    // are notes, so replaying the old log needs no migration or guessed tie.
+    pub fn legacy_claim(&self) -> bool {
+        self.kind == Kind::Claim && self.state == State::InUse && self.tie.is_none()
+    }
+
     pub fn source_label(&self) -> &'static str {
         match (&self.passage, self.origin) {
             (Some(_), _) => "From the text",
@@ -147,6 +175,7 @@ impl Statement {
 #[derive(Default)]
 pub struct Catalog {
     pub kinds: BTreeSet<String>,
+    pub people: BTreeMap<EntityId, String>,
     pub moves: BTreeMap<String, ChoiceTemplate>,
     pub cues: BTreeMap<String, Template>,
     pub measures: BTreeMap<String, QuestionTemplate>,
@@ -175,6 +204,20 @@ impl Catalog {
             out.cues.insert(t.trigger.clone(), t);
         }
         out
+    }
+
+    fn check_tie(&self, tie: &ClaimTie) -> Result<()> {
+        let known = match tie {
+            ClaimTie::Kind(id) => self.kinds.contains(id.as_str()),
+            ClaimTie::Person(id) => self.people.contains_key(id),
+            ClaimTie::Trigger(id) => self.cues.contains_key(id),
+            ClaimTie::Question(id) => self.measures.contains_key(id.as_str()),
+        };
+        ensure!(
+            known,
+            "Choose an available kind, trigger, person or question"
+        );
+        Ok(())
     }
 
     fn template(&self, kind: Kind, id: &str) -> Option<Compiled> {
@@ -231,12 +274,25 @@ enum Entry {
         id: String,
         forecast: ForecastId,
     },
+    /// The points you ticked as used when you took a choice.
+    Took {
+        points: Vec<String>,
+        decision: String,
+    },
     /// A local request to link a note if this exact template is installed.
     Pack {
         id: String,
         target: String,
         about: String,
     },
+}
+
+/// Where each point of a given guide comes from.
+fn places(rows: &[Statement], name: &str) -> BTreeSet<[Option<String>; 3]> {
+    rows.iter()
+        .filter(|s| s.origin == Origin::Given && s.name == name)
+        .map(|s| [s.chapter.clone(), s.section.clone(), s.passage.clone()])
+        .collect()
 }
 
 #[derive(Default)]
@@ -307,9 +363,10 @@ impl<'a> Library<'a> {
         let history = Self::new(self.db, self.now).history()?;
         let mut entries = Vec::new();
         let mut revision = key.clone();
+        let mut unchanged = false;
         if given {
             if let Some((latest, index)) = history.editions.get(name) {
-                ensure!(latest != &key, "This method is already in the library");
+                unchanged = latest == &key;
                 // Even reverting to a previous edition needs fresh IDs for new drafts.
                 revision = digest(&(&key, index));
             }
@@ -324,8 +381,13 @@ impl<'a> Library<'a> {
                 "This method is already in the library"
             );
         }
-        let rows = draft::prepare(&source, points, history.rows, &revision)?;
-        if given {
+        let held = unchanged.then(|| places(&history.rows, name));
+        let rows = draft::prepare(&source, points, history.rows, &revision, unchanged)?;
+        ensure!(
+            held != Some(places(&rows, name)),
+            "This method is already in the library"
+        );
+        if given && !unchanged {
             let mut e = Event::draft(
                 "methods/document",
                 self.now,
@@ -355,6 +417,7 @@ impl<'a> Library<'a> {
         let rows = &mut history.rows;
         let mut indexes = BTreeMap::<String, usize>::new();
         let mut uses = BTreeMap::<String, BTreeSet<ForecastId>>::new();
+        let mut decisions = BTreeMap::<String, BTreeSet<String>>::new();
         for (index, row) in self
             .db
             .read(
@@ -400,6 +463,11 @@ impl<'a> Library<'a> {
                 Entry::Use { id, forecast } => {
                     uses.entry(id).or_default().insert(forecast);
                 }
+                Entry::Took { points, decision } => {
+                    for id in points {
+                        decisions.entry(id).or_default().insert(decision.clone());
+                    }
+                }
                 Entry::Pack { id, target, about } => {
                     history.requested.insert(target, (id, about));
                 }
@@ -413,15 +481,17 @@ impl<'a> Library<'a> {
                 }
             }
         }
-        if uses.is_empty() {
+        for row in rows.iter_mut() {
+            row.forecasts = uses.remove(&row.id).unwrap_or_default();
+            row.decisions = decisions.remove(&row.id).unwrap_or_default();
+        }
+        if rows.iter().all(|row| row.forecasts.is_empty()) {
             return Ok(history);
         }
         let ledger = Ledger::read(self.db, self.now)?;
         for row in rows {
-            let Some(ids) = uses.get(&row.id) else {
-                continue;
-            };
-            let mut scores = ids
+            let mut scores = row
+                .forecasts
                 .iter()
                 .filter_map(|id| {
                     let settlement = ledger.current(id)?;
@@ -458,7 +528,7 @@ impl<'a> Library<'a> {
             .context("This statement is no longer available for that action")
     }
     pub fn accept(&self, id: &str, catalog: &Catalog, target: Option<&str>) -> Result<Statement> {
-        self.accept_review(id, catalog, target, None, None)
+        self.accept_review(id, catalog, target, None, None, None)
     }
     pub fn accept_review(
         &self,
@@ -467,6 +537,7 @@ impl<'a> Library<'a> {
         target: Option<&str>,
         kind: Option<Kind>,
         text: Option<&str>,
+        tie: Option<ClaimTie>,
     ) -> Result<Statement> {
         let mut s = self.find(id, State::Draft)?;
         if let Some(kind) = kind {
@@ -485,7 +556,33 @@ impl<'a> Library<'a> {
             "Claims have no pack template"
         );
         s.compiled = catalog.compile(&s, target, self.now)?;
-        s.state = if s.compiled.is_some() {
+        self.save_review(s, catalog, tie)
+    }
+
+    /// Reuse the original assumption and statement ID, including its scored uses.
+    pub fn set_tie(&self, id: &str, catalog: &Catalog, tie: Option<ClaimTie>) -> Result<Statement> {
+        let s = self
+            .statements()?
+            .into_iter()
+            .find(|s| {
+                s.id == id && s.kind == Kind::Claim && matches!(s.state, State::Note | State::InUse)
+            })
+            .context("Only an accepted, active claim can be tied")?;
+        self.save_review(s, catalog, tie)
+    }
+
+    fn save_review(
+        &self,
+        mut s: Statement,
+        catalog: &Catalog,
+        tie: Option<ClaimTie>,
+    ) -> Result<Statement> {
+        if let Some(t) = &tie {
+            ensure!(s.kind == Kind::Claim, "Only claims can have a tie");
+            catalog.check_tie(t)?;
+        }
+        s.tie = tie;
+        s.state = if s.compiled.is_some() && (s.kind != Kind::Claim || s.tie.is_some()) {
             State::InUse
         } else {
             State::Note
@@ -503,6 +600,13 @@ impl<'a> Library<'a> {
         self.append(&[Entry::Use {
             id: id.into(),
             forecast: forecast.clone(),
+        }])
+    }
+    /// Keep the decision itself. Its choice may have no forecast to count a use on.
+    pub fn took(&self, points: Vec<String>, decision: &str) -> Result<()> {
+        self.append(&[Entry::Took {
+            points,
+            decision: decision.into(),
         }])
     }
 }

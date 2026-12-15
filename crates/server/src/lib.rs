@@ -32,6 +32,8 @@
 //!   job that picks up run sets left waiting.
 //! - [`rehearse`] (package 4.3): the routes `rehearsal rehearse` and the Rehearse screen
 //!   call.
+//! - [`confirmed_draft`] (issue 232): the routes that confirm a draft on the Rehearse
+//!   screen, and the one that gives it to your agent.
 //! - [`status_note`] (issue 137): the route `rehearsal note` calls, a draft status note
 //!   of the week for someone else.
 //! - [`map`] (issue 172): the one model of every entity, link and group, whatever pack it
@@ -44,10 +46,12 @@ pub mod client;
 pub mod code_routes;
 pub mod commands;
 pub mod commitments_routes;
+pub mod confirmed_draft;
 pub mod context_items;
 pub mod decision;
 pub mod delivery;
 mod down;
+pub mod drafting;
 pub mod events;
 pub mod fidelity_routes;
 pub mod folder;

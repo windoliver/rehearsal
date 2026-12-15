@@ -889,6 +889,7 @@ version = "0.1.0"
 dependencies = [
  "commitments",
  "gateway",
+ "ingest",
  "jiff",
  "judge",
  "kernel",
@@ -4479,6 +4480,7 @@ dependencies = [
  "learn",
  "memory",
  "privacy",
+ "proptest",
  "reqwest",
  "schedule",
  "scoring",

@@ -243,21 +243,12 @@ fn the_items_section_of_context_is_what_you_owe_them_and_what_they_owe_you() {
     let at = now();
     c.confirm(&theirs, None, &NoPeople, at).unwrap();
     c.confirm(&yours, None, &NoPeople, at).unwrap();
-    let rows: Vec<(String, String)> = slot
-        .between(&db, &maya)
-        .unwrap()
-        .into_iter()
-        .map(|f| (f.label, f.value))
-        .collect();
     assert_eq!(
-        rows,
-        vec![
-            ("You owe".to_owned(), "I'll confirm the caterer.".to_owned()),
-            (
-                "Owed to you".to_owned(),
-                "I'll send the seating plan by Friday.".to_owned()
-            ),
-        ]
+        json!(slot.between(&db, &maya).unwrap()),
+        json!([
+            {"label": "You owe", "value": "I'll confirm the caterer."},
+            {"label": "Owed to you", "value": "I'll send the seating plan by Friday."},
+        ])
     );
     let text = slot
         .context(&db, &maya, server::context_items::Access::Text, || {

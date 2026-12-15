@@ -29,6 +29,14 @@ You can also choose a different source.
 
 The agent can write the JSON. Keep the original records as evidence. To extend a world, stay in the same folder, include only new entries and reuse existing IDs in links.
 
+## Attach a thread to a project
+
+> Connect the survey thread I approved to the Cedar project. Show me the matching account and thread before saving. Then show me the messages on Cedar’s card.
+
+The agent can preview a [small world file](../integrations/examples/cedar-thread.json) with `rehearsal intake import FILE` and apply it after approval with `rehearsal intake import FILE --apply`. The project, source, account and exact thread or channel identifier must match. This uses records already in the folder. It grants no new connector access.
+
+In `./start map`, select **Cedar** beside Maya. Both messages count toward the project. The arrow’s effect on the model remains an assumption. To detach a thread, preview the same entry with `"remove": true`. The original messages stay in Sources.
+
 ## Add a second station
 
 Can Harbor Point upload a survey before the relay closes? [Watch the original station demo](media/demos/field.md) or try the steps below with invented data. Keep using the same chat.

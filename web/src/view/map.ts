@@ -1,7 +1,7 @@
 // The map: one model of every entity, what links them and the groups they fall in,
 // whatever pack they come from (issue 172). The server works it out; crates/server/src/map
 // says how. The screens draw it and work out no count, cap, order, state or score.
-import type { Panel, Text } from "./common";
+import type { At, Panel, Text } from "./common";
 
 /**
  * @minimum 0
@@ -23,11 +23,15 @@ export interface MapCaps {
   page: Count;
   records: Count;
   topics: Count;
+  /** Entities drawn in a group before "show all". */
+  group: Count;
+  /** Entities of other groups drawn at its edge. */
+  outside: Count;
   /** Of each type of what is attached to an expanded entity. */
   attached: Count;
-  /** The most entities on one record that links each pair of them. */
+  /** The most entities on one record, or with one thing in common, that links each pair of them. */
   crowd: Count;
-  /** Pairs seen together in `links`. */
+  /** Pairs seen in records in `links`. */
   pairs: Count;
 }
 
@@ -42,6 +46,13 @@ export interface GraphGroup {
   entities: Count;
   active: Count;
   quiet: Count;
+  /**
+   * Its entities by place. The first `caps.group` are the active ones that matter most. A
+   * new one takes the next place, or that of the one it replaces there, so no other moves.
+   */
+  inside: Text[];
+  /** The entities of other groups with a link into this one, placed the same way. */
+  outside: Text[];
 }
 
 export interface Totals {
@@ -68,14 +79,12 @@ export interface Totals {
 export interface GraphNode {
   id: Text;
   name: Text;
+  /** The names of what was merged into it. A search finds it by these too. */
+  also?: Text[];
   /** The kind without its pack's prefix, as the address of a card has it. */
   kind: Text;
   /** The id of its group. */
   group: Text;
-  /** Grid column, from 0. */
-  col: Count;
-  /** Grid row, from 0. */
-  row: Count;
   /** Scored or exact (solid), or assumed and not scored yet (dashed). */
   scored: boolean;
   /** It stays on this machine, by the rule the card applies before an agent reads it. */
@@ -89,19 +98,38 @@ export interface GraphNode {
    * @TJS-type integer
    */
   score: number;
+  /** Its place among them all by that score, from 1. */
+  place: Count;
   totals: Totals;
-  /** The day of its last record as of the app's clock. Empty if it has none yet. */
+  /** When its last record is dated (`At`), as of the app's clock. Empty if it has none yet. */
   last: string;
+  /**
+   * When its quiet counts from (`At`): its last record or, with none yet, when you added it
+   * or last changed it. A quiet entity is quiet since then.
+   */
+  since: string;
   sources: string[];
   /** The person using the app. */
   you?: boolean;
 }
 
 /**
- * How a link is known. You confirmed it, or both ends are on the same records and
- * nothing more is claimed. Only confirmed links reach a simulation.
+ * How a link is known. You confirmed it, or both ends are on the same records or their
+ * records hold the same thing, and nothing more is claimed, or it is a draft you have
+ * neither confirmed nor ignored. Only confirmed links reach a simulation.
  */
-export type Known = "confirmed" | "observed";
+export type Known = "confirmed" | "observed" | "assumed";
+
+/** How strong you said a link is. */
+export type Strength = "weak" | "medium" | "strong";
+
+/** What other records of two entities both hold: a file, a link address, a channel or a meeting series. */
+export interface Common {
+  /** In words: "same channel in 3 records". */
+  label: Text;
+  /** The records that hold it, without those that name both. */
+  records: Count;
+}
 
 export interface GraphLink {
   from: Text;
@@ -109,28 +137,54 @@ export interface GraphLink {
   kind: Text;
   /** The link in words. */
   label: Text;
+  /** What a link of this kind means. */
+  about: string;
   known: Known;
   direction: "up" | "down" | null;
-  strength: "weak" | "medium" | "strong" | null;
-  /** When it began: the date you gave, or the first record with both. */
+  strength: Strength | null;
+  /** When it began: the time you gave, the first record with both, when both were first on
+   * what they have in common, or when you drafted it. */
   since: Text;
   /** Records that name both ends. */
   records: Count;
+  /** With no record that names both, this is what links them. */
+  common: Common | null;
+  /** The filters in the address keep it. Without any, every link is drawn. */
+  drawn: boolean;
+}
+
+/** How the score works: what it counts and what it does not say. The server writes it. */
+export interface Importance {
+  about: Text;
+  signals: {
+    counts: Text;
+    /** The most it adds to the score. */
+    worth: Count;
+    /** What it takes to add all of that. */
+    full: Text;
+  }[];
+  limits: Text[];
 }
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 3;
-  /** The graph in words, for a screen reader. */
+  version: 7;
+  /** The groups in words, for a screen reader. */
   description: Text;
   /** Prefer active entities, then the last exchange, then the newest record. */
   start: Text | null;
   caps: MapCaps;
+  importance: Importance;
+  /** The one that had an entity first comes first, so a new group takes the next place. */
   groups: GraphGroup[];
   nodes: GraphNode[];
-  /** Every confirmed link, then the pairs with the most records together. */
+  /** Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common. */
   links: GraphLink[];
-  /** The other pairs seen together. The card of each end still lists them. */
+  /** The kinds of link there are, for a filter to name. */
+  relations: Text[];
+  /** Links the filters in the address leave undrawn, in `links` or not. */
+  hidden: Count;
+  /** The other pairs seen in records. The card of each end still lists them. */
   unlisted: Count;
   /** Those you exchange messages with, most messages first. */
   contacts: Text[];
@@ -165,7 +219,7 @@ export interface Linked extends Omit<GraphLink, "from" | "to" | "kind"> {
 /** The newest few, and how many there are. Text from a record: the app opens none. */
 export interface PlaceList {
   total: Count;
-  items: { name: Text; at: Text; source: string; records: Count }[];
+  items: { name: Text; at: At; source: string; records: Count }[];
 }
 
 /** Where to read more about an entity. */
@@ -178,16 +232,17 @@ export interface Places {
 /** One entity's part of the map. */
 export interface GraphEntity {
   node: GraphNode;
-  /** Why it ranks where it does, in counts: "3 of 40. 2 links point to it." */
+  /** Why it ranks where it does, in counts: "3 of 40. 2 outgoing links." */
   why: Text;
   details: Details;
-  /** Seen together first, then the links you confirmed. */
+  /** Those waiting for you first, then those seen together, then the links you confirmed, then those with only something in common. */
   links: Linked[];
-  recent: { at: string; direction: string; source: string; title: string; body: string }[];
+  recent: { at: At; direction: string; source: string; title: string; body: string }[];
   topics: { name: string; count: number }[];
   /** The threads, files and links its records name. */
   places: Places;
-  observation?: { when: string; then: string };
+  /** A reply in the same thread as a message you sent at `sent`. */
+  observation?: { sent: At; then: string };
 }
 
 /** One page of an entity's records, newest first. */
@@ -206,6 +261,15 @@ export interface Named {
   kind: Text;
 }
 
+/** The topics a search of the map finds, and how many there are. */
+export interface FoundTopics {
+  /** The words asked for. */
+  words: string;
+  total: Count;
+  /** Each at the entity with most of its records, and how many those are. */
+  items: { name: Text; records: Count; entity: Named }[];
+}
+
 /** An entity as a row of an answer. */
 export interface FoundEntity extends Named, Pick<GraphNode, "group" | "state" | "last" | "score" | "totals"> {
   /** Its place among every entity, from 1. */
@@ -217,7 +281,7 @@ export interface FoundEntity extends Named, Pick<GraphNode, "group" | "state" | 
 }
 
 /** A link with both its ends. */
-export interface Tie extends Omit<GraphLink, "from" | "to" | "kind"> {
+export interface Tie extends Omit<GraphLink, "from" | "to" | "kind" | "drawn"> {
   from: Named;
   to: Named;
   /** What kind of link it is. */
@@ -226,17 +290,19 @@ export interface Tie extends Omit<GraphLink, "from" | "to" | "kind"> {
 
 /** Worth a look, and not a fact. */
 export interface Lead {
-  lead: "missing_link" | "not_in_world" | "much_depends";
+  lead: "missing_link" | "not_in_world" | "much_depends" | "should_talk";
   entities: Named[];
   /** What is not in World yet, in the words of the records. */
   name: Text | null;
   count: Count;
   why: Text;
+  /** The newest statement about what much depends on. Null for another lead, or with none. */
+  said: At | null;
   /** The newest records behind it. */
-  records: { id: Text; at: Text; kind: Text; source: string }[];
+  records: { id: Text; at: At; kind: Text; source: string }[];
 }
 
-/** Open asks in either direction, with the day of the last exchange if known. */
+/** Open asks in either direction, with the time of the last exchange if known. */
 export interface BothWays {
   entity: Named;
   you_owe: Count;
@@ -266,7 +332,7 @@ export interface Passage {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 3;
+  version: 7;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;

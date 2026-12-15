@@ -46,6 +46,9 @@ pub fn routes() -> Vec<RouteModule> {
         // and /rehearse/ask. Without a local model and a current pass, a rehearsal
         // is practice.
         server::rehearse::routes::<server::live::Live, server::local_model::Local>(),
+        // #232 · a draft you confirmed: /rehearse/goes, confirm and withdraw for the page,
+        // /rehearse/confirmed/{situation} for your agent.
+        server::confirmed_draft::routes(),
         // 4.6 · check-ins and delivery: /delivery, /checkins, answer a check-in.
         server::delivery::routes(),
         // #137 · status note: /status-note, a draft of the week for someone else.
@@ -119,6 +122,8 @@ pub fn jobs() -> Vec<JobModule> {
         // #127 · asks: a model reads for an ask the messages the rule found none in, when
         // local-model.json allows records; before the pass, which writes the people events.
         server::asks::jobs::<server::local_model::Records>(),
+        // #184 · drafts of the things your records name, when local-model.json allows records.
+        server::drafting::jobs::<server::local_model::Records>(),
         // 4.2 · situations: the triggers run right after every sync, before settle.
         server::situations::jobs(),
         // 2.4 · scoring: settle every 30 minutes.

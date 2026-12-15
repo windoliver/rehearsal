@@ -10,7 +10,7 @@ use kernel::engine::history;
 use kernel::ledger::digest;
 use kernel::nouns::{EntityId, Event, Time, Value};
 use privacy::{author, handle, others};
-use scoring::observe::Automated;
+use scoring::observe::{Automated, is_from_self};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,6 +49,7 @@ struct Count {
     sources: BTreeSet<String>,
     records: BTreeMap<String, String>,
     messages: usize,
+    sent: usize,
     turns: usize,
 }
 
@@ -65,7 +66,7 @@ pub fn correspondent(e: &Event) -> Option<String> {
     {
         return None;
     }
-    if e.fields.get("is_from_self") != Some(&Value::Bool(true)) {
+    if !is_from_self(e) {
         return Some(sender);
     }
     let mut recipients: BTreeSet<_> = others(e).into_iter().collect();
@@ -73,7 +74,21 @@ pub fn correspondent(e: &Event) -> Option<String> {
     (recipients.len() == 1).then(|| recipients.pop_first().unwrap())
 }
 
+/// The id of a name that recurs. It holds no count, so more records do not bring back one
+/// you ignored.
+fn recurring(category: &str, key: &str) -> String {
+    digest(&("recurring", category, key))
+}
+
 impl Intake<'_> {
+    /// Whether `name` is among these proposals, whichever way it recurs.
+    pub fn recurs_in(name: &str, proposals: &BTreeSet<String>) -> bool {
+        let key = handle(name);
+        ["person", "name", "merchant", "recipient"]
+            .iter()
+            .any(|category| proposals.contains(&recurring(category, &key)))
+    }
+
     pub fn records(&self) -> Result<Vec<Event>> {
         let log = self.db.read(
             LogId::Observed,
@@ -125,21 +140,38 @@ impl Intake<'_> {
         mut name: impl FnMut(Request) -> Result<Outcome<Naming>>,
         save: bool,
     ) -> Result<Vec<Draft>> {
-        let known: BTreeSet<_> = self
+        let mut known: BTreeSet<_> = self
             .profiles
             .values()
             .flat_map(|p| p.entity.keys.values().chain([&p.name]))
             .map(|s| handle(s))
             .collect();
         let automated = Automated::new(Senders::open(self.db)?.overrules()?);
+        // A duplicate arrival adds a route without rewriting the original envelope.
+        let accounts: Vec<String> = self.db.read_sql(|c| {
+            c.prepare(
+                "SELECT DISTINCT l.account FROM ingest_lines l JOIN observed o ON o.id=l.record
+                       WHERE l.account <> '' AND o.erased=0 AND o.recorded_at <= ?",
+            )?
+            .query_map([self.now.0], |r| r.get(0))?
+            .collect()
+        })?;
+        known.extend(accounts.iter().map(|a| handle(a)));
         let mut counts = BTreeMap::new();
-        for e in self.records()? {
-            if automated.is(&e) {
+        let records = self.records()?;
+        for e in &records {
+            let sent = is_from_self(e);
+            if sent {
+                known.extend(author(e));
+            }
+            let sources = record_sources(e, |account| {
+                known.insert(handle(account));
+            });
+            if automated.is(e) {
                 continue;
             }
             let mut seen = BTreeSet::new();
-            let sources = sources(&e);
-            for speaker in crate::transcript::speakers(&e) {
+            for speaker in crate::transcript::speakers(e) {
                 if !known.contains(&speaker.key) {
                     counts.insert(
                         ("person", speaker.key),
@@ -153,7 +185,7 @@ impl Intake<'_> {
                     );
                 }
             }
-            let contact = correspondent(&e);
+            let contact = correspondent(e);
             for (key, kind) in [
                 ("contact", "person"),
                 ("name", "name"),
@@ -163,9 +195,8 @@ impl Intake<'_> {
                 ("counterparty", "merchant"),
             ] {
                 if key == "sender_id" && e.kind.as_str() == "message"
-                    || key == "sender_name" && author(&e).is_some()
-                    || key.starts_with("sender")
-                        && e.fields.get("is_from_self") == Some(&Value::Bool(true))
+                    || key == "sender_name" && author(e).is_some()
+                    || key.starts_with("sender") && sent
                 {
                     continue;
                 }
@@ -189,6 +220,7 @@ impl Intake<'_> {
                 c.name = name.trim().into();
                 c.n += 1;
                 c.messages += usize::from(key == "contact");
+                c.sent += usize::from(key == "contact" && sent);
                 for source in &sources {
                     c.records
                         .entry(source.clone())
@@ -199,28 +231,63 @@ impl Intake<'_> {
         }
         let log = self.log()?;
         let mut out = vec![];
+        let keep = |d: &Draft| -> Result<()> {
+            let new = log
+                .get(&d.id)
+                .and_then(Option::as_ref)
+                .is_none_or(|old| digest(old) != digest(d));
+            if save && new {
+                self.append(&d.id, Some(d.clone()), "count")?;
+            }
+            Ok(())
+        };
+        for d in self.named(&records, &known) {
+            if !matches!(log.get(&d.id), Some(None)) {
+                keep(&d)?;
+                out.push(d);
+            }
+        }
         for ((category, key), c) in counts {
-            let id = digest(&("recurring", category, &key));
-            if (c.n < 2 && c.turns < 2) || matches!(log.get(&id), Some(None)) {
+            // Even the last record can identify an earlier sender as you.
+            if known.contains(&key) || (c.n < 2 && c.turns < 2) {
                 continue;
             }
+            let held_back = c.sent == c.n;
+            // Keep earlier dismissals, including ones made before lists were held back.
+            let met = recurring(category, &key);
+            if matches!(log.get(&met), Some(None)) {
+                continue;
+            }
+            // A reply must not turn an outstanding "Add as team" into "Add person".
+            let id = if held_back {
+                let id = recurring("recipient", &key);
+                if matches!(log.get(&id), Some(None)) {
+                    continue;
+                }
+                id
+            } else {
+                met
+            };
             let kind = self.schema.kinds.values().find(|d| {
                 let name = d.kind.as_str().split('/').next_back().unwrap_or_default();
                 match category {
+                    "person" if held_back => name == "team",
                     "person" => name == "person",
                     "merchant" => matches!(name, "merchant" | "vendor" | "supplier"),
                     _ => d.keys.iter().any(|k| k == "name"),
                 }
             });
             let mut display = c.name.clone();
-            let mut sentence = if c.turns > 0 {
+            let mut sentence = if held_back {
+                "Only receives your messages. A list or a group?".into()
+            } else if c.turns > 0 {
                 format!("{} turns · speaker in this transcript only", c.turns)
             } else if c.messages == c.n {
                 format!("{} messages", c.n)
             } else {
                 format!("Recurring {category} in {} records", c.n)
             };
-            if !c.records.is_empty() {
+            if !held_back && !c.records.is_empty() {
                 let mut request = Request::new(naming_prompt().name, 0);
                 for (source, record) in c.records {
                     request =
@@ -241,6 +308,7 @@ impl Intake<'_> {
                 kind: kind.map(|k| k.kind.to_string()).unwrap_or_default(),
                 sentence,
                 answers: vec![],
+                identifiers: vec![],
                 from: if c.turns > 0 { key } else { c.name },
                 to: String::new(),
             };
@@ -248,30 +316,26 @@ impl Intake<'_> {
                 id,
                 input,
                 count: c.n,
+                held_back,
                 unclassified: kind.is_none(),
                 sources: c.sources.into_iter().collect(),
             };
-            if save
-                && log
-                    .get(&d.id)
-                    .and_then(Option::as_ref)
-                    .is_none_or(|old| digest(old) != digest(&d))
-            {
-                self.append(&d.id, Some(d.clone()), "count")?;
-            }
+            keep(&d)?;
             out.push(d);
         }
         Ok(out)
     }
 
     pub(crate) fn refresh_merges(&mut self) -> Result<()> {
-        self.merged = self.db.read_sql(|c| {
+        let rows: Vec<(String, String, i64)> = self.db.read_sql(|c| {
             c.prepare(
-                "SELECT from_entity,into_entity FROM ingest_merges WHERE unmerged_at IS NULL",
+                "SELECT from_entity,into_entity,merged_at FROM ingest_merges WHERE unmerged_at IS NULL",
             )?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect()
         })?;
+        self.merged_at = rows.iter().map(|r| (r.0.clone(), Time(r.2))).collect();
+        self.merged = rows.into_iter().map(|r| (r.0, r.1)).collect();
         Ok(())
     }
 
@@ -362,7 +426,7 @@ impl Intake<'_> {
                 if !contacts(&left, &right).is_disjoint(&contacts(&right, &left)) {
                     signals.insert("shared thread participants".into());
                 }
-                let id = digest(&("merge", from, into));
+                let id = crate::alike::pair_id(from, into);
                 if signals.len() >= 2 && !log.contains_key(&id) {
                     out.push(Merge {
                         id,
@@ -384,25 +448,27 @@ impl Intake<'_> {
             .into_iter()
             .find(|m| !m.active && m.id == id)
             .context("No matching pair with two signals")?;
-        let from = EntityId::new(&m.from);
-        let into = EntityId::new(&m.into);
+        let signals: Vec<_> = m.signals.iter().map(String::as_str).collect();
+        let merged = self.join(&m.from, &m.into, &signals)?;
+        self.append(id, None, "merge")?;
+        Ok(merged)
+    }
+
+    /// Make one entity of two. The records of both stay as they are.
+    pub(crate) fn join(&mut self, from: &str, into: &str, signals: &[&str]) -> Result<String> {
+        self.joinable(from, into)?;
+        let entity = EntityId::new(from);
         let links = Identities::open(self.db)?;
-        if links.handles_of(&from)?.is_empty() && links.entity_of(&m.from)?.is_none() {
-            links.link(&m.from, &from, &["entity id"], self.now)?;
+        if links.handles_of(&entity)?.is_empty() && links.entity_of(from)?.is_none() {
+            links.link(from, &entity, &["entity id"], self.now)?;
         }
-        let merged = links.merge(
-            &from,
-            &into,
-            &m.signals.iter().map(String::as_str).collect::<Vec<_>>(),
-            self.now,
-        )?;
+        let merged = links.merge(&entity, &EntityId::new(into), signals, self.now)?;
         self.refresh_merges()?;
-        let mut alias = self.profiles[&m.from].entity.clone();
+        let mut alias = self.profiles[from].entity.clone();
         alias.keys.clear();
         self.db.put_entity(&alias, self.now)?;
         self.db
-            .put_entity(&self.world().entities[&into], self.now)?;
-        self.append(id, None, "merge")?;
+            .put_entity(&self.world().entities[&into.into()], self.now)?;
         Ok(merged.0)
     }
 
@@ -414,23 +480,33 @@ impl Intake<'_> {
             .context("No active merge")?;
         Identities::open(self.db)?.unmerge(&MergeId(m.id), self.now)?;
         self.refresh_merges()?;
-        for id in [&m.from, &m.into] {
-            self.db.put_entity(&self.profiles[id].entity, self.now)?;
+        // The one that kept the name may have others still.
+        let world = self.world();
+        for id in [m.from, m.into] {
+            self.db
+                .put_entity(&world.entities[&id.as_str().into()], self.now)?;
         }
         Ok(())
     }
 }
 
 pub fn sources(e: &Event) -> BTreeSet<String> {
+    record_sources(e, |_| {})
+}
+
+fn record_sources(e: &Event, mut account: impl FnMut(&str)) -> BTreeSet<String> {
     let mut sources = BTreeSet::new();
     if let Some(text) = e.fields.get("seen_via").and_then(Value::as_text)
         && let Ok(lines) = serde_json::from_str::<Vec<serde_json::Value>>(text)
     {
-        sources.extend(
-            lines
-                .iter()
-                .filter_map(|l| l["source"].as_str().map(str::to_owned)),
-        );
+        for line in lines {
+            if let Some(id) = line["account_id"].as_str() {
+                account(id);
+            }
+            if let Some(source) = line["source"].as_str() {
+                sources.insert(source.to_owned());
+            }
+        }
     }
     if let Some(source) = e.fields.get("source").and_then(Value::as_text) {
         sources.insert(source.to_owned());

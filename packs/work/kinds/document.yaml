@@ -1,0 +1,6 @@
+# A document: a shared file or page your records point to. It has no events and no
+# forecast. It ties the records that share it or send it to one card (#184).
+kind: work/document
+version: 1
+about: a shared file or page that records point to, such as an invented design note
+keys: [link_address, file_address]

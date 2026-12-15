@@ -3,12 +3,15 @@
 //! The server is started first if none runs.
 
 use std::process::{Command as Process, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use advisor::rehearse::range_words;
+use kernel::nouns::Time;
 use serde_json::Value;
 use server::ServerFile;
 use server::client;
 use server::commands::{Command, CommandModule, Context};
+use server::views::format;
 
 pub fn module() -> CommandModule {
     CommandModule {
@@ -63,18 +66,36 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("")
 }
 
-/// What a row said: `62%`, or `3–5 days`.
+/// A time the export gives, in the machine's zone.
+fn moment(at: &Value) -> String {
+    let at = at.as_str().unwrap_or("");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = Time(now.map_or(0, |d| d.as_secs() as i64));
+    Time::parse(at).map_or_else(|_| at.to_owned(), |t| format::moment(t, now))
+}
+
+/// Words, with each time in them written out.
+fn words(v: &Value) -> String {
+    let part = |p: &Value| p.as_str().map_or_else(|| moment(&p["at"]), str::to_owned);
+    v.as_array()
+        .map_or_else(|| part(v), |parts| parts.iter().map(part).collect())
+}
+
+/// What a row said: `62%`, `900–1200 USD`, or a time as the screen writes it, such as
+/// `21 minutes to 17 hours 13 minutes`.
 fn said(row: &Value) -> String {
     let s = &row["said"];
     match text(s, "shape") {
         "outcomes" => format!("{}%", s["p"].as_f64().unwrap_or(0.0)),
         "decimal" => format!("{}–{} {}", text(s, "lo"), text(s, "hi"), text(s, "unit")),
-        _ => format!(
-            "{}–{} {}",
-            s["lo"].as_f64().unwrap_or(0.0),
-            s["hi"].as_f64().unwrap_or(0.0),
-            text(s, "unit")
-        ),
+        _ => {
+            let (lo, hi, unit) = (
+                s["lo"].as_f64().unwrap_or(0.0),
+                s["hi"].as_f64().unwrap_or(0.0),
+                text(s, "unit"),
+            );
+            range_words(lo, hi, unit).unwrap_or_else(|| format!("{lo}–{hi} {unit}"))
+        }
     }
 }
 
@@ -126,7 +147,7 @@ pub fn table(view: &Value) -> String {
             "{:<label$}  {:<value$}  {}\n",
             text(t, "label"),
             text(t, "value"),
-            text(t, "note")
+            words(&t["note"])
         ));
     }
     let rows = view["panels"]["forecasts"]["data"]["rows"]
@@ -147,7 +168,7 @@ pub fn table(view: &Value) -> String {
             [
                 text(r, "text").to_owned(),
                 said(r),
-                text(r, "due").to_owned(),
+                moment(&r["due"]),
                 happened(r),
                 score(r),
                 mark(r).to_owned(),

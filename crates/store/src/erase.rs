@@ -83,7 +83,7 @@ struct Wording {
 impl Db {
     /// Erase everything about the target, from the database, its blobs and every
     /// snapshot. Snapshots are rewritten first, so an erasure that stops part way can be
-    /// asked for again and finish.
+    /// asked for again and finish. None is taken until it ends.
     pub fn erase(&self, target: &Target) -> Result<Erased, StoreError> {
         self.erase_with(target, Wording::default())
     }
@@ -107,6 +107,7 @@ impl Db {
     }
 
     fn erase_with(&self, target: &Target, w: Wording) -> Result<Erased, StoreError> {
+        let _held = self.hold_snapshots();
         let mut done = Erased::default();
         if !w.copies_remain {
             for snapshot in self.snapshots()? {
@@ -147,7 +148,7 @@ fn erase_file(
 }
 
 /// Seqs as a JSON array, for `IN (SELECT value FROM json_each(?))`.
-fn list(seqs: &BTreeSet<i64>) -> String {
+pub(crate) fn list(seqs: &BTreeSet<i64>) -> String {
     serde_json::to_string(seqs).expect("numbers serialize")
 }
 
@@ -292,16 +293,7 @@ fn erase_rows(
 
     // Runs about them, and runs whose history held the records.
     if !w.runs_stay_replayable {
-        done.runs = tx
-            .execute(
-                &format!(
-                    "UPDATE runs SET replayable = 0 WHERE replayable = 1 AND (subject = ?2
-                     OR EXISTS (SELECT 1 FROM observed o WHERE o.seq {IN}
-                                AND o.at < runs.as_of AND o.recorded_at <= runs.cut))"
-                ),
-                params![records, who],
-            )
-            .sql()?;
+        done.runs = end_replay(tx, &records, who)?;
     }
     // Beliefs drawn from the records, when records are what is erased.
     let drawn: BTreeSet<i64> = match who {
@@ -415,6 +407,24 @@ fn erase_entity(tx: &Transaction, who: &str) -> Result<(), StoreError> {
     )
     .sql()?;
     Ok(())
+}
+
+/// Mark the runs that can no longer be played again: those about `who`, and those whose
+/// history held any of the observed `records`.
+pub(crate) fn end_replay(
+    tx: &Transaction,
+    records: &str,
+    who: Option<&str>,
+) -> Result<usize, StoreError> {
+    tx.execute(
+        &format!(
+            "UPDATE runs SET replayable = 0 WHERE replayable = 1 AND (subject = ?2
+             OR EXISTS (SELECT 1 FROM observed o WHERE o.seq {IN}
+                        AND o.at < runs.as_of AND o.recorded_at <= runs.cut))"
+        ),
+        params![records, who],
+    )
+    .sql()
 }
 
 /// Redact ledger text and mark scores while retaining numeric history.

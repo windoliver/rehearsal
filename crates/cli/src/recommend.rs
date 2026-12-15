@@ -8,7 +8,8 @@
 //!   with why it is there and its share of runs, the pick only when it is earned, and the
 //!   line that says what would flip the lead.
 //! - `recommend "<your ask>" --candidate <entity> --candidate <entity> …`: whom to ask
-//!   (issue #134). The ask is put to two to four candidates, one choice each, compared
+//!   (issues #134 and #197). The ask is put to two to four candidates, each a person or
+//!   a team, one choice each, compared
 //!   on whether each replies inside the window, from their own record. One with no record
 //!   is held back, with the reason.
 //! - `take <situation> <choice>`: you are taking this choice (`other` for something not
@@ -33,7 +34,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "recommend",
-                about: "recommend [\"<your words>\"] [--about <entity> | --candidate <entity>...] [--json]: the situations that need a decision, and their choices",
+                about: "recommend [\"<your words>\"] [--about <entity> [--project <project>] | --candidate <entity>...] [--json]: the situations that need a decision, and their choices",
                 hidden: false,
                 run: recommend,
             },
@@ -54,7 +55,7 @@ pub fn module() -> CommandModule {
 }
 
 const USAGE: &str =
-    "rehearsal recommend [\"<your words>\"] [--about <entity> | --candidate <entity>...] [--wait <seconds>] [--json]
+    "rehearsal recommend [\"<your words>\"] [--about <entity> [--project <project>] | --candidate <entity>...] [--wait <seconds>] [--json]
        rehearsal take <situation> <choice>|other [--json]
        rehearsal dismiss <situation> [--json]";
 
@@ -157,6 +158,7 @@ fn usage() -> ExitCode {
 struct Asked {
     text: Option<String>,
     about: Option<String>,
+    project: Option<String>,
     candidates: Vec<String>,
     wait: u64,
     json: bool,
@@ -179,6 +181,9 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             "--about" => {
                 asked.about = Some(it.next().ok_or("--about needs an entity")?.clone());
             }
+            "--project" => {
+                asked.project = Some(it.next().ok_or("--project needs a project")?.clone());
+            }
             "--candidate" => {
                 let who = it.next().ok_or("--candidate needs an entity")?;
                 asked.candidates.push(who.clone());
@@ -193,6 +198,9 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             words if asked.text.is_none() => asked.text = Some(words.to_owned()),
             _ => return Err("describe the situation in one quoted argument".into()),
         }
+    }
+    if asked.project.is_some() && asked.about.is_none() {
+        return Err("--project goes with --about and a decision".into());
     }
     if asked.about.is_some() && asked.text.is_none() {
         return Err("--about goes with the words that describe a situation".into());
@@ -217,6 +225,9 @@ fn recommend(ctx: &Context, args: &[String]) -> ExitCode {
     }
     if let Some(about) = &asked.about {
         body["about"] = json!(about);
+    }
+    if let Some(project) = &asked.project {
+        body["project"] = json!(project);
     }
     if !asked.candidates.is_empty() {
         body["candidates"] = json!(asked.candidates);
@@ -414,6 +425,7 @@ mod tests {
             Ok(Asked {
                 text: Some("Tomas wants the rota swapped".into()),
                 about: Some("tomas".into()),
+                project: None,
                 candidates: Vec::new(),
                 wait: WAIT_SECS,
                 json: true,
@@ -431,7 +443,20 @@ mod tests {
             .candidates,
             ["maya", "tomas"]
         );
+        let linked = parse(&args(&[
+            "Ask Maya?",
+            "--about",
+            "maya",
+            "--project",
+            "cedar",
+        ]))
+        .unwrap();
+        assert_eq!(linked.about.as_deref(), Some("maya"));
+        assert_eq!(linked.project.as_deref(), Some("cedar"));
         for bad in [
+            &["--project", "cedar"][..],
+            &["Ask Maya?", "--project", "cedar"],
+            &["Ask Maya?", "--about", "maya", "--project"],
             &["--candidate", "maya"][..],
             &["Who?", "--about", "maya", "--candidate", "tomas"],
             &["Who?", "--candidate"],

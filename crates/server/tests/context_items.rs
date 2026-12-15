@@ -81,11 +81,8 @@ fn both_directions_match_the_entity_card_and_maybe_stays_put() {
     let text = items
         .context(&db, &entity, Access::Text, || Ok(name.into()))
         .unwrap();
-    let mut expected = name.to_owned();
-    for row in rows {
-        expected.push_str(&format!("\n{}  {}", row.label, row.value));
-    }
-    assert_eq!(text, expected);
+    let owed = "You owe  I will send the sketch.\nOwed to you  I will check the proof.";
+    assert_eq!(text, format!("{name}\n{owed}"));
     let after = read(&db, &entity).unwrap();
     let unnamed = after
         .iter()

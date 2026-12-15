@@ -102,7 +102,7 @@ test("a dropped file and pasted text land in the inbox, each with its receipt, u
 
   // You place the guide on the method route: it becomes draft method statements.
   await item.getByLabel("Place team guide.txt as").selectOption("method");
-  await expect(item).toContainText("Filed as a method · 3 draft method statements");
+  await expect(item).toContainText("Filed as a method · 3 draft method statements ready for review");
   await expect(item.locator(".pill")).toHaveText("Filed");
   await expect(item.getByRole("button", { name: "Discard" })).toHaveCount(0);
 

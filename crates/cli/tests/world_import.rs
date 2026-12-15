@@ -107,3 +107,133 @@ fn bad_last_link_and_conflicting_identities_leave_no_partial_world() {
     assert!(f.load(&json!({"entities":[],"apply":true}), false).is_err());
     assert_eq!(f.files(), 0);
 }
+
+#[test]
+fn record_identifiers_are_visible_before_import_and_in_the_interview() {
+    use std::process::Stdio;
+    let f = Folder(tempfile::tempdir().unwrap());
+    let mut data = example();
+    let entity = &mut data["entities"][0];
+    entity["kind"] = json!("work/project");
+    entity["identifiers"] = json!([{"field":"channel_id","value":"C-north","source":"Team log"}]);
+    let input = f.0.path().join("project.json");
+    std::fs::write(&input, data.to_string()).unwrap();
+    let preview = f.run(&["intake", "import", input.to_str().unwrap()]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("channel_id  C-north  Team log"));
+    assert_eq!(f.files(), 0);
+    data["entities"][0]["identifiers"][0]["field"] = json!("name");
+    assert!(f.load(&data, true).is_err());
+    assert_eq!(f.files(), 0);
+
+    let answers = f.0.path().join("answers.txt");
+    let interview = |text: &str| {
+        std::fs::write(&answers, text).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+            .env("REHEARSAL_KEYCHAIN", f.0.path().join("keys"))
+            .arg("--data")
+            .arg(f.0.path().join("world"))
+            .arg("intake")
+            .stdin(Stdio::from(std::fs::File::open(&answers).unwrap()))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let project = interview(
+        "Relay at the coast.\nthing\nNorth Relay\nwork/project\nSend\nBattery\nSignal strength\nSite log\nidentifier\nchannel_id\nC-north\nTeam log\nrelay@example.invalid\nyes\n",
+    );
+    assert!(project.contains("channel_id  C-north  Team log / relay@example.invalid"));
+    let meeting = interview(
+        "Team review.\nthing\nMonday review\npeople/meeting\nMeet\nTeam\nDuration\nCalendar\nidentifier\nseries\nNorth review\nCalendar\n\nyes\n",
+    );
+    assert!(meeting.contains("series  North review  Calendar"));
+    assert!(!meeting.contains("channel_id"));
+    let text =
+        std::fs::read_to_string(f.0.path().join("world/kinds/entity-north-relay.yaml")).unwrap();
+    assert!(text.contains("C-north") && text.contains("Team log") && text.contains("since"));
+}
+
+/// Issue 186. The terminal shows both names with the three choices, in the preview of a
+/// file, in an interview and in the list of drafts.
+#[test]
+fn two_names_for_one_project_are_shown_with_three_choices() {
+    let f = Folder(tempfile::tempdir().unwrap());
+    let project = |name: &str| {
+        json!({"mode":"thing","kind":"work/project","name":name,"sentence":"Move the billing.",
+            "event":"It ships","dependencies":"Review","prediction":"Will it ship?","source":"Plan"})
+    };
+    let long = json!({"entities":[project("Harbor billing migration"), project("Kestrel")]});
+    assert_eq!(f.load(&long, true).unwrap()["duplicates"], json!([]));
+    let mut short = json!({"entities":[project("Harbor billing")]});
+    let refused = f.load(&short, true).unwrap_err();
+    assert!(
+        refused.contains("Harbor billing may be Harbor billing migration"),
+        "{refused}"
+    );
+    let file = f.0.path().join("input world.json");
+    let out = f.run(&["intake", "import", file.to_str().unwrap()]);
+    let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+    for part in [
+        "Harbor billing may be Harbor billing migration",
+        r#"Same thing: {"entity":"harbor-billing","same_as":"harbor-billing-migration"}"#,
+        r#"Part of: {"entity":"harbor-billing-migration","part_of":"harbor-billing"}"#,
+        r#"Different: {"different_from":"harbor-billing-migration","entity":"harbor-billing"}"#,
+    ] {
+        assert!(shown.contains(part), "{part}\n{shown}");
+    }
+    let plan = f.load(&short, false).unwrap();
+    short["duplicates"] = json!([plan["duplicates"][0]["choices"]["Part of"]]);
+    let applied = f.load(&short, true).unwrap();
+    assert_eq!(applied["duplicates"][0]["choice"], "Part of");
+    assert_eq!(applied["links"][0]["label"], "part of");
+    let card =
+        f.0.path()
+            .join("world/kinds/entity-harbor-billing-migration.yaml");
+    assert!(std::fs::read_to_string(card).unwrap().contains("part of"));
+
+    let interview = |text: &str| {
+        let answers = f.0.path().join("answers.txt");
+        std::fs::write(&answers, text).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+            .env("REHEARSAL_KEYCHAIN", f.0.path().join("keys"))
+            .arg("--data")
+            .arg(f.0.path().join("world"))
+            .arg("intake")
+            .stdin(std::fs::File::open(&answers).unwrap())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let draft = "A short name.\nthing\nKestrel (K2)\nwork/project\nIt ships\nReview\nWhen?\nChat\n";
+    interview(&format!("{draft}keep\n"));
+    let listed = f.run(&["intake", "list", "--json"]);
+    let drafts: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let pair = drafts[0]["alike"][0]["id"].as_str().unwrap();
+    let id = drafts[0]["id"].as_str().unwrap();
+    assert!(!f.run(&["intake", "confirm", id]).status.success());
+    assert!(f.run(&["intake", "different", pair]).status.success());
+    assert!(f.run(&["intake", "confirm", id]).status.success());
+
+    let same = interview(
+        "A short name.\nthing\nKestrel app\nwork/project\nIt ships\nReview\nWhen?\nChat\nyes\nsame thing\n",
+    );
+    assert!(same.contains("Kestrel app may be Kestrel."), "{same}");
+    assert!(same.contains("Merged."), "{same}");
+    let found = f.run(&["map", "find", "Kestrel app", "--json"]);
+    let found: Value = serde_json::from_slice(&found.stdout).unwrap();
+    assert_eq!(found["matched"], 1, "{found}");
+}

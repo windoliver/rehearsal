@@ -1,7 +1,7 @@
 // #23 · an invented supplier, an estimate and the link between them, on a fresh store.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,15 +10,20 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
   const data = mkdtempSync(join(tmpdir(), "rehearsal-quote-"));
   const binary = join(import.meta.dirname, "../../target/debug/rehearsal");
   const cli = (args: string[], input?: string) =>
-    execFileSync(binary, ["--data", data, ...args], { encoding: "utf8", input });
+    execFileSync(binary, ["--data", data, ...args], {
+      encoding: "utf8", input, env: { ...process.env, REHEARSAL_EXAMPLE_ROOT: data, REHEARSAL_EXAMPLE_SEED: "42" },
+    });
   try {
-    for (const [name, kind] of [["Kestrel", "supplier"], ["PO-201", "order"]]) {
-      cli(["intake"], [name + " for the box shipment.", "thing", name, "delivery/" + kind,
+    for (const [name, kind] of [["Kestrel", "supplier"], ["Box shipment", "order"]]) {
+      cli(["intake"], [kind === "order" ? "Boxes for the survey." : name + " for the box shipment.", "thing", name, "delivery/" + kind,
         "Order placed", "Supplier lead time", "Arrival within 14 days", "Quotes", "yes", ""].join("\n"));
     }
-    cli(["add", join(import.meta.dirname, "../../packs/delivery/fixtures/exports/quotes.csv"),
+    // Use the order's readable name in the interview and its stable key in the quote.
+    const quotes = join(data, "box-quotes.csv");
+    writeFileSync(quotes, readFileSync(join(import.meta.dirname, "../../packs/delivery/fixtures/exports/quotes.csv"), "utf8").replace("po-201,", "box-shipment,"));
+    cli(["add", quotes,
       "--as", "delivery/quotes_csv", "--source", "quotes"]);
-    const { described } = JSON.parse(cli(["recommend", "Order the boxes today?", "--about", "po-201", "--wait", "0", "--json"]));
+    const { described } = JSON.parse(cli(["recommend", "Order the boxes today?", "--about", "box-shipment", "--wait", "0", "--json"]));
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     await page.goto(new URL("/s/" + described, page.url()).href);
     await expect(page.locator(".cmp")).toContainText(/within 14 days/i, { timeout: 120_000 });
@@ -27,8 +32,13 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect(choices).toHaveCount(4);
     await expect(take.getByRole("button",{name:"I’m taking this"})).toBeEnabled({timeout:120_000});
     await expect(page.locator(".cmp")).toContainText("80% interval");
+    const leadTime = page.locator(".cmp tr").filter({hasText:"Median across answered runs"});
+    await expect.soft(leadTime).toContainText("How long until the goods are received?", {timeout:1500});
+    await expect.soft(leadTime).toContainText("4 days 14 hours", {timeout:1500});
+    await expect.soft(leadTime).toContainText("3 days 14 hours to 10 days 12 hours", {timeout:1500});
+    await expect.soft(leadTime).not.toContainText(/\d+\.\d+ days/, {timeout:900});
     await expect(page.locator('[data-panel="compare.trust"]')).not.toContainText(/replies|personal|voice/i);
-    await expect(page.locator('[data-panel="compare.trust"]')).toContainText("PO-201");
+    await expect(page.locator('[data-panel="compare.trust"]')).toContainText("Box shipment");
     for (const choice of await choices.all()) {
       await choice.check();
       await expect(take.getByRole("button", { name: "I’m taking this" })).toHaveCount(1);
@@ -40,10 +50,11 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await take.getByRole("radio",{name:/ask the supplier/i}).check();
     await take.getByRole("link",{name:"Open the runs"}).click();
     await expect(page.locator("main")).toContainText(/where the runs went/i);
+    await expect(page.locator("[data-state-line]").first()).toContainText("Box shipment", {timeout:2500});
     await expect(take.getByRole("link", { name: "Rehearse" })).toHaveCount(0);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
@@ -76,11 +87,10 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel(/evidence/).fill("Purchase orders");
     await button("Save draft").click();
     await button("Confirm").click();
-    const quiet = graph.getByRole("switch", { name: "Show quiet entities" });
-    await expect(graph).toContainText("1 quiet entity hidden");
-    await expect(graph).not.toContainText("Cedar Mill");
-    await quiet.check();
-    await expect(graph).toContainText("Cedar Mill");
+    // #169. It has no record yet, and it was added just now: it is on the map at once.
+    const group = (name: string) => graph.getByRole("link", { name });
+    await expect(group("vendor, 1 entity")).toBeVisible();
+    await expect(graph.getByRole("switch", { name: "Show quiet entities" })).toHaveCount(0);
     await expect(graph).toBeInViewport();
 
     await describe("number", "Packing time", "Time to pack a crate.");
@@ -92,11 +102,10 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel(/how sure/i).fill("80");
     await button("Save draft").click();
     await expect(intake).toContainText("10%");
-    await expect(graph).not.toContainText("Packing time");
+    await expect(group("delay, 1 entity")).toHaveCount(0);
     await button("Confirm").click();
-    await expect(graph).toContainText("Packing time");
+    await expect(group("delay, 1 entity")).toBeVisible();
 
-    // Mill Road sorts between the two names. The graph should still group the linked pair.
     await describe("thing", "Mill Road", "A second supplier.");
     await kind.fill("vendor");
     await intake.getByLabel(/can happen/).fill("Confirms a quote");
@@ -105,7 +114,7 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel(/evidence/).fill("Quotes");
     await button("Save draft").click();
     await button("Confirm").click();
-    await expect(graph).toContainText("Mill Road");
+    await expect(group("vendor, 2 entities")).toBeVisible();
 
     await describe("link", "Adds delay", "The supplier can increase packing time.");
     await intake.getByLabel("From").selectOption({ label: "Cedar Mill" });
@@ -117,16 +126,16 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await expect(intake).toContainText("Cedar Mill → Packing time");
     await button("Confirm").click();
     await expect(graph).toContainText("Adds delay");
-    await quiet.uncheck();
     await page.reload();
-    await expect(graph).toContainText("3 quiet entities hidden");
-    await expect(graph.locator("svg")).toHaveCount(0);
-    await quiet.check();
     await expect(graph.locator(".relation-list")).toContainText("up strong");
-    const target = graph.locator("svg").getByRole("link", { name: "Packing time" });
-    await expect(target).toBeInViewport({ ratio: 1 });
     await expect(graph.locator(".relation-list").getByRole("link")).toHaveCount(2);
+    // The linked pair is there together: the supplier at the edge of the delay's group.
+    await group("delay, 1 entity").press("Enter");
+    const target = graph.getByRole("group", { name: "delay", exact: true }).getByRole("link", { name: "Packing time" });
+    const supplier = graph.getByRole("group", { name: "From other groups" }).getByRole("link", { name: "Cedar Mill, in vendor" });
+    for (const end of [target, supplier]) await expect(end).toBeInViewport({ ratio: 1 });
     await target.press("Enter");
+    await graph.getByRole("link", { name: /Open Packing time/ }).press("Enter");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Packing time");
     await expect(page.locator("main")).toContainText("Minutes per crate · 8 to 32, best 20");
     await expect(page.locator("main .gb-assumed:visible").first()).toHaveText("assumed");
@@ -178,7 +187,7 @@ test("World shows both directions of open asks and the records behind a possible
     await map.getByRole("link", { name: "Both ways" }).click({ timeout: 10_000 });
     const table = answer.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText(["Name", "You owe", "They owe", "Last exchange"]);
-    await expect(table.getByRole("row", { name: /Maya/ }).getByRole("cell")).toHaveText(["2", "0", at.slice(0, 10)]);
+    await expect(table.getByRole("row", { name: /Maya/ }).getByRole("cell")).toHaveText(["2", "0", new Date(at).getDate() + " " + new Date(at).toLocaleDateString("en", { month: "short" })]);
     await expect(answer).not.toContainText("One way");
     await map.getByRole("link", { name: "Passes through" }).click();
     await expect(answer).toContainText(/lead/i);
@@ -217,20 +226,8 @@ test("an answer from the terminal opens on the map with its selection, filters a
     await page.goto(up);
     const answer = page.getByRole("group", { name: "Answer" });
 
-    // The whole grid is quiet. It still has search, and a result opens in place.
-    const quiet = ask("quiet");
-    await page.goto(new URL("/world", page.url()).href);
-    const map = page.getByRole("region", { name: "Knowledge map" });
-    await expect(map).toContainText(quiet.matched + " quiet entities hidden");
-    await map.getByRole("searchbox").fill("Field Desk");
-    await expect(map.getByRole("button", { name: "Show Field Desk" })).toContainText("Quiet");
-    await map.getByRole("searchbox").press("Enter");
-    await expect(map.locator(".km-state")).toContainText("Quiet");
-    await map.getByRole("switch", { name: "Show quiet entities" }).uncheck();
-    await expect(map).not.toContainText("Field Desk");
-    await page.goto(quiet.address);
-    await expect(answer).toContainText("3 matched");
-    await expect(answer).toContainText("Quiet");
+    // #169. The grid was imported just now. None of it is quiet yet.
+    expect(ask("quiet").matched).toBe(0);
 
     const top = ask("top", "--kind", "relay");
     expect(top.matched).toBe(2);
@@ -259,6 +256,66 @@ test("an answer from the terminal opens on the map with its selection, filters a
     await expect(page.locator('[data-panel="world.graph"] .relation-list')).toContainText("Relays to");
   } finally {
     cli("down");
+    rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// #183. A draft stays out of the map until review. A recurring thread is a separate decision.
+test("review a project identifier, tie a recurring thread and remove it on the card", async ({ page }) => {
+  test.setTimeout(150_000);
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-identifiers-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const intake = page.locator('[data-panel="world.intake"]');
+  const found = page.locator('[data-panel="world.found"]');
+  try {
+    const up = cli(["up"]).match(/Open the screens: (\S+)/)![1];
+    cli(["scope", "add", "demo-mail"]);
+    cli(["scope", "allow", "demo-mail", "person", "maya@example.org"]);
+    cli(["ingest", "--stdin"], readFileSync(join(import.meta.dirname, "../../integrations/examples/cedar-review.json"), "utf8"));
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(up);
+    await page.getByRole("link", { name: "World", exact: true }).click();
+    await page.getByRole("button", { name: "Add something" }).click();
+    await intake.getByLabel("Describe it").fill("An invented survey.");
+    await intake.getByLabel("Name", { exact: true }).fill("Cedar");
+    await intake.getByLabel("What kind is it?").fill("work/project");
+    await intake.getByLabel(/can happen/).fill("Review");
+    await intake.getByLabel(/depend on/).fill("Weather");
+    await intake.getByLabel(/want to predict/).fill("When it lands");
+    await intake.getByLabel(/evidence/).fill("Mail");
+    await intake.getByRole("button", { name: "Add identifier" }).click();
+    await intake.getByLabel("Identifier type").selectOption("tracker_id");
+    await intake.getByLabel("Identifier value").fill("CED-2");
+    await intake.getByLabel("Identifier source").fill("Project log");
+    await intake.getByRole("button", { name: "Save draft" }).click();
+    await expect(intake).toContainText("CED-2");
+    await intake.getByRole("button", { name: "Confirm" }).click();
+    await expect(found).toContainText("cedar-survey");
+    await expect(found).toContainText("sam@example.com");
+    await found.getByLabel("Tie thread to").selectOption("cedar");
+    await found.getByRole("button", { name: "Confirm identifier" }).click();
+    await expect(found).not.toContainText("cedar-survey");
+    await page.goto(new URL("/world/project/cedar", page.url()).href);
+    const card = page.getByRole("region", { name: "Record identifiers" });
+    await expect(card).toContainText("CED-2");
+    await expect(card).toContainText("Project log");
+    await expect(card).toContainText("cedar-survey");
+    await expect(card).toContainText("sam@example.com");
+    const evidence = page.getByRole("region", { name: "Relationship overview" });
+    await expect(evidence).toContainText("one section at a time");
+    await evidence.getByRole("button", { name: "Add an observation" }).click();
+    await expect(evidence.getByLabel("Then", { exact: true })).toHaveValue("");
+    await evidence.getByRole("button", { name: "Cancel" }).click();
+    await card.getByRole("button", { name: "Remove cedar-survey" }).click();
+    await expect(card).not.toContainText("cedar-survey");
+    await page.reload();
+    await expect(card).toContainText("CED-2");
+    await expect(page.locator("main")).not.toContainText("cedar-survey");
+    await expect(evidence).not.toContainText("one section at a time");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  } finally {
+    cli(["down"]);
     rmSync(data, { recursive: true, force: true });
   }
 });

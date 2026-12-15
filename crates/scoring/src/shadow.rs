@@ -38,8 +38,8 @@ use crate::calendar::{Calendars, Window};
 use crate::calibrate;
 use crate::logs::Logs;
 use crate::observe::{
-    Automated, CARRIER_DAYS, Handles, MESSAGE, REPLY, carriers, conversation, is_from, recipients,
-    reply_key, sources_of, thread_of,
+    Automated, CARRIER_DAYS, Handles, MESSAGE, REPLY, REPLY_VERSION, carriers, conversation,
+    is_from, recipients, reply_key, sources_of, thread_of,
 };
 use crate::own::Own;
 use crate::wording::Wording;
@@ -405,7 +405,7 @@ impl<'w> Scoring<'w> {
             };
             let forecast = Forecast::new(question, frame, distribution, origin, now);
             let one = logs.one(store, &forecast.question, Time::LATEST, Vec::new());
-            let observers = self.observers_by(Some(&logs.standing));
+            let observers = self.observers_by(Some(&logs.standing), REPLY_VERSION);
             let (forecast, live) = match api::commit(&one, &forecast, &*observers) {
                 Ok(()) => (forecast, live),
                 // The answer is already stored: the backtest ledger only.

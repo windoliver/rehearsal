@@ -84,6 +84,12 @@ fn text<'a>(v: &'a Value, field: &str) -> &'a str {
     v[field].as_str().unwrap_or_default()
 }
 
+/// The day of a time, as UTC has it.
+fn day<'a>(v: &'a Value, field: &str) -> &'a str {
+    let at = text(v, field);
+    at.get(..10).unwrap_or(at)
+}
+
 fn rows<'a>(v: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> {
     v[field].as_array().into_iter().flatten()
 }
@@ -103,7 +109,7 @@ fn named(v: &Value) -> String {
 }
 
 fn found(v: &Value) -> String {
-    let last = match text(v, "last") {
+    let last = match day(v, "last") {
         "" => "no record".to_owned(),
         day => format!("last record {day}"),
     };
@@ -120,9 +126,17 @@ fn found(v: &Value) -> String {
     out
 }
 
+/// How many records are behind a link: those with both ends, and those that hold what the
+/// two have in common.
+fn behind(v: &Value) -> String {
+    let count = |v: &Value| v["records"].as_u64().unwrap_or_default();
+    records(&json!({"records": count(v) + count(&v["common"])}))
+}
+
 fn tie(v: &Value) -> String {
     let arrow = match text(v, "known") {
         "confirmed" => "→",
+        "assumed" => "⇢",
         _ => "–",
     };
     let label = text(v, "label");
@@ -131,7 +145,7 @@ fn tie(v: &Value) -> String {
         named(&v["from"]),
         named(&v["to"]),
         text(v, "known"),
-        records(v)
+        behind(v)
     )
 }
 
@@ -195,10 +209,14 @@ fn words(a: &Value) -> String {
     for x in rows(a, "leads") {
         let ends: Vec<String> = rows(x, "entities").map(named).collect();
         let name = x["name"].as_str().map_or(ends.join(" and "), str::to_owned);
-        out.push_str(&format!("  {name}\n    {}\n", text(x, "why")));
+        let said = match day(x, "said") {
+            "" => String::new(),
+            day => format!(" Its last statement is from {day}."),
+        };
+        out.push_str(&format!("  {name}\n    {}{said}\n", text(x, "why")));
     }
     for x in rows(a, "both_ways") {
-        let last = match text(x, "last_exchange") {
+        let last = match day(x, "last_exchange") {
             "" => "none recorded",
             day => day,
         };
@@ -234,7 +252,7 @@ fn words(a: &Value) -> String {
                 for e in rows(side, "records") {
                     out.push_str(&format!(
                         "        {} · {} · {} · {}\n",
-                        text(e, "at"),
+                        day(e, "at"),
                         text(e, "kind"),
                         text(e, "source"),
                         text(e, "id")

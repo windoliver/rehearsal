@@ -3,6 +3,7 @@
 pub(crate) mod attention;
 pub(crate) mod citation;
 pub(crate) mod feedback;
+mod guides;
 mod methods;
 mod personal;
 pub(crate) mod runs;
@@ -50,6 +51,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::post("/methods", methods::draft::<D>),
             Route::post("/methods/pack", methods::pack),
             Route::post("/methods/{id}", methods::review),
+            Route::post("/methods/{id}/tie", methods::tie),
             Route::post("/decision/review/{id}", review),
             Route::post("/decision/priority", personal::priority),
             Route::post("/decision/seen", attention::mark),
@@ -245,6 +247,7 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,
+            "pendingRecords":s.handoffs().pending(),
             "sync":crate::simulate::last_sync(db).map_err(|e|anyhow!(e))?.map(|t|format::ago(t,now))}))
     })
     .await
@@ -259,9 +262,12 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         let sit = &card.situation;
         let mut data = json!({"id":id,"settings":settings(s),"text":sit.text,"subject":sit.subject,
             "canRehearse":is_person(&w,&sit.subject),
+            // A person and a team can stand in one ask. Only a person can be rehearsed with.
+            "rehearsable":sit.choices.iter().filter(|c| is_person(&w,c.subject(&sit.subject)))
+                .map(|c| &c.choice).collect::<Vec<_>>(),
             "taken":sit.taken.as_ref().map(|t| json!({"choice":t.choice,"by":t.by})),
             "choices":sit.choices,"open":sit.state.pending() && now<=sit.deadline,
-            "record":card.record,"note":sit.note,"methods":methods::applicable(s,sit)?});
+            "record":card.record,"note":sit.note,"methods":methods::applicable(s,&w,sit)?});
         if let Some(job) = &sit.job {
             let runner = Runner::new(s.db(), &w)?;
             let plan = runner.plan(job)?;
@@ -279,6 +285,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 data["verdict"] = json!(sit.verdict);
                 data["gaps"] = json!(card.gaps);
                 data["sensitivity"] = json!(card.sensitivity);
+                data["participants"] = json!(runs::participants(s, &w, &plan)?);
                 let questions = shown.choices.iter().flat_map(|c| &c.questions)
                     .filter_map(|q| w.schema.questions.get(&q.template))
                     .filter(|q| !q.text.is_empty())
@@ -303,7 +310,8 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 // Use the saved setup even if a card or pack has since changed.
                 // Withheld runs must not reveal their inputs.
                 data["basis"] = json!({
-                    "classes": plan.frame.setup.behaviours.iter().map(|b| &b.class).collect::<Vec<_>>(),
+                    "classes": plan.behaviours().map(|b| &b.class).collect::<Vec<_>>(),
+                    "measure": shown.sensitivity.weakest.as_ref().map(|w| w.name()),
                     "timing": plan.timing,
                     "sharedReply": plan.frame.setup.behaviours.iter()
                         .any(|b| b.behaviour.as_str() == "people/reply_assumed-v1"),

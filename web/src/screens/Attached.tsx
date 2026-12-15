@@ -1,13 +1,17 @@
 // What is attached to one entity, drawn around it by type (#165). The server counts and
 // orders every type and sends the first few. A number on this screen is always one of its
 // totals, never the length of a list that was cut.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "../app/Link";
+import { date, day, plain } from "../time";
 import { served, useView, variant, type ViewState } from "../data/source";
 import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
 import { Pager, partName, Statements } from "./EntityDetails";
-import { sentence } from "./decision/shared";
+import { useEscape } from "./MapLevels";
+import { isTime, range, sentence } from "./decision/shared";
+import { useDrawn } from "./links";
+import { moneyRange } from "../parts/money";
 
 export type Kind = Attached["type"];
 export type Tone = "fact" | "model" | "run";
@@ -22,8 +26,6 @@ const NAMES: Record<Kind, { title: string; one: string }> = {
   forecasts: { title: "Open forecasts", one: "Open forecast" },
 };
 const count = (n: number) => n.toLocaleString("en");
-const day = (at: string) => at.slice(0, 10);
-export const stamp = (at: string) => day(at) + " · " + at.slice(11, 16) + " UTC";
 
 /** The bodies that need the map around them: one leads to a neighbour, one to a comparison. */
 export interface Bodies {
@@ -46,8 +48,8 @@ interface Row {
   body: ReactNode;
 }
 
-const itemId = (kind: Kind, ...key: unknown[]) => ["item", kind, ...key].join("|");
-const allId = (kind: Kind) => "all|" + kind;
+export const itemId = (kind: Kind, ...key: unknown[]) => ["item", kind, ...key].join("|");
+export const allId = (kind: Kind) => "all|" + kind;
 
 /** Each item in one line for its card, and in full for the panel beside the map. */
 function rows(g: Attached, bodies: Bodies): Row[] {
@@ -62,7 +64,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
         body: (
           <>
             <h3>{r.title || recordName(r)}</h3>
-            <small>{stamp(r.at)}</small>
+            <small>{date(r.at)}</small>
             <blockquote>{r.body || "No text in this record."}</blockquote>
             <p>{[r.source, r.direction].filter(Boolean).join(" · ")}</p>
           </>
@@ -70,11 +72,11 @@ function rows(g: Attached, bodies: Bodies): Row[] {
       }));
     case "statements":
       return g.items.map((st) => ({
-        id: itemId(g.type, st.when, st.then, st.basis),
+        id: itemId(g.type, st.when, st.then, plain(st.basis)),
         tone: "model",
         symbol: "?",
         label: partName(st.then),
-        note: st.at ?? st.grounding,
+        note: st.at ? day(st.at) : st.grounding,
         body: <Statements rows={[st]} />,
       }));
     case "links":
@@ -83,7 +85,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
         tone: l.known === "observed" ? "fact" : "model",
         symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
         label: shortLabel(l.name),
-        note: linkLabel(l),
+        note: (l.known === "assumed" ? "Draft · " : "") + linkLabel(l),
         body: bodies.link(l),
       }));
     case "topics":
@@ -126,13 +128,21 @@ function rows(g: Attached, bodies: Bodies): Row[] {
               {p.way === "you_owe" ? "You owe" : "Owed to you"} · {p.due ? "due " + day(p.due) : "no date given"}
             </p>
             <blockquote>{p.sentence}</blockquote>
-            <small>{[p.source, stamp(p.at)].filter(Boolean).join(" · ")}</small>
+            <small>{[p.source, date(p.at)].filter(Boolean).join(" · ")}</small>
           </>
         ),
       }));
     case "forecasts":
       return g.items.map((f) => {
-        const said = f.said.shape === "outcomes" ? f.said.p + "%" : `${f.said.lo} to ${f.said.hi} ${f.said.unit}`;
+        // Money is in its currency's format and a time in words, as the Ledger writes them.
+        const said =
+          f.said.shape === "outcomes"
+            ? f.said.p + "%"
+            : f.said.shape === "decimal"
+              ? moneyRange(f.said.lo, f.said.hi, f.said.unit)
+              : isTime(f.said.unit)
+                ? range(f.said.lo, f.said.hi, f.said.unit)
+                : `${f.said.lo} to ${f.said.hi} ${f.said.unit}`;
         return {
           id: itemId(g.type, f.id),
           tone: "model",
@@ -146,7 +156,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
                 <b>{said}</b>
               </p>
               <small>
-                Made {stamp(f.at)} · due {stamp(f.due)}
+                Made {date(f.at)} · due {date(f.due)}
               </small>
               <p>
                 <Link href="/ledger">Open Ledger</Link>
@@ -203,15 +213,7 @@ export interface Expanded {
 }
 
 export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear = EDGE }: Expanded & { clear?: number }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      // A field or a dialog has its own use for Escape.
-      const own = e.target instanceof Element && e.target.closest("input, textarea, select, dialog, [role=dialog]");
-      if (e.key === "Escape" && !e.defaultPrevented && !own) fold();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [fold]);
+  useEscape(fold);
   if (groups.status === "loading") return <p className="km-ring-note" role="status">Loading what is attached…</p>;
   if (groups.status === "failed") return <p className="km-ring-note" role="alert">{groups.error}</p>;
   const layout = place(groups.view, clear);
@@ -282,7 +284,8 @@ export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear
 /** Everything of one type, a page at a time, from the same view as the card. */
 function All({ entity, group, per, bodies }: { entity: string; group: Attached; per: number; bodies: Bodies }) {
   const [page, go] = useState(1);
-  const query = useCallback(() => "?page=" + page, [page]);
+  // The links are those the map's filters draw.
+  const query = useDrawn("page=" + page);
   const state = useView<Attached>(`entity/${encodeURIComponent(entity)}/attached/${group.type}`, undefined, variant(), query);
   const current = state.status === "ready" && visibleGroup(state.view, bodies.showQuiet);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -294,7 +297,7 @@ function All({ entity, group, per, bodies }: { entity: string; group: Attached; 
     question: (q) => (
       <>
         <h3>{q.text}</h3>
-        <small>{stamp(q.at)}</small>
+        <small>{date(q.at)}</small>
         {served("compare") && (
           <p>
             <Link href={"/s/" + encodeURIComponent(q.id)}>Compare choices</Link>

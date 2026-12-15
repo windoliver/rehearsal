@@ -14,6 +14,8 @@ import { Compare } from "../screens/Compare";
 import { Runs } from "../screens/Runs";
 import { Rehearse } from "../screens/Rehearse";
 import { World } from "../screens/World";
+import { SPOT } from "../screens/MapLevels";
+import { FILTERS } from "../screens/links";
 import { Entity } from "../screens/Entity";
 import { Ledger } from "../screens/Ledger";
 import { Sources } from "../screens/Sources";
@@ -49,6 +51,17 @@ function and(names: string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+const symbols: Record<ScreenId, string> = {
+  today: "M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M7 12l5-5 5 5-5 5z",
+  world: "M4 14l6-8m4 0 6 8M7 17h10M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M1 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M17 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+  ledger: "M5 3h15v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 3v18m4-12h4m-4 5h4",
+  sources: "M3 15V5h7l2 3h9v12H3zM3 13h6l2 2h2l2-2h6",
+  compare: "M4 12h5l7-7h5m-5 14h5l-5-5m5 5-1-5M9 12l7 7M17 2l4 3-4 4",
+  runs: "M5 4l15 8-15 8z",
+  rehearse: "M3 4h18v13H9l-6 4zM8 10h8",
+  entity: "M12 2l9 6v9l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v9",
+};
+
 function Side({ shell, current }: { shell: ViewState<ShellView>; current: ScreenId | "missing" }) {
   const nav = shell.status === "ready" ? shell.view.nav : isLive() ? liveNav() : DEFAULT_NAV;
   const shortcuts = isLive() && served("today") && served("world") && served("sources") && served("ledger");
@@ -62,6 +75,9 @@ function Side({ shell, current }: { shell: ViewState<ShellView>; current: Screen
           {nav.map((n) => (
             <li key={n.screen}>
               <Link className="tab" href={n.href} aria-current={n.screen === current ? "page" : undefined}>
+                <svg className="nav-symbol" viewBox="0 0 24 24" aria-hidden="true" width="17" height="17">
+                  <path d={symbols[n.screen]} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" />
+                </svg>
                 {n.label}
                 {n.count !== undefined && (
                   <span className="ct">
@@ -97,7 +113,12 @@ export function Frame({ vs, title, settings, children }: { vs: ViewState<unknown
   return (
     <main className="screen" data-ready={vs.status !== "loading"}>
       {children}
-      <SettingsLinks settings={settings} />
+      {!!settings?.length && (
+        <details className="note">
+          <summary>Settings for {title}</summary>
+          <SettingsLinks settings={settings} />
+        </details>
+      )}
     </main>
   );
 }
@@ -177,16 +198,12 @@ export function App() {
   const route = match(loc.pathname);
   const shell = useView<ShellView>("shell", undefined, "filled", undefined, served("shell"));
   const which = variant(loc.search);
-  // The map owns its selection. Other route changes still reset the screen.
+  // The map owns its selection and its filters. Other route changes still reset the screen.
   const params = new URLSearchParams(loc.search);
-  if (route.screen === "world") {
-    params.delete("focus");
-    params.delete("me");
-    params.delete("quiet");
-  }
+  if (route.screen === "world") for (const name of ["me", "guides", ...SPOT, ...FILTERS]) params.delete(name);
   return (
     <TipProvider>
-      <div className="app">
+      <div className="app" data-screen={route.screen}>
         <Side shell={shell} current={route.screen} />
         <Screen key={loc.pathname+"?"+params.toString()} route={route} which={which} />
       </div>

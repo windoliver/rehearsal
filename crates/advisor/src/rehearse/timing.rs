@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use kernel::engine::{Frame, World, simulate_run};
 use kernel::nouns::{BehaviourId, Change, Choice, ChoiceTemplateId, EntityId, Event, Span, Time};
+use kernel::questions::time_unit;
 use kernel::schema::Grounding;
 use serde::Serialize;
 
@@ -80,14 +81,14 @@ impl Timing {
         grounding: Grounding,
         basis: String,
     ) -> Timing {
-        let delay = hours.map(|h| format!("{} hours", (h * 100.0).round() / 100.0));
+        let delay = hours.map(|h| Span((h * 3600.0).round() as i64));
         let mut summary = format!(
             "Reply within {} in {} of runs",
             span_words(within),
             percent(share)
         );
-        if let Some(d) = &delay {
-            summary.push_str(&format!(" · median among replies {d}"));
+        if let Some(d) = delay {
+            summary.push_str(&format!(" · median among replies {}", span_words(d)));
         }
         Timing {
             summary: Some(summary),
@@ -100,8 +101,8 @@ impl Timing {
                 None
             },
             within: span_words(within),
-            delay,
-            delay_seconds: hours.map(|h| (h * 3600.0).round() as i64),
+            delay: delay.map(span_words),
+            delay_seconds: delay.map(|d| d.0),
             behaviour: Some(behaviour),
             grounding: Some(grounding),
             basis,
@@ -143,10 +144,7 @@ pub(super) fn linked(
         .filter(|s| s.unit == "hours")
         .map(|s| s.median);
     let model = plan
-        .frame
-        .setup
-        .behaviours
-        .iter()
+        .behaviours()
         .find(|b| b.behaviour.as_str().starts_with("people/reply"))?;
     let mut basis = format!("From Compare choices · {:?} timing", model.class);
     if let Some(&adjusted) = reply.shares.get("yes").filter(|&&x| x != share) {
@@ -155,7 +153,7 @@ pub(super) fn linked(
             percent(adjusted)
         ));
     }
-    if shown.lead.question == question.template && shown.lead.outcome == "yes" {
+    if *plan.ranked(index) == question.template && shown.lead.outcome == "yes" {
         basis.push_str(&format!(
             " · 80% interval {}–{}",
             percent(row.lead.low),
@@ -172,16 +170,67 @@ pub(super) fn linked(
     ))
 }
 
-/// A span in words: about 50 min, about 3 h, about 2 days.
+/// A span in words: 50 minutes, about 3 hours, about 2 days. Compare writes its times in
+/// the same steps: `amount` in web/src/screens/decision/shared.tsx.
 pub fn span_words(span: Span) -> String {
     let s = span.0.max(0);
     if s < 90 * 60 {
-        format!("about {} min", ((s + 30) / 60).max(1))
+        let n = ((s + 30) / 60).max(1);
+        format!("{n} minute{}", if n == 1 { "" } else { "s" })
     } else if s < 36 * 3_600 {
-        format!("about {} h", (s + 1_800) / 3_600)
+        format!("about {} hours", (s + 1_800) / 3_600)
     } else {
         format!("about {} days", (s + 43_200) / 86_400)
     }
+}
+
+/// An amount of time in words, as `amount` in web/src/screens/decision/shared.tsx writes
+/// it: 65 minutes, about 6 hours, 7 days 10 hours. `None` when the unit is not one of time.
+pub fn amount_words(value: f64, unit: &str) -> Option<String> {
+    let seconds = time_unit(unit)?;
+    Some(if seconds >= 86_400 || value < 0.0 {
+        duration(value, seconds)
+    } else {
+        span_words(Span((value * seconds as f64).round() as i64))
+    })
+}
+
+/// A range of times in words, as `range` in web/src/screens/decision/shared.tsx writes it:
+/// 21 minutes to 17 hours 13 minutes, 3 to 26 days. `None` when the unit is not one of time.
+pub fn range_words(low: f64, high: f64, unit: &str) -> Option<String> {
+    let seconds = time_unit(unit)?;
+    let (a, b) = (duration(low, seconds), duration(high, seconds));
+    if a == b {
+        return Some(a);
+    }
+    let single = |s: &str| {
+        let (n, name) = s.split_once(' ')?;
+        (n.parse::<u64>().is_ok() && !name.contains(' ')).then(|| (n.to_owned(), name.to_owned()))
+    };
+    Some(match (single(&a), single(&b)) {
+        (Some((n, name)), Some((_, same))) if name == same => format!("{n} to {b}"),
+        _ => format!("{a} to {b}"),
+    })
+}
+
+/// To the minute, or to the hour when the unit is days or longer.
+fn duration(value: f64, seconds: i64) -> String {
+    let (step, scale, major, minor, none) = if seconds >= 86_400 {
+        (3_600.0, 24, "day", "hour", "under an hour")
+    } else {
+        (60.0, 60, "hour", "minute", "under a minute")
+    };
+    let total = (value.abs() * seconds as f64 / step).round() as i64;
+    if total == 0 && value != 0.0 {
+        return none.into();
+    }
+    let count = |n: i64, name: &str| format!("{n} {name}{}", if n == 1 { "" } else { "s" });
+    let words = match (total / scale, total % scale) {
+        (0, n) => count(n, minor),
+        (n, 0) => count(n, major),
+        (n, m) => format!("{} {}", count(n, major), count(m, minor)),
+    };
+    format!("{}{words}", if value < 0.0 { "\u{2212}" } else { "" })
 }
 
 /// The message a rehearsal turn is: the choice given, when it puts an event on the clock
@@ -315,10 +364,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_approximate_reply_median_does_not_imply_minute_precision_for_long_waits() {
+        let measured = Timing::measured(
+            Span(172800),
+            0.6,
+            Some(6.05),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(measured.delay.as_deref(), Some("about 6 hours"));
+        assert_eq!(measured.delay_seconds, Some(21780));
+    }
+
+    #[test]
     fn spans_in_words() {
-        assert_eq!(span_words(Span(50 * 60)), "about 50 min");
-        assert_eq!(span_words(Span(20)), "about 1 min");
-        assert_eq!(span_words(Span(3 * 3_600 + 1_000)), "about 3 h");
+        assert_eq!(span_words(Span(50 * 60)), "50 minutes");
+        assert_eq!(span_words(Span(20)), "1 minute");
+        assert_eq!(span_words(Span(3 * 3_600 + 1_000)), "about 3 hours");
         assert_eq!(span_words(Span(2 * 86_400)), "about 2 days");
+    }
+
+    /// #218: the terminal ledger read "0.34305–17.2167 hours" and "1.0833333333333333 hours".
+    /// The ranges of days and of six hours are those of web/test/decision.test.tsx.
+    #[test]
+    fn times_and_ranges_read_as_the_screens_write_them() {
+        let range = |low, high, unit| range_words(low, high, unit).unwrap();
+        assert_eq!(
+            range(0.34305, 17.2167, "hours"),
+            "21 minutes to 17 hours 13 minutes"
+        );
+        assert_eq!(
+            range(5.9, 6.2, "hours"),
+            "5 hours 54 minutes to 6 hours 12 minutes"
+        );
+        assert_eq!(
+            range(2.6, 25.7, "days"),
+            "2 days 14 hours to 25 days 17 hours"
+        );
+        assert_eq!(range(3.0, 26.0, "days"), "3 to 26 days");
+        assert_eq!(range(1.0, 3.0, "hours"), "1 hour to 3 hours");
+        assert_eq!(range(0.001, 2.0, "hours"), "under a minute to 2 hours");
+        assert_eq!(range(3.0, 3.0, "days"), "3 days");
+        let amount = |value, unit| amount_words(value, unit).unwrap();
+        assert_eq!(amount(1.0833333333333333, "hours"), "65 minutes");
+        assert_eq!(amount(6.05, "hours"), "about 6 hours");
+        assert_eq!(amount(7.4, "days"), "7 days 10 hours");
+        assert_eq!(amount_words(1.5, "litres"), None);
+        assert_eq!(range_words(1.5, 2.0, "litres"), None);
+    }
+
+    /// #204: the summary read "median among replies 6.05 hours".
+    #[test]
+    fn a_summary_says_the_median_in_words() {
+        let timing = Timing::measured(
+            WINDOW,
+            0.6,
+            Some(6.05),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(
+            timing.summary.as_deref(),
+            Some("Reply within about 2 days in 60% of runs · median among replies about 6 hours")
+        );
+        assert_eq!(timing.delay_seconds, Some(21_780));
     }
 }

@@ -17,7 +17,7 @@ use kernel::questions::{Log, Question, Reading, VoidReason};
 use crate::baselines;
 use crate::ledger::Settlement;
 use crate::logs::{Logs, read_to};
-use crate::observe::{Lines, REPLY, ReplyObserver};
+use crate::observe::{Lines, REPLY, REPLY_VERSION, ReplyObserver};
 use crate::shadow::Scoring;
 
 /// As first worded, `[Settle]`: silence settles when the window closes, whatever has
@@ -96,18 +96,24 @@ impl<'w> Scoring<'w> {
     /// What can settle a question: the reply observer for a template that names it, the
     /// kernel's predicate observer for one with a predicate.
     pub fn observers(&self) -> Box<ObserverFor<'_>> {
-        self.observers_by(None)
+        self.observers_by(None, REPLY_VERSION)
     }
 
     /// The same, for a log that is a part of the whole: `lines` are the whole log's.
-    pub(crate) fn observers_by<'a>(&'a self, lines: Option<&'a Lines>) -> Box<ObserverFor<'a>> {
+    /// `version` is the reply observer's, as the forecast's set-up key names it.
+    pub(crate) fn observers_by<'a>(
+        &'a self,
+        lines: Option<&'a Lines>,
+        version: &str,
+    ) -> Box<ObserverFor<'a>> {
         let no_watermark = self.wording.no_watermark;
         let handles = &self.handles;
+        let automated = (version != "1").then_some(&self.automated);
         Box::new(move |q: &Question| {
             let found: Box<dyn Observer + '_> = match (&q.settle, q.observer.as_deref()) {
                 (None, Some(REPLY)) => Box::new(ReplyObserver {
                     lines,
-                    ..ReplyObserver::for_question(q, handles)
+                    ..ReplyObserver::for_question(q, handles, automated)
                 }),
                 _ => Box::new(q.predicate_observer()?),
             };
@@ -148,7 +154,9 @@ impl<'w> Scoring<'w> {
                 let mut ledger = vec![Row::Forecast(f.clone())];
                 ledger.extend(current.map(standing));
                 let one = logs.one(store, &f.question, to, ledger);
-                let found = self.observers_by(Some(&logs.standing));
+                let version = f.frame.setup.observer.as_ref();
+                let version = version.map_or(REPLY_VERSION, |o| o.version.as_str());
+                let found = self.observers_by(Some(&logs.standing), version);
                 let observers = |q: &Question| -> Option<Box<dyn Observer + '_>> {
                     let observer = found(q)?;
                     let observer = if q.due > to {

@@ -1,5 +1,5 @@
-import type { Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
-import type { Graph } from "./map";
+import type { At, Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
+import type { Graph, Lead } from "./map";
 
 /** How a part of a kind is modelled, with its grounding. */
 export interface Modelled {
@@ -8,7 +8,20 @@ export interface Modelled {
   detail?: Text;
 }
 
+export interface Identifier {
+  field: Text;
+  value: Text;
+  source: Text;
+  account_id?: string;
+}
+
+export interface IdentifierSuggestion extends Identifier {
+  id: Text;
+  count: number;
+}
+
 export interface Kind {
+  identifierFields?: Text[];
   about?: string;
   attributes?: Array<{ label: string; value: string }>;
   notes?: Text[];
@@ -28,6 +41,8 @@ export interface Kinds {
 
 export interface Proposal {
   id?: Text;
+  /** Identifies the version shown in a review of one kind. */
+  review?: string;
   identifier?: string;
   sources?: string[];
   name: Text;
@@ -37,12 +52,69 @@ export interface Proposal {
   actions?: Text[];
 }
 
+/** A lead the map counts (issue 170). Its `id` opens its records, and Ignore takes it. */
+export interface FoundLead extends Lead {
+  id: Text;
+}
+
+export interface LeadList {
+  /**
+   * @minimum 0
+   * @TJS-type integer
+   */
+  total: number;
+  /**
+   * How many to draw before "Show all".
+   * @minimum 1
+   * @TJS-type integer
+   */
+  first: number;
+  /** The most important ones first. */
+  items: FoundLead[];
+}
+
+/** A thing that two or more records name, drafted by an agent or a model (issue 184). */
+export interface DraftedThing {
+  id: Text;
+  name: Text;
+  kind: Text;
+  /** In the words of one of its records. */
+  summary: Text;
+  /**
+   * The records behind it.
+   * @minimum 2
+   * @TJS-type integer
+   */
+  count: number;
+  /** Adding it ties these to it. */
+  identifiers: Identifier[];
+}
+
+/** What a record said of an entity on its day, for you to confirm (issue 184). */
+export interface SaidStatus {
+  id: Text;
+  entity: Text;
+  name: Text;
+  status: Text;
+  at: At;
+  quote: Text;
+  source: string;
+}
+
 export interface Found {
+  things?: DraftedThing[];
+  statuses?: SaidStatus[];
+  identifiers?: IdentifierSuggestion[];
+  targets?: Record<string, Text[]>;
   items: Proposal[];
-  /** Merge proposals: the same thing twice. */
+  /** One-way addresses are decided on individually. */
+  held?: Proposal[];
+  /** The same thing twice: merge proposals, and names that are alike. */
   merges: Proposal[];
   /** Things that fit no kind. */
   unclassified: Proposal[];
+  /** Recurring names are in `items`, so `not_in_world` has the subjects and files. */
+  leads: Record<Lead["lead"], LeadList>;
 }
 
 export interface Pack {
@@ -74,14 +146,30 @@ export interface DraftRow {
 
 export type InterviewMode = "thing" | "kind" | "number" | "person" | "link";
 
+/** Two names that may be one thing, with the choices you have. */
+export interface Alike {
+  id: Text;
+  draft?: Text;
+  entity: Text;
+  name: Text;
+  other: Text;
+  other_name: Text;
+  why: Text;
+  detail: Text;
+  actions: Text[];
+}
+
 export interface PendingDraft {
   id: Text;
+  /** The entities this draft may already be. It waits for a choice on each. */
+  alike?: Alike[];
   input: {
     name: Text;
     sentence: Text;
     mode: InterviewMode;
     kind: string;
     answers: Text[];
+    identifiers?: Identifier[];
     from: string;
     to: string;
   };

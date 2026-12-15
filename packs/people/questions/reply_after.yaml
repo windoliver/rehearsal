@@ -1,6 +1,6 @@
 question: people/reply_after-v1
 about: people/person
-text: how many hours until they reply?
+text: how long until they reply?
 answer: {number: {unit: hours}}
 horizon: 2d
 settle: {time_to: {event: people/replied}}

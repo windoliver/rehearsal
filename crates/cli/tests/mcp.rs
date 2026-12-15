@@ -264,6 +264,109 @@ fn first_draft_gives_an_agent_the_pages_words_and_a_local_only_folder_the_link()
     running.stop();
 }
 
+// Issue #232, sentence 3: the agent door returns the draft confirmed for a situation, or
+// says there is none, and for a local-only folder gives the page's link alone.
+#[test]
+fn get_confirmed_draft_gives_an_agent_the_confirmed_words_or_the_page() {
+    use kernel::api::{LogId, Row, Store};
+    use kernel::nouns::{ChoiceTemplateId, EntityId, Event, Value as Field};
+    use schedule::Clock;
+    let root = served("mcp-confirmed-draft", HOSTED);
+    let clock = Arc::new(ManualClock::new(t0().plus(days(1))));
+    let world = rehearse_support::world();
+    let db = Db::open(&root).unwrap();
+    // Ann's message, as an importer stores it, and the ask the app read off it.
+    let at = clock.now().plus(kernel::nouns::Span(-3 * 86_400));
+    let text = |s: &str| Field::Text(s.to_owned());
+    let mut message = Event::draft(
+        "message",
+        at,
+        vec![],
+        [
+            ("sender_id", text("ann")),
+            ("recipients", text(r#"{"to":["sam"],"cc":[]}"#)),
+            ("thread_id", text("launch")),
+            ("body_text", text("Could you send me the launch dates?")),
+            ("is_from_self", Field::Bool(false)),
+            (
+                "seen_via",
+                text(r#"[{"source":"mail","account_id":"sam","native_id":"m-1"}]"#),
+            ),
+        ]
+        .map(|(k, v)| (k.to_owned(), v))
+        .into(),
+    );
+    message.id = "m-1".into();
+    message.recorded_at = clock.now();
+    let cursor = kernel::api::Cursor {
+        source: kernel::nouns::SourceId::new("mail"),
+        position: "1".into(),
+        watermark: clock.now(),
+    };
+    db.append(
+        LogId::Observed,
+        clock.now(),
+        &[Row::Event(message)],
+        Some(&cursor),
+    )
+    .unwrap();
+    let pack = rehearse_support::pack_dir();
+    let pack = kernel::schema::load_pack(&pack, &[]).unwrap();
+    let (templates, problems) = advisor::triggers::load(&[pack]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let a = advisor::situations::Advisor::new(&db, &world, templates).unwrap();
+    a.pass(clock.now()).unwrap();
+    let all = a.situations().unwrap();
+    let s = all
+        .iter()
+        .find(|s| s.subject == EntityId::new("ann"))
+        .unwrap_or_else(|| panic!("Ann's ask raised a situation: {all:?}"));
+    let options = Options::new(&root, "test")
+        .clock(clock.clone())
+        .routes(vec![
+            server::core_routes(),
+            server::mcp::routes::<Voiced>(),
+            server::confirmed_draft::routes(),
+        ]);
+    let Bind::Bound(bound) = server::bind(options).unwrap() else {
+        panic!()
+    };
+    let running = bound.publish().unwrap();
+    let args = json!({ "situation": s.id });
+    let none = call(&root, "get_confirmed_draft", args.clone());
+    let none = &none["structuredContent"];
+    assert!(none["draft"].is_null(), "{none}");
+    assert!(
+        none["why"]
+            .as_str()
+            .unwrap()
+            .contains("only you can confirm"),
+        "{none}"
+    );
+    let page = format!("http://127.0.0.1:{}/s/{}", running.info().port, s.id);
+    assert_eq!(none["page"], page.as_str(), "{none}");
+
+    let words = "The launch dates are 4 and 11 May.";
+    let choice = ChoiceTemplateId::new("people/person_send_now");
+    a.confirm_draft(&s.id, &choice, words, clock.now()).unwrap();
+    let given = both(call(&root, "get_confirmed_draft", args.clone()));
+    let draft = &given["draft"];
+    assert_eq!(draft["text"], words, "{given}");
+    assert_eq!(
+        (&draft["channel"], &draft["recipient"], &draft["thread"]),
+        (&json!("mail"), &json!("ann"), &json!("launch")),
+        "{given}"
+    );
+    assert_eq!(draft["choice"], "people/person_send_now", "{given}");
+
+    fs::write(root.join("settings.toml"), LOCAL).unwrap();
+    let link = both(call(&root, "get_confirmed_draft", args));
+    assert_eq!(link, json!({ "link": page }));
+    let outside = json!({ "situation": "../../scope" });
+    assert_eq!(call(&root, "get_confirmed_draft", outside)["isError"], true);
+    running.stop();
+}
+
 #[test]
 fn only_section_eleven_tools_and_server_checked_hand_in() {
     let root = served("mcp-tools", LOCAL);
@@ -291,7 +394,9 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
             "chat_turn",
             "confirm_item",
             "dismiss",
+            "draft_things",
             "first_draft",
+            "get_confirmed_draft",
             "get_context",
             "get_run",
             "get_scope",
@@ -342,6 +447,18 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
     );
     p["records"][0]["sender_id"] = json!(123);
     assert_eq!(call(&root, "ingest_records", p.clone())["isError"], true);
+    // #184: the tool says what a draft is, and the server's reason comes back to the agent.
+    let tools = tools["tools"].as_array().unwrap();
+    let tool = tools.iter().find(|t| t["name"] == "draft_things").unwrap();
+    let thing = &tool["inputSchema"]["properties"]["things"]["items"]["properties"];
+    assert!(thing["records"]["items"]["properties"]["excerpt"].is_object());
+    let draft = json!({"things":[{"kind":"voyage","name":"a","summary":"b","records":[]}]});
+    let refused = call(&root, "draft_things", draft);
+    assert_eq!(refused["isError"], true);
+    assert!(
+        refused.to_string().contains("No one kind is voyage"),
+        "{refused}"
+    );
     run(&["scope", "mark", "letters", "--sensitive"]);
     p["records"][0]["sender_id"] = json!("cal");
     assert_eq!(call(&root, "ingest_records", p)["isError"], true);

@@ -192,7 +192,7 @@
           "$ref": "#/definitions/Text"
         },
         "note": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [
@@ -201,6 +201,81 @@
         "note"
       ],
       "additionalProperties": false
+    },
+    "Line": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Text"
+        },
+        {
+          "$ref": "#/definitions/Rich"
+        }
+      ],
+      "description": "Text that may have a time or a quote inside it."
+    },
+    "Rich": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/Text"
+          },
+          {
+            "$ref": "#/definitions/Quote"
+          },
+          {
+            "$ref": "#/definitions/Moment"
+          },
+          {
+            "$ref": "#/definitions/Day"
+          }
+        ]
+      },
+      "description": "Text with quoted evidence and times inline: plain runs, quotes from a record and times."
+    },
+    "Quote": {
+      "type": "object",
+      "properties": {
+        "quote": {
+          "$ref": "#/definitions/Text",
+          "description": "The words as they appear in the record, without quotation marks."
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "Moment": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, written with its time of day."
+    },
+    "At": {
+      "type": "string",
+      "description": "When something happened, in UTC, or the day alone if that is all that is known. The server sends this and never words for it: the screen writes it in the reader's zone.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}Z)?$"
+    },
+    "Day": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, of which only the day is written."
     },
     "Panel<Forecasts>": {
       "anyOf": [
@@ -363,7 +438,7 @@
           "$ref": "#/definitions/Said"
         },
         "due": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/At"
         },
         "result": {
           "type": "string",
@@ -473,7 +548,7 @@
           "$ref": "#/definitions/Said"
         },
         "due": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/At"
         },
         "result": {
           "type": "string",
@@ -510,7 +585,7 @@
           "$ref": "#/definitions/Said"
         },
         "due": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/At"
         },
         "result": {
           "type": "string",
@@ -526,7 +601,7 @@
           "$ref": "#/definitions/Text"
         },
         "outcomeNote": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "score": {
           "$ref": "#/definitions/Text"
@@ -534,6 +609,10 @@
         "baseline": {
           "$ref": "#/definitions/Text",
           "description": "The best baseline's score on the same forecast, and which baseline it is."
+        },
+        "money": {
+          "$ref": "#/definitions/ExactMoney",
+          "description": "A forecast of money: the amounts behind `outcome`, `score` and `baseline`, for the screen to write in the currency's format."
         },
         "changed": {
           "$ref": "#/definitions/Text"
@@ -557,6 +636,42 @@
         "text"
       ],
       "additionalProperties": false
+    },
+    "ExactMoney": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "$ref": "#/definitions/Text"
+        },
+        "outcome": {
+          "$ref": "#/definitions/Text"
+        },
+        "score": {
+          "$ref": "#/definitions/Text"
+        },
+        "best": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/definitions/Text"
+            },
+            "score": {
+              "$ref": "#/definitions/Text"
+            }
+          },
+          "required": [
+            "name",
+            "score"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "unit",
+        "outcome"
+      ],
+      "additionalProperties": false,
+      "description": "Exact amounts, each a decimal string in `unit`, a currency's code."
     },
     "Panel<Reliability>": {
       "anyOf": [
@@ -740,7 +855,7 @@
       "type": "object",
       "properties": {
         "text": {
-          "$ref": "#/definitions/Text",
+          "$ref": "#/definitions/Line",
           "description": "Absent until a choice is detected."
         }
       },
@@ -818,7 +933,7 @@
           "$ref": "#/definitions/Text"
         },
         "value": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [

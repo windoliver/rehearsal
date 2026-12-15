@@ -158,7 +158,7 @@ No input changes during a run. What a run reads is fixed at its start:
 - **Fitted forms** (`base_rate`, `timing`, `regression`): whether and when something
   happens, from your history.
 - **Assumed form** (`stated_range`): a chance and a delay you state, for what there are
-  no data on.
+  no data on. Its `measure` names the uncertain one for the reader and changes no run.
 - **Voice form** (`voice`): what an entity says, from a language model. Each reaction
   draws, from the run's generator and in this order, one of several prompt wordings
   (two normally, four when sampling wider), a model tier (one normally, a second model

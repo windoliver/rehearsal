@@ -1,6 +1,7 @@
 import type { useIntake } from "./intake";
 import { useState } from "react";
 import { Link } from "../app/Link";
+import { date } from "../time";
 import { served } from "../data/source";
 import { GroundingBadge } from "../parts/Badge";
 import { SourceHint } from "../parts/SourceHint";
@@ -23,7 +24,7 @@ function personSummary(v: Card, goal: Focus) {
     .find((s) => /^(please |could you |can you |would you |i prefer |por favor |prefiro )/i.test(s) && !s.endsWith("…"));
   const fact = entry ? request || entry.body : "";
   const source = entry
-    ? [entry.source, entry.direction === "Transcript" ? "Imported transcript" : "Received", entry.at.slice(0, 10)].join(" · ")
+    ? [entry.source, entry.direction === "Transcript" ? "Imported transcript" : "Received", date(entry.at)].join(" · ")
     : "Check the original exchange before relying on a statement.";
   const suggestion = !fact
     ? "Add one exchange in their own words. Include what you asked and what happened next."
@@ -83,9 +84,9 @@ function contextSummary(v: Card, goal: Focus) {
   return {
     fact: record?.detail || recent?.body || recent?.title || "No recent source excerpt on this card.",
     source: record
-      ? [record.reason, record.source, record.at.slice(0, 10)].filter(Boolean).join(" · ")
+      ? [record.reason, record.source, date(record.at)].filter(Boolean).join(" · ")
       : recent
-        ? recent.source + " · " + recent.at.slice(0, 10)
+        ? [recent.direction === "Measurement" && "Recorded measurement", recent.source, date(recent.at)].filter(Boolean).join(" · ")
         : "Add a dated observation to check the model.",
     quoted: !!(record?.detail || recent?.body),
     suggestion,
@@ -103,7 +104,9 @@ function basis(v: Card) {
       assumption: estimate.param + " · " + estimate.low + " to " + estimate.high + ", best " + estimate.best,
       why: model?.method?.reads.includes("estimate")
         ? "This model starts from your estimate and allows for variation."
-        : "This is a range you supplied. A new measurement needs your review.",
+        : v.overview.update?.sample != null
+          ? "Review the new measurement before changing this estimate."
+          : "You set this estimate. A measurement is one reading and may differ from your best estimate.",
     };
   const m = model?.method;
   if (model?.grounding === "assumed" && m) {
@@ -151,7 +154,7 @@ function Modeling({ v }: { v: Card }) {
                   {m.range && (
                     <>
                       {" "}
-                      · {pretty(m.range.param)} {m.range.low}–{m.range.high} {m.unit} · best {m.range.best} ·{" "}
+                      · {m.measure} {m.range.low}–{m.range.high} {m.unit} · best {m.range.best} ·{" "}
                       {Math.round(m.range.sure * 100)}% stated confidence
                     </>
                   )}
@@ -182,10 +185,14 @@ function Modeling({ v }: { v: Card }) {
   );
 }
 
-function ReviewGuidance() {
+function ReviewGuidance({ subject }: { subject: string }) {
   const { data, vs } = useRemote<Library>("/methods");
   const [id, select] = useState("");
-  const options = data?.statements.filter((s) => s.state === "in_use" || s.state === "note") ?? [];
+  const options = data?.statements.filter((s) =>
+    s.kind === "claim"
+      ? s.state === "in_use" && (s.tie?.type !== "person" || s.tie.id === subject)
+      : s.state === "in_use" || s.state === "note"
+  ) ?? [];
   const selected = options.find((s) => s.id === id);
   return (
     <div className="guidance">
@@ -344,7 +351,7 @@ export function Insights({ view, intake }: { view: EntityView; intake: ReturnTyp
       <details onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>How this is modeled</summary>
         <Modeling v={v} />
-        {open && served("today") && <ReviewGuidance />}
+        {open && served("today") && <ReviewGuidance subject={v.overview.node.id} />}
       </details>
     </section>
   );

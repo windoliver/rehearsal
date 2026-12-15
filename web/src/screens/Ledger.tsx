@@ -1,18 +1,28 @@
+import { StoryButton } from "../stage/Stage";
+import { ledgerStory } from "../stage/story";
 import { Calibration } from "./Calibration";
 import { SpotCheck } from "./decision/Library";
-import { Component, useCallback, useState, type ReactNode } from "react";
+import { Component, useCallback, useRef, useState, type ReactNode } from "react";
 import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
+import { useLocation } from "../app/router";
 import { Btn, Buttons, Head } from "../app/common";
+import { date } from "../time";
 import { Card, Panel } from "../parts/Panel";
-import { StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
+import { Rich } from "../parts/Rich";
+import { moneyRange } from "../parts/money";
+import { isTime, range } from "./decision/shared";
+import { Result, settled } from "./Outcome";
 
-/** What a forecast said, in its answer shape: a probability, or a range. */
+/** What a forecast said, in its answer shape: a probability, or a range. A time is in words. */
 function said(s: Said) {
-  return s.shape === "outcomes" ? `${s.p}%` : `${s.lo} to ${s.hi} ${s.unit}`;
+  if (s.shape === "outcomes") return `${s.p}%`;
+  if (s.shape === "decimal") return moneyRange(s.lo, s.hi, s.unit);
+  if (isTime(s.unit)) return range(s.lo, s.hi, s.unit);
+  return s.lo === s.hi ? `${s.lo} ${s.unit}` : `${s.lo} to ${s.hi} ${s.unit}`;
 }
 
 function emptyForecasts(guide?: ForecastGuidance): string {
@@ -37,30 +47,6 @@ function emptyForecasts(guide?: ForecastGuidance): string {
   }
   const known = setup === "available" ? "A recipient matches the current setup." : "Sent messages recognized.";
   return `${known} The stored records don’t show why no live forecast opened. Review your sources and their scope.`;
-}
-
-function Result({ r }: { r: LedgerRow }) {
-  if (r.result === "open") return <StateBadge badge={{ text: "Open", tone: "neutral" }} />;
-  if (r.result === "void") return <span className="src">{r.reason}</span>;
-  const mark =
-    r.result === "yes" ? (
-      <svg viewBox="0 0 14 14" aria-hidden="true">
-        <path className="yes" d="M2.5 7.5l3 3 6-7" />
-      </svg>
-    ) : r.result === "no" ? (
-      <svg viewBox="0 0 14 14" aria-hidden="true">
-        <path className="no" d="M3 3l8 8M11 3l-8 8" />
-      </svg>
-    ) : null;
-  return (
-    <>
-      <span className="res">
-        {mark}
-        {r.outcome}
-      </span>
-      {r.outcomeNote && <small>{r.outcomeNote}</small>}
-    </>
-  );
 }
 
 type Go = (through?: number) => void;
@@ -133,17 +119,30 @@ class KeepPosition extends Component<{ through?: number; children: ReactNode }> 
   }
 }
 
-function ForecastTable({ data, through, go }: { data: Forecasts; through?: number; go: Go }) {
+/** `row` is the forecast an address asks for, by its place in the Ledger. A row's key starts with it. */
+export function ForecastTable({ data, through, row, go }: { data: Forecasts; through?: number; row?: string | null; go: Go }) {
   const { rows, page } = data.page ? data : fixturePage(data.rows, through);
+  const asked = row ? rows.findIndex((r) => r.rowKey?.startsWith(row + ".")) : -1;
+  // Go to it once. After that the reader moves the page.
+  const found = useRef(false);
+  const find = useCallback((tr: HTMLTableRowElement | null) => {
+    if (!tr || found.current) return;
+    found.current = true;
+    tr.scrollIntoView({ block: "center" });
+    tr.focus({ preventScroll: true });
+  }, []);
   const pages = page && (page.total > page.size || page.through < page.total) ? page : null;
   return (
     <KeepPosition through={page?.through}>
       {pages && <Paging page={pages} go={go} />}
       <Table className={pages ? "led paged" : "led"} label="Forecasts" head={["Forecast", { label: "Said", className: "num" }, "Due", "Result", { label: "Score", className: "num" }, "What changed"]}>
         {rows.map((r, i) => {
+          const story = ledgerStory(r);
           const scored = r.result !== "open" && r.result !== "void";
+          const words = scored ? settled(r) : undefined;
           return (
-            <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}>
+            <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}
+              {...(i === asked && { ref: find, tabIndex: -1, "aria-current": true })}>
               <td>
                 {r.text}
                 {r.context && <span className="src"> {r.context}</span>}
@@ -155,13 +154,14 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
                 )}
               </td>
               <td className="p">{said(r.said)}</td>
-              <td>{r.due}</td>
+              <td>{date(r.due)}</td>
               <td>
                 <Result r={r} />
               </td>
               <td className="p" data-score="">
-                {scored ? r.superseded ? <s>{r.score}</s> : r.score : ""}
-                {scored && r.baseline && <small>{r.baseline}</small>}
+                {scored && r.superseded ? <s>{words?.score}</s> : story ? <StoryButton story={story}>{words?.score}</StoryButton> : words?.score}
+                {words?.measures && <small>{words.measures}</small>}
+                {words?.baseline && <small>{words.baseline}</small>}
               </td>
               <td>{scored ? r.changed : ""}</td>
             </tr>
@@ -174,7 +174,11 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
 }
 
 export function Ledger({ which }: { which: string }) {
-  const [request, setRequest] = useState<{ through?: number }>({});
+  const asked = new URLSearchParams(useLocation().search);
+  const [request, setRequest] = useState<{ through?: number }>(() => {
+    const through = Number(asked.get("through"));
+    return Number.isSafeInteger(through) && through > 0 ? { through } : {};
+  });
   const go: Go = (through) => setRequest({ through });
   const query = useCallback((last?: LedgerView) => {
     const panel = last?.panels.forecasts;
@@ -220,7 +224,7 @@ export function Ledger({ which }: { which: string }) {
               <Card key={t.label} className="tile">
                 <span>{t.label}</span>
                 <b>{t.value}</b>
-                <small>{t.note}</small>
+                <small><Rich value={t.note} /></small>
               </Card>
             ))
           }
@@ -242,7 +246,7 @@ export function Ledger({ which }: { which: string }) {
         >
           {(d) => (
             <>
-              <ForecastTable data={d} through={request.through} go={go} />
+              <ForecastTable data={d} through={request.through} row={asked.get("row")} go={go} />
               {guide?.state === "awaitingReply" && (
                 <p className="panel-f src" style={{ margin: 0 }}>
                   Waiting for a reply. When you have newer mail, add it in Sources to check for a response.
@@ -255,9 +259,9 @@ export function Ledger({ which }: { which: string }) {
           {!overTime && chart}
           <div className="stack">
             <Panel id="ledger.detection" title="How your choice was detected" panel={p((v) => v.panels.detection)} isEmpty={(d) => !d.text} empty="No choice has been detected from your messages yet.">
-              {(d) => <p style={{ fontSize: "var(--t-sm)", margin: 0 }}>{d.text}</p>}
+              {(d) => <p style={{ fontSize: "var(--t-sm)", margin: 0 }}><Rich value={d.text} /></p>}
             </Panel>
-            {isLive() && served("today") ? <SpotCheck /> : <Panel id="ledger.judge" title="Check the judge" note="1 judged result in 20 · one tap" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No judged result is waiting for a check.">
+            {isLive() && served("today") ? <SpotCheck /> : <Panel id="ledger.judge" title="Review a reply" note="Check 1 in 20 automatically interpreted replies" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No replies need a review.">
               {(d) => (
                 <>
                   <p style={{ fontSize: "var(--t-sm)", margin: "0 0 6px" }}>{d.reading}</p>

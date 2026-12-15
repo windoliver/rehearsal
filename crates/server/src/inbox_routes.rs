@@ -564,15 +564,34 @@ fn filed(item: &Item) -> Option<String> {
         Route::Definition => "a definition",
         Route::Unclassified => return None,
     };
+    if item.route == Some(Route::Method)
+        && let Some(count) = item
+            .stored
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse::<usize>().ok())
+    {
+        let noun = if count == 1 {
+            "statement"
+        } else {
+            "statements"
+        };
+        return Some(format!(
+            "filed as {what} · {count} draft method {noun} ready for review. \
+             Only accepted statements are used"
+        ));
+    }
     // This includes receipts already saved in older folders. Preserve the
     // explanation when an image was stored but could not be read.
     if item.stored.contains("sha256:") {
-        let note = item.stored.split_once("; ").map_or("", |(_, note)| note);
-        return Some(if note.is_empty() {
-            format!("filed as {what}")
-        } else {
-            format!("filed as {what} · {note}")
-        });
+        let mut out = format!("filed as {what}");
+        if item.source.as_deref() == Some("documents") {
+            out.push_str(" · Saved as a document");
+        }
+        if let Some((_, note)) = item.stored.split_once("; ") {
+            out.push_str(&format!(" · {note}"));
+        }
+        return Some(out);
     }
     Some(format!("filed as {what} · {}", item.stored))
 }

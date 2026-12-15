@@ -83,6 +83,7 @@ pub(super) fn prepare(
     points: Option<Vec<Point>>,
     previous: Vec<Statement>,
     key: &str,
+    unchanged: bool,
 ) -> Result<Vec<Statement>> {
     let given = source.origin == Origin::Given;
     let name = source.name.trim();
@@ -105,31 +106,45 @@ pub(super) fn prepare(
         for row in previous {
             if row.origin == Origin::Given
                 && row.name == name
-                && matches!(row.state, State::InUse | State::Note | State::Retired)
+                && match row.state {
+                    State::InUse | State::Note | State::Retired => true,
+                    // Nothing in the text has changed since you rejected it.
+                    State::Rejected => unchanged,
+                    State::Draft => false,
+                }
             {
                 carry_over(&mut batches, row);
             }
         }
     }
-    for b in &mut batches {
-        b.pending.retain(|p| {
-            !b.kept
-                .iter()
-                .any(|r| r.passage.as_ref() == Some(&p.passage))
-        });
-    }
 
-    // Give every section a turn before filling a second slot in any one section.
-    // Restore source order below, so a long opening checklist cannot crowd out the book.
+    // Give every section a turn before filling a second slot in any one section, and
+    // every chapter before a second section of one. Restore source order below, so
+    // neither a long opening checklist nor the first chapters can crowd out the book.
+    let order = {
+        let sections: Vec<_> = batches.iter().map(|b| &b.section).collect();
+        let open: Vec<_> = (0..batches.len())
+            .filter(|n| !batches[*n].pending.is_empty())
+            .collect();
+        guide::turns(&sections, &open, 0)
+    };
     let mut drafted = 0;
     for slot in 0..PER_SECTION {
-        for b in &mut batches {
-            if drafted == PER_GUIDE || b.kept.len() >= PER_SECTION {
-                continue;
-            }
-            let Some(p) = b.pending.get(slot) else {
+        for b in &order {
+            let b = &mut batches[*b];
+            let Some(p) = b.pending.get(slot).filter(|_| drafted < PER_GUIDE) else {
                 continue;
             };
+            // A point you reviewed keeps its place, so the same text gives the same points.
+            let reviewed =
+                |r: &Statement| r.state != State::Draft && r.passage.as_ref() == Some(&p.passage);
+            if b.kept.iter().any(reviewed) {
+                drafted += 1;
+                continue;
+            }
+            if b.kept.len() >= PER_SECTION {
+                continue;
+            }
             b.kept.push(Statement {
                 id: digest(&(key, drafted)),
                 name: name.to_owned(),
@@ -141,8 +156,11 @@ pub(super) fn prepare(
                 text: p.text.trim().into(),
                 state: State::Draft,
                 compiled: None,
+                tie: None,
                 helped: 0,
                 harmed: 0,
+                forecasts: Default::default(),
+                decisions: Default::default(),
             });
             drafted += 1;
         }

@@ -1,7 +1,8 @@
 //! What is attached to one entity, by type (issue 165): the total of each type, the order
 //! of its list, and the first few. The map draws these around the entity and reads the
 //! rest in pages. A total is the length of the whole list, counted before it is cut, and
-//! is the one on the entity's node.
+//! is the one on the entity's node. Links are those the map's filters draw (issue 168), so
+//! with a filter set their total can be less.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -70,8 +71,11 @@ impl Window {
     }
 }
 
-/// The links you gave a strength, by it. Then those you gave none, then those only seen.
-fn strongest_first(l: &Linked) -> (usize, Reverse<usize>) {
+/// The links you gave a strength, by it. Then those you gave none, then those only seen:
+/// the ones with the most records together, then those with the most in common. Of two as
+/// strong, the one to what matters more: `place` is its rank.
+fn strongest_first(l: &Linked, place: usize) -> (usize, Reverse<(usize, usize)>, usize) {
+    let seen = l.known == super::Known::Observed;
     let known = match (l.known, l.strength.as_deref()) {
         (super::Known::Observed, _) => 4,
         (_, Some("strong")) => 0,
@@ -79,7 +83,11 @@ fn strongest_first(l: &Linked) -> (usize, Reverse<usize>) {
         (_, Some("weak")) => 2,
         _ => 3,
     };
-    (known, Reverse(l.records))
+    (
+        known,
+        Reverse(if seen { l.weight() } else { (0, 0) }),
+        place,
+    )
 }
 
 impl<'a> Model<'a> {
@@ -113,14 +121,16 @@ impl<'a> Model<'a> {
             }
             let mut active = None;
             let (total, items) = match kind {
-                "records" => window.of(&self.records_of(id), |(e, part)| {
+                "records" => window.of(&self.records_of(id, None), |(e, part)| {
                     // The last thing said in it, when it has more than one line.
                     json!(recent(i, e, part, subject(e)).first())
                 }),
                 "statements" => window.of(statements, Value::clone),
                 "links" => {
                     let mut links = self.links_of(i, id);
-                    links.sort_by_key(strongest_first);
+                    // A list read in pages is filtered before it is cut.
+                    links.retain(|l| l.drawn);
+                    links.sort_by_key(|l| strongest_first(l, self.standing[&l.id].1));
                     let all = window.of(&links, |l| json!(l));
                     let quiet: HashSet<_> = self
                         .map

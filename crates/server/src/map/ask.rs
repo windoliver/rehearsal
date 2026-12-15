@@ -6,7 +6,7 @@
 //! `context`: an entity kept on this machine is counted and not named, and the address
 //! opens it on the screen. No text of a record is in an answer.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use anyhow::{Context, Result, bail, ensure};
 use intake::Intake;
@@ -15,9 +15,10 @@ use memory::{BeliefOrigin, BeliefView, Memory};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::filter::{Filter, Knowns, Strength, same};
 use super::leads::{self, Lead};
 use super::{
-    CAPS, Details, Known, Link, Linked, Model, Node, State, Totals, VERSION, day, is_quiet,
+    CAPS, Common, Details, Known, Link, Linked, Model, Node, State, Totals, VERSION, is_quiet,
     most_important, plain, quiet_before, rank,
 };
 use crate::Shared;
@@ -68,7 +69,7 @@ pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Links,
         name: "links",
-        about: "What an entity is linked to. `known` is confirmed or observed, `direction` is in, out, up or down, `strength` is the least of weak, medium or strong.",
+        about: "What an entity is linked to. `known` is confirmed, observed or assumed, or more than one with commas between. An assumed link is a draft nobody has confirmed. `direction` is in, out, up or down, `strength` is the least of weak, medium or strong.",
         needs: &["entity"],
         takes: &[
             "relation",
@@ -98,14 +99,14 @@ pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Quiet,
         name: "quiet",
-        about: "Entities with nothing open and no record in the last `days`, 60 unless you say.",
+        about: "Entities with nothing open and no record in the last `days`, 60 unless you say. One with no record counts from the day you added it.",
         needs: &[],
         takes: &["days", "kind", "group", "limit"],
     },
     Shape {
         question: Question::Leads,
         name: "leads",
-        about: "Worth a look, not facts. `lead` is missing_link, not_in_world or much_depends.",
+        about: "Worth a look, not facts. `lead` is missing_link, not_in_world, much_depends or should_talk. One you ignored or drafted is left out.",
         needs: &[],
         takes: &["lead", "kind", "group", "limit"],
     },
@@ -135,15 +136,6 @@ impl Question {
         let at = SHAPES.iter().position(|s| s.question == self);
         &SHAPES[at.unwrap_or_default()]
     }
-}
-
-/// The least strength a link may have.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Strength {
-    Weak,
-    Medium,
-    Strong,
 }
 
 /// Which end a link points to, or which way it moves what it points to.
@@ -178,8 +170,7 @@ pub struct Ask {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub known: Option<Known>,
-    /// A confirmed link with no stated strength counts as strong, as it does in the score.
+    pub known: Option<Knowns>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strength: Option<Strength>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -317,7 +308,7 @@ pub struct Statement {
     pub candidate: bool,
     /// Records behind it, for and against.
     pub records: usize,
-    /// The day of the last of them, or the day you stated it. Empty if neither is known.
+    /// When the last of them happened, or you stated it. Empty if neither is known.
     pub last: String,
 }
 
@@ -329,12 +320,16 @@ pub struct Tie {
     /// What kind of link it is.
     pub relation: String,
     pub label: String,
+    /// What a link of this kind means.
+    pub about: String,
     pub known: Known,
     pub direction: Option<String>,
     pub strength: Option<String>,
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
+    /// What other records of the two both hold.
+    pub common: Option<Common>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -655,7 +650,7 @@ impl<'m> Asked<'m, '_> {
         let days = self.ask.days.map_or(rank::QUIET_AFTER, i64::from);
         let cutoff = quiet_before(self.s.now(), days);
         self.list(
-            |n| is_quiet(&n.totals, &n.last, &cutoff),
+            |n| is_quiet(n.open, &n.since, &cutoff),
             Some(format!("Nothing open and no record in {days} days")),
         )
     }
@@ -683,7 +678,7 @@ impl<'m> Asked<'m, '_> {
                 continue;
             }
             let mut on = vec![];
-            if holds(&n.name) {
+            if holds(&n.name) || n.also.iter().any(|name| holds(name)) {
                 on.push("name");
             }
             if holds(&n.kind) {
@@ -700,6 +695,7 @@ impl<'m> Asked<'m, '_> {
                 let stated = card::stated(&self.i.profiles[*id]);
                 if said.get(*id) == Some(&true)
                     || stated.iter().filter_map(|p| p["part"].as_str()).any(&holds)
+                    || self.i.confirmed_of(id).iter().any(|(text, ..)| holds(text))
                 {
                     on.push("statement");
                 }
@@ -717,20 +713,11 @@ impl<'m> Asked<'m, '_> {
         Ok(out)
     }
 
-    /// Use the same kinds as the cards, including those from another pack.
-    fn people(&self) -> BTreeSet<&'m str> {
-        let world = self.i.world();
-        self.nodes
-            .keys()
-            .copied()
-            .filter(|id| advisor::rehearse::is_person(&world, &self.i.profiles[*id].entity.id))
-            .collect()
-    }
-
     fn both_ways(&self) -> Answer {
         let mut out = self.blank("Both ways · open asks".into(), None, None);
         let mut open: Vec<_> = self
-            .people()
+            .model
+            .people(self.i)
             .into_iter()
             .map(|id| self.nodes[id])
             .filter(|n| n.totals.promises > 0)
@@ -761,7 +748,7 @@ impl<'m> Asked<'m, '_> {
     fn passes_through(&self) -> Result<Answer> {
         let mut out = self.blank("Passes through".into(), None, None);
         out.note = Some("Each lead counts pairs who appear separately with someone in common. The records cannot show whether anyone passed a request along.".into());
-        let people = self.people();
+        let people = self.model.people(self.i);
         let mut on: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for n in self.model.lead_records(self.s)? {
             for id in self.model.names(n).filter(|id| people.contains(id)) {
@@ -839,22 +826,9 @@ impl<'m> Asked<'m, '_> {
             found.retain(|l| !l.local && !l.ends.iter().any(|id| self.kept(id)));
         }
         out.withheld = out.matched - found.len();
-        let score = |l: &leads::Found| l.ends.iter().map(|id| self.nodes[&**id].score).max();
-        found.sort_by(|a, b| {
-            (score(b).unwrap_or(0), b.count)
-                .cmp(&(score(a).unwrap_or(0), a.count))
-                .then_with(|| (&a.name, &a.ends).cmp(&(&b.name, &b.ends)))
-        });
         found.truncate(self.limit(CAPS.results));
-        let lead = |l: leads::Found| Lead {
-            lead: l.kind,
-            entities: l.ends.iter().map(|id| self.named(id)).collect(),
-            name: l.name,
-            count: l.count,
-            why: l.why,
-            records: l.records,
-        };
-        out.leads = found.into_iter().map(lead).collect();
+        let leads = found.into_iter().map(|l| l.lead(|id| self.named(id)));
+        out.leads = leads.collect();
         Ok(out)
     }
 
@@ -879,7 +853,7 @@ impl<'m> Asked<'m, '_> {
     fn statements(&self, id: &str) -> Result<Vec<Statement>> {
         let p = &self.i.profiles[id];
         let memory = Memory::open(self.s.db())?;
-        let seen = |b: &BeliefView| day(b.last_seen.unwrap_or(b.belief.valid_from));
+        let seen = |b: &BeliefView| b.last_seen.unwrap_or(b.belief.valid_from);
         let mut held = memory.beliefs(&p.entity.id, self.s.now())?;
         held.retain(|b| b.belief.state != BeliefState::Closed);
         held.sort_by(|a, b| {
@@ -896,7 +870,7 @@ impl<'m> Asked<'m, '_> {
                 },
                 candidate: b.belief.state == BeliefState::Candidate,
                 records: b.support + b.against,
-                last: seen(&b),
+                last: seen(&b).to_string(),
             })
             .collect();
         let plainly = |text: String, known| Statement {
@@ -909,6 +883,11 @@ impl<'m> Asked<'m, '_> {
         let stated = card::stated(p);
         let stated = stated.iter().filter_map(|part| part["part"].as_str());
         out.extend(stated.map(|text| plainly(text.to_owned(), "stated")));
+        let confirmed = self.i.confirmed_of(p.entity.id.as_str());
+        out.extend(confirmed.into_iter().map(|(text, at, _)| Statement {
+            last: at.to_string(),
+            ..plainly(text, "stated")
+        }));
         let modelled = card::targets(self.i, &p.entity.kind);
         out.extend(modelled.into_iter().map(|target| {
             let name = match target {
@@ -925,36 +904,37 @@ impl<'m> Asked<'m, '_> {
         let name = &self.nodes[id].name;
         let mut out = self.blank(format!("Links of {name}"), Some(id), None);
         out.entity = Some(self.found(self.nodes[id], vec![]));
-        self.ties(id, |l| self.wanted(l), &mut out);
+        let filter = Filter {
+            known: self.ask.known.clone(),
+            strength: self.ask.strength,
+            relation: self.ask.relation.clone(),
+            touches: None,
+        };
+        let kept = |l: &Linked| {
+            let strength = l.strength.as_deref();
+            filter.keeps([id, &l.id], l.known, &l.relation, strength)
+        };
+        self.ties(id, |l| kept(l) && self.wanted(l), &mut out);
         out
     }
 
     fn wanted(&self, l: &Linked) -> bool {
         let a = self.ask;
         let other = self.nodes[&*l.id];
-        let confirmed = l.known == Known::Confirmed;
+        let stated = l.known != Known::Observed;
         self.in_kind(other)
             && self.in_group(other)
-            && a.relation.as_ref().is_none_or(|r| same(r, &l.relation))
-            && a.known.is_none_or(|known| known == l.known)
             && a.since.as_ref().is_none_or(|since| l.since >= *since)
-            && a.strength.is_none_or(|least| {
-                let least = match least {
-                    Strength::Weak => "weak",
-                    Strength::Medium => "medium",
-                    Strength::Strong => "strong",
-                };
-                confirmed && rank::weight(l.strength.as_deref()) >= rank::weight(Some(least))
-            })
             && a.direction.is_none_or(|d| match d {
-                Direction::In => confirmed && l.incoming,
-                Direction::Out => confirmed && !l.incoming,
+                Direction::In => stated && l.incoming,
+                Direction::Out => stated && !l.incoming,
                 Direction::Up => l.direction.as_deref() == Some("up"),
                 Direction::Down => l.direction.as_deref() == Some("down"),
             })
     }
 
-    /// The links of one entity: those you confirmed, then those with the most records.
+    /// The links of one entity: those you confirmed, those waiting for you, then those with
+    /// the most records together, then those with the most in common.
     fn ties(&self, id: &str, wanted: impl Fn(&Linked) -> bool, out: &mut Answer) {
         let mut links = self.model.links_of(self.i, id);
         links.retain(wanted);
@@ -962,7 +942,11 @@ impl<'m> Asked<'m, '_> {
         links.retain(|l| !self.kept(&l.id));
         out.withheld = out.matched - links.len();
         links.sort_by(|a, b| {
-            let first = |l: &Linked| (l.known == Known::Confirmed, l.records);
+            let first = |l: &Linked| match l.known {
+                Known::Confirmed => (2, l.weight()),
+                Known::Assumed => (1, l.weight()),
+                Known::Observed => (0, l.weight()),
+            };
             first(b)
                 .cmp(&first(a))
                 .then_with(|| most_important(self.nodes[&*a.id], self.nodes[&*b.id]))
@@ -979,11 +963,13 @@ impl<'m> Asked<'m, '_> {
                 to: self.named(to),
                 relation: l.relation,
                 label: l.label,
+                about: l.about,
                 known: l.known,
                 direction: l.direction,
                 strength: l.strength,
                 since: l.since,
                 records: l.records,
+                common: l.common,
             }
         };
         out.links = links.into_iter().map(tie).collect();
@@ -1009,11 +995,13 @@ impl<'m> Asked<'m, '_> {
             to: self.named(&l.to),
             relation: l.kind.clone(),
             label: l.label.clone(),
+            about: l.about.clone(),
             known: l.known,
             direction: l.direction.clone(),
             strength: l.strength.clone(),
             since: l.since.clone(),
             records: l.records,
+            common: l.common.clone(),
         };
         out.paths = open
             .into_iter()
@@ -1067,10 +1055,6 @@ impl<'m> Asked<'m, '_> {
         }
         chains.into_iter().map(|(_, chain)| chain).collect()
     }
-}
-
-fn same(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.to_lowercase()
 }
 
 /// Whether a lower-case name is close to what was asked: one holds the other, or they, or

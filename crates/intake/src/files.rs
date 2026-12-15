@@ -60,12 +60,18 @@ pub struct Profile {
     pub account: Option<String>,
     #[serde(default)]
     pub sources: Vec<String>,
+    /// Exact record identifiers scoped to a source account. They are not contact handles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identifiers: Vec<crate::world_import::ConfirmedIdentifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<AssumedRange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prediction: Option<String>,
     #[serde(default)]
     pub statements: Vec<Statement>,
+    /// What records said of it, on the day they said it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<crate::things::Status>,
     /// Inferred rows closed on screen, kept by immutable belief id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<kernel::nouns::BeliefId>,
@@ -143,6 +149,20 @@ impl Profile {
             .kinds
             .get(&e.kind)
             .context("Entity has an unknown kind")?;
+        // Existing world files allow account-scoped thread and channel changes
+        // on any card. Other identifiers must be declared by this kind.
+        for entry in &self.identifiers {
+            if !kind.keys.contains(&entry.key.field) {
+                entry.key.check()?;
+            }
+        }
+        crate::identifiers::validate(
+            kind,
+            self.identifiers
+                .iter()
+                .map(|i| &i.key)
+                .filter(|k| kind.keys.contains(&k.field)),
+        )?;
         for (k, v) in &e.keys {
             ensure!(
                 kind.keys.contains(k) && !v.trim().is_empty(),
@@ -210,6 +230,7 @@ impl<'a> Intake<'a> {
     pub fn open(db: &'a Db, mut schema: Schema, now: Time) -> Result<Self> {
         Identities::open(db)?;
         db.write_sql(|tx| tx.execute_batch(TABLES))?;
+        db.write_sql(|tx| tx.execute_batch(crate::things::TABLES))?;
         let kinds: Vec<String> = db.read_sql(|c| {
             c.prepare(
                 "SELECT definition FROM kinds k
@@ -230,6 +251,8 @@ impl<'a> Intake<'a> {
             schema,
             profiles: BTreeMap::new(),
             merged: BTreeMap::new(),
+            merged_at: BTreeMap::new(),
+            asked: BTreeSet::new(),
         };
         i.refresh_merges()?;
         let rows: Vec<(String, String, String, String)> = db.read_sql(|c| {
@@ -422,6 +445,10 @@ impl<'a> Intake<'a> {
     }
 
     pub fn save_profile(&mut self, p: Profile) -> Result<()> {
+        let id = p.entity.id.as_str();
+        if !self.profiles.contains_key(id) {
+            self.ask_first(id, &p.entity.kind, &p.name)?;
+        }
         self.apply_profile(p, None)
     }
     fn apply_profile(&mut self, p: Profile, file: Option<String>) -> Result<()> {
@@ -469,9 +496,7 @@ impl<'a> Intake<'a> {
             if into == id.as_str()
                 && let Some(other) = self.profiles.get(alias)
             {
-                for (k, v) in &other.entity.keys {
-                    projected.keys.insert(format!("{alias}:{k}"), v.clone());
-                }
+                projected.keys.extend(known_by(alias, other));
             }
         }
         self.db.put_entity(&projected, self.now)?;
@@ -576,6 +601,15 @@ impl<'a> Intake<'a> {
     }
 }
 
+/// What a merged entity adds to the one that keeps it: its keys, and its name. A
+/// person's name identifies no one, so it is not added.
+fn known_by(from: &str, alias: &Profile) -> impl Iterator<Item = (String, String)> {
+    let name = (!crate::alike::is_person(&alias.entity.kind)).then_some(("alias", &alias.name));
+    let keys = alias.entity.keys.iter().map(|(k, v)| (k.as_str(), v));
+    keys.chain(name)
+        .map(move |(k, v)| (format!("{from}:{k}"), v.clone()))
+}
+
 fn build(
     mut schema: Schema,
     profiles: &BTreeMap<String, Profile>,
@@ -587,12 +621,10 @@ fn build(
         .collect();
     let mut relations = vec![];
     for (from, into) in merged {
-        if let Some(alias) = entities.remove(&EntityId::new(from))
+        if entities.remove(&EntityId::new(from)).is_some()
             && let Some(target) = entities.get_mut(&EntityId::new(into))
         {
-            for (k, v) in alias.keys {
-                target.keys.insert(format!("{from}:{k}"), v);
-            }
+            target.keys.extend(known_by(from, &profiles[from]));
         }
     }
     for (id, p) in profiles {
