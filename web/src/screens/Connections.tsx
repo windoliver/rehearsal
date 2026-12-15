@@ -22,9 +22,14 @@ export const recordName = (r: Overview["recent"][number]) => r.direction === "Ev
 
 export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
 
-/** A link in words. One you stated also says how many records name both ends. */
-export const linkLabel = (l: Linked) =>
-  l.known !== "observed" && l.records ? `${l.label} · ${sharedRecords(l.records)}` : l.label;
+/** A link in words. One you stated also says what the records of both ends show. */
+export const linkLabel = (l: Linked) => (l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · "));
+
+/** What is behind a link: the records that name both ends, then what others of them both hold. */
+export const inRecords = (l: Pick<Linked, "records" | "common">) => [
+  ...(l.records ? [sharedRecords(l.records)] : []),
+  ...(l.common ? [l.common.label] : []),
+];
 
 const KNOWN = {
   confirmed: "Confirmed by you · since ",

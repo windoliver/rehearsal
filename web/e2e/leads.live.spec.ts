@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const DAY = 86_400_000;
@@ -127,6 +128,75 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     await page.reload();
     await expect(group("Not in World yet").locator(".prop > div b")).toHaveText(["Bo", "gauge-readings.csv"]);
     expect(new Set(writes)).toEqual(new Set(["/intake"]));
+  } finally {
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+// #187. Nobody writes to the other, and nobody says they are linked.
+test("two people on one document should talk, until one writes to the other", async ({ page }) => {
+  test.setTimeout(180_000);
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-should-talk-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const at = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 19) + "Z";
+  const post = (from: string, days: number, channel: string, said: string) => ({
+    type: "message", native_id: from + channel + days, source_ts: at(days), thread_id: channel + days, channel_id: channel,
+    sender_id: from + "@example.org", body_text: said, recipients: { to: [], cc: [] }, is_from_self: false,
+  });
+  const ingest = (...records: object[]) =>
+    cli(["ingest", "--stdin"], JSON.stringify({ source: "demo-work", account_id: "sam@example.com", records }));
+  try {
+    cli(["scope", "add", "demo-work"]);
+    for (const who of ["ann", "cal"]) cli(["scope", "allow", "demo-work", "person", who + "@example.org"]);
+    ingest(
+      post("ann", 6, "C-tide", "The tide plan is at https://docs.example.org/tide-plan"),
+      post("cal", 4, "C-mill", "I changed https://docs.example.org/tide-plan this morning."),
+      post("cal", 3, "C-mill", "See https://docs.example.org/tide-plan before Friday."),
+    );
+    for (const [id, name] of [["ann", "Ann"], ["cal", "Cal"]]) {
+      cli(["intake"], [`${name} works on the tide plan.`, "person", name, `I asked ${name} about the plan.`, "When it was due", "Replied that afternoon",
+        id + "@example.org", "demo-work", "yes", ""].join("\n"));
+    }
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(new URL("/world?focus=ann", page.url()).href);
+
+    const group = page.locator('[data-panel="world.found"]').getByRole("region", { name: "Should talk", exact: true });
+    await expect(group.getByRole("heading", { level: 3 })).toHaveText("Should talk · 1");
+    const pair = group.locator(".prop > div").filter({ hasText: "Ann and Cal" });
+    await expect(pair).toContainText("They share the link https://docs.example.org/tide-plan in 3 records. No record between them in 60 days.");
+    await pair.getByRole("button", { name: "Look" }).click();
+    const behind = pair.getByRole("region", { name: "Behind Ann and Cal" });
+    await expect(behind).toContainText("Records · 3");
+    await expect(behind.getByRole("listitem")).toContainText(["before Friday", "this morning", "The tide plan is at"]);
+
+    // The link says how it is known, and opens the records behind it.
+    const map = page.getByRole("region", { name: "Knowledge map" });
+    const pin = map.getByRole("button", { name: /Same link in 3 records/ });
+    await pin.click();
+    const claim = map.locator(".km-claim").filter({ hasText: "Ann ↔ Cal" });
+    await expect(claim).toContainText("In common · Records of each hold the same thing, and none names both. Nothing more is claimed.");
+    await expect(claim).toContainText("Same link in 3 records");
+    await expect(claim).toContainText("Seen in records, not confirmed as a relation");
+    await expect(claim).toContainText("Records behind it · 3");
+    await expect(claim.getByRole("listitem")).toContainText(["before Friday", "this morning", "The tide plan is at"]);
+    for (const [width, height] of [[360, 810], [1280, 900]]) {
+      await page.setViewportSize({ width, height });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      for (const colorScheme of ["dark", "light"] as const) {
+        if (!process.env.AGENT_SHOTS) continue;
+        await shotTheme(page, colorScheme);
+        await group.screenshot({ path: join(ROOT, "target", `should-talk-${width}-${colorScheme}.png`) });
+        await map.screenshot({ path: join(ROOT, "target", `in-common-${width}-${colorScheme}.png`) });
+      }
+    }
+
+    ingest({ ...post("ann", 1, "", "Could you look at the plan with me?"), channel_id: undefined, subject: "Plan", recipients: { to: ["cal@example.org"], cc: [] } });
+    await page.reload();
+    await expect(map.getByRole("button", { name: /1 shared record · same link in 3 more/ })).toBeVisible();
+    await expect(group).toHaveCount(0);
   } finally {
     cli(["down"]);
     rmSync(data, { recursive: true, force: true, maxRetries: 5 });

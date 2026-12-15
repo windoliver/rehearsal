@@ -24,10 +24,11 @@
 //!
 //! A mapping with `mail:` is a mail layout: it reads messages, not a file of its own
 //! ([`super::notices`]). Each message is a row whose columns are `From`, `To`, `Cc`,
-//! `Subject`, `Body` and `Date`. `mail:` gives a pattern for some of those columns; a
-//! message that matches every pattern becomes the event, and the named groups of the
-//! patterns are columns too. Its time is the message's own: `at: {column: Date, format:
-//! message}`.
+//! `Subject`, `Body`, `Date` and `Automated`, the reason it is marked as a machine's,
+//! empty for a person's. `mail:` gives a pattern for some of those columns; a message
+//! that matches every pattern becomes the event, and the named groups of the patterns are
+//! columns too. `join:` makes a column from others, such as `change: '{project}!{number}'`.
+//! Its time is the message's own: `at: {column: Date, format: message}`.
 //!
 //! ```yaml
 //! source: work/notice_merged
@@ -59,7 +60,14 @@ pub const OFX_TIME: &str = "ofx";
 pub const MAIL_TIME: &str = "message";
 
 /// The columns of a message as a mail layout reads it.
-pub const MESSAGE_COLUMNS: [&str; 6] = ["From", "To", "Cc", "Subject", "Body", "Date"];
+pub const MESSAGE_COLUMNS: [&str; 7] = ["From", "To", "Cc", "Subject", "Body", "Date", "Automated"];
+
+/// The columns a joined column names, each written `{column}`.
+pub(super) fn parts(form: &str) -> impl Iterator<Item = &str> {
+    form.split('{')
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
+}
 
 /// A column mapping: one file layout, read as data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,6 +101,9 @@ pub struct Mapping {
     /// groups are columns of their own.
     #[serde(default)]
     pub mail: Option<BTreeMap<String, String>>,
+    /// For a mail layout: columns made by joining others, each written `{column}`.
+    #[serde(default)]
+    pub join: BTreeMap<String, String>,
     pub at: TimeColumn,
     #[serde(default)]
     pub entities: Vec<EntityColumn>,
@@ -217,6 +228,7 @@ impl Mapping {
             None if self.at.format == MAIL_TIME => {
                 r.push(format!("only a mail layout reads `format: {MAIL_TIME}`"));
             }
+            None if !self.join.is_empty() => r.push("only a mail layout joins columns".into()),
             None => {}
         }
         for e in &self.entities {
@@ -313,7 +325,7 @@ impl Mapping {
         for (column, pattern) in patterns {
             if !MESSAGE_COLUMNS.contains(&column.as_str()) || column == "Date" {
                 r.push(format!(
-                    "`{column}` is not a column a pattern reads; one of From, To, Cc, Subject or Body"
+                    "`{column}` is not a column a pattern reads; one of From, To, Cc, Subject, Body or Automated"
                 ));
             }
             match regex::Regex::new(pattern) {
@@ -328,6 +340,18 @@ impl Mapping {
                 Err(e) => r.push(format!("the pattern for `{column}` does not read: {e}")),
             }
         }
+        for (name, form) in &self.join {
+            if MESSAGE_COLUMNS.contains(&name.as_str()) || named.contains(name) {
+                r.push(format!("the joined column `{name}` names a column twice"));
+            }
+            let from: Vec<&str> = parts(form).collect();
+            if from.is_empty() || from.iter().any(|c| !named.iter().any(|n| n == c)) {
+                r.push(format!(
+                    "the joined column `{name}` is made from groups the patterns name: `{form}`"
+                ));
+            }
+        }
+        named.extend(self.join.keys().cloned());
         for c in self.columns() {
             if !MESSAGE_COLUMNS.contains(&c) && !named.iter().any(|n| n == c) {
                 r.push(format!(

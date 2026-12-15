@@ -679,3 +679,55 @@ fn an_ask_made_of_you_reads_as_an_answer_you_owe() {
         ["Landed: answered maya on \u{201c}Can you send the budget?\u{201d}, Fri 20 Mar"]
     );
 }
+
+/// Issue #235, sentence 3: what is next with no date goes oldest first, not by its text,
+/// and the rule beside the note says so.
+#[test]
+fn what_is_next_with_no_date_goes_oldest_first() {
+    let (db, mut world, _, _) = the_week("undated");
+    let maya = world.entities.get_mut(&EntityId::new("maya")).unwrap();
+    maya.keys.insert("mail".into(), "maya".into());
+    let text = |s: &str| Value::Text(s.to_owned());
+    for (id, at, says) in [
+        ("m-second", "2026-03-18T11:00:00Z", "Can you book the hall?"),
+        ("m-first", "2026-03-17T11:00:00Z", "Can you send the menu?"),
+        (
+            "m-third",
+            "2026-03-19T11:00:00Z",
+            "Can you approve the colours?",
+        ),
+    ] {
+        record(
+            &db,
+            id,
+            "message",
+            t(at),
+            &["maya"],
+            &[
+                ("thread_id", text(id)),
+                ("body_text", text(says)),
+                ("is_from_self", Value::Bool(false)),
+                ("sender_id", text("maya")),
+                ("recipients", text(r#"{"to":["you"]}"#)),
+            ],
+        );
+    }
+    let read = Advisor::new(&db, &world, Vec::new())
+        .unwrap()
+        .read_asks(None, now())
+        .unwrap();
+    assert_eq!(read.asks, 3, "{read:?}");
+    let note = draft(&db, &world, status_note::LINES);
+    let undated: Vec<String> = lines(&note)
+        .into_iter()
+        .filter(|l| l.1 == Part::Next && l.2.ends_with("no date set"))
+        .map(|l| l.3.concat())
+        .collect();
+    assert_eq!(undated, ["m-first", "m-second", "m-third"]);
+    assert!(
+        note.order
+            .contains("next by its date, then those with no date, oldest first"),
+        "{}",
+        note.order
+    );
+}

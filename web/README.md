@@ -114,6 +114,10 @@ The first pairs show production screens captured with invented inputs. Mail sett
 | Details beside the map | [Light](shots/live/map-details-light.png) | [Dark](shots/live/map-details-dark.png) |
 | All details beside the map | [Light](shots/live/map-all-details-light.png) | [Dark](shots/live/map-all-details-dark.png) |
 | An entity expanded to everything attached to it | [Light](shots/live/map-expanded-light.png) | [Dark](shots/live/map-expanded-dark.png) |
+| A guide on the map, with what its points are tied to | [Light](shots/live/guides-map-light.png) | [Dark](shots/live/guides-map-dark.png) |
+| The same guide on a phone | [Light](shots/live/guides-map-phone-light.png) | [Dark](shots/live/guides-map-phone-dark.png) |
+| A guide by chapter, and the decision that used a point | [Light](shots/live/guides-methods-light.png) | [Dark](shots/live/guides-methods-dark.png) |
+| The same list on a phone | [Light](shots/live/guides-methods-phone-light.png) | [Dark](shots/live/guides-methods-phone-dark.png) |
 | World and a relationship | [Light](shots/live/tour-graph-light.png) | [Dark](shots/live/tour-graph-dark.png) |
 | A new supplier kind | [Light](shots/live/tour-kind-light.png) | [Dark](shots/live/tour-kind-dark.png) |
 | Relationship on a phone | [Light](shots/live/vendor-graph-light.png) | [Dark](shots/live/vendor-graph-dark.png) |

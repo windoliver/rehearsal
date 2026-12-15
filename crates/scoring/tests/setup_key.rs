@@ -133,7 +133,7 @@ fn a_changed_observer_model_prompt_set_or_behaviour_it_reads_is_a_new_set_up_and
         .iter_mut()
         .filter(|k| k.observer == REPLY)
     {
-        key.version = "2".into();
+        key.version = format!("after {REPLY_VERSION}");
     }
     let mut model = fy_scoring(&world);
     model.model = Some("another-model".into());

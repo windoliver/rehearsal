@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 6,
+        "version": 7,
         "description": "6 groups. person, 4 entities. account, 2 entities. contract, 1 entity. project, 1 entity. vendor, 1 entity. team, 1 entity.",
         "start": "maya",
         "caps": {
@@ -404,6 +404,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -417,6 +418,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -430,6 +432,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -443,6 +446,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -456,6 +460,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -469,6 +474,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -482,6 +488,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -495,6 +502,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           },
           {
@@ -508,6 +516,7 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "common": null,
             "drawn": true
           }
         ],
@@ -700,6 +709,11 @@
             "items": []
           },
           "much_depends": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "should_talk": {
             "total": 0,
             "first": 3,
             "items": []

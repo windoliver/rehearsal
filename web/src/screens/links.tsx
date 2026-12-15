@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { navigate, useLocation } from "../app/router";
 import type { Graph, GraphLink, Known } from "../view";
-import { howKnown, sharedRecords, shortLabel } from "./Connections";
+import { howKnown, inRecords, sharedRecords, shortLabel } from "./Connections";
 import { Records } from "./EntityDetails";
 import { sentence } from "./decision/shared";
 
@@ -42,13 +42,14 @@ type End = { id: string; name: string };
 
 /** One link in words. `behind` lists its records at once; otherwise they open on request. */
 export function AboutLink({ l, from, to, behind, children }: {
-  l: Pick<GraphLink, "known" | "about" | "since" | "records"> & { relation: string };
+  l: Pick<GraphLink, "known" | "about" | "since" | "records" | "common"> & { relation: string };
   from: End;
   to: End;
   behind: boolean;
   children?: ReactNode;
 }) {
   const [open, show] = useState(behind);
+  const records = l.records + (l.common?.records ?? 0);
   return (
     <div className="km-claim" data-known={l.known}>
       <h3>
@@ -58,16 +59,17 @@ export function AboutLink({ l, from, to, behind, children }: {
         <b>{sentence(l.relation)}</b>
         {l.about && " · " + sentence(l.about).replace(/\.?$/, ".")}
       </p>
+      {l.common && <p>{sentence(inRecords(l).join(" · "))}</p>}
       <p>{howKnown(l)}</p>
       <small>{LIMITS[l.known]}</small>
-      {l.records === 0 ? (
+      {records === 0 ? (
         <p>No record names both.</p>
       ) : open ? (
-        <Records of={"entity/" + encodeURIComponent(from.id)} other={to.id} />
+        <Records of={"entity/" + encodeURIComponent(from.id)} other={to.id} title={l.common ? "Records behind it" : "Records that name both"} />
       ) : (
         <p>
           <button type="button" className="btn" onClick={() => show(true)}>
-            Show {sharedRecords(l.records)}
+            Show {l.common ? `${records.toLocaleString("en")} records` : sharedRecords(records)}
           </button>
         </p>
       )}
@@ -168,7 +170,7 @@ const LEGEND = [
   ["scored", "Scored or exact"],
   ["unscored", "Assumed, not scored yet"],
   ["confirmed", "Confirmed link"],
-  ["observed", "Seen together"],
+  ["observed", "Seen in records"],
   ["assumed", "Assumed link"],
 ] as const;
 export type Drawn = (typeof LEGEND)[number][0];

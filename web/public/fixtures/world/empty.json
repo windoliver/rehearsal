@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 6,
+        "version": 7,
         "description": "No entities",
         "start": null,
         "caps": {
@@ -64,6 +64,11 @@
             "items": []
           },
           "much_depends": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "should_talk": {
             "total": 0,
             "first": 3,
             "items": []

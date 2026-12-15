@@ -767,9 +767,8 @@ test("guide review groups visible passages by chapter and section across revisio
     const methods = panel(page, "world", "methods");
     const list = methods.getByRole("group", { name: "Ideas by source" });
     await expect(list.getByRole("button")).toHaveCount(27);
-    for (const title of ["Intake & triage", "Handoff", "Closeout"]) {
-      await expect(list.getByRole("heading", { name: title + " · 9 points" })).toBeVisible();
-    }
+    await expect(list.getByRole("heading", { level: 4 })).toHaveText(["Intake & triage", "Handoff", "Closeout"]);
+    await expect(list.locator(".method-chapter header small")).toHaveText(["9 drafts", "9 drafts", "9 drafts"]);
     await expect(list.getByText("Practice", { exact: true })).toHaveCount(3);
     await expect(list).not.toContainText("How do you answer?");
     await methods.getByText("Source passage").click();

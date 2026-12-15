@@ -1,7 +1,7 @@
 //! `rehearsal add <file>` (sentence 9): one file read through an importer of package 1.2
 //! and stored as one sync of its source. The file is kept by hash for an unrestricted
 //! source. For a restricted one each permitted record has its own blob (7, 10). A session
-//! log is not kept at all: it holds tool calls and their output, which are never imported
+//! log is not kept at all: it holds tool calls and their output, which are not imported
 //! (issue 135).
 //!
 //! A file handed in for a source not yet added adds it, reading everyone in the file:

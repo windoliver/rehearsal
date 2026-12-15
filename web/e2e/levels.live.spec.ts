@@ -241,6 +241,19 @@ test("a group shows its entities with those of other groups at its edge, and eve
   await crumbs(page).getByRole("link", { name: "Map" }).click();
   await expect(page).toHaveURL(/\/world$/);
 
+  // The guides (#193) take the place of a level, and going back finds the same one.
+  await page.goto(new URL("/world?group=yours%2Fboat&quiet=1", page.url()).href);
+  await expect(inside(page, "boat")).toHaveCount(20, { timeout: 30_000 });
+  const guides = map(page).getByRole("switch", { name: "Guides" });
+  await guides.check();
+  await expect(page).toHaveURL(/\/world\?group=yours%2Fboat&quiet=1&guides$/);
+  await expect(map(page)).toContainText("No accepted points yet.");
+  await expect(board(page, "boat")).toHaveCount(0);
+  await expect(crumbs(page)).toHaveCount(0);
+  await guides.uncheck();
+  await expect(page).toHaveURL(/\/world\?group=yours%2Fboat&quiet=1$/);
+  await expect(inside(page, "boat")).toHaveCount(20);
+
   // A group that is not there says so.
   await page.goto(new URL("/world?group=yours%2Fnothing", page.url()).href);
   await expect(map(page)).toContainText("This group is unavailable.", { timeout: 30_000 });

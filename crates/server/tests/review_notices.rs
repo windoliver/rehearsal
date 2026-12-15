@@ -16,7 +16,7 @@ use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::{Forecast, Resolved};
 use kernel::nouns::{Entity, EntityId, Event, KindId, Value};
 use kernel::questions::Distribution;
-use schedule::ManualClock;
+use schedule::{Clock, ManualClock};
 use scoring::ledger::Ledger;
 use server::wire::{self, Scored};
 use server::{Running, ServerFile};
@@ -438,5 +438,159 @@ fn a_review_request_in_the_mail_opens_a_forecast_from_the_reviewers_record_and_t
     add(&file, &mailbox(&mail, &notices), "mail");
     let l = ledger(&db);
     scored(&l, &atlas, "no");
+    running.stop();
+}
+
+/// A self-hosted GitLab's mail about a merge request, with GitLab's own headers and
+/// words. The server, the people and the project are invented.
+fn gitlab(n: usize, date: &str, number: u32, reason: Option<&str>, says: &str) -> String {
+    let url = format!("https://git.corp.example.invalid/cold/atlas/-/merge_requests/{number}");
+    let reason = reason
+        .map(|r| format!("X-GitLab-NotificationReason: {r}\n"))
+        .unwrap_or_default();
+    format!(
+        "From builds@corp.example.invalid Mon Nov 30 09:00:00 2026\n\
+         Message-ID: <g{n}@git.corp.example.invalid>\n\
+         Date: {date}\n\
+         From: Ana Ruiz <builds@corp.example.invalid>\n\
+         To: {MAYA}\n\
+         {reason}X-GitLab-Project: atlas\n\
+         Subject: atlas | Retry window (!{number})\n\
+         Content-Type: text/plain; charset=utf-8\n\
+         \n\
+         {says}\n\
+         \n\
+         Merge request URL: {url}\n\
+         \n"
+    )
+}
+
+/// Issue #233, sentences 2 to 4: a notice about a change the app does not hold drafts
+/// that change, with the notice behind it, and raises nothing. Once you add it, the
+/// notice already stored raises the review situation, and a later one, read against the
+/// change you added, closes it. One you ignored is not drafted again.
+#[test]
+fn a_notice_about_an_unknown_change_drafts_it_and_once_added_the_stored_notice_counts() {
+    let root = review_folder("unknown-change");
+    let clock = clock();
+    clock.set(t("2026-12-02T10:00:00Z"));
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::ingest_routes::routes::<Scored>(),
+        server::intake_routes::routes(server::context_items::ContextItems::Absent),
+        server::map_routes::routes(),
+        server::situations::routes::<ingest::Unwired>(),
+    ]));
+    let file = running.info().clone();
+    let dir = scratch("unknown-change-mail");
+    let path = dir.join("gitlab.mbox");
+    let asked = Some("review_requested");
+    let day = "Mon, 30 Nov 2026 09:00:00 +0000";
+    let mut mail = vec![
+        gitlab(1, day, 42, asked, "Maya Lund was added as a reviewer."),
+        gitlab(2, day, 43, asked, "Maya Lund was added as a reviewer."),
+        // Not a notice: it shows the mailbox was read past the request's day.
+        gitlab(
+            9,
+            "Wed, 2 Dec 2026 09:30:00 +0000",
+            44,
+            None,
+            "Ana Ruiz commented: one more look?",
+        ),
+    ];
+    let import = |mail: &[String]| {
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, mail.concat()).unwrap();
+        add(&file, &path, "mail");
+    };
+    let pass = || {
+        let db = Db::open(&root).unwrap();
+        let job = server::situations::jobs().jobs.remove(0);
+        (job.run)(&schedule::JobContext::new(&db, clock.now())).unwrap();
+        let (code, body) = get(&file, "/situations");
+        assert_eq!(code, 200, "{body}");
+        let all: serde_json::Value = serde_json::from_str(&body).unwrap();
+        all["situations"].as_array().unwrap().clone()
+    };
+    let found = || {
+        let (code, body) = get(&file, "/view/world");
+        assert_eq!(code, 200, "{body}");
+        let world: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let items = world["panels"]["found"]["data"]["items"].clone();
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "work/change")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let act = |body: serde_json::Value| {
+        let (code, v) = send_json(&file, "POST", "/intake", &body);
+        assert_eq!(code, 200, "{body} {v}");
+        v
+    };
+    import(&mail);
+    assert!(pass().is_empty(), "no change is known yet");
+
+    // Each change is drafted, and the notice is what stands behind it.
+    let drafts = found();
+    let names: Vec<&str> = drafts.iter().map(|d| d["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["cold/atlas!42", "cold/atlas!43"], "{drafts:?}");
+    let detail = "1 notice, the latest: review asked";
+    assert_eq!(drafts[0]["detail"], detail);
+    assert_eq!(drafts[0]["sources"], serde_json::json!(["mail"]));
+    let id = |n: usize| drafts[n]["id"].as_str().unwrap();
+    let (code, behind) = get(&file, &format!("/view/world/lead/{}/records", id(0)));
+    assert_eq!(code, 200, "{behind}");
+    let behind: serde_json::Value = serde_json::from_str(&behind).unwrap();
+    assert_eq!(behind["total"], 1, "{behind}");
+    assert_eq!(behind["items"][0]["title"], "atlas | Retry window (!42)");
+
+    // You add one and ignore the other.
+    let entity = act(serde_json::json!({"action": "confirm", "id": id(0)}))["entity"].clone();
+    act(serde_json::json!({"action": "ignore", "id": id(1)}));
+    let db = Db::open(&root).unwrap();
+    let keys: String = db
+        .read_sql(|c| {
+            c.query_row(
+                "SELECT keys FROM entities WHERE id = ?1",
+                [entity.as_str().unwrap()],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(keys, r#"{"change_id":"cold/atlas!42"}"#);
+    let raised = pass();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    let situation = &raised[0]["situation"];
+    assert_eq!(situation["trigger"], "work/review_overdue-v1", "{raised:?}");
+    assert_eq!(situation["subject"], entity, "{raised:?}");
+
+    // A review read later is about the same change, so the situation closes; a second
+    // notice about the one you ignored does not bring it back.
+    clock.set(t("2026-12-02T12:00:00Z"));
+    let later = "Wed, 2 Dec 2026 11:00:00 +0000";
+    mail.push(gitlab(
+        3,
+        later,
+        42,
+        None,
+        "Merge request !42 was approved by Maya Lund",
+    ));
+    mail.push(gitlab(
+        4,
+        later,
+        43,
+        asked,
+        "Ana Ruiz requested a new review on it",
+    ));
+    import(&mail);
+    assert!(found().is_empty(), "{:?}", found());
+    assert!(pass().is_empty(), "the review closed it");
+    let id = situation["id"].as_str().unwrap();
+    let (_, card) = get(&file, &format!("/situations/{id}"));
+    let card: serde_json::Value = serde_json::from_str(&card).unwrap();
+    assert_eq!(card["situation"]["state"], "closed_by_itself", "{card}");
     running.stop();
 }

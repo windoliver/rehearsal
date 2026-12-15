@@ -41,15 +41,18 @@ fn title(row: &Statement) -> String {
 pub(super) async fn list(State(s): State<Shared>) -> Response {
     read(s, |s| {
         let cat = claim_catalog(s)?;
-        let statements = Library::new(s.db(), s.now())
+        let rows = Library::new(s.db(), s.now())
             .with_catalog(&cat)
-            .statements()?
-            .into_iter()
+            .statements()?;
+        let used = guides::used(s, &rows)?;
+        let statements = rows
+            .iter()
             .filter(|r| r.state != Standing::Rejected)
             .map(|r| {
                 json!({"id":r.id,"name":r.name,"chapter":r.chapter,"section":r.section,"text":r.text,"kind":r.kind,
-                "label":r.source_label(),"passage":r.passage,"state":r.state,"title":title(&r),
-                "tie":r.tie,"legacy":r.legacy_claim(),"helped":r.helped,"harmed":r.harmed})
+                "label":r.source_label(),"passage":r.passage,"state":r.state,"title":title(r),
+                "tie":r.tie,"target":guides::target(r),"legacy":r.legacy_claim(),
+                "helped":r.helped,"harmed":r.harmed,"decisions":used.get(&r.id).map_or(&[][..], Vec::as_slice)})
             })
             .collect::<Vec<_>>();
         let lessons = learn::Learn::open(s.db())?
@@ -61,7 +64,7 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
                 })
             })
             .collect::<Vec<_>>();
-        Ok(json!({"statements":statements,"lessons":lessons,"kinds":cat.kinds,"people":cat.people,"templates":{
+        Ok(json!({"statements":statements,"guides":guides::guides(&rows, &used),"lessons":lessons,"kinds":cat.kinds,"people":cat.people,"templates":{
             "move":cat.moves.keys().collect::<Vec<_>>(),"cue":cat.cues.keys().collect::<Vec<_>>(),
             "measure":cat.measures.keys().collect::<Vec<_>>()}}))
     })
@@ -265,6 +268,9 @@ pub(super) async fn take(
         let rows = lib.statements()?.into_iter().filter(|r| b.methods.contains(&r.id) && matches(r, &w, &sit, choice)).collect::<Vec<_>>();
         ensure!(rows.len() == b.methods.len(), "This guidance no longer applies");
         let taken = a.take(&id, &b.choice, now)?;
+        if !rows.is_empty() {
+            lib.took(rows.iter().map(|r| r.id.clone()).collect(), &id)?;
+        }
         let ledger = Ledger::read(s.db(), now)?;
         for f in ledger.forecasts().iter().filter(|f| taken.committed.contains(&f.id)) {
             for r in &rows {

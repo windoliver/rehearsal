@@ -14,6 +14,7 @@ import type { Attached, EntityView, Graph, GraphLink, GraphNode, Known, Linked, 
 import { allId, attachment, itemId, Ring, visibleGroup, type Expanded } from "./Attached";
 import { linkLabel, recordName, sharedRecords, shortLabel, since } from "./Connections";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
+import { GuideMap } from "./GuideMap";
 import { leadWhy } from "./Leads";
 import { AllGroups, Crumbs, OneGroup, SPOT, useEscape, useMapUrl, useTopics, type Came } from "./MapLevels";
 import type { Comparison } from "./decision/Compare";
@@ -126,9 +127,17 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
     else if (groups.length) visitGroup(groups[0].id);
     else if (topics?.total === 1) visitTopic(topics.items[0]);
   }
+  // Off by default. It takes the place of the drawing, and turning it off goes back to the same level.
+  const guides = isLive() && served("today") && params.has("guides");
+  function toggleGuides() {
+    const at = new URLSearchParams(SPOT.flatMap((name) => (params.has(name) ? [[name, params.get(name)!]] : [])));
+    navigate(mapUrl(address, [at.toString(), !guides && "guides"].filter(Boolean).join("&")));
+  }
   const otherView = mapUrl(address, [mine ? "" : "me", showQuiet ? "quiet=1" : ""].filter(Boolean).join("&"));
   let drawing: ReactNode;
-  if (mine) {
+  if (guides) {
+    drawing = <GuideMap nodes={graph.nodes} onDraw={setDrawn} />;
+  } else if (mine) {
     const contacts = graph.contacts.flatMap((id) => visible.get(id) ?? []);
     drawing = <MyConnections contacts={contacts} caps={graph.caps} hidden={!showQuiet && quiet.length > 0} onDraw={setDrawn} />;
   } else if (depth === "map") {
@@ -190,8 +199,8 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
                 <Link href="/world?ask=passes_through" aria-current={question === "passes_through" ? "page" : undefined}>Passes through</Link>
               </>}
             </div>
-            {!mine && <LinkFilters graph={graph} />}
-            {!mine && stated.length > 0 && (
+            {!mine && !guides && <LinkFilters graph={graph} />}
+            {!mine && !guides && stated.length > 0 && (
               <button type="button" className="km-filter" data-tone="model" aria-pressed={models} onClick={toggleModels}
                 title="Show or hide the links you confirmed and your drafts">
                 Model links
@@ -199,7 +208,13 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
             )}
           </>
         )}
-        {depth !== "map" && <Legend drawn={drawn} />}
+        {(depth !== "map" || guides) && <Legend drawn={drawn} />}
+        {isLive() && served("today") && (
+          <label className="km-quiet km-guides">
+            <input type="checkbox" role="switch" checked={guides} onChange={toggleGuides} />
+            Guides
+          </label>
+        )}
         {browsing && (
           <div className="km-results">
             {!matches.length && !groups.length && (!words || !isLive() || topics?.total === 0) && <span>No matches in World</span>}
@@ -225,7 +240,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
           </div>
         )}
       </div>
-      {!answer && quiet.length > 0 && (
+      {!answer && !guides && quiet.length > 0 && (
         <div className="km-quiet">
           <label>
             <input type="checkbox" role="switch" checked={showQuiet} onChange={toggleQuiet} />
@@ -238,14 +253,14 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         </div>
       )}
       {asks && answer?.status === "ready" && answer.data.ask === question && <Answer a={answer.data} byId={visible} />}
-      {!mine && <Crumbs group={group} entity={focus} quiet={keepQuiet} />}
+      {!mine && !guides && <Crumbs group={group} entity={focus} quiet={keepQuiet} />}
       {drawing}
       {answer && answer.status !== "ready" && (
         <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
       )}
       {!asks && answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
-      {!answer && !mine && <Stated key={depth + group?.id} links={stated.filter((l) => l.drawn)} byId={visible} most={graph.caps.results} />}
-      {keepQuiet && depth === "entity" && quiet.length > 0 && (
+      {!answer && !mine && !guides && <Stated key={depth + group?.id} links={stated.filter((l) => l.drawn)} byId={visible} most={graph.caps.results} />}
+      {keepQuiet && !guides && depth === "entity" && quiet.length > 0 && (
         <div className="km-links km-quiet-list" role="group" aria-label="Quiet entities">
           {quiet.map((n) => (
             <button key={n.id} type="button" onClick={() => visit(n.id)}>
@@ -711,7 +726,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       id: linkKey(l),
       known: l.known,
       provenance: l.known === "observed"
-        ? "Observed together · " + l.label + ". No influence is implied."
+        ? (l.records ? "Observed together · " : "Seen in records · ") + l.label + ". No influence is implied."
         : standing(l) + " · " + l.label + (l.since ? " · since " + date(since(l)) : ""),
       tone: l.known === "observed" ? "fact" : "model",
       title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,
