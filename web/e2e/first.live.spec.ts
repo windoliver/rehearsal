@@ -764,7 +764,7 @@ test("guide review groups visible passages by chapter and section across revisio
     await expect(methods.locator("q")).toHaveText("Claim: A clear owner saves time.");
     if (process.env.GUIDE_SHOTS) {
       for (const colorScheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme });
+        await shotTheme(page, colorScheme);
         await methods.screenshot({ path: join(ROOT, "target", "guide-" + colorScheme + ".png") });
       }
     }

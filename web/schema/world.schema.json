@@ -642,6 +642,12 @@
     "Kind": {
       "type": "object",
       "properties": {
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
         "about": {
           "type": "string"
         },
@@ -792,6 +798,21 @@
     "Found": {
       "type": "object",
       "properties": {
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IdentifierSuggestion"
+          }
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/Text"
+            }
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -842,6 +863,37 @@
       ],
       "additionalProperties": false
     },
+    "IdentifierSuggestion": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/Text"
+        },
+        "count": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "count",
+        "field",
+        "id",
+        "source",
+        "value"
+      ],
+      "additionalProperties": false
+    },
     "Proposal": {
       "type": "object",
       "properties": {
@@ -849,9 +901,6 @@
           "$ref": "#/definitions/Text"
         },
         "identifier": {
-          "type": "string"
-        },
-        "chooseField": {
           "type": "string"
         },
         "sources": {
@@ -1173,12 +1222,6 @@
               "items": {
                 "$ref": "#/definitions/Text"
               }
-            },
-            "identifier": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/Text"
-              }
             }
           },
           "required": [
@@ -1186,36 +1229,9 @@
             "kind",
             "number",
             "person",
-            "link",
-            "identifier"
+            "link"
           ],
           "additionalProperties": false
-        },
-        "identifierFields": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "$ref": "#/definitions/Text"
-              },
-              "label": {
-                "$ref": "#/definitions/Text"
-              },
-              "targets": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "key",
-              "label",
-              "targets"
-            ],
-            "additionalProperties": false
-          }
         },
         "pending": {
           "type": "array",
@@ -1277,24 +1293,7 @@
             "identifiers": {
               "type": "array",
               "items": {
-                "type": "object",
-                "properties": {
-                  "key": {
-                    "$ref": "#/definitions/Text"
-                  },
-                  "value": {
-                    "$ref": "#/definitions/Text"
-                  },
-                  "source": {
-                    "$ref": "#/definitions/Text"
-                  }
-                },
-                "required": [
-                  "key",
-                  "value",
-                  "source"
-                ],
-                "additionalProperties": false
+                "$ref": "#/definitions/Identifier"
               }
             },
             "from": {
@@ -1344,9 +1343,31 @@
         "kind",
         "number",
         "person",
-        "link",
-        "identifier"
+        "link"
       ]
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
     },
     "IntakeMessage": {
       "type": "object",

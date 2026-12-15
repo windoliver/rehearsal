@@ -299,6 +299,31 @@
           ],
           "additionalProperties": false
         },
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/Identifier"
+              },
+              "since": {
+                "$ref": "#/definitions/Text"
+              }
+            },
+            "required": [
+              "key",
+              "since"
+            ],
+            "additionalProperties": false
+          }
+        },
         "statements": {
           "type": "array",
           "items": {
@@ -312,49 +337,6 @@
             "$ref": "#/definitions/Attached"
           },
           "description": "Every type, also those with nothing attached."
-        },
-        "identifiers": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "object",
-                "properties": {
-                  "field": {
-                    "$ref": "#/definitions/Text"
-                  },
-                  "value": {
-                    "$ref": "#/definitions/Text"
-                  },
-                  "source": {
-                    "$ref": "#/definitions/Text"
-                  },
-                  "account_id": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "field",
-                  "value",
-                  "source",
-                  "account_id"
-                ],
-                "additionalProperties": false
-              },
-              "since": {
-                "$ref": "#/definitions/Text"
-              },
-              "basis": {
-                "$ref": "#/definitions/Text"
-              }
-            },
-            "required": [
-              "key",
-              "since"
-            ],
-            "additionalProperties": false
-          }
         },
         "outgoing": {
           "type": "array",
@@ -931,6 +913,29 @@
       ],
       "additionalProperties": false,
       "description": "The newest few, and how many there are. Text from a record: the app opens none."
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
     },
     "Statement": {
       "type": "object",

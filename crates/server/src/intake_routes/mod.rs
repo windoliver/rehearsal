@@ -123,14 +123,24 @@ enum Action {
     List,
     Confirm {
         id: String,
-        entity: Option<String>,
-    },
-    UnlinkIdentifier {
-        entity: String,
-        previous: intake::world_import::ConfirmedIdentifier,
     },
     Ignore {
         id: String,
+    },
+    Identify {
+        entity: String,
+        identifier: intake::world_import::RecordIdentifier,
+    },
+    Tie {
+        entity: String,
+        id: String,
+    },
+    Dismiss {
+        id: String,
+    },
+    Untie {
+        entity: String,
+        previous: intake::world_import::ConfirmedIdentifier,
     },
     Merge {
         id: String,
@@ -184,26 +194,17 @@ fn change<D: crate::remember::Door>(
             }
         }
         Action::Draft { input, replace } => {
-            out = json!(i.revise(input, replace.as_deref())?);
+            let draft = i.revise(input, replace.as_deref())?;
+            out = json!(draft);
+            out["identifierFields"] = json!(draft.input.identifier_fields(i));
         }
         Action::List => {
             let mut pending = world::proposals::<D>(s, i)?;
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
             return Ok(json!(pending));
         }
-        Action::UnlinkIdentifier { entity, previous } => {
-            let mut p = i.profiles.get(&entity).context("Unknown entity")?.clone();
-            let at = p
-                .identifiers
-                .iter()
-                .position(|field| field == &previous)
-                .context("This identifier changed. Reopen the card.")?;
-            p.identifiers.remove(at);
-            i.save_profile(p)?;
-            out = json!({"message":"Identifier removed."});
-        }
-        Action::Confirm { id, entity } => {
-            if let Some(entity) = i.confirm_for(&id, entity.as_deref())? {
+        Action::Confirm { id } => {
+            if let Some(entity) = i.confirm_with_entity(&id)? {
                 out["entity"] = json!(entity);
             }
         }
@@ -215,6 +216,10 @@ fn change<D: crate::remember::Door>(
                 i.ignore(&id)?;
             }
         }
+        Action::Identify { entity, identifier } => i.add_identifier(&entity, identifier)?,
+        Action::Tie { entity, id } => i.review_identifier(&id, Some(&entity))?,
+        Action::Dismiss { id } => i.review_identifier(&id, None)?,
+        Action::Untie { entity, previous } => i.remove_identifier(&entity, &previous)?,
         Action::Merge { id } => {
             i.merge(&id)?;
         }

@@ -20,10 +20,11 @@ pub struct WorldImport {
 }
 
 /// An opaque id is meaningful only within the account and field where it was recorded.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 pub struct RecordIdentifier {
     pub source: String,
+    #[serde(default)]
     pub account_id: String,
     pub field: String,
     pub value: String,
@@ -50,8 +51,6 @@ impl RecordIdentifier {
 pub struct ConfirmedIdentifier {
     pub key: RecordIdentifier,
     pub since: kernel::nouns::Time,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub basis: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,17 +78,19 @@ struct Kind {
 enum Card {
     Thing {
         kind: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        identifiers: Vec<RecordIdentifier>,
         name: String,
         sentence: String,
         event: String,
         dependencies: String,
         prediction: String,
         source: String,
-        #[serde(default)]
-        identifiers: Vec<crate::IdentifierInput>,
     },
     Number {
         kind: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        identifiers: Vec<RecordIdentifier>,
         name: String,
         sentence: String,
         measure: String,
@@ -97,8 +98,6 @@ enum Card {
         best: f64,
         high: f64,
         confidence: f64,
-        #[serde(default)]
-        identifiers: Vec<crate::IdentifierInput>,
     },
     Person {
         name: String,
@@ -131,15 +130,15 @@ impl WorldImport {
             "Use 1 to 256 kinds, entities, links and identifiers per file"
         );
         let mut rows = Vec::with_capacity(count);
-        let row = |mode, kind, name, sentence, answers| Interview {
+        let row = |mode, kind, name, sentence, answers, identifiers| Interview {
             mode,
             kind,
             name,
             sentence,
             answers,
+            identifiers,
             from: String::new(),
             to: String::new(),
-            identifiers: vec![],
         };
         for k in self.kinds {
             rows.push(row(
@@ -148,11 +147,13 @@ impl WorldImport {
                 k.name,
                 k.sentence,
                 vec![k.event, k.dependencies, k.prediction, k.source],
+                vec![],
             ));
         }
         for card in self.entities {
             rows.push(match card {
                 Card::Thing {
+                    identifiers,
                     kind,
                     name,
                     sentence,
@@ -160,18 +161,16 @@ impl WorldImport {
                     dependencies,
                     prediction,
                     source,
+                } => row(
+                    Mode::Thing,
+                    kind,
+                    name,
+                    sentence,
+                    vec![event, dependencies, prediction, source],
                     identifiers,
-                } => Interview {
-                    identifiers,
-                    ..row(
-                        Mode::Thing,
-                        kind,
-                        name,
-                        sentence,
-                        vec![event, dependencies, prediction, source],
-                    )
-                },
+                ),
                 Card::Number {
+                    identifiers,
                     kind,
                     name,
                     sentence,
@@ -180,23 +179,20 @@ impl WorldImport {
                     best,
                     high,
                     confidence,
+                } => row(
+                    Mode::Number,
+                    kind,
+                    name,
+                    sentence,
+                    vec![
+                        measure,
+                        low.to_string(),
+                        high.to_string(),
+                        best.to_string(),
+                        confidence.to_string(),
+                    ],
                     identifiers,
-                } => Interview {
-                    identifiers,
-                    ..row(
-                        Mode::Number,
-                        kind,
-                        name,
-                        sentence,
-                        vec![
-                            measure,
-                            low.to_string(),
-                            high.to_string(),
-                            best.to_string(),
-                            confidence.to_string(),
-                        ],
-                    )
-                },
+                ),
                 Card::Person {
                     name,
                     sentence,
@@ -211,19 +207,20 @@ impl WorldImport {
                     name,
                     sentence,
                     vec![exchange, when, response, handle, source],
+                    vec![],
                 ),
             });
         }
         for e in self.links {
             rows.push(Interview {
                 mode: Mode::Link,
+                identifiers: vec![],
                 kind: String::new(),
                 name: e.label,
                 sentence: e.sentence,
                 from: e.from,
                 to: e.to,
                 answers: vec![e.direction, e.strength],
-                identifiers: vec![],
             });
         }
         Ok((rows, self.identifiers))
@@ -346,7 +343,6 @@ impl Intake<'_> {
             } else if !p.identifiers.iter().any(|entry| entry.key == change.key) {
                 p.identifiers.push(ConfirmedIdentifier {
                     key: change.key.clone(),
-                    basis: None,
                     since: self.now,
                 });
             }

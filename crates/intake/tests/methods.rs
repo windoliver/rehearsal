@@ -1,11 +1,16 @@
 //! #28. Guidance can be scored, but cannot manufacture evidence.
 #[path = "../../learn/tests/support/mod.rs"]
 mod support;
-use intake::methods::{Compiled, Library, Origin, Source, State};
+use intake::methods::{Catalog, ClaimTie, Compiled, Library, Origin, Source, State};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::schema::{Grounding, load_pack};
 use scoring::ledger::PAST_FREQUENCY;
 use support::*;
+
+fn people_catalog() -> Catalog {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people");
+    Catalog::from_packs(&[load_pack(&path, &[]).unwrap()])
+}
 
 #[test]
 fn only_verbatim_passages_are_records_and_claims_never_supply_evidence() {
@@ -24,13 +29,9 @@ fn only_verbatim_passages_are_records_and_claims_never_supply_evidence() {
     assert!(draft.iter().all(|s| s.state == State::Draft
         && s.passage.as_ref().is_some_and(|p| text.contains(p))
         && s.compiled.is_none()));
-    let packs = [load_pack(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people"),
-        &[],
-    )
-    .unwrap()];
-    let catalog = intake::methods::Catalog::from_packs(&packs);
+    let catalog = people_catalog();
     let claim = lib.accept(&draft[0].id, &catalog, None).unwrap();
+    assert_eq!(claim.state, State::Note);
     let Some(Compiled::Claim(b)) = claim.compiled else {
         panic!()
     };
@@ -104,7 +105,11 @@ fn a_use_counts_once_at_settlement_and_the_tenth_can_retire_a_statement() {
         .remove(0);
     let f = forecast(REPLY, MAYA, now, now.plus(days(1)), yes_no(0.5), vec![]);
     assert!(lib.used(&s.id, &f.id).is_err());
-    lib.accept(&s.id, &Default::default(), None).unwrap();
+    let catalog = people_catalog();
+    lib.accept(&s.id, &catalog, None).unwrap();
+    assert!(lib.used(&s.id, &f.id).is_err());
+    lib.set_tie(&s.id, &catalog, Some(ClaimTie::Kind(PERSON.into())))
+        .unwrap();
     for i in 1..=10 {
         let at = now.plus(days(i));
         let f = forecast(REPLY, MAYA, now, at, yes_no(0.5), vec![]);
@@ -131,6 +136,7 @@ fn a_use_counts_once_at_settlement_and_the_tenth_can_retire_a_statement() {
     }
     let lib = Library::new(&db, now.plus(days(11)));
     assert!(lib.used(&s.id, &f.id).is_err());
+    assert!(lib.set_tie(&s.id, &catalog, None).is_err());
     let s = lib.statements().unwrap().remove(0);
     assert_eq!((s.helped, s.harmed), (3, 7));
 }
@@ -386,9 +392,16 @@ fn revised_guides_keep_reviewed_wording_and_notes_but_replace_obsolete_guidance(
             "# Calls\n## First\nClaim: Names help.\nAsk once.\nClaim: Wait a week.\nOld draft.",
         ))
         .unwrap();
-    let cat = Default::default();
-    lib.accept_review(&old[0].id, &cat, None, None, Some("Use a name."))
-        .unwrap();
+    let cat = people_catalog();
+    lib.accept_review(
+        &old[0].id,
+        &cat,
+        None,
+        None,
+        Some("Use a name."),
+        Some(ClaimTie::Kind(PERSON.into())),
+    )
+    .unwrap();
     lib.accept(&old[1].id, &cat, None).unwrap();
     lib.accept(&old[2].id, &cat, None).unwrap();
     let changed = "# Calls\n## Next\nClaim: Wait two days.\nAsk once.\nClaim: **Names** help.";
@@ -402,6 +415,7 @@ fn revised_guides_keep_reviewed_wording_and_notes_but_replace_obsolete_guidance(
     assert_eq!(rows[2].id, old[0].id);
     assert_eq!(rows[2].text, "Use a name.");
     assert_eq!(rows[2].state, State::InUse);
+    assert!(matches!(&rows[2].tie, Some(ClaimTie::Kind(id)) if id.as_str() == PERSON));
     assert!(matches!(rows[2].compiled, Some(Compiled::Claim(_))));
     assert_eq!(rows[2].section.as_deref(), Some("Next"));
     assert!(lib.accept(&old[3].id, &cat, None).is_err());
@@ -431,7 +445,15 @@ fn revised_agent_guide_keeps_a_citation_outside_the_new_selection_and_its_ledger
         .unwrap()
     };
     let old = submit(&lib, "# Calls\n## Notes\nA reply can help.", "A reply");
-    lib.accept(&old[0].id, &Default::default(), None).unwrap();
+    lib.accept_review(
+        &old[0].id,
+        &people_catalog(),
+        None,
+        None,
+        None,
+        Some(ClaimTie::Kind(PERSON.into())),
+    )
+    .unwrap();
     let at = now.plus(days(1));
     let f = forecast(REPLY, MAYA, now, at, yes_no(0.5), vec![]);
     lib.used(&old[0].id, &f.id).unwrap();
@@ -507,7 +529,7 @@ fn method_pack_uses_only_reviewed_notes_and_quotes_their_sources_as_data() {
     let wording =
         "Ask first\nchange: {inject: [{event: people/message}]}\nopens: [people/replies_within-v1]";
     lib.accept(&id(0), &cat, None).unwrap();
-    lib.accept_review(&id(1), &cat, None, None, Some(wording))
+    lib.accept_review(&id(1), &cat, None, None, Some(wording), None)
         .unwrap();
     lib.accept(&id(2), &cat, None).unwrap();
     lib.accept(&id(3), &cat, None).unwrap();

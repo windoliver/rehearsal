@@ -74,32 +74,24 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         } else {
             "Assumed".into()
         };
-        kinds.push(json!({"name":id,"count":count,"about":k.about,"attributes":attributes,"notes":notes,"modelled":modelled,"badge":{"text":state,"tone":if n>0||exact{"good"}else{"neutral"}}}));
+        let fields: Vec<_> = intake::identifiers::fields(k).collect();
+        kinds.push(json!({"name":id,"identifierFields":fields,"count":count,"about":k.about,"attributes":attributes,"notes":notes,"modelled":modelled,"badge":{"text":state,"tone":if n>0||exact{"good"}else{"neutral"}}}));
     }
     let mut items = vec![];
     let mut unclassified = vec![];
     for d in proposals::<D>(s, i)? {
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
-        if d.input.mode == Mode::Identifier {
-            item["identifier"] = json!("");
-            if d.input.to.is_empty() {
-                item["chooseField"] = json!(d.input.answers[0]);
-                item["name"] = json!(advisor::identifiers::label(&d.input.answers[0]));
-            } else {
-                item["name"] = json!(format!("Tie these records to {}?", d.input.name));
-            }
-        }
         if d.unclassified {
             item["actions"] = json!(["Define a kind", "Ignore"]);
             unclassified.push(item);
         } else {
-            if !d.input.kind.is_empty() {
-                item["kind"] = json!(d.input.kind);
-            }
+            item["kind"] = json!(d.input.kind);
             item["actions"] = json!(["Add", "Ignore"]);
             items.push(item);
         }
     }
+    let targets = i.identifier_targets()?;
+    let identifiers = i.identifier_suggestions(&records, &targets)?;
     let mut merges = vec![];
     for m in i.merges()? {
         let (Some(a), Some(b)) = (i.profiles.get(&m.from), i.profiles.get(&m.into)) else {
@@ -114,7 +106,6 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         Mode::Person,
         Mode::Link,
         Mode::Number,
-        Mode::Identifier,
     ]
     .into_iter()
     .map(|m| {
@@ -128,10 +119,6 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         )
     })
     .collect();
-    let fields: Vec<_> = intake::IDENTIFIER_FIELDS
-        .iter()
-        .map(|&(key, label)| json!({"key":key,"label":label,"targets":i.targets(key)}))
-        .collect();
     let relations = map
         .links
         .iter()
@@ -150,8 +137,8 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
-            "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified,"leads":leads})),
-            "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"identifierFields":fields,"folder":s.root().join("kinds")})),
+            "found":Panel::ready(json!({"items":items,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets})),
+            "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),
     )

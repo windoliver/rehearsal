@@ -18,7 +18,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "intake",
-                about: "intake [list [--json] | confirm <draft-id> [--entity <id>] [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity, record identifier or link",
+                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity or link",
                 hidden: false,
                 run: |ctx, args| finish(interview(ctx, args)),
             },
@@ -95,6 +95,22 @@ fn ask(question: &str) -> Result<String> {
     Ok(line.trim().into())
 }
 
+fn show_identifiers(row: &Value) {
+    for key in row["identifiers"].as_array().into_iter().flatten() {
+        println!(
+            "  {}  {}  {}{}",
+            key["field"].as_str().unwrap_or_default(),
+            key["value"].as_str().unwrap_or_default(),
+            key["source"].as_str().unwrap_or_default(),
+            key["account_id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| format!(" / {s}"))
+                .unwrap_or_default()
+        );
+    }
+}
+
 fn interview(ctx: &Context, args: &[String]) -> Result<()> {
     let call = |v| post(ctx, "/intake", v);
     let as_json = args.last().is_some_and(|a| a == "--json");
@@ -139,14 +155,7 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
                         row["name"].as_str().context("Invalid import response")?,
                         row["kind"].as_str().context("Invalid import response")?
                     );
-                    for field in row["identifiers"].as_array().into_iter().flatten() {
-                        println!(
-                            "  {}  {}  ({})",
-                            field["key"].as_str().unwrap_or_default(),
-                            field["value"].as_str().unwrap_or_default(),
-                            field["source"].as_str().unwrap_or_default()
-                        );
-                    }
+                    show_identifiers(row);
                     if !row["range"].is_null() {
                         let range = &row["range"];
                         println!(
@@ -213,16 +222,8 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
             }
             return Ok(());
         }
-        [cmd, id, rest @ ..] if matches!(cmd.as_str(), "confirm" | "ignore") => {
-            let mut choice = json!({"action":cmd,"id":id});
-            match rest {
-                [] => {}
-                [flag, entity] if cmd == "confirm" && flag == "--entity" => {
-                    choice["entity"] = json!(entity)
-                }
-                _ => anyhow::bail!("Choose an entity with intake confirm <draft-id> --entity <id>"),
-            }
-            let result = call(choice)?;
+        [cmd, id] if matches!(cmd.as_str(), "confirm" | "ignore") => {
+            let result = call(json!({"action":cmd,"id":id}))?;
             if as_json {
                 println!("{result}");
             } else if let Some(entity) = result["entity"].as_str() {
@@ -232,39 +233,25 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         }
         [] if !as_json => {}
         _ => anyhow::bail!(
-            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--entity <id>] [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]"
+            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | import <world.json> [--apply] [--json]]"
         ),
     }
     let sentence = ask("Describe it in one sentence.")?;
     let mode: Mode = serde_json::from_value(
-        ask("What are you adding? (thing, kind, number, person, link or identifier)")?
+        ask("What are you adding? (thing, kind, number, person or link)")?
             .to_lowercase()
             .into(),
     )?;
     ensure!(mode != Mode::Record, "Choose an interview type");
-    let name = ask(if mode == Mode::Identifier {
-        "Entity id?"
-    } else {
-        "Name?"
-    })?;
+    let name = ask("Name?")?;
     let kind = match mode {
         Mode::Person => "person".into(),
         Mode::Kind => name.clone(),
-        Mode::Link | Mode::Identifier => String::new(),
+        Mode::Link => String::new(),
         _ => ask("What kind is it?")?,
     };
     let (from, to) = if mode == Mode::Link {
         (ask("From entity id?")?, ask("To entity id?")?)
-    } else if mode == Mode::Identifier {
-        println!(
-            "Record fields: {}",
-            intake::IDENTIFIER_FIELDS
-                .iter()
-                .map(|&(k, _)| k)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        (String::new(), name.clone())
     } else {
         Default::default()
     };
@@ -273,23 +260,43 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         .map(|q| ask(q))
         .collect::<Result<Vec<_>>>()?;
     let input = json!({"sentence":sentence,"mode":mode,"name":name,"kind":kind,"answers":answers,"from":from,"to":to});
-    let d = call(json!({"action":"draft","input":input}))?;
-    let label = if mode == Mode::Identifier {
-        "record identifier"
-    } else {
-        &kind
-    };
-    println!("Draft · {name} · {label} · assumed\n{sentence}");
+    let mut d = call(json!({"action":"draft","input":input}))?;
+    println!("Draft · {name} · {kind} · assumed\n{sentence}");
     for (q, a) in questions(mode).iter().zip(answers) {
         println!("{q}  {a}");
     }
     if mode == Mode::Number {
         println!("The stated range will be stored a little wider.")
     }
-    match ask("Confirm? (yes, ignore or keep as draft)")?
-        .to_lowercase()
-        .as_str()
-    {
+    let fields = d["identifierFields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let choice = loop {
+        let prompt = if fields.is_empty() {
+            "Confirm? (yes, ignore or keep as draft)"
+        } else {
+            "Confirm? (yes, identifier to add a record identifier, ignore or keep as draft)"
+        };
+        let answer = ask(prompt)?.to_lowercase();
+        if fields.is_empty() || answer != "identifier" {
+            break answer;
+        }
+        let field = ask(&format!("Which field? ({fields})"))?;
+        let value = ask("Exact value in the records?")?;
+        let source = ask("Source of this identifier?")?;
+        let account_id = ask("Source account ID? (leave blank for records without an account)")?;
+        let mut input = d["input"].clone();
+        let mut keys = input["identifiers"].as_array().cloned().unwrap_or_default();
+        keys.push(json!({"field":field,"value":value,"source":source,"account_id":account_id}));
+        input["identifiers"] = Value::Array(keys);
+        d = call(json!({"action":"draft","input":input,"replace":d["id"]}))?;
+        show_identifiers(&d["input"]);
+    };
+    match choice.as_str() {
         "yes" | "y" => {
             let result = call(json!({"action":"confirm","id":d["id"]}))?;
             println!("Confirmed {name}.");

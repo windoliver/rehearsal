@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Context, Result, ensure};
 use intake::Intake;
-use kernel::nouns::{Event, Value};
+use intake::identifiers;
+use kernel::nouns::Event;
 use kernel::schema::records::DOCUMENT;
 use serde::Serialize;
 
-use super::detail::{Recent, enveloped, excerpt, recent, subject, text};
+use super::detail::{Recent, excerpt, recent, subject, text};
 use super::join::Part;
 use super::{CAPS, Model};
 
@@ -89,25 +90,8 @@ pub(super) fn is_copy(e: &Event, attached: &HashSet<String>) -> bool {
     e.kind.as_str() == DOCUMENT && attached.contains(text(e, "raw_ref"))
 }
 
-/// The names of the files attached to a record, and its own if it is one.
 pub(super) fn files(e: &Event) -> impl Iterator<Item = String> {
-    let own = (e.kind.as_str() == DOCUMENT).then(|| subject(e));
-    attachments(e)
-        .into_iter()
-        .filter_map(|a| a["name"].as_str().map(|name| excerpt(name, 200)))
-        .chain(own)
-        .filter(|name| !name.is_empty())
-}
-
-/// The addresses in what a record says. A thread's id can be one too, but nobody wrote it
-/// to be read.
-fn links(e: &Event) -> impl Iterator<Item = String> {
-    e.fields
-        .iter()
-        .filter(|(name, _)| name.as_str() != "thread_id" && !enveloped(name))
-        .filter_map(|(_, value)| Value::as_text(value))
-        .flat_map(advisor::identifiers::addresses)
-        .map(|url| excerpt(url, 500))
+    identifiers::files(e).map(|f| excerpt(&f, 200))
 }
 
 /// Places by key, in the order of the newest record that names each.
@@ -160,7 +144,7 @@ pub(super) fn places(records: &[(&Event, &Part<'_>)]) -> Places {
             threads.add(e, [(thread.to_owned(), subject(e))]);
         }
         named.add(e, files(e).map(same));
-        linked.add(e, links(e).map(same));
+        linked.add(e, identifiers::links(e).map(|url| same(excerpt(url, 500))));
     }
     Places {
         threads: threads.newest("No subject"),
@@ -194,5 +178,31 @@ impl<'a> Model<'a> {
         Page::of(&mine, page, |(e, part)| {
             recent(i, e, part, subject(e)).into_iter().next()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use intake::identifiers::addresses;
+
+    #[test]
+    fn an_address_ends_where_the_sentence_around_it_goes_on() {
+        for (text, expected) in [
+            ("See https://a.test/x.", vec!["https://a.test/x"]),
+            ("(https://a.test/x)", vec!["https://a.test/x"]),
+            (
+                "https://a.test/w_(b) and http://b.test?",
+                vec!["https://a.test/w_(b)", "http://b.test"],
+            ),
+            (
+                "[https://a.test](https://a.test/y)",
+                vec!["https://a.test", "https://a.test/y"],
+            ),
+            ("<https://a.test/x|the map>", vec!["https://a.test/x"]),
+            ("请看https://a.test/x。谢谢", vec!["https://a.test/x"]),
+            ("https:// and http are not addresses", vec![]),
+        ] {
+            assert_eq!(addresses(text), expected, "{text}");
+        }
     }
 }

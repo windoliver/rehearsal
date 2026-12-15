@@ -1,284 +1,224 @@
-//! Reviewed, dated record keys. An entity may have several threads (or channels,
-//! addresses, etc.). Keep the statements in its versioned profile, separate from
-//! the single-valued entity keys used for contact identity and simulation.
-use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
-use crate::{Draft, Intake, Interview, Mode, Profile};
-use advisor::identifiers::Scope;
-use advisor::identifiers::{self, KEYS};
-use anyhow::{Result, ensure};
-use kernel::ledger::digest;
-use kernel::nouns::Event;
-use kernel::schema::KindDef;
-use serde::{Deserialize, Serialize};
+//! Identifiers are dated statements on a versioned card. They never become person
+//! handles or edits to the observed log. A suggestion alone identifies nothing.
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct IdentifierInput {
-    pub key: String,
-    pub value: String,
-    pub source: String,
-}
+mod index;
+use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
+use anyhow::{Context, Result, ensure};
+pub use index::{Index, addresses, files, links, supported};
+use ingest::Senders;
+use kernel::{
+    ledger::digest,
+    nouns::{Event, Time},
+    schema::KindDef,
+};
+use scoring::observe::Automated;
+use serde::Serialize;
 
-impl RecordIdentifier {
-    pub fn scope(&self) -> Option<Scope> {
-        (!self.account_id.is_empty()).then(|| (self.source.clone(), self.account_id.clone()))
-    }
-
-    pub fn claim<'a>(&self, index: &mut identifiers::Index<'a>, owner: &'a str) {
-        index.claim(&self.field, &self.value, self.scope(), owner);
-    }
-}
+use crate::Intake;
 
 impl ConfirmedIdentifier {
     pub fn text(&self) -> String {
-        let label = identifiers::label(&self.key.field).unwrap_or(&self.key.field);
-        format!("{label} · {}", self.key.value)
+        format!("{} · {}", self.key.field, self.key.value)
     }
 }
 
-impl IdentifierInput {
-    pub(crate) fn check(&self, def: &KindDef) -> Result<()> {
+impl RecordIdentifier {
+    pub(crate) fn stated(self, since: Time) -> ConfirmedIdentifier {
+        ConfirmedIdentifier { key: self, since }
+    }
+}
+
+fn valid(text: &str) -> bool {
+    !text.is_empty()
+        && text.trim() == text
+        && text.len() <= 4096
+        && !text.chars().any(char::is_control)
+}
+
+pub fn fields(kind: &KindDef) -> impl Iterator<Item = &str> {
+    kind.keys
+        .iter()
+        .map(String::as_str)
+        .filter(|key| supported(key))
+}
+
+pub(crate) fn validate<'a>(
+    kind: &KindDef,
+    rows: impl Iterator<Item = &'a RecordIdentifier>,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for key in rows {
         ensure!(
-            identifiers::label(&self.key).is_some() && def.keys.contains(&self.key),
-            "{} does not declare that record identifier",
-            def.kind
+            supported(&key.field) && kind.keys.contains(&key.field),
+            "Unknown record identifier {} for {}",
+            key.field,
+            kind.kind
         );
         ensure!(
-            [&self.value, &self.source].into_iter().all(|s| good(s)),
-            "Give a one-line identifier and its source"
+            valid(&key.value)
+                && valid(&key.source)
+                && (key.account_id.is_empty() || valid(&key.account_id)),
+            "Give the identifier, source and account on one line each"
         );
-        Ok(())
+        ensure!(seen.insert(key), "That identifier is already on the card");
     }
+    Ok(())
 }
 
-fn good(s: &str) -> bool {
-    !s.is_empty() && s.trim() == s && s.len() <= 4096 && !s.contains(['\r', '\n'])
-}
-
-impl Profile {
-    pub(crate) fn check_identifiers(&self, def: &KindDef) -> Result<()> {
-        let mut seen = BTreeSet::new();
-        for statement in &self.identifiers {
-            let k = &statement.key;
-            if !k.account_id.is_empty() && identifiers::message_key(&k.field) {
-                // Earlier world files could scope a channel or thread on any card.
-                k.check()?;
-            } else {
-                IdentifierInput {
-                    key: k.field.clone(),
-                    value: k.value.clone(),
-                    source: k.source.clone(),
-                }
-                .check(def)?;
-                ensure!(
-                    k.account_id.is_empty() || good(&k.account_id),
-                    "Invalid account"
-                );
-            }
-            ensure!(
-                seen.insert((&k.field, &k.value, k.scope()))
-                    && !(k.scope().is_none() && self.entity.keys.get(&k.field) == Some(&k.value)),
-                "That identifier is already on the card"
-            );
-        }
-        Ok(())
-    }
-}
-
-impl Interview {
-    /// Counted drafts carry the account in the origin field. A client cannot
-    /// supply this origin when proposing a manual interview.
-    pub fn identifier_scope(&self) -> Option<Scope> {
-        (!self.from.is_empty()).then(|| (self.answers[2].clone(), self.from.clone()))
-    }
-
-    pub(crate) fn identifier(&self) -> IdentifierInput {
-        IdentifierInput {
-            key: self.answers[0].clone(),
-            value: self.answers[1].clone(),
-            source: self.answers[2].clone(),
-        }
-    }
+#[derive(Serialize)]
+pub struct Suggestion<'a> {
+    pub id: String,
+    #[serde(flatten)]
+    pub key: RecordIdentifier,
+    pub count: usize,
+    /// Shown only on request. These are the exact records used to compute the review ID.
+    #[serde(skip)]
+    pub records: Vec<&'a Event>,
 }
 
 impl Intake<'_> {
-    /// An explicitly typed opaque ID may already belong to a real account.
-    /// Keep that account on the statement, even if another is connected later.
-    pub(crate) fn dated_identifier(
-        &self,
-        input: IdentifierInput,
-        mut scope: Option<Scope>,
-    ) -> Result<ConfirmedIdentifier> {
-        if scope.is_none() && identifiers::message_key(&input.key) {
-            let mut accounts = BTreeSet::new();
-            for e in self.records()? {
-                if identifiers::values(&e, &input.key).contains(&input.value) {
-                    accounts.extend(identifiers::scopes(&e));
-                }
-            }
-            ensure!(
-                accounts.len() <= 1,
-                "Several accounts use this ID. Choose a proposal or specify the account in the world file"
-            );
-            scope = accounts.pop_first();
-        }
-        let (source, account_id) = scope.unwrap_or_else(|| (input.source.clone(), String::new()));
-        Ok(ConfirmedIdentifier {
-            basis: (source != input.source).then_some(input.source),
-            key: RecordIdentifier {
-                source,
-                account_id,
-                field: input.key,
-                value: input.value,
-            },
-            since: self.now,
-        })
-    }
-
-    pub fn record_index(&self) -> identifiers::Index<'_> {
-        let mut index = identifiers::Index::default();
+    pub fn record_index(&self) -> Index<'_> {
+        let mut index = Index::new(&self.schema);
         for (id, p) in &self.profiles {
             let root = self.merged.get(id).unwrap_or(id);
-            for (k, v) in &p.entity.keys {
-                if identifiers::label(k).is_some() {
-                    index.claim(k, v, None, root);
-                }
-            }
-            for field in &p.identifiers {
-                field.key.claim(&mut index, root);
-            }
+            index.add_entity(root, &p.entity);
+            index.add(root, &p.identifiers);
         }
         index
     }
 
-    /// The user picks the target when more than one card accepts this field.
-    /// Neither the display name nor words in a record decide the target.
-    pub fn targets(&self, key: &str) -> Vec<&str> {
-        self.profiles
-            .iter()
-            .filter_map(|(id, p)| {
-                let def = self.schema.kinds.get(&p.entity.kind)?;
-                (!self.merged.contains_key(id) && def.keys.iter().any(|k| k == key))
-                    .then_some(id.as_str())
-            })
-            .collect()
-    }
-}
-
-#[derive(Default)]
-struct Evidence {
-    count: usize,
-    sources: BTreeSet<String>,
-}
-
-/// One draft per unclaimed field and value, however many cards could take it.
-pub(crate) struct Counts<'a> {
-    fields: BTreeMap<&'static str, Vec<&'a str>>,
-    known: identifiers::Index<'a>,
-    counts: BTreeMap<(&'static str, String, Option<Scope>), Evidence>,
-}
-
-impl<'a> Counts<'a> {
-    pub(crate) fn new(i: &'a Intake) -> Self {
-        let fields = KEYS
-            .iter()
-            .map(|&(k, _)| (k, i.targets(k)))
-            .filter(|(_, ids)| !ids.is_empty())
-            .collect();
-        let known = i.record_index();
-        Self {
-            fields,
-            known,
-            counts: BTreeMap::new(),
+    /// Every eligible, current card, grouped by the fields its kind declares.
+    pub fn identifier_targets(&self) -> Result<BTreeMap<&str, Vec<&str>>> {
+        let archived = self.db.archived_packs()?;
+        let mut targets = BTreeMap::<_, Vec<_>>::new();
+        for (id, profile) in &self.profiles {
+            if self.merged.contains_key(id) {
+                continue;
+            }
+            let Some(kind) = self.schema.kinds.get(&profile.entity.kind) else {
+                continue;
+            };
+            if kernel::nouns::namespace_of(kind.kind.as_str())
+                .is_some_and(|pack| archived.contains(pack))
+            {
+                continue;
+            }
+            for field in fields(kind) {
+                targets.entry(field).or_default().push(id.as_str());
+            }
         }
+        Ok(targets)
     }
 
-    pub(crate) fn see(&mut self, e: &Event, sources: &BTreeSet<String>) {
-        if e.fields.contains_key("record") {
-            return;
+    /// Offer a recurring value once, with a choice of eligible cards. Choosing a
+    /// project by comparing its name to record text would attach unrelated records.
+    pub fn identifier_suggestions<'a>(
+        &self,
+        records: &'a [Event],
+        targets: &BTreeMap<&str, Vec<&str>>,
+    ) -> Result<Vec<Suggestion<'a>>> {
+        if targets.is_empty() {
+            return Ok(vec![]);
         }
-        let mut scopes: Vec<_> = identifiers::scopes(e).into_iter().map(Some).collect();
-        if scopes.is_empty() {
-            scopes.push(None);
-        }
-        for &key in self.fields.keys() {
-            for value in identifiers::values(e, key) {
-                for scope in &scopes {
-                    if !good(&value) || self.known.claimed(key, &value, scope) {
-                        continue;
+        let index = self.record_index();
+        let automated = Automated::new(Senders::open(self.db)?.overrules()?);
+        let mut counts = BTreeMap::new();
+        for e in records {
+            if automated.is(e) || e.fields.contains_key("record") {
+                continue;
+            }
+            let mut seen = BTreeSet::new();
+            let via = index::routes(e);
+            index.visit(
+                e,
+                |field| targets.contains_key(field),
+                |field, value| {
+                    if !valid(value) {
+                        return;
                     }
-                    let hit = self
-                        .counts
-                        .entry((key, value.clone(), scope.clone()))
-                        .or_default();
-                    hit.count += 1;
-                    hit.sources.extend(sources.iter().cloned());
-                }
+                    for (source, account_id) in &via {
+                        let key = RecordIdentifier {
+                            field: field.into(),
+                            value: value.to_owned(),
+                            source: source.clone(),
+                            account_id: account_id.clone(),
+                        };
+                        if !index.claimed(&key) {
+                            seen.insert(key);
+                        }
+                    }
+                },
+            );
+            for key in seen {
+                counts.entry(key).or_insert_with(Vec::new).push(e);
             }
         }
+        let log = self.log()?;
+        let mut out = vec![];
+        for (key, records) in counts {
+            if records.len() < 2 || log.contains_key(&digest(&("ignore identifier", &key))) {
+                continue;
+            }
+            let ids: Vec<_> = records.iter().map(|e| &e.id).collect();
+            let id = digest(&("identifier", &key, &ids));
+            out.push(Suggestion {
+                id,
+                key,
+                count: records.len(),
+                records,
+            });
+        }
+        out.sort_by_key(|item| std::cmp::Reverse(item.count));
+        out.truncate(30);
+        Ok(out)
     }
 
-    pub(crate) fn drafts(self, i: &Intake) -> Vec<Draft> {
-        let mut out = vec![];
-        for ((key, value, scope), hit) in self.counts {
-            let count = hit.count;
-            if count < 2 {
-                continue;
-            }
-            let targets = &self.fields[key];
-            let (to, name, kind) = if let [id] = targets.as_slice() {
-                let p = &i.profiles[*id];
-                (id.to_string(), p.name.clone(), p.entity.kind.to_string())
-            } else {
-                (String::new(), "Choose an entity".to_owned(), String::new())
-            };
-            let id = digest(&("record identifier", key, &value, &scope, &to));
-            let sources: Vec<_> = hit.sources.into_iter().collect();
-            let (source, account) = scope.unwrap_or_else(|| {
-                let source = if sources.is_empty() {
-                    "Observed records".into()
-                } else {
-                    sources.join(", ")
-                };
-                (source, String::new())
-            });
-            if !good(&source) || (!account.is_empty() && !good(&account)) {
-                continue;
-            }
-            let what = match key {
-                "channel_id" => "messages in channel",
-                "series" => "meetings in series",
-                "thread_id" => "messages in thread",
-                "tracker_id" => "records with tracker ID",
-                "file_address" => "records naming file",
-                _ => "records with link",
-            };
-            let mut sentence = format!("{count} {what} {value}");
-            if !account.is_empty() {
-                sentence.push_str(&format!(" · {source} · {account}"));
-            }
-            if !good(&sentence) {
-                continue;
-            }
-            out.push(Draft {
-                id,
-                count,
-                sources,
-                unclassified: false,
-                input: Interview {
-                    mode: Mode::Identifier,
-                    kind,
-                    name,
-                    sentence,
-                    to,
-                    from: account,
-                    answers: vec![key.into(), value, source],
-                    identifiers: vec![],
-                },
-            });
-        }
-        out.sort_by_key(|d| std::cmp::Reverse(d.count));
-        out
+    /// Check the exact set of records again at review. The browser supplies neither
+    /// the value nor its provenance.
+    pub fn review_identifier(&mut self, id: &str, entity: Option<&str>) -> Result<()> {
+        let records = self.records()?;
+        let item = self
+            .identifier_suggestions(&records, &self.identifier_targets()?)?
+            .into_iter()
+            .find(|s| s.id == id)
+            .context("The records changed. Review the current suggestions.")?;
+        let Some(entity) = entity else {
+            return self.append(&digest(&("ignore identifier", item.key)), None, "ignore");
+        };
+        self.add_identifier(entity, item.key)
+    }
+
+    pub fn add_identifier(&mut self, entity: &str, identifier: RecordIdentifier) -> Result<()> {
+        ensure!(!self.merged.contains_key(entity), "Use the current card");
+        let mut p = self.profiles.get(entity).context("Unknown entity")?.clone();
+        let kind = self
+            .schema
+            .kinds
+            .get(&p.entity.kind)
+            .context("Unknown kind")?;
+        validate(kind, std::iter::once(&identifier))?;
+        ensure!(
+            !p.identifiers.iter().any(|i| i.key == identifier),
+            "That identifier is already on the card"
+        );
+        p.identifiers.push(identifier.stated(self.now));
+        self.save_profile(p)
+    }
+
+    pub fn remove_identifier(
+        &mut self,
+        entity: &str,
+        previous: &ConfirmedIdentifier,
+    ) -> Result<()> {
+        ensure!(!self.merged.contains_key(entity), "Use the current card");
+        let mut p = self.profiles.get(entity).context("Unknown entity")?.clone();
+        let at = p
+            .identifiers
+            .iter()
+            .position(|key| key == previous)
+            .context("That identifier changed. Reopen the card.")?;
+        p.identifiers.remove(at);
+        self.save_profile(p)
     }
 }

@@ -45,13 +45,15 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
     await expect(detail).toContainText("0 records");
     expect(map("quiet")).toBe(1);
     expect(note()[0]).toMatchObject({ name: "Other", lines: [{ part: "next" }] });
-    const found = page.locator('[data-panel="world.found"] .prop > div');
-    for (const [words, count] of [[/5 messages.*C-harbor/, 5], [/3 meetings.*Harbor billing migration sync/, 3]] as const) {
-      const row = found.filter({ hasText: words });
-      await expect(row).toContainText(title);
-      await row.getByRole("button", { name: "Look" }).click();
+    const found = page.locator('[data-panel="world.found"] .identifier-review');
+    for (const [label, count] of [["Chat channel · C-harbor", 5], ["Meeting series · " + title + " sync", 3]] as const) {
+      const row = found.filter({ hasText: label });
+      await expect(row).toContainText(count + " records");
+      await row.getByRole("button", { name: "Look" }).click({ timeout: 15_000 });
       await expect(row.getByRole("heading", { name: /^Records · / })).toHaveText("Records · " + count);
-      await row.getByRole("button", { name: "Add" }).click();
+      await expect(detail).toContainText(count === 5 ? "0 records" : "5 records");
+      await row.getByRole("combobox").selectOption("harbor-billing-migration");
+      await row.getByRole("button", { name: "Confirm identifier" }).click();
       await expect(row).toHaveCount(0);
     }
     await expect(detail).toContainText("8 records");
@@ -70,17 +72,15 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
     expect(note()[0].name).toBe("Other");
 
     // A manually stated thread works even when it has a single message.
-    await page.getByRole("button", { name: "Add something" }).click();
-    const interview = page.locator('[data-panel="world.intake"]');
-    await interview.getByLabel("What are you adding?").selectOption("identifier");
-    await interview.getByLabel("Which entity?").selectOption("harbor-billing-migration");
-    await interview.getByLabel("Which record field?").selectOption("thread_id");
-    await interview.getByLabel("What is its exact value?").fill("task-0");
-    await interview.getByLabel("What is the source of this identifier?").fill("Invoice register");
-    await interview.getByRole("button", { name: "Save draft" }).click();
-    await expect(interview).toContainText("Invoice register");
-    await expect(detail).toContainText("3 records");
-    await interview.getByRole("button", { name: "Confirm" }).click();
+    await detail.getByRole("link", { name: /Open .*card/ }).click();
+    await identifiers.getByRole("button", { name: "Add identifier" }).click();
+    await identifiers.getByLabel("Identifier type").selectOption("thread_id");
+    await identifiers.getByLabel("Identifier value").fill("task-0");
+    await identifiers.getByLabel("Identifier source").fill("harbor-test");
+    await identifiers.getByLabel("Source account").fill("sam@example.org");
+    await identifiers.getByRole("button", { name: "Confirm identifier" }).click();
+    await expect(identifiers).toContainText("task-0");
+    await page.goto(world);
     await expect(detail).toContainText("4 records");
     expect(note()[0].name).toBe(title);
   } finally {

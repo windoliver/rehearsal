@@ -250,23 +250,6 @@ export function Relationship({
         )}
         <div className="portrait">
           <h2>{person || a.recent.length ? "Recent evidence" : "Your observations"}</h2>
-          {!!a.identifiers?.length && (
-            <section aria-label="Record identifiers" className="prop">
-              <h3>Record identifiers</h3>
-              {a.identifiers.map((field) => (
-                <div key={JSON.stringify(field.key)}>
-                  <span>
-                    <b>{field.key.value}</b>
-                    <small>{field.key.field.replaceAll("_", " ")} · {date(field.since)} · {[field.basis, field.key.source, field.key.account_id].filter(Boolean).join(" · ")}</small>
-                  </span>
-                  <button type="button" className="btn btn-s" disabled={intake.busy} aria-label={"Remove " + field.key.value}
-                    onClick={() => intake.act("unlinkidentifier", { entity: a.node.id, previous: field })}>
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </section>
-          )}
           {a.recent.slice(0, 2).map((event, n) => (
             <div className="source-line" key={n}>
               <small>

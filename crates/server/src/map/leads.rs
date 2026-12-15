@@ -194,11 +194,24 @@ impl<'a> Model<'a> {
         Ok(self.leads(s, i)?.iter().any(|l| l.id == id))
     }
 
-    /// One page of the records behind a lead, from 1.
+    /// One page of the records behind a lead or a pending identifier, from 1.
     pub fn behind(&self, s: &Shared, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
-        let lead = self.leads(s, i)?.into_iter().find(|l| l.id == id);
-        let lead = lead.context("This lead is no longer there")?;
-        Page::of(&lead.records, page, |e| {
+        let records = if let Some(lead) = self.leads(s, i)?.into_iter().find(|l| l.id == id) {
+            lead.records
+        } else {
+            // Recount as at confirmation. A stale review ID must not show a different
+            // account's records, even when the field and value are identical.
+            let mut suggestion = i
+                .identifier_suggestions(self.records, &i.identifier_targets()?)?
+                .into_iter()
+                .find(|item| item.id == id)
+                .context("This lead is no longer there")?;
+            suggestion
+                .records
+                .sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            suggestion.records
+        };
+        Page::of(&records, page, |e| {
             recent(i, e, &Part::Named, subject(e)).into_iter().next()
         })
     }
@@ -288,57 +301,27 @@ impl<'a> Model<'a> {
             .collect()
     }
 
-    /// The names and identifiers World already offers to add. "Look" on an
-    /// identifier must show only records with the value in the proposed field.
+    /// The names World already offers to add.
     fn recurring_names(&self, s: &Shared, i: &Intake<'_>, own: &[usize]) -> Result<Vec<Found<'a>>> {
         let stay = access::Stay::read(s)?;
-        let drafts = i.current_counts()?;
-        let mut fields = advisor::identifiers::Index::default();
-        for d in drafts.iter().filter(|d| d.input.mode == Mode::Identifier) {
-            fields.claim(
-                &d.input.answers[0],
-                &d.input.answers[1],
-                d.input.identifier_scope(),
-                &d.id,
-            );
-        }
-        let mut matching: HashMap<&str, Vec<&Event>> = HashMap::new();
         let mut named: HashMap<String, Vec<&'a Event>> = HashMap::new();
         for n in own {
-            for id in fields.owners(&self.records[*n]) {
-                matching.entry(id).or_default().push(&self.records[*n]);
-            }
             for name in names(&self.records[*n]) {
                 named.entry(name).or_default().push(&self.records[*n]);
             }
         }
+        let drafts = i.current_counts()?.into_iter();
         Ok(drafts
-            .iter()
             .map(|draft| {
-                let input = &draft.input;
-                let (name, why, records) = if input.mode == Mode::Identifier {
-                    (
-                        input.answers[1].clone(),
-                        input.sentence.clone(),
-                        matching.remove(draft.id.as_str()).unwrap_or_default(),
-                    )
-                } else {
-                    (
-                        input.name.clone(),
-                        format!("{}. No entity has this name.", input.sentence),
-                        named
-                            .get(&privacy::handle(&input.from))
-                            .cloned()
-                            .unwrap_or_default(),
-                    )
-                };
+                let records = named.get(&privacy::handle(&draft.input.from));
+                let records = records.cloned().unwrap_or_default();
                 Found {
-                    id: draft.id.clone(),
+                    id: draft.id,
                     kind: Kind::NotInWorld,
                     ends: vec![],
-                    name: Some(name),
+                    name: Some(draft.input.name),
                     count: draft.count,
-                    why,
+                    why: format!("{}. No entity has this name.", draft.input.sentence),
                     local: records.is_empty() || stay.here(&records),
                     records,
                 }
@@ -455,7 +438,7 @@ impl<'a> Model<'a> {
                 continue;
             }
             for (id, part) in parties {
-                if part.exchange(e) {
+                if part.evidence(e) {
                     out.entry(id).or_default().insert(title.clone());
                 }
             }

@@ -8,7 +8,20 @@ export interface Modelled {
   detail?: Text;
 }
 
+export interface Identifier {
+  field: Text;
+  value: Text;
+  source: Text;
+  account_id?: string;
+}
+
+export interface IdentifierSuggestion extends Identifier {
+  id: Text;
+  count: number;
+}
+
 export interface Kind {
+  identifierFields?: Text[];
   about?: string;
   attributes?: Array<{ label: string; value: string }>;
   notes?: Text[];
@@ -29,7 +42,6 @@ export interface Kinds {
 export interface Proposal {
   id?: Text;
   identifier?: string;
-  chooseField?: string;
   sources?: string[];
   name: Text;
   kind?: Text;
@@ -60,6 +72,8 @@ export interface LeadList {
 }
 
 export interface Found {
+  identifiers?: IdentifierSuggestion[];
+  targets?: Record<string, Text[]>;
   items: Proposal[];
   /** Merge proposals: the same thing twice. */
   merges: Proposal[];
@@ -96,7 +110,7 @@ export interface DraftRow {
   sub?: Text;
 }
 
-export type InterviewMode = "thing" | "kind" | "number" | "person" | "link" | "identifier";
+export type InterviewMode = "thing" | "kind" | "number" | "person" | "link";
 
 export interface PendingDraft {
   id: Text;
@@ -106,7 +120,7 @@ export interface PendingDraft {
     mode: InterviewMode;
     kind: string;
     answers: Text[];
-    identifiers?: { key: Text; value: Text; source: Text }[];
+    identifiers?: Identifier[];
     from: string;
     to: string;
   };
@@ -118,7 +132,6 @@ export interface PendingDraft {
 export interface Intake {
   folder?: Text;
   prompts?: Record<InterviewMode, Text[]>;
-  identifierFields?: { key: Text; label: Text; targets: string[] }[];
   pending?: PendingDraft[];
   messages: IntakeMessage[];
   /** The draft shown before anything is saved. */

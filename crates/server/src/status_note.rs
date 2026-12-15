@@ -91,15 +91,22 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = shared.now();
         let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
-        let mut index = advisor::identifiers::Index::native(&world);
+        let mut index = intake::identifiers::Index::new(&world.schema);
+        for entity in world.entities.values() {
+            index.add_entity(entity.id.as_str(), entity);
+        }
         for (id, keys) in &confirmed {
-            for entry in keys {
-                entry.key.claim(&mut index, id);
-            }
+            index.add(id, keys);
         }
         let note =
-            status_note::draft_with_bindings(db, &world, &TimeZone::system(), lines, now, &index)
-                .map_err(|e: Error| internal(e.to_string()))?;
+            status_note::draft_with_bindings(db, &world, &TimeZone::system(), lines, now, |e| {
+                index
+                    .named(e)
+                    .into_iter()
+                    .map(kernel::nouns::EntityId::new)
+                    .collect()
+            })
+            .map_err(|e: Error| internal(e.to_string()))?;
         Ok(Json(note).into_response())
     };
     match tokio::task::spawn_blocking(work).await {

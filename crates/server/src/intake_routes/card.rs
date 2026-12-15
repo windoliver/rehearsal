@@ -49,7 +49,7 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
     let records = i.records()?;
     let index = i.record_index();
     let local = super::access::local(s, i, &records, |n| {
-        index.owners(&records[n]).into_iter().collect()
+        index.named(&records[n]).into_iter().collect()
     })?;
     if !local.contains(id.as_str()) {
         return Ok(Access::Text);
@@ -179,13 +179,14 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
-    if !p.identifiers.is_empty() {
-        overview["identifiers"] = json!(p.identifiers);
-    }
     let statements = statements(&card, &stated_on(s, p)?, p);
     let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
     overview["attached"] = json!(attached);
     overview["statements"] = json!(statements);
+    overview["identifiers"] = json!(p.identifiers);
+    if let Some(kind) = i.schema.kinds.get(&p.entity.kind) {
+        overview["identifierFields"] = json!(intake::identifiers::fields(kind).collect::<Vec<_>>());
+    }
     if let Some(range) = &p.range {
         overview["estimate"] = json!(range);
     }
@@ -328,11 +329,9 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, String>, p: &Profile) -
             };
             json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
         });
-    let identifiers = p.identifiers.iter().map(|field| {
-        json!({
-            "then":field.text(), "grounding":"assumed", "at":day(field.since),
-            "basis":format!("Your statement · {}",field.basis.as_ref().unwrap_or(&field.key.source))
-        })
+    let identifiers = p.identifiers.iter().map(|entry| {
+        json!({"then":entry.text(), "grounding":"assumed",
+            "at":day(entry.since), "basis":format!("Your statement · {}", entry.key.source)})
     });
     held.chain(identifiers).chain(modelled).collect()
 }

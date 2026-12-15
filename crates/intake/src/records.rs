@@ -133,14 +133,12 @@ impl Intake<'_> {
             .collect();
         let automated = Automated::new(Senders::open(self.db)?.overrules()?);
         let mut counts = BTreeMap::new();
-        let mut identifiers = crate::identifiers::Counts::new(self);
         for e in self.records()? {
             if automated.is(&e) {
                 continue;
             }
             let mut seen = BTreeSet::new();
             let sources = sources(&e);
-            identifiers.see(&e, &sources);
             for speaker in crate::transcript::speakers(&e) {
                 if !known.contains(&speaker.key) {
                     counts.insert(
@@ -243,9 +241,9 @@ impl Intake<'_> {
                 kind: kind.map(|k| k.kind.to_string()).unwrap_or_default(),
                 sentence,
                 answers: vec![],
+                identifiers: vec![],
                 from: if c.turns > 0 { key } else { c.name },
                 to: String::new(),
-                identifiers: vec![],
             };
             let d = Draft {
                 id,
@@ -254,15 +252,6 @@ impl Intake<'_> {
                 unclassified: kind.is_none(),
                 sources: c.sources.into_iter().collect(),
             };
-            out.push(d);
-        }
-        out.extend(
-            identifiers
-                .drafts(self)
-                .into_iter()
-                .filter(|d| !matches!(log.get(&d.id), Some(None))),
-        );
-        for d in &out {
             if save
                 && log
                     .get(&d.id)
@@ -271,6 +260,7 @@ impl Intake<'_> {
             {
                 self.append(&d.id, Some(d.clone()), "count")?;
             }
+            out.push(d);
         }
         Ok(out)
     }

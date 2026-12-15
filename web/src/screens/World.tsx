@@ -1,8 +1,9 @@
+import { SuggestIdentifier } from "./RecordIdentifiers";
 import { KnowledgeMap } from "./KnowledgeMap";
 import { quietLabel } from "./EntityDetails";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
-import type { Found, FoundLead, Graph, GraphNode, Intake, Panel as PanelState, Proposal, WorldView } from "../view";
+import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState } from "react";
 import { AddPack } from "./AddPack";
 import { Interview, useIntake, type Start } from "./intake";
@@ -134,16 +135,9 @@ function WorldGraph({ g }: { g: Graph }) {
   );
 }
 
-type ProposalOptions = {
-  decide: (item: Proposal, label: string, entity?: string) => void;
-  look?: boolean;
-  nodes?: GraphNode[];
-  fields?: Intake["identifierFields"];
-};
+type Decide = (item: Proposal, label: string) => void;
 
-function ProposalRow({ it, decide, look, nodes = [], fields }: ProposalOptions & { it: Proposal }) {
-  const [target, setTarget] = useState("");
-  const targets = fields?.find((field) => field.key === it.chooseField)?.targets;
+function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look: boolean }) {
   const { button, behind } = useLook(it.id ?? "", it.name);
   return (
     <div>
@@ -152,25 +146,9 @@ function ProposalRow({ it, decide, look, nodes = [], fields }: ProposalOptions &
         {it.kind && ` · ${it.kind === "people/person" ? "person" : it.kind}`}
         {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
         <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
-        {it.chooseField && (
-          <label className="interview">
-            Tie these records to
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
-              <option value="">Choose an entity</option>
-              {targets?.map((id) => <option key={id} value={id}>{nodes.find((n) => n.id === id)?.name ?? id}</option>)}
-            </select>
-          </label>
-        )}
       </span>
       {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
-        <span className="actions">
-          {look && button}
-          {it.actions.map((label) => (
-            <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"}
-              disabled={label === "Add" && !!it.chooseField && !targets?.includes(target)}
-              onClick={() => decide(it, label, target || undefined)}>{label}</button>
-          ))}
-        </span>
+        <span className="actions">{look && button}{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
       ) : it.actions ? <Buttons labels={it.actions} /> : null}
       {behind}
     </div>
@@ -178,16 +156,16 @@ function ProposalRow({ it, decide, look, nodes = [], fields }: ProposalOptions &
 }
 
 /** `look`: a row opens the records behind it. */
-function Proposals({ items, ...options }: ProposalOptions & { items: Proposal[] }) {
+function Proposals({ items, decide, look = false }: { items: Proposal[]; decide: Decide; look?: boolean }) {
   return (
     <div className="prop">
-      {items.map((it) => <ProposalRow key={it.id ?? it.name} it={it} {...options} />)}
+      {items.map((it) => <ProposalRow key={it.id ?? it.name} it={it} decide={decide} look={look} />)}
     </div>
   );
 }
 
 const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
-const foundIn = (d: Found) => d.items.length + d.merges.length + d.unclassified.length + leadsOf(d);
+const foundIn = (d: Found) => d.items.length + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -203,10 +181,10 @@ export function World({ which }: { which: string }) {
     setStart(s);
     if (s) requestAnimationFrame(() => document.querySelector('[data-panel="world.intake"]')?.scrollIntoView({ block: "nearest" }));
   }
-  function decide(item: Proposal, label: string, entity?: string) {
+  function decide(item: Proposal, label: string) {
     if (label === "Define a kind") return open({ id: item.id, name: item.name });
     const action = label === "Add" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
-    void act(action, { id: item.id, entity: action === "confirm" ? entity : undefined });
+    void act(action, { id: item.id });
   }
   const vs = useView<WorldView>("world", undefined, which);
   const p = <T,>(f: (v: WorldView) => PanelState<T>) => pick(vs, f);
@@ -232,7 +210,7 @@ export function World({ which }: { which: string }) {
       {(d) => <>
         {start && notice}
         <Interview key={start?.draft?.id ?? start?.id ?? start?.lead ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
-          kinds={kinds.status === "ready" ? kinds.data.items.map((kind) => kind.name) : []}
+          kinds={kinds.status === "ready" ? kinds.data.items : []}
           intake={d} start={start} open={open} act={act} busy={busy}
           onConfirmed={(mode) => {
             if (guided && mode === "person") return navigate("/today?describe");
@@ -255,8 +233,7 @@ export function World({ which }: { which: string }) {
   const proposals = (
     <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
       {(d) => {
-        const names = d.items.length > 0 && <Proposals decide={decide} items={d.items} look nodes={leading.nodes}
-          fields={intake.status === "ready" ? intake.data.identifierFields : undefined} />;
+        const names = d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
         return (
           <>
             {/* With no lead there is one list of names, and it needs no heading. */}
@@ -265,6 +242,10 @@ export function World({ which }: { which: string }) {
               <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
             </>}
+            {d.identifiers?.map((suggestion) => (
+              <SuggestIdentifier key={suggestion.id} suggestion={suggestion} act={act} busy={busy}
+                targets={leading.nodes.filter((n) => d.targets?.[suggestion.field]?.includes(n.id))} />
+            ))}
             {d.merges.length > 0 && (
               <>
                 <div className="hr" />

@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use intake::Intake;
+use intake::identifiers;
 use kernel::nouns::{Event, Value};
 use kernel::schema::records::{EVENT, MESSAGE};
 
@@ -19,14 +20,16 @@ pub(super) enum Part<'e> {
     Invited,
     /// They speak in it, with these turns.
     Spoke(Vec<&'e str>),
+    /// A confirmed identifier says this message is about the entity.
+    Subject,
     /// The record names them some other way.
     Named,
 }
 
 impl Part<'_> {
-    /// An exchange with them. Being copied on a message is not one: its words are
-    /// someone else's, to someone else.
-    pub(super) fn exchange(&self, e: &Event) -> bool {
+    /// Evidence about the entity. Being copied on a message alone says nothing
+    /// about the recipient. An identified thread does give evidence about its subject.
+    pub(super) fn evidence(&self, e: &Event) -> bool {
         *self != Part::Named || e.kind.as_str() != MESSAGE
     }
 }
@@ -54,9 +57,10 @@ fn text<'e>(e: &'e Event, field: &str) -> Option<&'e str> {
 /// Every identifier of every entity. Merged entities are the one they were merged into.
 pub(super) struct Join<'a> {
     ids: BTreeMap<&'a str, &'a str>,
+    /// A record key can only match its own field, never a correspondent.
+    records: identifiers::Index<'a>,
     /// Who any key's value belongs to.
     any: Owners<'a>,
-    records: advisor::identifiers::Index<'a>,
     /// Who a value belongs to when a record holds it in a field named like the key.
     named: BTreeMap<&'a str, Owners<'a>>,
 }
@@ -65,8 +69,8 @@ impl<'a> Join<'a> {
     pub(super) fn new(i: &'a Intake) -> Join<'a> {
         let mut join = Join {
             ids: BTreeMap::new(),
-            any: Owners::new(),
             records: i.record_index(),
+            any: Owners::new(),
             named: BTreeMap::new(),
         };
         for (id, p) in &i.profiles {
@@ -75,7 +79,7 @@ impl<'a> Join<'a> {
             // Two entities can have one name, so a name identifies neither, as when World
             // looks for the same thing twice.
             let identifies = |(key, _): &(&String, &String)| {
-                !key.contains("name") && advisor::identifiers::label(key).is_none()
+                !key.contains("name") && !identifiers::supported(key)
             };
             for (key, value) in p.entity.keys.iter().filter(identifies) {
                 claim(&mut join.any, value, root);
@@ -131,8 +135,15 @@ impl<'a> Join<'a> {
         let named: BTreeSet<&str> = events
             .chain(ends.filter_map(|h| self.owner(&h)))
             .chain(fields)
-            .chain(self.records.owners(e))
             .collect();
+        for id in self.records.named(e) {
+            let part = if e.kind.as_str() == MESSAGE {
+                Part::Subject
+            } else {
+                Part::Named
+            };
+            found.entry(id).or_insert(part);
+        }
         for id in named {
             found.entry(id).or_insert(Part::Named);
         }

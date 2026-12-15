@@ -31,7 +31,6 @@
 #![forbid(unsafe_code)]
 
 pub mod delivery;
-pub mod identifiers;
 pub mod rehearse;
 pub mod runs;
 pub mod situations;
