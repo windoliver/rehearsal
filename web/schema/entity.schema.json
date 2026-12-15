@@ -112,6 +112,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "measure": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The name of the estimate `range` is for."
               }
             },
             "required": [
@@ -122,7 +129,8 @@
               "on",
               "chance",
               "unit",
-              "range"
+              "range",
+              "measure"
             ],
             "additionalProperties": false
           }
@@ -578,6 +586,10 @@
           "type": "string",
           "description": "The day of its last record as of the app's clock. Empty if it has none yet."
         },
+        "since": {
+          "type": "string",
+          "description": "The day its quiet counts from: its last record or, with none yet, the day you added it or last changed it. A quiet entity is quiet since this day."
+        },
         "sources": {
           "type": "array",
           "items": {
@@ -602,6 +614,7 @@
         "score",
         "totals",
         "last",
+        "since",
         "sources"
       ],
       "additionalProperties": false

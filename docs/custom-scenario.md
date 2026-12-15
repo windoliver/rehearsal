@@ -128,6 +128,8 @@ Ask your agent to copy [the data-only pack](../integrations/examples/fieldsite/)
 
 Keep the same namespace throughout the new files and update the manifest. Preserve the choice that injects a `question` event and the choice with `change: nothing` for the advisor. Make the kind’s numeric `estimate` attribute and behavior’s `reads` agree.
 
+The behavior’s `measure` names its estimate on the card, in Compare and in the ranking note. Write what it measures, such as `Upload time`. When the card has its own description, such as “Hours per upload”, that name is used instead.
+
 The sample intake starts at 2.5–7.5 hours with a best estimate of four. Intake pads each end by 10% of the width. This gives the same 2–8 bounds as the pack’s initial assumptions. Correcting the best estimate moves the simulated center. The spread still comes from the behavior file. Changing that spread requires an updated pack and replay.
 
 Update the [invented events and expected readings](../integrations/examples/fieldsite/fixtures/) and regenerate the expected run using the kernel’s `run_set` and `log_bytes`. The [fixture builder in the forms tests](../crates/forms/tests/pack.rs) shows how to compute the log for a chosen pack. Check that **World → Model settings → Packs** shows **Runs**, meaning the seeded run reproduced and the fixture checks passed. A real installation needs its own evidence before it earns a measured track record.

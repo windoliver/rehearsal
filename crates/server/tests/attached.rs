@@ -299,15 +299,19 @@ fn column<'a>(group: &'a Value, field: &str) -> Vec<&'a str> {
 fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
     let root = people("attached");
     world(&root);
-    let running = start_with(
-        &root,
-        vec![server::intake_routes::routes(ContextItems::Absent)],
-        vec![],
-    );
+    let clock = clock();
+    let routes = vec![
+        server::core_routes(),
+        server::intake_routes::routes(ContextItems::Absent),
+    ];
+    let running = start(options(&root, &clock).routes(routes));
     let file = running.info();
-    // The first read stores the YAML world, which the other stores refer to.
-    read(file, "/view/world");
     let (db, now) = (running.shared().db(), running.shared().now());
+    // The first read stores the YAML world, which the other stores refer to. It was
+    // added 90 days ago, so a project with no record since is quiet.
+    clock.set(now.plus(Span(-90 * 86_400)));
+    read(file, "/view/world");
+    clock.set(now);
     records(db, now);
     promises(db, now);
     forecasts(db, now);

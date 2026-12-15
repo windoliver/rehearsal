@@ -10,5 +10,5 @@ grounding: assumed
 on: [people/agenda_item]
 emits: [people/meeting_decided]
 settable: [chance]
-params: {chance: 0.4, delay: 3, unit: days}
+params: {chance: 0.4, delay: 3, unit: days, measure: Chance the item is decided}
 assumed: {param: chance, low: 0.1, best: 0.4, high: 0.7, sure: 0.6}

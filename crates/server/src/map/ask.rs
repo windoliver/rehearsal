@@ -98,7 +98,7 @@ pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Quiet,
         name: "quiet",
-        about: "Entities with nothing open and no record in the last `days`, 60 unless you say.",
+        about: "Entities with nothing open and no record in the last `days`, 60 unless you say. One with no record counts from the day you added it.",
         needs: &[],
         takes: &["days", "kind", "group", "limit"],
     },
@@ -655,7 +655,7 @@ impl<'m> Asked<'m, '_> {
         let days = self.ask.days.map_or(rank::QUIET_AFTER, i64::from);
         let cutoff = quiet_before(self.s.now(), days);
         self.list(
-            |n| is_quiet(&n.totals, &n.last, &cutoff),
+            |n| is_quiet(n.open, &n.since, &cutoff),
             Some(format!("Nothing open and no record in {days} days")),
         )
     }
