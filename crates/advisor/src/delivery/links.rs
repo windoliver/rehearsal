@@ -103,7 +103,10 @@ impl Delivery<'_> {
         let mut out = Linked::default();
         let mut all = templates.to_vec();
         all.extend(item_templates(templates));
-        let advisor = Advisor::new(self.db(), self.world(), all)?;
+        let mut advisor = Advisor::new(self.db(), self.world(), all)?;
+        if let Some(named) = self.identifiers {
+            advisor = advisor.with_identifiers(named);
+        }
         self.first_steps(&advisor, now, &mut out)?;
         self.items_due(hours, now, &mut out)?;
         out.passed = advisor.pass(now)?;

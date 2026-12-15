@@ -10,14 +10,19 @@
 //!   group, an ask counts only when it, or the message's first line, names or mentions
 //!   you; an ask to everyone does not.
 //! - Your first message in the conversation after their ask is `people/answered`.
+//! - A message you send in a team's channel, or to its list address, is
+//!   `people/team_asked` (issue #197), and not `people/message` to a member it mentions.
+//! - The first message in that conversation after it from anyone but you is
+//!   `people/team_replied`, whether or not you model who sent it. It names the asks it
+//!   answers.
 //!
 //! A message a machine sent is not read for an ask (issue #128), until you say its sender
-//! is a person.
+//! is a person, and is never a team's reply.
 //!
 //! A conversation is a thread and every thread above it, as the reply observer follows
-//! them. When either message names no thread, any message to the person, or from them,
-//! is taken instead. You are the account each record was read for, and the sender of each
-//! message you wrote.
+//! them. When either message names no thread, any message to the person, or from them, is
+//! taken instead, and for a team the next one in its channel or to its address. You are
+//! the account each record was read for, and the sender of each message you wrote.
 //!
 //! An ask is found by the rule in [`rule`], or, in a message the rule found none in, by a
 //! model through the gateway ([`Recognise`]). The pass never calls a model: the server's
@@ -46,10 +51,11 @@ use commitments::extract::Failed;
 use commitments::records::Record;
 use kernel::api::{LogId, Row, Store};
 use kernel::ledger::digest;
-use kernel::nouns::{EntityId, Event, EventId, EventType, Time, Value};
+use kernel::nouns::{EntityId, Event, EventId, EventType, KindId, Time, Value};
 use scoring::observe::{
-    Handles, Lines, MESSAGE, conversation, handle, is_from_self, recipients, sent_by,
+    Automated, Handles, Lines, MESSAGE, conversation, handle, is_from_self, recipients, sent_by,
 };
+use sources::files::automated::by_address;
 use store::Db;
 use store::rusqlite::{OptionalExtension, params};
 
@@ -67,8 +73,16 @@ pub const ANSWERED: &str = "people/answered";
 pub const SENT: &str = "people/message";
 /// They replied to a message of yours.
 pub const REPLIED: &str = "people/replied";
-/// The kind of entity the events are about.
+/// The kind of entity those events are about.
 pub const PERSON: &str = "people/person";
+/// You asked a team: a message you sent in its channel or to its list address.
+pub const TEAM_ASKED: &str = "people/team_asked";
+/// Someone on the team replied to it.
+pub const TEAM_REPLIED: &str = "people/team_replied";
+/// The kind of entity the last two are about.
+pub const TEAM: &str = "people/team";
+/// On a team's reply: the ids of the asks it answers, as JSON. It answers no other.
+pub const ANSWERS: &str = "answers";
 
 /// An ask at or above this is an event and an open item.
 pub const SURE: f64 = commitments::SURE;
@@ -187,9 +201,14 @@ fn messages(events: &[Event]) -> Vec<&Event> {
     out
 }
 
-/// An event this module wrote: one of the four, from the app's reading, naming a record.
+/// An event about a team.
+fn of_team(e: &Event) -> bool {
+    [TEAM_ASKED, TEAM_REPLIED].contains(&e.kind.as_str())
+}
+
+/// An event this module wrote: one of the six, from the app's reading, naming a record.
 fn ours(e: &Event) -> bool {
-    [ASKED_YOU, ANSWERED, SENT, REPLIED].contains(&e.kind.as_str())
+    ([ASKED_YOU, ANSWERED, SENT, REPLIED].contains(&e.kind.as_str()) || of_team(e))
         && text(e, "source") == Some(APP_READING)
         && e.fields.contains_key("record")
 }
@@ -199,6 +218,22 @@ fn event_id(kind: &str, record: &EventId, entities: &[EntityId]) -> EventId {
         "people-{}",
         &digest(&(kind, record.as_str(), entities))[..20]
     ))
+}
+
+/// Whether a machine wrote this message. A list puts its own headers on every message it
+/// carries, a person's too, so those marks say nothing of who wrote it: your word on the
+/// sender does, then their address.
+fn by_machine(e: &Event, automated: &Automated) -> bool {
+    if !matches!(
+        text(e, "automated_by"),
+        Some("List-Id" | "Precedence: list")
+    ) {
+        return automated.is(e);
+    }
+    let mut unmarked = e.clone();
+    unmarked.fields.remove("automated");
+    automated.is(&unmarked)
+        || (automated.is(e) && text(e, "sender_id").is_some_and(|s| by_address(s).is_some()))
 }
 
 /// What one reading for asks did.
@@ -299,6 +334,61 @@ impl Advisor<'_> {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// Whether the pass can read asks to teams: it can tell whose channel a record is in,
+    /// and the folder's pack states the events. A folder keeps the pack it was set up with.
+    fn reads_teams(&self) -> bool {
+        self.identifiers.is_some()
+            && self
+                .world
+                .schema
+                .kinds
+                .get(&KindId::new(TEAM))
+                .is_some_and(|k| {
+                    [TEAM_ASKED, TEAM_REPLIED]
+                        .iter()
+                        .all(|e| k.events.contains_key(&EventType::new(*e)))
+                })
+    }
+
+    fn is_team(&self, id: &EntityId) -> bool {
+        self.world
+            .entities
+            .get(id)
+            .is_some_and(|x| x.kind.as_str() == TEAM)
+    }
+
+    /// The addresses that reach a team: its mail or list address and its handle, never its
+    /// name. One that two cards give reaches neither.
+    fn team_addresses(&self) -> BTreeMap<String, EntityId> {
+        let mut owners: BTreeMap<String, BTreeSet<&EntityId>> = BTreeMap::new();
+        for entity in self.world.entities.values() {
+            for (key, value) in &entity.keys {
+                if matches!(key.rsplit(':').next(), Some("email" | "handle")) {
+                    owners.entry(handle(value)).or_default().insert(&entity.id);
+                }
+            }
+        }
+        owners
+            .into_iter()
+            .filter_map(
+                |(address, ids)| match ids.into_iter().collect::<Vec<_>>()[..] {
+                    [id] if self.is_team(id) => Some((address, id.clone())),
+                    _ => None,
+                },
+            )
+            .collect()
+    }
+
+    /// The teams whose channel a message is in, by its confirmed identifiers (#183).
+    fn teams_of_channel(&self, e: &Event) -> BTreeSet<EntityId> {
+        match &self.identifiers {
+            Some(named) if e.fields.contains_key("channel_id") => {
+                named(e).into_iter().filter(|id| self.is_team(id)).collect()
+            }
+            _ => BTreeSet::new(),
+        }
     }
 
     /// Read each new message from a person you model to you for an ask: by the rule, and
@@ -417,7 +507,9 @@ impl Advisor<'_> {
         self.recognise(&events, None, now)?;
         let known = readings(self.db)?;
         let dismissed = self.dismissed(&known)?;
-        let wanted = self.wanted(&events, &known, &dismissed);
+        let automated = commitments::records::automated(self.db)
+            .map_err(|e| super::Error::Store(e.to_string()))?;
+        let wanted = self.wanted(&events, &known, &dismissed, &automated);
         self.follow(&events, wanted, now)?;
         self.end_dismissed(&events, &known, &dismissed, now)
     }
@@ -445,28 +537,55 @@ impl Advisor<'_> {
         events: &[Event],
         known: &BTreeMap<String, Reading>,
         dismissed: &BTreeSet<String>,
+        automated: &Automated,
     ) -> Vec<Event> {
         struct M<'e> {
             e: &'e Event,
             mine: bool,
             from: Option<EntityId>,
             to: Vec<EntityId>,
+            /// It is in a team's channel: said to the team, and to no one it mentions.
+            in_channel: bool,
+            /// The teams it reaches, by channel or address.
+            teams: BTreeSet<EntityId>,
             conversation: BTreeSet<String>,
         }
         let handles = Handles::of_world(self.world);
         let lines = Lines::of(events);
-        let ms: Vec<M> = messages(events)
+        let messages = messages(events);
+        let teams = self.reads_teams();
+        let addresses = if teams {
+            self.team_addresses()
+        } else {
+            BTreeMap::new()
+        };
+        let you = You::of(messages.iter().copied());
+        let ms: Vec<M> = messages
             .into_iter()
-            .map(|e| M {
-                e,
-                mine: is_from_self(e),
-                from: self.person_sending(e, &handles),
-                to: if is_from_self(e) {
-                    self.people_to(e, &handles)
+            .map(|e| {
+                let mut reached = if teams {
+                    self.teams_of_channel(e)
                 } else {
-                    Vec::new()
-                },
-                conversation: conversation(e, &lines).into_iter().collect(),
+                    BTreeSet::new()
+                };
+                let in_channel = !reached.is_empty();
+                if !addresses.is_empty() {
+                    let to = recipients(e);
+                    reached.extend(to.iter().filter_map(|h| addresses.get(h)).cloned());
+                }
+                M {
+                    e,
+                    mine: is_from_self(e),
+                    from: self.person_sending(e, &handles),
+                    to: if is_from_self(e) {
+                        self.people_to(e, &handles)
+                    } else {
+                        Vec::new()
+                    },
+                    in_channel,
+                    teams: reached,
+                    conversation: conversation(e, &lines).into_iter().collect(),
+                }
             })
             .collect();
         // Both name a thread and share a conversation; or one names none.
@@ -477,6 +596,7 @@ impl Advisor<'_> {
                 !a.conversation.is_disjoint(&b.conversation)
             }
         };
+        let asked_teams = |m: &M| m.teams.iter().cloned().collect::<Vec<_>>();
         let mut out = Vec::new();
         let mut push = |kind: &str, m: &M, entities: Vec<EntityId>, extra: Vec<(&str, Value)>| {
             let mut fields = BTreeMap::from([
@@ -484,8 +604,16 @@ impl Advisor<'_> {
                 ("record".to_owned(), Value::Text(m.e.id.as_str().to_owned())),
             ]);
             fields.extend(extra.into_iter().map(|(k, v)| (k.to_owned(), v)));
+            let id = match fields.get(ANSWERS).and_then(Value::as_text) {
+                // A reply found to answer other asks than before is another event.
+                Some(asks) => EventId::new(format!(
+                    "people-{}",
+                    &digest(&(kind, m.e.id.as_str(), &entities, asks))[..20]
+                )),
+                None => event_id(kind, &m.e.id, &entities),
+            };
             out.push(Event {
-                id: event_id(kind, &m.e.id, &entities),
+                id,
                 kind: EventType::new(kind),
                 at: m.e.at,
                 recorded_at: m.e.at,
@@ -501,6 +629,9 @@ impl Advisor<'_> {
         // person.
         let mut waiting: BTreeMap<EntityId, Vec<usize>> = BTreeMap::new();
         let mut open: BTreeMap<EntityId, Vec<usize>> = BTreeMap::new();
+        // Your asks to teams waiting for a reply, by team, and the threads they are in.
+        let mut asked: BTreeMap<EntityId, Vec<usize>> = BTreeMap::new();
+        let mut threads: BTreeSet<&String> = BTreeSet::new();
         for (i, m) in ms.iter().enumerate() {
             if m.mine {
                 let mut answers = Vec::new();
@@ -514,18 +645,51 @@ impl Advisor<'_> {
                 if !answers.is_empty() {
                     push(ANSWERED, m, answers, Vec::new());
                 }
-                if !m.to.is_empty() {
+                if !m.to.is_empty() && !m.in_channel {
                     push(SENT, m, m.to.clone(), Vec::new());
                     for p in &m.to {
                         waiting.entry(p.clone()).or_default().push(i);
                     }
                 }
+                if !m.teams.is_empty() {
+                    push(TEAM_ASKED, m, asked_teams(m), Vec::new());
+                    for t in &m.teams {
+                        asked.entry(t.clone()).or_default().push(i);
+                    }
+                    threads.extend(&m.conversation);
+                }
                 continue;
+            }
+            // Only a message to a team, or in a thread you asked one in, can be its reply.
+            if (!m.teams.is_empty() || m.conversation.iter().any(|c| threads.contains(c)))
+                && !by_machine(m.e, automated)
+                && !text(m.e, "sender_id").is_some_and(|s| you.is(s))
+            {
+                let mut replied = Vec::new();
+                let mut answers = BTreeSet::new();
+                for (t, asks) in &mut asked {
+                    let before = asks.len();
+                    asks.retain(|&y| {
+                        let answered = together(&ms[y], m, m.teams.contains(t));
+                        if answered {
+                            answers.insert(event_id(TEAM_ASKED, &ms[y].e.id, &asked_teams(&ms[y])));
+                        }
+                        !answered
+                    });
+                    if asks.len() < before {
+                        replied.push(t.clone());
+                    }
+                }
+                if !replied.is_empty() {
+                    let asks: Vec<&str> = answers.iter().map(EventId::as_str).collect();
+                    let asks = serde_json::json!(asks).to_string();
+                    push(TEAM_REPLIED, m, replied, vec![(ANSWERS, Value::Text(asks))]);
+                }
             }
             let Some(p) = &m.from else { continue };
             if let Some(mine) = waiting.get_mut(p) {
                 let before = mine.len();
-                mine.retain(|&y| !together(&ms[y], m, true));
+                mine.retain(|&y| !together(&ms[y], m, !m.in_channel));
                 if mine.len() < before {
                     push(REPLIED, m, vec![p.clone()], Vec::new());
                 }
@@ -552,7 +716,7 @@ impl Advisor<'_> {
 
     /// Make the log hold what the records call for: add each event wanted that is not
     /// there, and take back each of ours that is no longer wanted. An event taken back is
-    /// not added again.
+    /// not added again, so one about a team stays while this pass cannot read teams.
     fn follow(&self, events: &[Event], wanted: Vec<Event>, now: Time) -> Result<()> {
         let have: BTreeMap<&EventId, &Event> = events
             .iter()
@@ -566,7 +730,11 @@ impl Advisor<'_> {
                 rows.push(e.clone());
             }
         }
-        for e in have.values().filter(|e| !ids.contains(&e.id)) {
+        let teams = self.reads_teams();
+        for e in have
+            .values()
+            .filter(|e| !ids.contains(&e.id) && (teams || !of_team(e)))
+        {
             let gone = EventId::new(format!("{}~gone", e.id));
             if !self.stored(&gone)? {
                 rows.push(Event {

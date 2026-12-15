@@ -338,6 +338,9 @@ pub enum FirstWording {
     ScoredOnEveryClose,
 }
 
+/// The entities a record's confirmed identifiers name.
+type Identifiers<'a> = Box<dyn Fn(&Event) -> Vec<EntityId> + 'a>;
+
 /// The advisor over a data folder and the world its packs make.
 pub struct Advisor<'a> {
     db: &'a Db,
@@ -345,6 +348,7 @@ pub struct Advisor<'a> {
     templates: Vec<Template>,
     classifier: Box<dyn Classify + 'a>,
     runs: Runs,
+    identifiers: Option<Identifiers<'a>>,
     example_seed: Option<u64>,
     nothing_at_deadline: bool,
     scored_on_every_close: bool,
@@ -361,6 +365,7 @@ impl<'a> Advisor<'a> {
             templates,
             classifier: Box::new(NoModel),
             runs: Runs::default(),
+            identifiers: None,
             example_seed: None,
             nothing_at_deadline: false,
             scored_on_every_close: false,
@@ -376,6 +381,14 @@ impl<'a> Advisor<'a> {
     /// derive their seeds independently from the situation identifier.
     pub fn with_example_seed(mut self, seed: u64) -> Self {
         self.example_seed = Some(seed);
+        self
+    }
+
+    /// How a record's confirmed identifiers name entities (issue #183), such as the team
+    /// whose channel it is in. With it the pass reads asks to teams and their replies;
+    /// without it, it adds none and takes none back.
+    pub fn with_identifiers(mut self, named: impl Fn(&Event) -> Vec<EntityId> + 'a) -> Advisor<'a> {
+        self.identifiers = Some(Box::new(named));
         self
     }
 
@@ -758,9 +771,23 @@ impl<'a> Advisor<'a> {
             });
             return;
         }
+        // The question each candidate is ranked on: the one weighed that its choice opens.
+        // A person's and a team's differ, and the first one's is the lead.
+        let ranked_on = |c: &Drafted| {
+            c.candidate.as_ref()?;
+            weights.keys().find_map(|key| {
+                let (question, outcome) = key.rsplit_once('/')?;
+                let question = c.forecast().find(|q| q.as_str() == question)?;
+                Some(runs::Lead {
+                    question: question.clone(),
+                    outcome: outcome.to_owned(),
+                })
+            })
+        };
+        let asked = ranked_on(played[0]);
         // When a single common outcome defines success, its share and interval
         // must describe the same outcome that the advisor is ranking.
-        let lead = weights.iter().next().and_then(|(key, weight)| {
+        let single = weights.iter().next().and_then(|(key, weight)| {
             let (question, outcome) = key.rsplit_once('/')?;
             (weights.len() == 1
                 && *weight > 0.0
@@ -772,14 +799,29 @@ impl<'a> Advisor<'a> {
                 outcome: outcome.to_owned(),
             })
         });
+        let lead = asked.or(single);
         let candidates = played
             .iter()
-            .filter_map(|c| c.candidate.as_ref())
-            .map(|c| runs::Candidate {
-                subject: c.subject.clone(),
-                rate: f64::from(c.replied) / f64::from(c.asks.max(1)),
+            .filter_map(|choice| {
+                let c = choice.candidate.as_ref()?;
+                let opens = self.world.schema.choices.get(&c.template);
+                let own = ranked_on(choice).map(|own| own.question).filter(|q| {
+                    lead.as_ref().is_none_or(|lead| lead.question != *q)
+                        || opens.is_none_or(|t| !t.opens.contains(q))
+                });
+                Some(runs::Candidate {
+                    subject: c.subject.clone(),
+                    rate: f64::from(c.replied) / f64::from(c.asks.max(1)),
+                    question: own,
+                })
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let weights = match &lead {
+            Some(lead) if !candidates.is_empty() => {
+                BTreeMap::from([(format!("{}/{}", lead.question, lead.outcome), 1.0)])
+            }
+            _ => weights,
+        };
         let ask = Ask {
             subject: s.subject.clone(),
             choices: played.iter().map(|c| c.template().clone()).collect(),
@@ -934,8 +976,7 @@ impl<'a> Advisor<'a> {
         now: Time,
     ) -> Result<Verdict> {
         let plan = runner.plan(job)?;
-        let setup = plan.frame.setup.digest();
-        let record = Record::of(&setup, ledger.track_record(&setup).as_ref());
+        let record = Record::under(&plan, ledger);
         let withheld = self.withheld(&plan, now)?;
         Ok(gate::verdict(shown, &record, withheld.as_deref()))
     }
@@ -945,10 +986,7 @@ impl<'a> Advisor<'a> {
     /// fidelity gate of package 3.5 is closed for them.
     fn withheld(&self, plan: &runs::Plan, now: Time) -> Result<Option<String>> {
         let voiced = plan
-            .frame
-            .setup
-            .behaviours
-            .iter()
+            .behaviours()
             .any(|b| b.form == forms::voice::VOICE.form);
         if !voiced {
             return Ok(None);

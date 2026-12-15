@@ -81,12 +81,16 @@ test("review people by kind and decide on a one-way address separately", async (
     await expect(button("Add as team")).toBeVisible();
     await expect(button("Add")).toHaveCount(0);
     await button("Add as team").click();
-    await expect(found).toHaveCount(0);
-    const final = await nodes();
-    expect(final).toHaveLength(7);
-    expect(final).toContainEqual(expect.objectContaining({
-      name: list, kind: "team", totals: expect.objectContaining({ records: 6 }),
-    }));
+    // A team can be known by its channel (#197), so the recurring one is offered to it.
+    const channel = found.getByRole("combobox", { name: "Tie chat channel to" });
+    await expect(channel.locator("option")).toHaveText(["Choose an entity", list + " · team"]);
+    const team = async () => (await nodes()).find((n: { name: string }) => n.name === list);
+    expect(await nodes()).toHaveLength(7);
+    expect(await team()).toMatchObject({ kind: "team", totals: { records: 6 } });
+    await channel.selectOption({ index: 1 });
+    await button("Confirm identifier").click();
+    await expect(channel).toHaveCount(0);
+    expect(await team()).toMatchObject({ totals: { records: 30 } });
   } finally {
     await page.close();
     cli(["down"]);

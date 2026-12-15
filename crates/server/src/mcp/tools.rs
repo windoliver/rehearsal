@@ -85,7 +85,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         );
         tool(
             "list_situations",
-            "List waiting situations and picks, or frame a situation in words: about one entity, or one ask put to two to four candidates.",
+            "List waiting situations and picks, or frame a situation in words: about one entity, or one ask put to two to four candidates, each a person or a team.",
             &["text", "about", "candidates"],
             &[],
         );

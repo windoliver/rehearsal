@@ -1,0 +1,73 @@
+{
+  "about": "An invented Slack channel, C0STORE, the storage team's, read once on Monday 2 March 2026 at noon. Sam (U0SAM) asks the channel about the shelf plan and names Maya (U0MAYA); a bot answers first in the thread, then Noor (U0NOOR), whom nobody models. Sam then asks a second thing that nobody answers, and Maya posts a lunch order in the channel. Each page is the part of the address the reader asks for and the reply it gets.",
+  "pages": [
+    [
+      "conversations.history?channel=C0STORE&limit=100",
+      {
+        "ok": true,
+        "messages": [
+          {
+            "type": "message",
+            "user": "U0MAYA",
+            "ts": "1772447400.000700",
+            "text": "Lunch order: one sandwich, please."
+          },
+          {
+            "type": "message",
+            "user": "U0SAM",
+            "ts": "1772446500.000600",
+            "text": "Does anyone have the key to the east store?"
+          },
+          {
+            "type": "message",
+            "user": "U0SAM",
+            "ts": "1772445600.000100",
+            "text": "Could someone check the shelf plan? <@U0MAYA> wrote the last one.",
+            "thread_ts": "1772445600.000100",
+            "reply_count": 2,
+            "latest_reply": "1772449200.000400"
+          }
+        ],
+        "has_more": false,
+        "response_metadata": { "next_cursor": "" }
+      }
+    ],
+    [
+      "conversations.replies?channel=C0STORE&ts=1772445600.000100&limit=100",
+      {
+        "ok": true,
+        "messages": [
+          {
+            "type": "message",
+            "user": "U0SAM",
+            "ts": "1772445600.000100",
+            "text": "Could someone check the shelf plan? <@U0MAYA> wrote the last one.",
+            "thread_ts": "1772445600.000100",
+            "reply_count": 2,
+            "latest_reply": "1772449200.000400"
+          },
+          {
+            "type": "message",
+            "subtype": "bot_message",
+            "bot_id": "B0HELP",
+            "user": "U0HELP",
+            "ts": "1772445660.000200",
+            "text": "Thanks for your message. The team usually answers within a day.",
+            "thread_ts": "1772445600.000100",
+            "parent_user_id": "U0SAM"
+          },
+          {
+            "type": "message",
+            "user": "U0NOOR",
+            "ts": "1772449200.000400",
+            "text": "Checked. The third shelf is off by one.",
+            "thread_ts": "1772445600.000100",
+            "parent_user_id": "U0SAM"
+          }
+        ],
+        "has_more": false,
+        "response_metadata": { "next_cursor": "" }
+      }
+    ]
+  ]
+}

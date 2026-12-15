@@ -56,8 +56,8 @@ pub struct Opened {
     pub why_not: Option<String>,
 }
 
-/// The person a choice asks, when a situation's choices ask different people
-/// (issue #134), and their own record: the asks you sent them whose reply window has
+/// The person or team a choice asks, when a situation's choices ask different ones
+/// (issues #134 and #197), and their own record: the asks you sent them whose reply window has
 /// passed, and how many they answered inside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Candidate {
@@ -75,8 +75,8 @@ pub struct Candidate {
 /// A drafted choice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drafted {
-    /// Its name among the situation's choices: its template, or `template@person` when
-    /// the choices ask different people.
+    /// Its name among the situation's choices: its template, or `template@entity` when
+    /// the choices ask different people or teams.
     pub choice: ChoiceTemplateId,
     /// What it does, in the template's words.
     pub about: String,

@@ -144,10 +144,7 @@ pub(super) fn linked(
         .filter(|s| s.unit == "hours")
         .map(|s| s.median);
     let model = plan
-        .frame
-        .setup
-        .behaviours
-        .iter()
+        .behaviours()
         .find(|b| b.behaviour.as_str().starts_with("people/reply"))?;
     let mut basis = format!("From Compare choices · {:?} timing", model.class);
     if let Some(&adjusted) = reply.shares.get("yes").filter(|&&x| x != share) {
@@ -156,7 +153,7 @@ pub(super) fn linked(
             percent(adjusted)
         ));
     }
-    if shown.lead.question == question.template && shown.lead.outcome == "yes" {
+    if *plan.ranked(index) == question.template && shown.lead.outcome == "yes" {
         basis.push_str(&format!(
             " · 80% interval {}–{}",
             percent(row.lead.low),

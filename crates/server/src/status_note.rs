@@ -16,6 +16,8 @@ use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::tz::TimeZone;
+use kernel::engine::World;
+use kernel::nouns::{EntityId, Event};
 
 use crate::situations::writing;
 use crate::{Route, RouteModule, Shared, wire};
@@ -49,11 +51,12 @@ fn lines(query: Option<&str>) -> Result<usize, Response> {
     }
 }
 
+/// The record identifiers confirmed on each card.
+pub(crate) type Bindings = Vec<(String, Vec<intake::world_import::ConfirmedIdentifier>)>;
+
 // Read the latest confirmed bindings only. Opening a full intake session
 // here would also process changed files, which a note must never do.
-fn bindings(
-    db: &store::Db,
-) -> anyhow::Result<Vec<(String, Vec<intake::world_import::ConfirmedIdentifier>)>> {
+pub(crate) fn bindings(db: &store::Db) -> anyhow::Result<Bindings> {
     let rows: Vec<(String, String)> = db.read_sql(|c| {
         if !c.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='intake_versions')",
@@ -77,6 +80,21 @@ fn bindings(
         .collect()
 }
 
+/// Who a record's identifiers name, by the entities' keys and the confirmed bindings.
+pub(crate) fn named<'a>(
+    world: &'a World,
+    confirmed: &'a Bindings,
+) -> impl Fn(&Event) -> Vec<EntityId> + 'a {
+    let mut index = intake::identifiers::Index::new(&world.schema);
+    for entity in world.entities.values() {
+        index.add_entity(entity.id.as_str(), entity);
+    }
+    for (id, keys) in confirmed {
+        index.add(id, keys);
+    }
+    move |e| index.named(e).into_iter().map(EntityId::new).collect()
+}
+
 /// `GET /status-note`.
 async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Response {
     let lines = match lines(query.as_deref()) {
@@ -91,22 +109,15 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = shared.now();
         let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
-        let mut index = intake::identifiers::Index::new(&world.schema);
-        for entity in world.entities.values() {
-            index.add_entity(entity.id.as_str(), entity);
-        }
-        for (id, keys) in &confirmed {
-            index.add(id, keys);
-        }
-        let note =
-            status_note::draft_with_bindings(db, &world, &TimeZone::system(), lines, now, |e| {
-                index
-                    .named(e)
-                    .into_iter()
-                    .map(kernel::nouns::EntityId::new)
-                    .collect()
-            })
-            .map_err(|e: Error| internal(e.to_string()))?;
+        let note = status_note::draft_with_bindings(
+            db,
+            &world,
+            &TimeZone::system(),
+            lines,
+            now,
+            named(&world, &confirmed),
+        )
+        .map_err(|e: Error| internal(e.to_string()))?;
         Ok(Json(note).into_response())
     };
     match tokio::task::spawn_blocking(work).await {
