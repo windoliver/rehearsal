@@ -1,5 +1,6 @@
 // #201: a screen writes every time through one formatter, in the reader's zone.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { howKnown } from "../src/screens/Connections";
 import { date, datedDay, day } from "../src/time";
 
 beforeEach(() => {
@@ -33,4 +34,10 @@ it("says the year only when it is not this one, unless the words are kept", () =
   expect(date("2027-01-02T20:00:00Z")).toBe("Sat 2 Jan 2027 12:00");
   // New Year's Eve in Los Angeles, the new year in UTC.
   expect(day("2027-01-01T04:30:00Z")).toBe("31 Dec");
+});
+
+it("keeps the day you gave a link, and writes when a record or a draft came in the reader's zone", () => {
+  expect(howKnown({ known: "confirmed", since: "2026-11-01T00:00:00Z" })).toBe("Confirmed by you · since 1 Nov");
+  expect(howKnown({ known: "observed", since: "2026-12-15T04:30:00Z" })).toBe("Seen in records, not confirmed as a relation · since 14 Dec");
+  expect(howKnown({ known: "assumed", since: "2026-12-15T04:30:00Z" })).toBe("Assumed, not confirmed · drafted 14 Dec");
 });

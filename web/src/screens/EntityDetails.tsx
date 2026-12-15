@@ -6,8 +6,8 @@ import { day } from "../time";
 import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Rich } from "../parts/Rich";
-import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
-import { linkLabel, recordName, shortLabel, since } from "./Connections";
+import type { Details, EntityView, GraphNode, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
+import { howKnown, linkLabel, recordName, shortLabel } from "./Connections";
 import { sentence } from "./decision/shared";
 
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
@@ -26,10 +26,6 @@ export const quietLabel = (n: Pick<GraphNode, "state" | "since">) =>
   n.state === "quiet" ? (n.since ? "Quiet since " + day(n.since) : "Quiet") : undefined;
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
 export const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
-
-/** How a link is known. A link only seen in records is never worded as a relation. */
-const known = (l: Linked) =>
-  line(l.known === "confirmed" ? "Confirmed by you" : "Seen in records, not confirmed as a relation", l.since && "since " + day(since(l)));
 
 export function Statements({ rows }: { rows: Statement[] }) {
   return rows.map((s, i) => (
@@ -140,17 +136,20 @@ function Pages<T>({ what, rows, per, children }: { what: string; rows: T[]; per:
   );
 }
 
-/** The records of an entity or a lead, by its part of the address: `entity/maya`. */
-export function Records({ of }: { of: string }) {
+/** The records of an entity or a lead, by its part of the address: `entity/maya`. With
+ * `other`, those of an entity that name both: what is behind a link. */
+export function Records({ of, other }: { of: string; other?: string }) {
   const [page, go] = useState(1);
-  const query = useCallback(() => "?page=" + page, [page]);
+  const query = useCallback(() => "?page=" + page + (other ? "&with=" + encodeURIComponent(other) : ""), [page, other]);
   const state = useView<RecordPage>(of + "/records", undefined, variant(), query);
   if (state.status === "loading") return <p role="status">Loading records…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const { total, pages, items } = state.view;
   return (
     <>
-      <h4>Records · {total.toLocaleString("en")}</h4>
+      <h4>
+        {other ? "Records that name both" : "Records"} · {total.toLocaleString("en")}
+      </h4>
       {total > 0 && <small>Newest first</small>}
       <Rows
         rows={items.map((r) => ({
@@ -208,7 +207,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
                 <Rows
                   rows={rows.map((l) => ({
                     text: (l.known === "observed" ? "↔ " : l.incoming ? "← " : "→ ") + line(shortLabel(l.name), linkLabel(l)),
-                    about: known(l),
+                    about: howKnown(l),
                   }))}
                 />
               )}

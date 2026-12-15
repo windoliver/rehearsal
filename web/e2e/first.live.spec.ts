@@ -1610,13 +1610,14 @@ test("a crowded map explains its limits and opens hidden links without leaving t
       prediction: "Will it land on time?", source: "demo-mail",
     }))}));
     execFileSync(BINARY, ["--data", folder, "intake", "import", file, "--apply"]);
-    await page.route("**/view/entity/maya", async route => {
+    await page.route(/\/view\/entity\/maya(\?|$)/, async route => {
       const response = await route.fetch();
       const view = await response.json();
       view.overview.links = [
         ...view.overview.links.slice(0,1),
         ...Array.from({length:8}, (_, i) => ({
           known:"observed", records:1, incoming:false, kind:"project", label:"1 shared record",
+          relation:"Seen together", about:"Both are named on the same records.", since:"2026-12-01T09:00:00Z", drawn:true,
           name:"Orchard " + i, id:"orchard-" + i,
         })),
       ];
@@ -1642,9 +1643,11 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     const filter = map.getByRole("button",{name:"Model links"});
     await filter.click();
     await expect(filter).toHaveAttribute("aria-pressed","false");
+    await expect(page).toHaveURL(/known=observed/);
     await expect(map.locator(".km-guide")).toContainText("2 of 8 connections");
     await expect(map.locator(".km-pin").filter({hasText:"Cedar"})).toHaveCount(0);
     await filter.click();
+    await expect(page).not.toHaveURL(/known=/);
     await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
     await page.setViewportSize({width:320,height:740});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
