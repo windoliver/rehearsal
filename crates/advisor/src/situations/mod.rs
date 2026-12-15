@@ -33,6 +33,7 @@
 pub mod asks;
 mod candidates;
 pub mod choices;
+mod confirmed;
 mod decide;
 pub mod detect;
 pub mod gate;
@@ -58,6 +59,7 @@ use crate::runs::{self, Ask, Runner, Runs, Shown};
 use crate::triggers::{self, DESCRIBED, Mode, Past, Stored, Template};
 
 pub use choices::{Candidate, Drafted, Opened, Role};
+pub use confirmed::{CONFIRMED, Confirmed, Goes, WITHDREW};
 pub use decide::{Cue, PlanRecord};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
@@ -355,6 +357,7 @@ impl<'a> Advisor<'a> {
     /// is never assigned to a choice, so the app asks.
     pub fn new(db: &'a Db, world: &'a World, templates: Vec<Template>) -> Result<Advisor<'a>> {
         tables::make(db)?;
+        confirmed::make(db)?;
         Ok(Advisor {
             db,
             world,
@@ -979,17 +982,26 @@ impl<'a> Advisor<'a> {
         if !s.state.pending() || s.taken.is_some() {
             return Ok(());
         }
-        let found: Vec<Event> = detect::candidates(s, self.world, events)
+        // A message that begins with the words of a draft you confirmed carries out that
+        // draft's choice. The classifier reads any other.
+        let carried = self.carried_out(s, events)?;
+        let mut found: Vec<Event> = detect::candidates(s, self.world, events)
             .into_iter()
+            .filter(|m| !carried.contains_key(&m.id))
             .cloned()
+            .chain(carried.values().map(|(m, _)| m.clone()))
             .collect();
+        found.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         for m in found {
             s.considered.push(m.id.clone());
-            let label = self
-                .classifier
-                .classify(&m, &s.choices)
-                .ok()
-                .and_then(|c| detect::assign(&c));
+            let label = match carried.get(&m.id) {
+                Some((_, i)) => Some(Label::Choice(*i)),
+                None => self
+                    .classifier
+                    .classify(&m, &s.choices)
+                    .ok()
+                    .and_then(|c| detect::assign(&c)),
+            };
             match label {
                 Some(Label::Choice(i)) if i < s.choices.len() => {
                     self.take_now(s, Some(i), By::Message, Some(&m), now)?;

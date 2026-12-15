@@ -7,6 +7,7 @@ mod files;
 pub mod identifiers;
 mod interview;
 pub mod methods;
+pub mod named;
 pub mod packs;
 mod records;
 pub mod transcript;

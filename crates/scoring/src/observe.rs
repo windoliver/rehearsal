@@ -34,7 +34,10 @@ pub const REPLY: &str = "scoring/reply";
 
 /// The reply observer's version. Raise it whenever what [`ReplyObserver`] reads, or how
 /// it reads it, changes: the set-up key names it, so the change starts a new track record.
-pub const REPLY_VERSION: &str = "1";
+///
+/// Version 2 passes over a message a machine sent (issue #234). A forecast opened under
+/// version 1 is still read as version 1 read it.
+pub const REPLY_VERSION: &str = "2";
 
 /// The envelope's type for a message (§10).
 pub const MESSAGE: &str = "message";
@@ -337,7 +340,8 @@ pub fn carriers<'e>(
 ///
 /// A message is in the conversation when its thread, or a thread above it, is one the
 /// question keeps, or one on its stimulus's line as stored now. A message that names no
-/// thread is in none. With no conversation, any message from the subject answers.
+/// thread is in none. With no conversation, any message from the subject answers. A
+/// message a machine sent, such as an out-of-office reply, answers nothing.
 pub struct ReplyObserver<'h> {
     pub subject: EntityId,
     pub opened: Time,
@@ -345,6 +349,8 @@ pub struct ReplyObserver<'h> {
     pub grace: Span,
     pub void_if: Vec<EventType>,
     pub handles: &'h Handles,
+    /// Which records a machine sent. None reads each as a reply, as version 1 did.
+    pub automated: Option<&'h Automated>,
     /// The record that opened the question, if the question names it.
     pub stimulus: Option<EventId>,
     /// The question's conversation, as it keeps it; empty for any.
@@ -356,7 +362,11 @@ pub struct ReplyObserver<'h> {
 }
 
 impl<'h> ReplyObserver<'h> {
-    pub fn for_question(q: &Question, handles: &'h Handles) -> ReplyObserver<'h> {
+    pub fn for_question(
+        q: &Question,
+        handles: &'h Handles,
+        automated: Option<&'h Automated>,
+    ) -> ReplyObserver<'h> {
         ReplyObserver {
             subject: q.subject.clone(),
             opened: q.opened,
@@ -364,6 +374,7 @@ impl<'h> ReplyObserver<'h> {
             grace: q.grace,
             void_if: q.void_if.iter().map(|v| v.event.clone()).collect(),
             handles,
+            automated,
             stimulus: q.stimulus.clone(),
             conversation: q.conversation.iter().cloned().collect(),
             unit_seconds: match &q.answer {
@@ -383,8 +394,11 @@ impl Observer for ReplyObserver<'_> {
             .filter(|e| self.opened < e.at && e.at <= self.due)
             .collect();
         window.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
-        let from =
-            |e: &&Event| e.kind.as_str() == MESSAGE && is_from(e, &self.subject, self.handles);
+        let from = |e: &&Event| {
+            e.kind.as_str() == MESSAGE
+                && is_from(e, &self.subject, self.handles)
+                && !self.automated.is_some_and(|a| a.is(e))
+        };
         let mut replies = window.iter().filter(|e| from(e) && !e.erased).copied();
         let reply = if self.conversation.is_empty() {
             replies.next()

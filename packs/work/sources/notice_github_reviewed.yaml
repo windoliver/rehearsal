@@ -1,0 +1,14 @@
+# A review on GitHub: someone approved the pull request or asked for changes on it.
+source: work/notice_github_reviewed
+about: GitHub's notice that a pull request was approved, or that changes were asked for on it
+event: work/reviewed
+mail:
+  From: '^notifications@github\.com$'
+  Subject: '^(?:Re: )?\[(?P<project>[^\]\s]+/[^\]\s]+)\] .*\((?:PR )?#(?P<number>[0-9]+)\)$'
+  Body: '(?m)^@?\S+ (?:approved|requested changes on) this pull request\.'
+join:
+  change: '{project}#{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+key: [change, Date]

@@ -260,6 +260,7 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .ask { font-size: var(--t-sm); }
 .ask p { margin: 0 0 var(--sp-4); }
 .ask .actions { gap: var(--sp-3); }
+.confirmed-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- compare ---------- */
 .cmp { width: 100%; min-width: 640px; border-collapse: collapse; font-size: var(--t-sm); table-layout: fixed; }

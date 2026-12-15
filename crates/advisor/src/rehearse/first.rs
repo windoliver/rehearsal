@@ -21,8 +21,7 @@
 
 use gateway::{Content, Gateway, Kind, Outcome, Prompt, Request, Tier};
 use kernel::ledger::digest;
-use kernel::nouns::{Change, ChoiceTemplateId, EntityId, EventId, SourceId, Time};
-use kernel::schema::ChoiceTemplate;
+use kernel::nouns::{ChoiceTemplateId, EntityId, EventId, SourceId, Time};
 use memory::Memory;
 use memory::voice::ForDraft;
 use schemars::JsonSchema;
@@ -30,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Channel, Error, Rehearse, Result, is_person, names};
 use crate::situations::Situation;
+use crate::situations::choices::writes_to_them;
 use crate::triggers;
 
 /// The prompt a first draft is written with.
@@ -101,12 +101,6 @@ pub struct FirstDraft {
     pub voice: Option<String>,
     /// Always [`WRITES`].
     pub commits: &'static str,
-}
-
-/// Whether a choice puts a message to them: it injects a pack's `message` or `question`.
-fn writes_to_them(c: &ChoiceTemplate) -> bool {
-    matches!(&c.change, Change::Inject(events)
-        if events.iter().any(|e| matches!(e.event.as_str().rsplit('/').next(), Some("message" | "question"))))
 }
 
 /// The seed of a situation's choice: the same for every door, so a second ask reads the
