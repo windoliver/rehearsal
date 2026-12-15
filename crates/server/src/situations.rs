@@ -523,7 +523,11 @@ fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
         let Some(_claim) = Working::claim(cx.db.root().to_path_buf(), &job) else {
             continue;
         };
-        runner.work(&job, || cx.now).map_err(|e| e.to_string())?;
+        crate::simulate::play(cx, &runner, &job)?;
+        if cx.stopping() {
+            // The next start's pass shows what was played, and plays the rest.
+            return Ok(());
+        }
         played = true;
     }
     if played || !passed.raised.is_empty() {

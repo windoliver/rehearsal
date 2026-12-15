@@ -4,6 +4,7 @@
 //! A registry is a list of modules. A package adds its own module to the list and edits
 //! no one else's (design §15, "How an agent builds one package").
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -16,6 +17,39 @@ pub struct JobContext<'a> {
     pub db: &'a Db,
     /// When this run started.
     pub now: Time,
+    stop: &'a dyn Fn() -> bool,
+    heard: Cell<bool>,
+}
+
+impl<'a> JobContext<'a> {
+    /// A run that is never asked to stop.
+    pub fn new(db: &'a Db, now: Time) -> JobContext<'a> {
+        JobContext::until(db, now, &|| false)
+    }
+
+    pub(crate) fn until(db: &'a Db, now: Time, stop: &'a dyn Fn() -> bool) -> JobContext<'a> {
+        JobContext {
+            db,
+            now,
+            stop,
+            heard: Cell::new(false),
+        }
+    }
+
+    /// True once the server is asked to stop. The server keeps its data folder until the
+    /// running job ends, so a job that can run for long asks between two pieces of its
+    /// work. On a yes it returns `Ok` and leaves the rest: a job that heard yes stays
+    /// due, and runs again at the next start.
+    pub fn stopping(&self) -> bool {
+        let stop = (self.stop)();
+        self.heard.set(self.heard.get() || stop);
+        stop
+    }
+
+    /// The job asked, and was told to stop.
+    pub(crate) fn heard_stop(&self) -> bool {
+        self.heard.get()
+    }
 }
 
 /// A scheduled job's work. An error is shown in `status` as the job's last error, so it
