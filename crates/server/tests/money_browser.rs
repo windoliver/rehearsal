@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use money_data::{add, money_folder, statement};
 use schedule::{Clock, ManualClock};
+use server::context_items::ContextItems;
 use store::Db;
 use support::t;
 
@@ -27,6 +28,7 @@ fn money_server() {
         server::decision::routes::<server::rehearse::Unwired>(),
         server::judge_routes::routes(),
         server::money::routes(),
+        server::intake_routes::routes(ContextItems::Absent),
     ]));
     let file = running.info().clone();
     let db = Db::open(&root).unwrap();

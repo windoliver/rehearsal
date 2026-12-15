@@ -9,6 +9,7 @@ import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
 import { Pager, partName, Statements } from "./EntityDetails";
 import { isTime, range, sentence } from "./decision/shared";
+import { moneyRange } from "../parts/money";
 
 export type Kind = Attached["type"];
 export type Tone = "fact" | "model" | "run";
@@ -133,13 +134,15 @@ function rows(g: Attached, bodies: Bodies): Row[] {
       }));
     case "forecasts":
       return g.items.map((f) => {
-        // A time is in words, as the Ledger writes it.
+        // Money is in its currency's format and a time in words, as the Ledger writes them.
         const said =
           f.said.shape === "outcomes"
             ? f.said.p + "%"
-            : f.said.shape === "number" && isTime(f.said.unit)
-              ? range(f.said.lo, f.said.hi, f.said.unit)
-              : `${f.said.lo} to ${f.said.hi} ${f.said.unit}`;
+            : f.said.shape === "decimal"
+              ? moneyRange(f.said.lo, f.said.hi, f.said.unit)
+              : isTime(f.said.unit)
+                ? range(f.said.lo, f.said.hi, f.said.unit)
+                : `${f.said.lo} to ${f.said.hi} ${f.said.unit}`;
         return {
           id: itemId(g.type, f.id),
           tone: "model",
