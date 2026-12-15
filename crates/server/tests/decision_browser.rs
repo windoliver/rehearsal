@@ -132,6 +132,35 @@ fn decision_server() {
         }
         let db = Db::open(&root).unwrap();
         match command.trim() {
+            "legacy claim" => {
+                use intake::methods::{Library, Origin, Source};
+                use kernel::api::{LogId, Row, Store};
+                use kernel::nouns::{Event, Value};
+                let now = clock.now();
+                let lib = Library::new(&db, now);
+                let rows = lib
+                    .draft(Source {
+                        name: "Earlier guide".into(),
+                        origin: Origin::Given,
+                        text: "Claim: Brief reminders help.".into(),
+                    })
+                    .unwrap();
+                // The old log stored an in-use belief with no tie field.
+                let accepted = lib.accept(&rows[0].id, &Default::default(), None).unwrap();
+                let mut old = serde_json::to_value(accepted).unwrap();
+                old["state"] = "in_use".into();
+                old.as_object_mut().unwrap().remove("tie");
+                let entry = serde_json::json!({"Statement":old});
+                let mut event = Event::draft(
+                    "methods/entry",
+                    now,
+                    vec![],
+                    [("entry".into(), Value::Text(entry.to_string()))].into(),
+                );
+                event.recorded_at = now;
+                db.append(LogId::Proposed, now, &[Row::Event(event)], None)
+                    .unwrap();
+            }
             "count" => (),
             "pause" => PAUSE.store(true, Ordering::Release),
             "resume" => PAUSE.store(false, Ordering::Release),

@@ -1,3 +1,4 @@
+import { shotTheme } from "./shotTheme";
 import { test as base, expect as check, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -73,6 +74,7 @@ test("a project without a common outcome can be reviewed without waiting for a n
     rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+const replyTiming = /how long until they reply/i;
 async function capture(page: Page, name: string) {
   const desktop = page.viewportSize()!;
   async function shot(label: string) {
@@ -84,11 +86,13 @@ async function capture(page: Page, name: string) {
       animations: "disabled",
     });
   }
-  await page.emulateMedia({ colorScheme: "light" });
-  await shot("light");
-  await page.emulateMedia({ colorScheme: "dark" });
-  await shot("dark");
-  await page.emulateMedia({ colorScheme: "light" });
+  if (process.env.DECISION_SHOTS) {
+    await shotTheme(page, "light");
+    await shot("light");
+    await shotTheme(page, "dark");
+    await shot("dark");
+    await shotTheme(page, "light");
+  }
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(width);
@@ -97,7 +101,7 @@ async function capture(page: Page, name: string) {
       await expect(bars).toHaveCount(3);
       for (const bar of await bars.all()) await expect(bar).toBeInViewport({ ratio: 1 });
       await expect(page.getByText("Your own record", { exact: true })).toBeInViewport();
-      const timing = page.locator(".cmp").getByText(/how many hours until/i);
+      const timing = page.locator(".cmp").getByText(replyTiming);
       await button(page, "Show other outcomes").click();
       await expect(timing).toBeVisible();
       await button(page, "Hide other outcomes").click();
@@ -235,7 +239,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(
     page
       .locator(".cmp tr")
-      .filter({ hasText: /how many hours until/i })
+      .filter({ hasText: replyTiming })
       .locator("small")
       .filter({ hasText: "80% interval ·" })
       .first(),
@@ -330,13 +334,84 @@ test("World reviews recalled statements as drafts before use", async ({ page, ch
   await methods.getByRole("button", { name: "Accept", exact: true }).first().click();
   await expect(methods).toContainText("Assumed belief");
   await page.reload();
+  await link(page, "Methods").click();
+  await expect(methods).toBeVisible();
   await expect(methods).toContainText("Assumed belief");
+  await expect(methods).toContainText("Methods only");
   await expect(methods).toContainText("Helped 0");
-  await capture(page, "world");
+  await expect(button(page, "Draft pack")).toHaveCount(0);
+  await capture(page, "claim-note");
+  await methods.locator(".point-list").getByText("Offer two dates.").click();
+  await methods.getByText("Edit mapping").click();
+  await methods.getByLabel("Pack template").selectOption("people/person_send_now");
+  await methods.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(methods).toContainText("Choice · Send now · People");
   await page.goto(new URL("/world/person/ann", page.url()).href);
   await expect(page.locator("main")).toContainText("0 untested");
   await expect(page.locator("main")).not.toContainText("A choice you passed over cited these rows");
+  await page.getByText("How this is modeled", { exact: true }).click();
+  await expect(page.getByLabel("Review with")).toContainText("Offer two dates.");
+  await expect(page.getByLabel("Review with")).not.toContainText("Date ranges help.");
   await capture(page, "entity");
+});
+
+test("older claims stay visible until reviewed and each choice starts with three matches", async ({ page, change }) => {
+  await change("legacy claim");
+  await button(page, "Describe a situation").click();
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Sort it").click();
+  await button(page, "Confirm and save").click();
+  await link(page, "Compare choices").first().click();
+  const take = page.locator('[data-panel="compare.take"]');
+  await take.getByText("Guidance used").click();
+  const compare = page.url();
+  await expect(take.getByRole("checkbox", { name: /Brief reminders/ })).toBeVisible();
+  const choose = take.getByRole("link", { name: "Choose where this claim applies" });
+  await expect(choose).toBeVisible();
+  await choose.click();
+  const methods = page.locator('[data-panel="world.methods"]');
+  await expect(methods).toContainText("all decisions");
+  await capture(page, "claim-tie");
+  await methods.getByLabel("Applies to").selectOption("person:cal");
+  await button(page, "Save tie").click();
+  await expect(methods).not.toContainText("all decisions");
+  await page.reload();
+  await expect(methods.getByLabel("Applies to")).toHaveValue("person:cal");
+  await button(page, "Add a method").click();
+  await page.getByLabel("Method name").fill("Review guide");
+  const claims = ["Dates help.", "A short ask helps.", "Examples help.", "Context helps.", "A spare day helps."];
+  await page.getByLabel("Text or recalled guidance").fill(claims.map((s) => "Claim: " + s).join("\n"));
+  await button(page, "Draft statements").click();
+  for (const [i, text] of claims.entries()) {
+    await methods.locator(".point-list").getByText(text, { exact: true }).click();
+    if (i < 3) await methods.getByLabel("Applies to").selectOption(
+      ["person:ann", "kind:people/person", "question:people/reply_after-v1"][i],
+    );
+    await button(page, "Accept").click();
+    await expect(methods.locator(".method")).toContainText("Helped 0");
+    if (i === 3) {
+      await methods.getByLabel("Applies to").selectOption("person:ann");
+      await button(page, "Save tie").click();
+      await expect(methods.locator(".method-head")).not.toContainText("Methods only");
+    }
+  }
+  await page.goto(compare);
+  await take.getByRole("radio", { name: /send them the message now/i }).check();
+  await take.getByText("Guidance used").click();
+  await expect(take.getByRole("checkbox")).toHaveCount(3);
+  await expect(page.locator(".cmp")).toContainText(replyTiming, { timeout: 180000 });
+  await capture(page, "claim-limit");
+  await take.getByRole("button", { name: "Show all" }).click();
+  await expect(take.getByRole("checkbox")).toHaveCount(4);
+  await expect(take).not.toContainText(/Brief reminders|spare day/);
+  await take.getByRole("checkbox", { name: /Context helps/ }).check();
+  await expect(take.getByRole("checkbox", { name: /Context helps/ })).toBeChecked();
+  await take.getByRole("radio", { name: /do nothing/i }).check();
+  await take.getByText("Guidance used").click();
+  await expect(take.getByRole("checkbox")).toHaveCount(3);
+  await expect(take.getByRole("button", { name: "Show all" })).toHaveCount(0);
+  await expect(take).not.toContainText("Examples help.");
+  await expect(take.locator('input[name="method"]:checked')).toHaveCount(0);
 });
 
 test("past evidence stays separate from a rehearsal and available while drafting", async ({ page, change }) => {

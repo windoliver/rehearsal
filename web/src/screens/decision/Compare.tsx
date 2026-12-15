@@ -32,6 +32,8 @@ import {
 import { MoneyPaths, type Money } from "./Money";
 import { RunMatrix } from "./StoryScene";
 
+const GUIDANCE_LIMIT = 3;
+
 export type Paths = { groups: { steps: string[]; runs: number; share: number; lead: number }[]; why?: string };
 type Shares = Record<string, number>;
 type Question = {
@@ -65,7 +67,7 @@ export type Comparison = Base & {
   verdict?: Verdict;
   withheld?: string;
   note?: string;
-  methods: { id: string; name: string; text: string; title: string; choices: string[] }[];
+  methods: { id: string; name: string; text: string; title: string; choices: string[]; legacy: boolean }[];
   progress?: {
     state: string;
     partial: boolean;
@@ -325,7 +327,7 @@ export function LiveCompare({ id }: { id: string }) {
   const { vs, data: v, busy, post, notice } = useRemote<Comparison>("/view/compare/" + key(id), true);
   // A polling refresh can briefly unmount the form. Keep explicit selections
   // scoped to this situation and choice, and submit only still-applicable IDs.
-  const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[] }>();
+  const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
   const [exploring, explore] = useState<{ id: string; choice: string }>();
   const selected =
     exploring?.id === id && v?.choices.some((c) => c.choice === exploring.choice) ? exploring.choice
@@ -499,6 +501,8 @@ export function LiveCompare({ id }: { id: string }) {
               const scope = id + "/" + c.choice;
               const checked = guidance?.for === scope ? guidance.ids : [];
               const methods = v.methods.filter((m) => m.choices.includes(c.choice));
+              const all = guidance?.for === scope && guidance.all;
+              const legacy = methods.find((m) => m.legacy);
               return (
                 <form
                   aria-label={sentence(c.about)}
@@ -548,7 +552,13 @@ export function LiveCompare({ id }: { id: string }) {
                           Check only what informed this choice. The ledger counts help or harm when a forecast is scored.
                           Checking a point leaves these runs unchanged.
                         </p>
-                        {methods.map((m) => (
+                        {legacy && (
+                          <p>
+                            Earlier claims still appear on all decisions.{" "}
+                            <Link href={"/world?methods=1&claim=" + key(legacy.id)}>Choose where this claim applies</Link>
+                          </p>
+                        )}
+                        {methods.slice(0, all ? undefined : GUIDANCE_LIMIT).map((m) => (
                           <label key={m.id}>
                             <input
                               type="checkbox"
@@ -559,6 +569,7 @@ export function LiveCompare({ id }: { id: string }) {
                                 remember({
                                   for: scope,
                                   open: true,
+                                  all,
                                   ids: e.target.checked ? [...checked, m.id] : checked.filter((id) => id !== m.id),
                                 })
                               }
@@ -566,6 +577,12 @@ export function LiveCompare({ id }: { id: string }) {
                             {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + m.text}
                           </label>
                         ))}
+                        {!all && methods.length > GUIDANCE_LIMIT && (
+                          <button type="button" className="btn btn-s"
+                            onClick={() => remember({ for: scope, open: true, all: true, ids: checked })}>
+                            Show all
+                          </button>
+                        )}
                       </details>
                     )}
                   </div>
