@@ -253,6 +253,8 @@ fn adding_a_person_reads_the_asks_already_stored_from_them() {
             "body_text":text})
     };
     let ask = "Can you check the trailer lights before Saturday?";
+    let mut old = said("7", "wren", false, ask);
+    old["source_ts"] = json!("2026-11-01T09:00:00Z");
     let receipt = post(
         "/ingest",
         json!({"source":"chat", "account_id":YOU, "records":[
@@ -262,6 +264,7 @@ fn adding_a_person_reads_the_asks_already_stored_from_them() {
             said("4", "ode", false, "The oars arrived."),
             said("5", "ode", false, ask),
             said("6", YOU, false, "Thanks, I saw it."),
+            old,
         ]}),
     );
     // Neither sender is in World, so no pass was due, and none is now.
@@ -277,7 +280,8 @@ fn adding_a_person_reads_the_asks_already_stored_from_them() {
         row.unwrap_or_else(|| panic!("{drafts}"))["id"].clone()
     };
     post("/intake", json!({"action":"confirm","id":draft("wren")}));
-    // Today counts the two messages Wren wrote: not the machine's, not yours, not Ode's.
+    // Today counts the two messages Wren wrote: not the machine's, not yours, not Ode's,
+    // and not one too old to be read for an ask.
     assert_eq!(pending(), 2);
     eventually("Today lists the ask Wren sent earlier", || {
         owed(file) == ["wren"] && pending() == 0

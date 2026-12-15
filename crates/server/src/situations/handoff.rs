@@ -112,8 +112,11 @@ pub(crate) fn people_added(shared: &Shared, added: &BTreeSet<EntityId>, stored: 
         return;
     };
     let handles = Handles::of_world(&world);
+    let now = shared.now();
     let theirs = |e: &&Event| {
         e.kind.as_str() == MESSAGE
+            // The pass does not read an older one for an ask (#235).
+            && now < e.at.plus(commitments::REVIEW_AFTER)
             && !automated.is(e)
             && sent_by(e, &handles).is_some_and(|id| added.contains(id))
     };
