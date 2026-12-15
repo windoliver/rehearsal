@@ -580,8 +580,11 @@ fn top_lists_the_most_important_with_why_and_its_filters_count_as_the_screen_doe
 fn quiet_lists_what_has_nothing_open_and_no_record_in_the_days_asked() {
     let w = World::new();
     let a = w.ask(&["quiet", "--kind", "supplier"], json!({"kind":"supplier"}));
-    assert_eq!(a["matched"], 3);
-    assert!(!ids(&a["entities"]).contains(&"kestrel"));
+    assert_eq!(
+        ids(&a["entities"]),
+        ["press"],
+        "a supplier with no record was added 30 days ago"
+    );
     let a = w.ask(
         &["quiet", "--kind", "supplier", "--days", "10"],
         json!({"kind":"supplier","days":10}),

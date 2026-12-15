@@ -378,7 +378,6 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await capture("tour-handoff", ".agent-import");
     await page.getByRole("link", { name: "World", exact: true }).click();
     const graph = panel(page, "world", "graph");
-    await graph.getByRole("switch", { name: "Show quiet entities" }).check();
     await expect(graph.locator(".relation-list")).toContainText("Maya → Cedar · Reviews");
     await expect(graph).toContainText("Cedar Mill");
     await expect(graph).toContainText("Adds delay");
@@ -596,6 +595,15 @@ test("the knowledge map walks from a dated message to a statement, model link an
   await hearJobs(page);
   await withLauncher(page, "map", async () => {
     await expect(page).toHaveURL(/\/world$/);
+    // #169. The demo was all added today, so nothing in it is quiet yet. Show Cedar as it
+    // will be after 60 days with no record, to see that hiding it changes no run.
+    await page.route((url) => url.pathname === "/view/world", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const n of json.panels.graph.data.nodes) if (n.id === "cedar") n.state = "quiet";
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
     const map = page.getByRole("region",{name:"Knowledge map"});
     const detail = map.getByRole("region",{name:"Selected context"});
     const select = (name:RegExp) => map.getByRole("button",{name}).first().click({timeout:5000});
@@ -608,7 +616,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect(detail).toContainText("When the draft was ready");
     await expect(detail).toContainText("Your statement");
     const quiet = map.getByRole("switch", { name: "Show quiet entities" });
-    await expect(map).toContainText("3 quiet entities hidden");
+    await expect(map).toContainText("1 quiet entity hidden");
     await quiet.check();
     await select(/Reviews.*Cedar/);
     await expect(detail).toContainText("medium");
@@ -631,12 +639,13 @@ test("the knowledge map walks from a dated message to a statement, model link an
     expect(full.shown.choices.length).toBeGreaterThan(1);
     expect(full.forecasts.data.rows.length).toBeGreaterThan(0);
     await quiet.uncheck();
-    await expect(map.locator(".relation-list")).toHaveCount(0);
+    await expect(map.locator(".relation-list")).not.toContainText("Maya → Cedar");
     await expect(detail).toContainText(/runs · done/);
     expect(await snapshot()).toEqual(full);
     await quiet.check();
     await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
     expect(await snapshot()).toEqual(full);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     // The desktop demo should expose both actions without scrolling inside a panel.
     const clipped = await detail.evaluate(el => {
       const edge = el.getBoundingClientRect().bottom;

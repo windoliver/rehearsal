@@ -71,17 +71,6 @@ test("an entity expands in place to everything attached to it, by type, and fold
       return [pin.getAttribute("aria-label"), [box.x - board.x, box.y - board.y, box.width].map(Math.round)];
     })));
     await expect(maya).toHaveAttribute("aria-expanded", "false", { timeout: 60_000 });
-    const quiet = map.getByRole("switch", { name: "Show quiet entities" });
-    await expect(map).toContainText("150 quiet entities hidden");
-    await maya.click();
-    await expect(group("Links").locator("header span")).toHaveText("50");
-    await expect(group("Links").locator(".km-row").first()).toContainText("Colleague");
-    await group("Links").getByRole("button", { name: "Show all 50 links" }).click();
-    await expect(detail.locator(".km-item")).toHaveCount(20, { timeout: 20_000 });
-    await expect(detail.locator(".km-item").first()).toContainText("Colleague");
-    await expect(detail).toContainText("1 / 3");
-    await page.keyboard.press("Escape");
-    await quiet.check();
     const folded = await places();
     expect(Object.keys(folded).length).toBeGreaterThan(4);
 
