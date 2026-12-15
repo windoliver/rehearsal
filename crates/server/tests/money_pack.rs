@@ -854,10 +854,13 @@ fn a_balance_question_opens_from_an_ofx_statement_and_settles_from_the_banks_lat
     assert!(
         units(&points[0], 4) >= units("5594.95", 4) && units(&points[4], 4) <= units("7469.20", 4)
     );
+    // It is the account's first balance, and still a month plays from it: the runs spread,
+    // and some cross the floor (#203).
+    assert!(units(&points[0], 4) < units(&points[4], 4), "{points:?}");
     let Distribution::Outcomes(p) = &under.distribution else {
         panic!("not named outcomes")
     };
-    assert!((0.0..1.0).contains(&p["yes"]), "{p:?}");
+    assert!(p["yes"] > 0.0 && p["yes"] < 1.0, "{p:?}");
     assert!(
         l.current(&on.id).is_none(),
         "nothing read past its due date yet: {:?}",
