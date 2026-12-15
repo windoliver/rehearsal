@@ -29,6 +29,38 @@
           "crowd": 12,
           "pairs": 500
         },
+        "importance": {
+          "about": "Each entity gets a score from 0 to 100, worked out on this machine from what is stored here. Nobody types it in and no model sets it. The highest scores come first in search and in lists. An entity's mark on the map grows with its score.",
+          "signals": [
+            {
+              "counts": "Open decisions about it, and open requests and promises with it",
+              "worth": 40,
+              "full": "5"
+            },
+            {
+              "counts": "Confirmed links, by their strength. A link that points to it counts for up to twice as much, by the score of what it comes from.",
+              "worth": 30,
+              "full": "10 strong links"
+            },
+            {
+              "counts": "Open forecasts about it",
+              "worth": 15,
+              "full": "5"
+            },
+            {
+              "counts": "Records in the last 30 days",
+              "worth": 15,
+              "full": "30"
+            }
+          ],
+          "limits": [
+            "Records alone, with nothing open, no forecast and no link behind them, count for a third.",
+            "Links to evidence count for the claim, not for the evidence. A pack can leave a kind of link out.",
+            "It ranks what needs a look in your world now. It does not measure anyone.",
+            "Activity is not closeness or influence.",
+            "A world with few records, links and open items gives a flat ranking, which says little."
+          ]
+        },
         "groups": [],
         "nodes": [],
         "links": [],

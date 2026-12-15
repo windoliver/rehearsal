@@ -1,7 +1,7 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
 // Choosing an entity expands it in place (#165): Attached.tsx draws what is attached.
-import { Fragment, useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { date, day } from "../time";
@@ -12,6 +12,7 @@ import type { Attached, EntityView, Graph, GraphNode, Known, Linked, MapAnswer, 
 import { attachment, Ring, visibleGroup, type Expanded } from "./Attached";
 import { recordName, sharedRecords, shortLabel, since } from "./Connections";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
+import { Importance, markSize } from "./Importance";
 import { leadWhy } from "./Leads";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
@@ -80,7 +81,9 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
     navigate(params.size ? "/world?" + params : "/world");
   }
   const words = query.trim().toLowerCase();
-  const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(words));
+  const matches = graph.nodes
+    .filter((n) => (n.name + " " + n.kind).toLowerCase().includes(words))
+    .sort((a, b) => a.place - b.place);
   function toggleQuiet() {
     if (showQuiet) {
       params.delete("quiet");
@@ -180,6 +183,7 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
           <span>Quiet means no records in 60 days and nothing open.</span>
         </div>
       )}
+      <Importance how={graph.importance} />
       {asks && answer?.status === "ready" && answer.data.ask === question && <Answer a={answer.data} byId={visible} />}
       {drawing}
       {answer && answer.status !== "ready" && (
@@ -306,6 +310,8 @@ type Pin = {
   provenance?: string;
   /** The id of the entity it stands for. Choosing the pin expands it. */
   entity?: string;
+  /** The score of that entity. Its mark is larger with a higher one. */
+  score?: number;
   quiet?: string;
 };
 
@@ -365,6 +371,7 @@ function MyConnections({ contacts, caps, hidden, onDraw }: {
       title: "Messages",
       label: name,
       quiet: quietLabel(contact),
+      score: contact.score,
       x,
       y: contact.state === "quiet" ? Math.min(y, 75) : y,
       symbol: "✉",
@@ -540,6 +547,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
     symbol: "◆",
     icon: kindIcon(focus.kind),
     entity: focus.id,
+    score: focus.score,
     body: (
       <EntityDetails view={v} caps={caps}>
         {connections}
@@ -645,6 +653,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       relation: l.known === "observed" ? "shared" : l.known === "assumed" ? l.relation + " (draft)" : l.relation,
       symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
       entity: l.id,
+      score: visible.get(l.id)!.score,
       body: (
         <>
           {linkBody(l, true)}
@@ -928,6 +937,7 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focu
   const reply = drawn.find((p) => p.id === "record1");
   if (source && reply) edges.push({ child: reply, parent: source });
   const at = drawn.find((p) => p.x === expanded?.x && p.y === expanded.y);
+  const right = drawn.find((p) => p.x > 60);
   function fold() {
     // Its cards are about to go, and the focus with them.
     plane.current?.querySelector<HTMLElement>(".km-pin[aria-expanded=true]")?.focus({ preventScroll: true });
@@ -980,8 +990,9 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focu
             key={p.id}
             className="km-pin"
             autoFocus={p.id === "focus" && focusPin}
-            style={{ left: p.x + "%", top: p.y + "%" }}
+            style={{ left: p.x + "%", top: p.y + "%", ...(p.score !== undefined && { "--size": markSize(p.score) + "px" }) } as CSSProperties}
             data-tone={p.tone}
+            data-score={p.score}
             data-quiet={p.quiet ? true : undefined}
             title={p.provenance}
             aria-description={[p.quiet, p.provenance].filter(Boolean).join(" ") || undefined}
@@ -1002,7 +1013,7 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focu
         ))}
       </div>
       {/* The right column starts under a linked entity drawn there, and under its "quiet since". */}
-      {expanded && <Ring {...expanded} fold={fold} clear={drawn.some((p) => p.x > 60) ? (drawn.some((p) => p.x > 60 && p.quiet) ? 158 : 142) : undefined} />}
+      {expanded && <Ring {...expanded} fold={fold} clear={right && (right.quiet ? 158 : 142) + Math.max(0, (markSize(right.score ?? 0) - 46) / 2)} />}
     </div>
   );
 }

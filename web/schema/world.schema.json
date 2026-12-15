@@ -201,6 +201,9 @@
         "caps": {
           "$ref": "#/definitions/MapCaps"
         },
+        "importance": {
+          "$ref": "#/definitions/Importance"
+        },
         "groups": {
           "type": "array",
           "items": {
@@ -250,6 +253,7 @@
         "description",
         "start",
         "caps",
+        "importance",
         "groups",
         "nodes",
         "links",
@@ -334,6 +338,53 @@
       ],
       "additionalProperties": false,
       "description": "How many of each thing a reader shows before it says how many more there are."
+    },
+    "Importance": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "$ref": "#/definitions/Text"
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "$ref": "#/definitions/Text"
+              },
+              "worth": {
+                "type": "number",
+                "minimum": 0,
+                "description": "The most it adds to the score."
+              },
+              "full": {
+                "$ref": "#/definitions/Text",
+                "description": "What it takes to add all of that."
+              }
+            },
+            "required": [
+              "counts",
+              "worth",
+              "full"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        }
+      },
+      "required": [
+        "about",
+        "signals",
+        "limits"
+      ],
+      "additionalProperties": false,
+      "description": "How the score works: what it counts and what it does not say. The server writes it."
     },
     "GraphGroup": {
       "type": "object",
@@ -429,6 +480,11 @@
           "minimum": 0,
           "maximum": 100
         },
+        "place": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Its place among them all by that score, from 1."
+        },
         "totals": {
           "$ref": "#/definitions/Totals"
         },
@@ -462,6 +518,7 @@
         "local",
         "state",
         "score",
+        "place",
         "totals",
         "last",
         "since",

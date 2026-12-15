@@ -390,6 +390,79 @@ fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
     assert_eq!(first, "arrivals");
 }
 
+/// Issue 167, points 2 and 9: a link counts for more when what it comes from matters more,
+/// and one order serves the map, a list and what is attached. Both offices run two berths.
+#[test]
+fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
+    let w = World::new(
+        "map-importance",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-1", "harbour/berth", &[("berth_no", "B1")], &[]),
+            ("berth-2", "harbour/berth", &[("berth_no", "B2")], &[]),
+            ("berth-3", "harbour/berth", &[("berth_no", "B3")], &[]),
+            ("office-a", "harbour/office", &[], &[]),
+            ("office-b", "harbour/office", &[], &[]),
+        ],
+    );
+    for (from, to) in [
+        ("berth-1", "office-a"),
+        ("berth-2", "office-b"),
+        ("berth-3", "office-a"),
+        ("berth-3", "office-b"),
+    ] {
+        let r = Relation {
+            kind: "harbour/run_by".into(),
+            from: from.into(),
+            to: to.into(),
+            since: t("2026-10-01T00:00:00Z"),
+            until: None,
+        };
+        w.running.shared().db().put_relation(&r, t(ADDED)).unwrap();
+    }
+    for _ in 0..30 {
+        w.saw("harbour/moored", LATELY, &["B2"], &[]);
+    }
+    let map = w.map();
+    let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
+    assert_eq!(
+        ["berth-1", "berth-2", "berth-3", "office-a", "office-b"].map(score),
+        // Berth 2 scores 18, so the link from it counts 1.18 times.
+        [3, 18, 6, 6, 7]
+    );
+    let mut nodes: Vec<&Value> = map["nodes"].as_array().unwrap().iter().collect();
+    nodes.sort_by_key(|n| n["place"].as_u64());
+    let ids = |rows: &[&Value]| -> Vec<String> {
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let order = ["berth-2", "office-b", "berth-3", "office-a", "berth-1"];
+    assert_eq!(ids(&nodes), order);
+    let (code, top) = send_json(w.running.info(), "GET", "/view/map?ask=top", &Value::Null);
+    assert_eq!(code, 200, "{top}");
+    let top = &top["data"]["entities"];
+    assert_eq!(
+        ids(&top.as_array().unwrap().iter().collect::<Vec<_>>()),
+        order
+    );
+    // Both links are as strong. The one to the office that matters more is first.
+    let card = w.card("berth-3");
+    let links = card["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["type"] == "links")
+        .unwrap()["items"]
+        .clone();
+    assert_eq!(
+        ids(&links.as_array().unwrap().iter().collect::<Vec<_>>()),
+        ["office-b", "office-a"]
+    );
+    w.running.stop();
+}
+
 /// A file that names what its pack does not declare is refused when the pack is added.
 #[test]
 fn a_pack_whose_map_file_is_wrong_is_not_installed() {
@@ -2116,6 +2189,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         repo("web/src/screens/KnowledgeMap.tsx"),
         repo("web/src/screens/Attached.tsx"),
         repo("web/src/screens/links.tsx"),
+        repo("web/src/screens/Importance.tsx"),
         repo("web/src/view/map.ts"),
     ];
     files.extend(
@@ -2242,6 +2316,8 @@ fn version_five_of_the_model_has_this_shape() {
         ("caps", fields(&map["caps"])),
         ("group", fields(&map["groups"][0])),
         ("node", fields(&map["nodes"][0])),
+        ("importance", fields(&map["importance"])),
+        ("signal", fields(&map["importance"]["signals"][0])),
         ("totals", fields(&map["nodes"][0]["totals"])),
         ("link", fields(&map["links"][0])),
     ]);
@@ -2264,6 +2340,7 @@ fn version_five_of_the_model_has_this_shape() {
                 "description",
                 "groups",
                 "hidden",
+                "importance",
                 "links",
                 "nodes",
                 "relations",
@@ -2298,10 +2375,12 @@ fn version_five_of_the_model_has_this_shape() {
         (
             "node",
             vec![
-                "col", "group", "id", "kind", "last", "local", "name", "row", "score", "scored",
-                "since", "sources", "state", "totals",
+                "col", "group", "id", "kind", "last", "local", "name", "place", "row", "score",
+                "scored", "since", "sources", "state", "totals",
             ],
         ),
+        ("importance", vec!["about", "limits", "signals"]),
+        ("signal", vec!["counts", "full", "worth"]),
         (
             "totals",
             vec![
