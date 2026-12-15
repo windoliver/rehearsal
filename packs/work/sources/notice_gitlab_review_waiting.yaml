@@ -1,0 +1,17 @@
+# Your change waiting on a named reviewer: GitLab says someone was added as a reviewer, and
+# that it wrote to you because you did it or because the change is assigned to you. For
+# any other reason the message does not say whose change it is, and it is not read. GitLab
+# sends mail about what you do yourself only when you turn that on in its settings.
+source: work/notice_gitlab_review_waiting
+about: GitLab's notice that a reviewer was added to your change; it names the change and the reviewer
+event: work/review_waiting
+mail:
+  Automated: '^X-GitLab-NotificationReason: (?:own_activity|assigned)$'
+  Body: '(?ms)^(?P<reviewer>[^\n]+?) was added as a reviewer\..*?https?://[^/\s]+/(?P<project>[^\s()]+?)/-/merge_requests/(?P<number>[0-9]+)'
+join:
+  change: '{project}!{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+  - {column: reviewer}
+key: [change, reviewer, Date]

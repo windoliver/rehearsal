@@ -205,7 +205,7 @@ impl Ingest<'_> {
 }
 
 /// The first `seen_via` line a record carries.
-pub(crate) fn first_line(e: &Event) -> Option<Line> {
+pub fn first_line(e: &Event) -> Option<Line> {
     let text = e.fields.get("seen_via").and_then(Value::as_text)?;
     let lines: Vec<Line> = serde_json::from_str(text).ok()?;
     lines.into_iter().next()
@@ -213,7 +213,7 @@ pub(crate) fn first_line(e: &Event) -> Option<Line> {
 
 /// The line of the message an event was read out of (#131, [`Ingest::derive`]), from the
 /// event's own. None for a message, or for an event that came by a line of its own.
-pub(crate) fn message_line(e: &Event) -> Option<Line> {
+pub fn message_line(e: &Event) -> Option<Line> {
     if is_record_type(&e.kind) {
         return None;
     }

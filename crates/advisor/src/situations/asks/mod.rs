@@ -11,13 +11,17 @@
 //!   you; an ask to everyone does not.
 //! - Your first message in the conversation after their ask is `people/answered`.
 //!
-//! A message a machine sent is not read for an ask (issue #128), until you say its sender
-//! is a person.
+//! A message a machine sent is not read for an ask (issue #128) and is none of the four
+//! events: an automatic reply is no reply and no answer (issue #234). Either changes once
+//! you say its sender is a person.
 //!
 //! A conversation is a thread and every thread above it, as the reply observer follows
 //! them. When either message names no thread, any message to the person, or from them,
 //! is taken instead. You are the account each record was read for, and the sender of each
 //! message you wrote.
+//!
+//! A message older than an item's review date when it is first read is not read for an ask
+//! either (issue #235): a first import of old mail lists and raises nothing.
 //!
 //! An ask is found by the rule in [`rule`], or, in a message the rule found none in, by a
 //! model through the gateway ([`Recognise`]). The pass never calls a model: the server's
@@ -48,7 +52,7 @@ use kernel::api::{LogId, Row, Store};
 use kernel::ledger::digest;
 use kernel::nouns::{EntityId, Event, EventId, EventType, Time, Value};
 use scoring::observe::{
-    Handles, Lines, MESSAGE, conversation, handle, is_from_self, recipients, sent_by,
+    Automated, Handles, Lines, MESSAGE, conversation, handle, is_from_self, recipients, sent_by,
 };
 use store::Db;
 use store::rusqlite::{OptionalExtension, params};
@@ -328,6 +332,11 @@ impl Advisor<'_> {
             if automated.is(e) || self.person_sending(e, &handles).is_none() {
                 continue;
             }
+            // Its ask would be past its review date, which ends an item with no date: old
+            // mail read for the first time asks nothing of you now (issue #235).
+            if now >= e.at.plus(commitments::REVIEW_AFTER) {
+                continue;
+            }
             let before = known.get(e.id.as_str());
             let waits_for_model =
                 before.is_some_and(|r| r.how == "rule" && !r.found && r.tries < TRIES);
@@ -417,7 +426,9 @@ impl Advisor<'_> {
         self.recognise(&events, None, now)?;
         let known = readings(self.db)?;
         let dismissed = self.dismissed(&known)?;
-        let wanted = self.wanted(&events, &known, &dismissed);
+        let automated = commitments::records::automated(self.db)
+            .map_err(|e| super::Error::Store(e.to_string()))?;
+        let wanted = self.wanted(&events, &known, &dismissed, &automated);
         self.follow(&events, wanted, now)?;
         self.end_dismissed(&events, &known, &dismissed, now)
     }
@@ -445,6 +456,7 @@ impl Advisor<'_> {
         events: &[Event],
         known: &BTreeMap<String, Reading>,
         dismissed: &BTreeSet<String>,
+        automated: &Automated,
     ) -> Vec<Event> {
         struct M<'e> {
             e: &'e Event,
@@ -457,6 +469,7 @@ impl Advisor<'_> {
         let lines = Lines::of(events);
         let ms: Vec<M> = messages(events)
             .into_iter()
+            .filter(|e| !automated.is(e))
             .map(|e| M {
                 e,
                 mine: is_from_self(e),

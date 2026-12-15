@@ -1,0 +1,14 @@
+# A merge on GitHub.
+source: work/notice_github_merged
+about: GitHub's notice that a pull request was merged
+event: work/merged
+mail:
+  From: '^notifications@github\.com$'
+  Subject: '^(?:Re: )?\[(?P<project>[^\]\s]+/[^\]\s]+)\] .*\((?:PR )?#(?P<number>[0-9]+)\)$'
+  Body: '(?m)^Merged #[0-9]+ into \S+\.'
+join:
+  change: '{project}#{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+key: [change, Date]

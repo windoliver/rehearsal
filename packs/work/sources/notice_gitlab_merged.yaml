@@ -1,0 +1,13 @@
+# A merge on GitLab.
+source: work/notice_gitlab_merged
+about: GitLab's notice that a change was merged
+event: work/merged
+mail:
+  Automated: '.'
+  Body: '(?ms)^Merge request ![0-9]+ was merged\b.*?https?://[^/\s]+/(?P<project>[^\s()]+?)/-/merge_requests/(?P<number>[0-9]+)'
+join:
+  change: '{project}!{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+key: [change, Date]

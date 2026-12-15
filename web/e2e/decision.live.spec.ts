@@ -111,7 +111,7 @@ async function capture(page: Page, name: string) {
       await expect(page.locator(".tl .glyph").last()).toBeVisible();
       await expect(page.locator('[data-panel="runs.tree"]')).not.toContainText("people/replied");
     }
-    if (width === 390 && ["today", "compare", "runs", "rehearse", "describe", "evidence", "draft-reference"].includes(name)) await shot("phone");
+    if (width === 390 && ["today", "compare", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft"].includes(name)) await shot("phone");
   }
   await page.setViewportSize(desktop);
 }
@@ -495,6 +495,54 @@ test("a send-now choice fills the draft box with a first draft to copy", async (
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(sendDraft);
   // Still no rehearsal: a draft is only a suggestion until you practise or copy it.
   expect(new URL(page.url()).searchParams.get("id")).toBeNull();
+});
+
+// #232: on a decision raised by a message, you confirm the exact words in the draft box
+// for your own agent to send. Editing them withdraws them, and they are still in the box
+// when you come back.
+test("a draft is confirmed for your agent to send, and editing it withdraws it", async ({ page, change }) => {
+  await change("ask");
+  await page.goto(new URL("/", page.url()).href);
+  await link(page, "Compare choices").first().click();
+  await page.getByRole("form", { name: /send them the message now/i }).getByRole("link", { name: "Rehearse" }).click();
+  const here = page.url();
+  const editor = page.getByLabel("Your draft");
+  const block = page.getByRole("region", { name: "Send with your agent" });
+  await expect(block).toContainText("for ann, as a reply in “Launch dates”");
+  await expect(block).toContainText("Rehearsal sends nothing.");
+
+  // A draft that still holds a placeholder.
+  await editor.fill("The launch dates are [dates].");
+  await button(page, "Confirm draft").click();
+  await expect(block.getByRole("alert")).toContainText("Fill in or remove [dates] first.");
+  await expect(block).not.toContainText("Confirmed for");
+
+  const words = "The launch dates are 4 and 11 May.";
+  await editor.fill(words);
+  await expect(block.getByRole("alert")).toHaveCount(0);
+  await button(page, "Confirm draft").click();
+  await expect(block.getByRole("status")).toContainText("Confirmed for ann");
+  await expect(button(page, "Confirm draft")).toHaveCount(0);
+  await capture(page, "confirmed-draft");
+  await page.goto(here);
+  await expect(editor).toHaveValue(words);
+  await expect(block.getByRole("status")).toContainText("Confirmed for ann");
+
+  // Practising empties the box and keeps what you confirmed, in full.
+  await button(page, "Practise draft").click();
+  await expect(page.locator(".msg.me").getByText(words, { exact: true })).toBeVisible();
+  await expect(block).toContainText(words);
+
+  await page.goto(here);
+  await expect(editor).toHaveValue(words);
+  await editor.press("End");
+  await editor.pressSequentially(" Sam");
+  await expect(block.getByRole("status")).toHaveCount(0);
+  await expect(button(page, "Confirm draft")).toBeEnabled();
+  await expect(editor).toHaveValue(words + " Sam");
+  await page.goto(here);
+  await expect(editor).not.toHaveValue(words);
+  await expect(block.getByRole("status")).toHaveCount(0);
 });
 
 test("Today offers editable examples for the selected subject without replacing my words", async ({ page, change }) => {

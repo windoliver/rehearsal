@@ -158,19 +158,20 @@ impl Intake<'_> {
         })?;
         known.extend(accounts.iter().map(|a| handle(a)));
         let mut counts = BTreeMap::new();
-        for e in self.records()? {
-            let sent = is_from_self(&e);
+        let records = self.records()?;
+        for e in &records {
+            let sent = is_from_self(e);
             if sent {
-                known.extend(author(&e));
+                known.extend(author(e));
             }
-            let sources = record_sources(&e, |account| {
+            let sources = record_sources(e, |account| {
                 known.insert(handle(account));
             });
-            if automated.is(&e) {
+            if automated.is(e) {
                 continue;
             }
             let mut seen = BTreeSet::new();
-            for speaker in crate::transcript::speakers(&e) {
+            for speaker in crate::transcript::speakers(e) {
                 if !known.contains(&speaker.key) {
                     counts.insert(
                         ("person", speaker.key),
@@ -184,7 +185,7 @@ impl Intake<'_> {
                     );
                 }
             }
-            let contact = correspondent(&e);
+            let contact = correspondent(e);
             for (key, kind) in [
                 ("contact", "person"),
                 ("name", "name"),
@@ -194,7 +195,7 @@ impl Intake<'_> {
                 ("counterparty", "merchant"),
             ] {
                 if key == "sender_id" && e.kind.as_str() == "message"
-                    || key == "sender_name" && author(&e).is_some()
+                    || key == "sender_name" && author(e).is_some()
                     || key.starts_with("sender") && sent
                 {
                     continue;
@@ -230,6 +231,22 @@ impl Intake<'_> {
         }
         let log = self.log()?;
         let mut out = vec![];
+        let keep = |d: &Draft| -> Result<()> {
+            let new = log
+                .get(&d.id)
+                .and_then(Option::as_ref)
+                .is_none_or(|old| digest(old) != digest(d));
+            if save && new {
+                self.append(&d.id, Some(d.clone()), "count")?;
+            }
+            Ok(())
+        };
+        for d in self.named(&records, &known) {
+            if !matches!(log.get(&d.id), Some(None)) {
+                keep(&d)?;
+                out.push(d);
+            }
+        }
         for ((category, key), c) in counts {
             // Even the last record can identify an earlier sender as you.
             if known.contains(&key) || (c.n < 2 && c.turns < 2) {
@@ -303,14 +320,7 @@ impl Intake<'_> {
                 unclassified: kind.is_none(),
                 sources: c.sources.into_iter().collect(),
             };
-            if save
-                && log
-                    .get(&d.id)
-                    .and_then(Option::as_ref)
-                    .is_none_or(|old| digest(old) != digest(&d))
-            {
-                self.append(&d.id, Some(d.clone()), "count")?;
-            }
+            keep(&d)?;
             out.push(d);
         }
         Ok(out)

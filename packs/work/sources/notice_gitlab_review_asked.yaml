@@ -1,0 +1,25 @@
+# GitLab's mail, in the words of its own public templates. GitLab sends from whatever
+# address the server is set up with, so these layouts read no address: a message is
+# GitLab's by the headers it puts on its mail, which the importer keeps as the reason the
+# message is a machine's (`Automated`). A self-hosted server needs nothing more. Mail read
+# by a route that gives no headers is read too once you say its sender is a machine, but
+# not this layout or notice_gitlab_review_waiting, which need the reason GitLab gives.
+#
+# A review asked of you: GitLab says it wrote because your review is requested, and the
+# message is one of the three it sends when a review is asked for. The change is named as
+# GitLab writes it, storage/atlas!42, from the address of its page. GitLab gives the same
+# reason when someone else is added to a change you already review.
+source: work/notice_gitlab_review_asked
+about: GitLab's notice that your review of a change is requested; it names the change and you
+event: work/review_asked
+mail:
+  Automated: '^X-GitLab-NotificationReason: review_requested$'
+  To: '^(?P<you>[^,\s]+)'
+  Body: '(?s)(?: was added as a reviewer\.| were added as reviewers\.| created a merge request: | requested a new review on ).*?https?://[^/\s]+/(?P<project>[^\s()]+?)/-/merge_requests/(?P<number>[0-9]+)'
+join:
+  change: '{project}!{number}'
+at: {column: Date, format: message}
+entities:
+  - {column: change}
+  - {column: you}
+key: [change, you, Date]
