@@ -8,6 +8,8 @@ Give Claude Code or Codex this request in the repository.
 
 ## Follow the decision
 
+[Watch one upload cross the mountains · 28s](media/demos/relay.md). In **Why the runs split**, each square is a completed run. Blue means the survey arrived on time. Open **Runs** and choose **Replay run** to follow a single upload. The highlighted step and the picture move together.
+
 `./start field` opens an isolated demo with the [invented world](../integrations/examples/fieldsite-world.json), [field guide](../integrations/examples/fieldsite-guide.txt) and [station pack](../integrations/examples/fieldsite/pack.yaml). The [offline tour](tour.html#thinking) shows the same story.
 
 1. **Inspect the link.** In **World**, select **North Relay** on Cedar Ridge’s map. The team suspects a shared link adds delay. The arrow is their assumption. Ask for queue times before modeling that effect.
@@ -63,7 +65,15 @@ The demo applies its invented file once in a fresh folder. Reapplying it would d
 
 </details>
 
-## A reproducible replay
+## Reproduce the three field videos
+
+Run `./start field` from this checkout. The [comparison](media/demos/field.md) and [replay](media/demos/relay.md) show the same four-hour assumption. **Start now** wins the simulated comparison with 57 of 80 uploads on time (71.3%). The app holds back its recommendation because it has no scored track record yet.
+
+For [feedback](media/demos/feedback.md), paste the [new log](../integrations/examples/fieldsite-observation.txt) into Sources as a record. Review the proposed seven hours in World. Save it and compare the four choices again. The simulation now records 42 of 120 on time (35%) for starting immediately. The earlier comparison keeps its original input.
+
+The isolated launcher uses seed `3363905197`. The comparison checks the paired score gap every 40 runs. The first result counts 960 runs in total, from four choices, 80 runs each and three sets of assumptions. Only the original assumptions contribute to the paired ranking. Clock times in a path depend on when you start.
+
+## Reproduce the 40-run lesson
 
 The [end-to-end test](../crates/cli/tests/fieldsite.rs) installs the pack, imports the station, runs all four choices, hands in the relay log through the local document route, confirms the revised estimate and reruns. It then checks the original result again.
 
@@ -74,7 +84,7 @@ The [end-to-end test](../crates/cli/tests/fieldsite.rs) installs the pack, impor
 | Wait for more samples | In three hours | 14 of 40 | 0 of 40 |
 | Skip this window | No upload | 0 of 40 | 0 of 40 |
 
-The table uses 40 runs per choice and seed 17. Each run set also tests two alternative values for the weakest input, for 480 runs total. The browser uses its own seed and run count. These are simulated results for fictional data.
+The table uses 40 runs per choice and seed 17. Each run set also tests two alternative values for the weakest input, for 480 runs total. This smaller example powers **How Rehearsal thinks**. The live field comparison above uses a different seed and adapts the run count. These are simulated results for fictional data.
 
 To reproduce the table, run `cargo test --locked -p cli --test fieldsite`. To inspect the same calculation yourself, set `folder` to the temporary data folder printed by `./start field`. Run the command once before saving the new estimate and again after saving it.
 

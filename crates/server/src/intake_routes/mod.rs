@@ -191,7 +191,14 @@ fn change<D: crate::remember::Door>(
                 out["entity"] = json!(entity);
             }
         }
-        Action::Ignore { id } => i.ignore(&id)?,
+        Action::Ignore { id } => {
+            let records = i.records()?;
+            if crate::map::read(s, i, &records)?.is_lead(s, i, &id)? {
+                i.ignore_lead(&id)?;
+            } else {
+                i.ignore(&id)?;
+            }
+        }
         Action::Merge { id } => {
             i.merge(&id)?;
         }
@@ -230,7 +237,7 @@ fn change<D: crate::remember::Door>(
                 ensure!(
                     crate::decision::attention::list(s.db(), s.now(), Some(&entity), &[])?
                         .iter()
-                        .any(|n| &n.token == token),
+                        .any(|n| !n.reviewed && &n.token == token),
                     "The source changed. Reopen the card and check the latest evidence."
                 );
             }

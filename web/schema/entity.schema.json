@@ -217,7 +217,7 @@
         },
         "why": {
           "$ref": "#/definitions/Text",
-          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 links point to it.\""
+          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 outgoing links.\""
         },
         "details": {
           "$ref": "#/definitions/Details"

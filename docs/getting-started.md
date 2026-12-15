@@ -6,7 +6,7 @@ Rehearsal helps you understand people, projects and other things you track, noti
 
 In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent starts with relevant details you’ve already shared in this chat. It previews them before saving. [Import a source and extend the map](import-and-extend.md) · [See the commands](../integrations/README.md#commands)
 
-[![The first screen offers your agent chat, a file, a connected thread or a sample above a five-step example.](media/demos/first-decision.png)](media/demos/README.md)
+[![Today lets you describe a decision, bring in a conversation or try a sample.](media/demos/first-decision.png)](media/demos/README.md)
 
 <details>
 <summary>What happens after I ask?</summary>
@@ -31,12 +31,19 @@ Choose a person, project or other entity on the map to see everything attached t
 
 [![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 
-Blue nodes show records and topics. Orange links show model assumptions. Green nodes show the decision and results. Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.
+Blue nodes show records and topics. Model links show assumptions. Green nodes show the decision and results. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
+
+**Keep a decision with its project.** Tell your agent “Compare how to ask Maya about section two and file the decision under Cedar.” For a project and person already in your folder, the command is `rehearsal recommend "Should I ask Maya to review section two?" --about maya --project cedar`. Maya is the person in the comparison. Cedar is the heading in your weekly status note after you choose. Rehearsal sends nothing.
+
+**Why did this rank first?** The map weighs open decisions, requests, forecasts, recent records and the strength of confirmed dependencies at either end of an arrow. Sharing a record alone adds no dependency weight. In `./start case`, one source supports the hypothesis and another challenges it. Both links raise the hypothesis’s rank. Citing a source doesn’t raise the source’s rank. The rank helps you decide what to inspect first. It says nothing about whether the hypothesis is true.
+
+Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.
 
 ### Understand one subject or review a change
 
 > Show me what we know about Cedar Mill, what changed and what matters for the next delivery. Cite the sources, flag assumptions and suggest one next step. Skip simulation.
 
+- **World → Found in your records.** Besides recurring names, it lists two people or things on three or more records with no link, subjects and files that recur, and whatever much rests on with nothing said lately. Each is worth a look and is not a fact. **Look** opens the records behind it. Drafting adds nothing until you confirm.
 - **World → open a card.** Set **My goal** to change the advice. Open **How this is modeled** for the active method, inputs and limits. Correct a statement, estimate or outgoing connection from the card.
 - **Today → What changed.** In the sample folder, paste `Packing time: 25 minutes per crate` as a record in **Sources**. Review the proposed change from 20. Try a new record with 39 to see an alert outside the range. Acknowledging the alert leaves the estimate alone.
 - **World → Methods.** Give your agent an article or policy. Check the extracted points against their passages and edit the suggested mapping before accepting. In an eligible comparison, use **Change goal** to rerun the choices against a different outcome.
@@ -57,6 +64,16 @@ The demo uses a separate temporary folder and two invented messages. You can ask
 
 **Just looking?** Ask “Open the Rehearsal tour” or open [docs/tour.html](tour.html) from the checkout. The seven stories, [interactive map](tour.html#loop) and command guide work offline, with no build.
 
+### Replay a recording in the app
+
+Ask your agent **“Run the guided personal example from the demo gallery.”** The [gallery](media/demos/README.md) lists the command for each story.
+
+- **Explore freely** with `./start demo`. It opens Maya’s two-message example. Change a choice or inspect the map at your own pace. The folder stays open.
+- **Watch a guided replay** with `./start replay personal`. A script opens Chromium and walks through all four invented conversations, seven sent messages and one choice. It closes the temporary example when finished. The [build tools](#build-tools) are required. The launcher installs Playwright Chromium if needed.
+- **Compare the runs** with the [recordings](media/demos/README.md). In this checkout, the isolated Maya example repeats the same 45% tie. The field example repeats 57 on-time uploads in 80 runs when starting now. Personal decisions draw a new sample. The 80% interval describes uncertainty in one estimate. It does not promise where a second estimate will land. A clear simulated lead can still lack the scored history required for a recommendation.
+
+The guided chat uses stored sample replies. Your own folder needs a connected model and a successful reliability check to simulate personal replies. Without those, you can still draft and inspect evidence.
+
 ### Maya’s decision
 
 1. In **Today**, find Maya’s review request and choose **Compare choices**. A new folder has no track record, so the app can hold back a recommendation. You can still compare.
@@ -66,9 +83,11 @@ The demo uses a separate temporary folder and two invented messages. You can ask
 
 [![One captured simulation. Both message options tie at 45% of runs with a reply. The recommendation is held back.](../web/shots/live/tour-compare-light.png)](tour.html#review/2)
 
-This is one run of the demo. The percentages are shares of simulated outcomes. They can change when you run it again.
+Both messages got a reply in 18 of 40 simulated runs. The demo repeats those draws so you can check the recording. Your own comparisons use fresh draws.
 
 ### Try another story
+
+**[Practise a live chat · 28s](media/demos/chat.md)** shows a simulated reply and a follow-up. Open a person’s card and choose **Rehearse**. Use **Ask about** for past messages or **Talk to** for private practice. [Chat commands and model requirements](../integrations/README.md#practise-a-conversation)
 
 Try [a custom field station](custom-scenario.md) with `./start field`, or [an approved sequence of new messages](connector-watch.md). For a supplier update that is already waiting for review, run `./start updates`. Open **Packing time** in Today. The source reports 25 minutes per crate. Confirm the estimate or enter a correction and inspect the change log.
 

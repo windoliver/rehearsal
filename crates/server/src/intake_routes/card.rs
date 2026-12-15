@@ -60,7 +60,7 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
 }
 
 /// The page a query asks for: `page=N`, from 1.
-pub(super) fn page(query: Option<&str>) -> Result<usize> {
+pub(crate) fn page(query: Option<&str>) -> Result<usize> {
     let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
     page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))
 }
@@ -221,7 +221,13 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
             crate::decision::attention::list(s.db(), s.now(), Some(p.entity.id.as_str()), &[])?
                 .first()
     {
-        overview["update"] = json!(note);
+        if note.reviewed {
+            if let Some(recent) = overview["recent"].as_array_mut() {
+                recent.insert(0, note.reading());
+            }
+        } else {
+            overview["update"] = json!(note);
+        }
     }
     card["overview"] = overview;
     Ok(card)

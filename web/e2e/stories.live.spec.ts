@@ -1,5 +1,6 @@
 // Recreate the tour's policy and packing stories in an isolated checkout demo.
 // TOUR_SHOTS=1 additionally saves the displays that the offline guide references.
+import { shotTheme } from "./shotTheme";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -19,13 +20,13 @@ async function capture(page: Page, name: string, selector: string) {
   if (!process.env.TOUR_SHOTS) return;
   await page.evaluate(() => document.fonts.ready);
   for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
+    await shotTheme(page, colorScheme);
     await page.locator(selector).screenshot({
       path: join(root, "web/shots/live", `tour-${name}-${colorScheme}.png`),
       animations: "disabled",
     });
   }
-  await page.emulateMedia({ colorScheme: "light" });
+  await shotTheme(page, "light");
 }
 
 test("tour replay connects the policy, evidence, choice and a supplier correction", async ({ page }) => {
@@ -76,6 +77,7 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     await capture(page, "policy-file", '[data-panel="sources.inbox"]');
     await route.selectOption("method");
     await expect(inbox).toContainText("4 draft method statements");
+    await expect(page.locator("main")).not.toContainText(/routed: method|statements are used\.\./i);
     await link("World").click();
     await link("Methods").click();
     const methods = page.locator('[data-panel="world.methods"]');

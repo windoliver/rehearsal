@@ -1,7 +1,9 @@
+import { StoryButton } from "../stage/Stage";
+import { ledgerStory, ledgerValue } from "../stage/story";
 import { Calibration } from "./Calibration";
 import { SpotCheck } from "./decision/Library";
 import { Component, useCallback, useState, type ReactNode } from "react";
-import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said } from "../view";
+import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said, ScoredRow } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { Btn, Buttons, Head } from "../app/common";
@@ -9,10 +11,30 @@ import { Card, Panel } from "../parts/Panel";
 import { StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
+import { currencyFormat, moneyRange } from "../parts/money";
 
 /** What a forecast said, in its answer shape: a probability, or a range. */
 function said(s: Said) {
-  return s.shape === "outcomes" ? `${s.p}%` : `${s.lo} to ${s.hi} ${s.unit}`;
+  if (s.shape === "outcomes") return `${s.p}%`;
+  if (s.shape === "decimal") return moneyRange(s.lo, s.hi, s.unit);
+  return s.lo === s.hi ? `${s.lo} ${s.unit}` : `${s.lo} to ${s.hi} ${s.unit}`;
+}
+
+/** A scored row's words, with a forecast of money written in its currency's format. */
+function settled(r: ScoredRow) {
+  const { money, outcome, score, baseline } = r;
+  if (!money) return {
+    outcome: ledgerValue(r.said, outcome),
+    score: ledgerValue(r.said, score),
+    baseline: baseline && ledgerValue(r.said, baseline),
+  };
+  const write = currencyFormat(money.unit);
+  return {
+    outcome: write(money.outcome),
+    score: money.score ? write(money.score) : score,
+    measures: money.score && "weighted miss, lower is better",
+    baseline: money.best && `best baseline ${write(money.best.score)} (${money.best.name})`,
+  };
 }
 
 function emptyForecasts(guide?: ForecastGuidance): string {
@@ -56,7 +78,7 @@ function Result({ r }: { r: LedgerRow }) {
     <>
       <span className="res">
         {mark}
-        {r.outcome}
+        {settled(r).outcome}
       </span>
       {r.outcomeNote && <small>{r.outcomeNote}</small>}
     </>
@@ -133,7 +155,7 @@ class KeepPosition extends Component<{ through?: number; children: ReactNode }> 
   }
 }
 
-function ForecastTable({ data, through, go }: { data: Forecasts; through?: number; go: Go }) {
+export function ForecastTable({ data, through, go }: { data: Forecasts; through?: number; go: Go }) {
   const { rows, page } = data.page ? data : fixturePage(data.rows, through);
   const pages = page && (page.total > page.size || page.through < page.total) ? page : null;
   return (
@@ -141,7 +163,9 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
       {pages && <Paging page={pages} go={go} />}
       <Table className={pages ? "led paged" : "led"} label="Forecasts" head={["Forecast", { label: "Said", className: "num" }, "Due", "Result", { label: "Score", className: "num" }, "What changed"]}>
         {rows.map((r, i) => {
+          const story = ledgerStory(r);
           const scored = r.result !== "open" && r.result !== "void";
+          const words = scored ? settled(r) : undefined;
           return (
             <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}>
               <td>
@@ -160,8 +184,9 @@ function ForecastTable({ data, through, go }: { data: Forecasts; through?: numbe
                 <Result r={r} />
               </td>
               <td className="p" data-score="">
-                {scored ? r.superseded ? <s>{r.score}</s> : r.score : ""}
-                {scored && r.baseline && <small>{r.baseline}</small>}
+                {scored && r.superseded ? <s>{words?.score}</s> : story ? <StoryButton story={story}>{words?.score}</StoryButton> : words?.score}
+                {words?.measures && <small>{words.measures}</small>}
+                {words?.baseline && <small>{words.baseline}</small>}
               </td>
               <td>{scored ? r.changed : ""}</td>
             </tr>
@@ -257,7 +282,7 @@ export function Ledger({ which }: { which: string }) {
             <Panel id="ledger.detection" title="How your choice was detected" panel={p((v) => v.panels.detection)} isEmpty={(d) => !d.text} empty="No choice has been detected from your messages yet.">
               {(d) => <p style={{ fontSize: "var(--t-sm)", margin: 0 }}>{d.text}</p>}
             </Panel>
-            {isLive() && served("today") ? <SpotCheck /> : <Panel id="ledger.judge" title="Check the judge" note="1 judged result in 20 · one tap" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No judged result is waiting for a check.">
+            {isLive() && served("today") ? <SpotCheck /> : <Panel id="ledger.judge" title="Review a reply" note="Check 1 in 20 automatically interpreted replies" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No replies need a review.">
               {(d) => (
                 <>
                   <p style={{ fontSize: "var(--t-sm)", margin: "0 0 6px" }}>{d.reading}</p>

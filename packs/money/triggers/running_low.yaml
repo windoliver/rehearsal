@@ -4,7 +4,7 @@
 # default"). Its balance 35 days on is a number: shown as a spread of runs, not committed.
 trigger: money/running_low-v1
 about: money/account
-text: the bank warned a day ago that its balance is running low, and it has not gone under your floor
+text: The bank flagged a low balance. No drop below your floor has been reported.
 after: money/low_balance
 within: 1d
 fires_unless: {event_by: {event: money/below_floor}}

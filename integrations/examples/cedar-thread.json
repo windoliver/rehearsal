@@ -1,0 +1,11 @@
+{
+  "identifiers": [
+    {
+      "entity": "cedar",
+      "source": "demo-mail",
+      "account_id": "sam@example.com",
+      "field": "thread_id",
+      "value": "cedar-survey"
+    }
+  ]
+}

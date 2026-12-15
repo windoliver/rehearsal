@@ -26,6 +26,21 @@ export type Library = {
 };
 type Statement = Library["statements"][number];
 
+// Keep the stable id as the form value. Include the pack in the visible
+// label so two templates with the same short name are distinguishable.
+function templateName(id: string) {
+  const slash = id.lastIndexOf("/");
+  if (slash < 0) return id;
+  const pack = id.slice(0, slash).replace(/[-_/]/g, " ");
+  const move = pretty(id).replace(/^person /, "");
+  const version = id.match(/-v(\d+)$/);
+  return sentence(move) + " · " + sentence(pack) + (version ? " v" + version[1] : "");
+}
+
+function methodTitle(title: string) {
+  return title.split(" · ").map(templateName).join(" · ");
+}
+
 function PointList({ statements, selected, select }: {
   statements: Statement[];
   selected: string;
@@ -51,7 +66,7 @@ function PointList({ statements, selected, select }: {
                 {s.section && s.section !== points[i - 1]?.section && <h4>{s.section}</h4>}
                 <button type="button" aria-pressed={selected === s.id} onClick={() => select(s.id)}>
                   <small>
-                    {s.state === "draft" ? sentence(s.kind) : s.title}
+                    {s.state === "draft" ? sentence(s.kind) : methodTitle(s.title)}
                     {s.legacy && " · Choose a tie"}
                   </small>
                   <span>{s.text}</span>
@@ -106,8 +121,7 @@ function ClaimScope({ library, value, choose }: {
           <optgroup key={type} label={sentence(type)}>
             {ids.map((id) => (
               <option key={id} value={type + ":" + id}>
-                {sentence(type)} · {type === "person" ? sentence(people[id]) : sentence(pretty(id))}
-                {type === "person" && people[id] === id ? "" : " · " + id}
+                {sentence(type)} · {type === "person" ? sentence(people[id]) : templateName(id)}
               </option>
             ))}
           </optgroup>
@@ -143,7 +157,7 @@ function MethodPoint({
     <div className="method">
       <div className="method-head">
         <b>{s.name}</b>
-        <span className="tag">{s.state === "in_use" || s.state === "note" ? s.title : pretty(s.state)}</span>
+        <span className="tag">{s.state === "in_use" || s.state === "note" ? methodTitle(s.title) : pretty(s.state)}</span>
       </div>
       {s.chapter && <p className="src">{[s.chapter, s.section].filter(Boolean).join(" › ")}</p>}
       <p className="point">{draft ? text : s.text}</p>
@@ -200,7 +214,7 @@ function MethodPoint({
                   <option value="">Keep as a note</option>
                   {library.templates[kind]?.map((k) => (
                     <option key={k} value={k}>
-                      {pretty(k)} · {k}
+                      {templateName(k)}
                     </option>
                   ))}
                 </select>
@@ -416,17 +430,17 @@ export function SpotCheck() {
   return (
     <Panel
       id="ledger.judge"
-      title="Check the judge"
-      note="1 judged result in 20"
+      title="Review a reply"
+      note="Check 1 in 20 automatically interpreted replies"
       panel={vs.status === "ready" ? { status: "ready", data: vs.view } : vs}
       isEmpty={(d) => !d.checks.length}
-      empty="No judged result is waiting for a check."
+      empty="No replies need a review."
     >
       {({ checks: [c] }) => (
         <div className="ask">
           {notice}
           <p>
-            <b>{c.about}</b> · Judge read {c.outcome}
+            <b>{c.about}</b> · Interpreted as {c.outcome}
           </p>
           <p>{c.reply ? <q className="ev">{c.reply}</q> : "Original reply unavailable"}</p>
           <p>How would you rate this reply?</p>

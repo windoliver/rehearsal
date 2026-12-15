@@ -225,7 +225,14 @@ pub(super) fn applicable(s: &Shared, w: &World, sit: &situations::Situation) -> 
                 .map(|c| &c.choice)
                 .collect::<Vec<_>>();
             (!choices.is_empty()).then(|| json!({
-                "id":r.id,"name":r.name,"text":r.text,"title":title(r),"legacy":r.legacy_claim(),
+                "id":r.id,"name":r.name,"text":r.text,"legacy":r.legacy_claim(),
+                "title":match &r.compiled {
+                    Some(Compiled::Move(c)) if c.opens.is_empty() => "Choice · Not forecast".to_owned(),
+                    Some(Compiled::Move(_)) => "Choice".to_owned(),
+                    Some(Compiled::Cue(_)) => "Trigger".to_owned(),
+                    Some(Compiled::Measure(_)) => "Question".to_owned(),
+                    _ => title(r),
+                },
                 "choices":choices
             }))
         })

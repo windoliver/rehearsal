@@ -126,12 +126,18 @@ test.describe("phone", () => {
       // Swipe last so momentum cannot race a subsequent button tap.
       await region.evaluate((el) => (el.scrollLeft = 0));
       await expect(left).toBeDisabled();
+      // Tapping an arrow can scroll the page. Start the swipe inside the
+      // visible table, clear of the sticky header and bottom navigation.
+      await region.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
       const box = (await region.boundingBox())!;
+      const y = box.y + box.height / 2;
+      expect(await region.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)),
+        {x:box.x + box.width - 20, y})).toBe(true);
       const cdp = await page.context().newCDPSession(page);
       for (let i = 0; i <= 6; i++) {
         await cdp.send("Input.dispatchTouchEvent", {
           type: i ? "touchMove" : "touchStart",
-          touchPoints: [{ x: box.x + box.width - 20 - i * 20, y: box.y + 60 }],
+          touchPoints: [{ x: box.x + box.width - 20 - i * 20, y }],
         });
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });

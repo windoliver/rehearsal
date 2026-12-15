@@ -283,6 +283,110 @@ fn a_job_that_was_running_when_the_server_died_runs_once_at_the_next_start() {
 }
 
 #[test]
+fn a_stop_between_two_jobs_leaves_the_others_to_the_next_start_in_the_same_order() {
+    let db = fresh("stopped");
+    let scheduler = Scheduler::new(Jobs::new(the_five_and_a_snapshot()).unwrap());
+    let t0 = t("2026-12-01T09:00:00Z");
+    scheduler.start(&db, t0).unwrap();
+
+    // The server is asked to stop while `settle` runs.
+    let asked = || calls(&db).len() >= 2;
+    let ran = scheduler.run_due_until(&db, t0, &asked).unwrap();
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    assert_eq!(calls(&db), ["sync", "settle"]);
+    assert!(scheduler.run_due_until(&db, t0, &asked).unwrap().is_empty());
+
+    let restart = t0.plus(Span(60));
+    scheduler.start(&db, restart).unwrap();
+    scheduler.run_due(&db, restart).unwrap();
+    assert_eq!(
+        calls(&db)[2..],
+        ["consolidate", "refit", "review", "backup"],
+        "none is lost, and the two that ran do not run again"
+    );
+}
+
+#[test]
+fn a_job_that_leaves_work_when_asked_to_stop_is_still_due_at_the_next_start() {
+    /// Five pieces of work in all, asking before each one.
+    fn long(ctx: &JobContext<'_>) -> Result<(), String> {
+        while calls(ctx.db).len() < 5 {
+            if ctx.stopping() {
+                return Ok(());
+            }
+            called(ctx, "piece");
+        }
+        Ok(())
+    }
+    let db = fresh("leaves-work");
+    let scheduler = Scheduler::new(
+        Jobs::new(vec![JobModule {
+            name: "m",
+            jobs: vec![JobSpec {
+                name: "long",
+                every: cadence::DAILY,
+                stage: Stage::Upkeep,
+                run: long,
+            }],
+        }])
+        .unwrap(),
+    );
+    let t0 = t("2026-12-01T09:00:00Z");
+    scheduler.start(&db, t0).unwrap();
+    let asked = || calls(&db).len() >= 2;
+    let ran = scheduler.run_due_until(&db, t0, &asked).unwrap();
+    assert!(ran.is_empty(), "it is not done: {ran:?}");
+    assert_eq!(calls(&db).len(), 2, "it ended after the piece in hand");
+    let row = &scheduler.list(&db).unwrap()[0];
+    assert_eq!((row.state.as_str(), row.fails), ("waiting", 0));
+    assert_eq!((row.last_run_at, row.next_due), (None, t0));
+
+    // The next start does the rest, and then the job waits a period as usual.
+    let restart = t0.plus(Span(60));
+    scheduler.start(&db, restart).unwrap();
+    let ran = scheduler.run_due(&db, restart).unwrap();
+    assert_eq!(
+        ran,
+        vec![Ran::Done {
+            name: "long".into()
+        }]
+    );
+    assert_eq!(calls(&db).len(), 5);
+    let row = &scheduler.list(&db).unwrap()[0];
+    assert_eq!(row.next_due, restart.plus(cadence::DAILY));
+}
+
+#[test]
+fn a_job_that_fails_while_the_server_stops_is_still_a_failure() {
+    fn fails_at_a_stop(ctx: &JobContext<'_>) -> Result<(), String> {
+        called(ctx, "fails");
+        assert!(ctx.stopping());
+        Err("the disk is full".into())
+    }
+    let db = fresh("fails-at-a-stop");
+    let scheduler = Scheduler::new(
+        Jobs::new(vec![JobModule {
+            name: "m",
+            jobs: vec![JobSpec {
+                name: "fails",
+                every: cadence::DAILY,
+                stage: Stage::Upkeep,
+                run: fails_at_a_stop,
+            }],
+        }])
+        .unwrap(),
+    );
+    let t0 = t("2026-12-01T09:00:00Z");
+    scheduler.start(&db, t0).unwrap();
+    let asked = || !calls(&db).is_empty();
+    let ran = scheduler.run_due_until(&db, t0, &asked).unwrap();
+    assert!(
+        matches!(&ran[..], [Ran::Failed { fails: 1, .. }]),
+        "{ran:?}"
+    );
+}
+
+#[test]
 fn a_job_that_panics_counts_as_a_failure() {
     let db = fresh("panics");
     let scheduler = Scheduler::new(

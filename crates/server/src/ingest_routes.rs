@@ -138,11 +138,18 @@ async fn ingest_page<W: Wire + 'static>(
             ));
         }
         let done = hand_in(shared.db(), &page, hooks.as_ref(), shared.now()).map_err(error)?;
+        let records = crate::situations::handed_in(shared, &page, &done);
         shared.events().publish(
             "ingest",
             serde_json::json!({ "source": done.source, "counts": done.counts }),
         );
-        Ok(Json(done).into_response())
+        let mut receipt = serde_json::json!(done);
+        if records > 0 {
+            receipt["pass"] = serde_json::json!({
+                "records": records, "model_reads": "next_scheduled_run"
+            });
+        }
+        Ok(Json(receipt).into_response())
     })
     .await
 }

@@ -107,7 +107,7 @@ fn hand_in(file: &ServerFile, records: Value) {
 fn pass(root: &Path, now: Time) {
     let db = Db::open(root).unwrap();
     let job = server::situations::jobs().jobs.remove(0);
-    (job.run)(&JobContext { db: &db, now }).unwrap();
+    (job.run)(&JobContext::new(&db, now)).unwrap();
 }
 
 /// Lists a promise found in the stored record whose text is `sentence`, and confirms it.
@@ -571,5 +571,127 @@ fn every_record_is_on_one_page_newest_first() {
         &Value::Null,
     );
     assert_eq!(code, 400, "{why}");
+    running.stop();
+}
+
+#[test]
+fn project_record_ids_are_explicit_scoped_unique_and_revocable() {
+    let root = people("details-project-thread");
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/work");
+    copy_dir(&work, &root.join("packs/work"));
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    server::settings::set(&root, "endpoints.public", "hosted").unwrap();
+    server::settings::set(&root, "endpoints.mail", "local").unwrap();
+    let project = |name: &str| {
+        json!({"mode":"thing","name":name,"kind":"work/project",
+        "sentence":"A river survey.","event":"A milestone slips","dependencies":"Review",
+        "prediction":"Will it land?","source":"public"})
+    };
+    let import = |world: Value, apply| {
+        ask(
+            &file,
+            "POST",
+            "/intake",
+            json!({"action":"import","world":world,"apply":apply}),
+        )
+    };
+    import(
+        json!({"entities":[project("Cedar"),project("Delta")]}),
+        true,
+    );
+    let msg = |id: &str, thread: &str| {
+        message(
+            id,
+            "2026-11-28T12:00:00Z",
+            MAYA,
+            &[SAM],
+            id,
+            json!({"subject":"Cedar river survey","thread_id":thread}),
+        )
+    };
+    hand_in(
+        &file,
+        json!([
+            msg("requested", "survey"),
+            msg("response", "survey"),
+            msg("same subject", "other"),
+            msg("different case", "Survey")
+        ]),
+    );
+    ask(
+        &file,
+        "POST",
+        "/ingest",
+        json!({"source":"mail","account_id":"another",
+        "records":[msg("same thread id in another account","survey")]}),
+    );
+    for change in [
+        json!({"action":"add","source":"second"}),
+        json!({"action":"allow","source":"second","on":"all","value":""}),
+    ] {
+        ask(&file, "POST", "/scope", change);
+    }
+    ask(
+        &file,
+        "POST",
+        "/ingest",
+        json!({"source":"second","account_id":SAM,
+        "records":[msg("same thread id at another source","survey")]}),
+    );
+    let card = || entity(&file, "cedar")["overview"].clone();
+    let bind = |id: &str, remove: bool| {
+        json!({"identifiers":[{"entity":id,"source":"mail",
+        "account_id":SAM,"field":"thread_id","value":"survey","remove":remove}]})
+    };
+    assert_eq!(card()["node"]["state"], "quiet");
+    assert_eq!(card()["node"]["local"], false);
+    let preview = import(bind("cedar", false), false);
+    assert_eq!(preview["identifiers"][0]["value"], "survey");
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    import(bind("cedar", false), true);
+    let attached = card();
+    assert_eq!(attached["node"]["local"], true);
+    assert!(
+        ask(&file, "POST", "/context", json!({"entity":"cedar"}))
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1")
+    );
+    assert_eq!(attached["node"]["totals"]["records"], 2);
+    assert_eq!(attached["node"]["last"], "2026-11-28");
+    assert_eq!(attached["node"]["state"], "active");
+    assert_eq!(
+        names(&attached["places"]["threads"]),
+        ["Cedar river survey"]
+    );
+    assert_eq!(attached["places"]["threads"]["items"][0]["records"], 2);
+    import(bind("delta", false), true);
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    assert_eq!(
+        entity(&file, "delta")["overview"]["node"]["totals"]["records"],
+        0
+    );
+    import(bind("delta", true), true);
+    assert_eq!(card()["node"]["totals"]["records"], 2);
+    import(bind("cedar", true), true);
+    assert_eq!(card()["node"]["state"], "quiet");
+    assert_eq!(card()["node"]["local"], false);
+
+    // Same source and value, different field. Only the channel's own message joins.
+    let channel = json!({"identifiers":[{"entity":"cedar","source":"mail",
+        "account_id":SAM,"field":"channel_id","value":"survey"}]});
+    import(channel, true);
+    assert_eq!(card()["node"]["totals"]["records"], 0);
+    let mut post = msg("chat thread", "chat-1");
+    post["channel_id"] = json!("survey");
+    ask(
+        &file,
+        "POST",
+        "/ingest",
+        json!({"source":"mail","account_id":SAM,"records":[post]}),
+    );
+    assert_eq!(card()["node"]["totals"]["records"], 1);
     running.stop();
 }

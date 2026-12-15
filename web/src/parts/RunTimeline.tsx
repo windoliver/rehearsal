@@ -1,12 +1,16 @@
-import { cloneElement, useEffect, useState, type ReactElement } from "react";
+import { cloneElement, useEffect, useState, type ReactElement, type ReactNode } from "react";
 
-/** Playback only moves the highlight. The full record and the fork point stay intact. */
-export function RunTimeline({ children }: { children: ReactElement<{ "aria-current"?: "step" }>[] }) {
+/** The highlight and the scene share one clock. Playback never edits the fork point. */
+export function RunTimeline({ children, scene }: {
+  children: ReactElement<{ "aria-current"?: "step" }>[];
+  scene?: (through: number) => ReactNode;
+}) {
   const [cursor, move] = useState(-1);
   const [playing, play] = useState(false);
   const last = children.length - 1;
   const index = Math.min(cursor, last);
   const active = playing && index < last;
+  const visible = scene && index < 0 ? last : index;
   useEffect(() => {
     if (!active) return;
     const timer = window.setTimeout(() => {
@@ -21,16 +25,18 @@ export function RunTimeline({ children }: { children: ReactElement<{ "aria-curre
   }
   return (
     <>
+      {scene?.(visible + 1)}
       {last > 0 && (
         <div className="run-player" role="group" aria-label="Timeline playback">
           <button type="button" className="btn" onClick={() => {
             if (index < 0 || index >= last) move(0);
             play(!active);
           }}>
-            {active ? "Pause playback" : index === last ? "Replay steps" : index < 0 ? "Play steps" : "Resume playback"}
+            {active ? "Pause playback" : visible === last ? (scene ? "Replay run" : "Replay steps") : index < 0 ? "Play steps" : "Resume playback"}
           </button>
-          <button type="button" className="btn" disabled={index <= 0} onClick={() => seek(index - 1)}>Previous step</button>
-          <button type="button" className="btn" disabled={index >= last} onClick={() => seek(index + 1)}>Next step</button>
+          <button type="button" className="btn" disabled={visible <= 0} onClick={() => seek(visible - 1)}>Previous step</button>
+          <button type="button" className="btn" disabled={visible >= last} onClick={() => seek(visible + 1)}>Next step</button>
+          {scene && active && <button type="button" className="btn" onClick={() => seek(last)}>Skip to result</button>}
           <span aria-live="polite">{index < 0 ? children.length + " steps" : "Step " + (index + 1) + " of " + children.length}</span>
         </div>
       )}
