@@ -31,7 +31,6 @@ use serde::{Deserialize, Serialize};
 
 pub use attached::{Attached, Wanted};
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
-pub(crate) use join::Bindings;
 use join::{Join, Part, Parties};
 pub use records::{Page, Place, PlaceList, Places};
 
@@ -415,14 +414,14 @@ impl<'a> Model<'a> {
                     Part::Received => t.totals.received += 1,
                     Part::Invited => t.totals.meetings += 1,
                     Part::Spoke(turns) => t.totals.turns += turns.len(),
-                    Part::Named => {}
+                    Part::Subject | Part::Named => {}
                 }
                 t.recent += usize::from(e.at > lately && e.at <= now);
                 // A future event stays on file but does not count as past activity.
                 if e.at <= now && on > t.last {
                     t.last.clone_from(&on);
                 }
-                if e.at <= now && *part != Part::Named && on > t.exchanged {
+                if e.at <= now && !matches!(part, Part::Subject | Part::Named) && on > t.exchanged {
                     t.exchanged.clone_from(&on);
                 }
                 t.sources.extend(sources.iter().cloned());
@@ -732,7 +731,8 @@ fn count_statements<'a>(
         let parts = *kinds
             .entry(kind)
             .or_insert_with(|| card::targets(i, kind).len());
-        tallies.entry(id).or_default().totals.statements += card::stated(p).len() + parts;
+        tallies.entry(id).or_default().totals.statements +=
+            card::stated(p).len() + parts + p.identifiers.len();
     }
     Ok(())
 }
