@@ -141,14 +141,16 @@ test("a box on the plain grid is as large as its score, and the largest covers n
       }
     }
 
-    // Every second box gets the highest score there is.
+    // Every second box gets the highest score there is. A quiet one is the tallest: it has
+    // a third line.
     const view = await page.evaluate(() => fetch("/view/world").then((reply) => reply.json()));
-    view.panels.graph.data.nodes.forEach((n: { score: number }, i: number) => (n.score = i % 2 ? 100 : 0));
+    view.panels.graph.data.nodes.forEach((n: object, i: number) => Object.assign(n, { score: i % 2 ? 100 : 0, state: "quiet" }));
     await page.route(/\/view\/world(\?|$)/, (route) => route.fulfill({ json: view }));
     for (const width of [1280, 360]) {
       await page.setViewportSize({ width, height: 810 });
-      await page.reload();
+      await page.goto(new URL("/world?quiet=1", page.url()).href);
       await expect(graph.locator("svg [data-node]")).toHaveCount(6);
+      await expect(graph.locator("svg").getByText(/^Quiet since/)).toHaveCount(6);
       const all = await boxes();
       expect(new Set(all.map((b) => b.height)).size).toBe(2);
       expect(Math.max(...all.map((b) => b.height))).toBe(2 * Math.min(...all.map((b) => b.height)));
