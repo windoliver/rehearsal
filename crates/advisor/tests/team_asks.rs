@@ -712,8 +712,7 @@ fn deleting_either_message_takes_its_event_back() {
     }
 }
 
-/// An advisor that cannot say which records name a team leaves what was read alone: an
-/// event taken back is never added again.
+/// An advisor that cannot say which records name a team leaves what was read alone.
 #[test]
 fn a_pass_that_cannot_tell_a_teams_channel_takes_no_team_event_back() {
     let db = empty("team-no-identifiers");
@@ -740,6 +739,53 @@ fn a_pass_that_cannot_tell_a_teams_channel_takes_no_team_event_back() {
         .unwrap();
     assert_eq!(read_off(&db, ASKED), of("ask", "storage"));
     assert_eq!(read_off(&db, REPLIED), of("answer", "storage"));
+}
+
+/// Its channel taken off the team's card and put back: the ask and its reply go and come
+/// back, and the reply still answers that ask.
+#[test]
+fn an_ask_read_again_after_it_was_taken_back_is_still_answered() {
+    let db = empty("team-again");
+    let world = world_with(&[]);
+    for (i, (id, from)) in [("ask", YOU), ("answer", NOOR)].into_iter().enumerate() {
+        post(
+            &db,
+            Post {
+                id,
+                at: start().plus(Span(i as i64 * 3_600)),
+                from,
+                to: &[],
+                thread: "plan",
+                more: IN_CHANNEL,
+            },
+        );
+    }
+    let now = start().plus(Span(4 * 86_400));
+    read_to(&db, now, now);
+    let a = advisor(&db, &world, runs());
+    a.pass(now).unwrap();
+    Advisor::new(&db, &world, templates())
+        .unwrap()
+        .with_identifiers(|_| Vec::new())
+        .pass(now.plus(Span(60)))
+        .unwrap();
+    assert_eq!(read_off(&db, ASKED), none());
+    assert_eq!(read_off(&db, REPLIED), none());
+
+    a.pass(now.plus(Span(120))).unwrap();
+    assert_eq!(read_off(&db, ASKED), of("ask", "storage"));
+    assert_eq!(read_off(&db, REPLIED), of("answer", "storage"));
+    let who = [id("storage"), id("maya")];
+    let s = a
+        .describe_candidates(WORDS, &who, now.plus(Span(180)))
+        .unwrap();
+    let team = s.choices.iter().find_map(|c| {
+        c.candidate
+            .as_ref()
+            .filter(|_| c.choice.as_str().ends_with("@storage"))
+    });
+    let team = team.unwrap_or_else(|| panic!("{:?}", s.choices));
+    assert_eq!((team.asks, team.replied), (1, 1));
 }
 
 /// The recorded pages of an invented channel, replayed in order.

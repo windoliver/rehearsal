@@ -3,7 +3,7 @@
 # team and its reply are events of the team's own, apart from what its members are asked
 # and answer one by one.
 kind: people/team
-version: 3
+version: 4
 about: a group that decides together, such as the storage team
 keys: [name, email, handle, channel_id]
 attributes:

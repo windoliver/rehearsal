@@ -25,7 +25,7 @@
 
 mod handoff;
 
-pub(crate) use handoff::{Handoffs, handed_in};
+pub(crate) use handoff::{Handoffs, handed_in, people_added};
 
 use std::collections::BTreeMap;
 use std::path::{Path as FolderPath, PathBuf};

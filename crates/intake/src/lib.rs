@@ -2,6 +2,7 @@
 //! explicitly authored YAML file crosses into the versioned world.
 #![forbid(unsafe_code)]
 
+pub mod alike;
 mod files;
 pub mod identifiers;
 mod interview;
@@ -31,6 +32,10 @@ pub struct Intake<'a> {
     pub schema: Schema,
     pub profiles: BTreeMap<String, Profile>,
     pub merged: BTreeMap<String, String>,
+    /// When each of those was merged.
+    merged_at: BTreeMap<String, Time>,
+    /// Pairs you were asked about before an entity is saved. Your choice is kept after it.
+    asked: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -235,8 +240,19 @@ impl Intake<'_> {
     pub fn review(&mut self, kind: &str, reviews: &[String], decision: Decision) -> Result<()> {
         let mut log = self.log()?;
         let mut drafts = Vec::new();
-        for found in self.current_counts()? {
-            if found.unclassified || found.held_back || found.input.kind != kind {
+        let counts = self.current_counts()?;
+        // Each of these has a choice of its own.
+        let alike: BTreeSet<_> = self
+            .alike(&self.adds(&counts))?
+            .into_iter()
+            .filter_map(|p| p.draft)
+            .collect();
+        for found in counts {
+            if found.unclassified
+                || found.held_back
+                || found.input.kind != kind
+                || alike.contains(&found.id)
+            {
                 continue;
             }
             let d = log.remove(&found.id).flatten().context(CHANGED)?;
@@ -250,6 +266,13 @@ impl Intake<'_> {
         if matches!(decision, Decision::Add) {
             for d in &drafts {
                 d.input.check(self)?;
+            }
+            // Two new ones on one list are both added, and World asks about them next.
+            let mut names = alike::Names::default();
+            for new in self.adds(&drafts) {
+                let near = names.near(&new.entity, &new.kind, &new.name);
+                self.asked.extend(near.into_iter().map(|p| p.id));
+                names.add(&new.entity, &new.kind, &new.name);
             }
         }
         for d in drafts {

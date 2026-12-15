@@ -80,8 +80,10 @@ test("review people by kind and decide on a one-way address separately", async (
     await page.reload();
     await expect(button("Add as team")).toBeVisible();
     await expect(button("Add")).toHaveCount(0);
+    await expect(found).not.toContainText("C-harbor");
     await button("Add as team").click();
-    // A team can be known by its channel (#197), so the recurring one is offered to it.
+    await expect(button("Add as team")).toHaveCount(0);
+    // A team can be known by its channel (#197), so the one in the chat is now offered to it.
     const channel = found.getByRole("combobox", { name: "Tie chat channel to" });
     await expect(channel.locator("option")).toHaveText(["Choose an entity", list + " · team"]);
     const team = async () => (await nodes()).find((n: { name: string }) => n.name === list);

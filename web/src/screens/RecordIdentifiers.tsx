@@ -10,6 +10,7 @@ export function fieldName(field: string) {
   const labels: Record<string, string> = {
     channel_id: "Chat channel", series: "Meeting series", thread_id: "Thread",
     tracker_id: "Tracker ID", file_address: "File name", link_address: "Link address",
+    name: "Also called",
   };
   return labels[field] ?? field;
 }
@@ -100,9 +101,10 @@ export function RecordIdentifiers({ overview, act, busy }: { overview: Overview 
       {keys?.map(({ key, since }) => (
         <div key={JSON.stringify(key)}>
           <b>{fieldName(key.field)} · {key.value}</b>
-          <p className="src">{[key.source, key.account_id].filter(Boolean).join(" · ")} · Confirmed {day(since)}</p>
-          <button type="button" className="btn btn-s" disabled={busy} aria-label={"Remove " + key.value}
-            onClick={() => act("untie", { entity: node.id, previous: { key, since } })}>Remove</button>
+          <p className="src">{[key.source, key.account_id].filter(Boolean).join(" · ")} · Confirmed {day(since)}{key.field === "name" && " · No record joins by a name"}</p>
+          {/* A merge gave it this name, and undoing the merge takes it back. */}
+          {key.field !== "name" && <button type="button" className="btn btn-s" disabled={busy} aria-label={"Remove " + key.value}
+            onClick={() => act("untie", { entity: node.id, previous: { key, since } })}>Remove</button>}
         </div>
       ))}
       {!!identifierFields?.length && (adding ? (

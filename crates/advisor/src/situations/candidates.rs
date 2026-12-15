@@ -33,7 +33,7 @@ use kernel::nouns::{
 use kernel::questions::{AnswerShape, Log, Predicate, QuestionTemplate, Reading};
 use kernel::schema::ChoiceTemplate;
 
-use super::asks::ANSWERS;
+use super::asks::{ANSWERS, first_id};
 use super::choices::{self, Candidate, Drafted, Role};
 use super::{Advisor, DESCRIBED_EVENT, Error, Raise, Result, Situation, display_name};
 use crate::runs::candidate_choice;
@@ -144,7 +144,7 @@ fn answers_another(e: &Event, ask: &Event) -> bool {
     let named = e.fields.get(ANSWERS).and_then(Value::as_text);
     named
         .and_then(|t| serde_json::from_str::<Vec<String>>(t).ok())
-        .is_some_and(|asks| !asks.iter().any(|a| a == ask.id.as_str()))
+        .is_some_and(|asks| !asks.iter().any(|a| a == first_id(&ask.id)))
 }
 
 /// A candidate's own record as `log` holds it: the asks you sent them whose window has

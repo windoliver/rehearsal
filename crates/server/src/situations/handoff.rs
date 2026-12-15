@@ -2,13 +2,15 @@
 //! first page so even a continuous import gives Today a turn. Only the scheduled
 //! read-asks job opens the model gateway.
 
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use advisor::situations::asks::PERSON;
 use ingest::handoff::Page;
 use ingest::{HandedIn, Outcome, Senders};
-use scoring::observe::{Handles, MESSAGE, handle};
+use kernel::nouns::{EntityId, Event};
+use scoring::observe::{Handles, MESSAGE, handle, sent_by};
 use tokio::time::Instant;
 
 use crate::{Shared, wire};
@@ -96,13 +98,38 @@ pub(crate) fn handed_in(shared: &Shared, page: &Page, done: &HandedIn) -> usize 
                     .is_some_and(|e| e.kind.as_str() == PERSON)
         })
         .count();
+    wait(shared, records);
+    records
+}
+
+/// Records usually come first, and you add people from them. What someone wrote before
+/// you added them waits for the same window as a new page.
+pub(crate) fn people_added(shared: &Shared, added: &BTreeSet<EntityId>, stored: &[Event]) {
+    let (Ok(world), Ok(automated)) = (
+        wire::world(shared.db()),
+        commitments::records::automated(shared.db()),
+    ) else {
+        return;
+    };
+    let handles = Handles::of_world(&world);
+    let now = shared.now();
+    let theirs = |e: &&Event| {
+        e.kind.as_str() == MESSAGE
+            // The pass does not read an older one for an ask (#235).
+            && now < e.at.plus(commitments::REVIEW_AFTER)
+            && !automated.is(e)
+            && sent_by(e, &handles).is_some_and(|id| added.contains(id))
+    };
+    wait(shared, stored.iter().filter(theirs).count());
+}
+
+fn wait(shared: &Shared, records: usize) {
     if records == 0 {
-        return 0;
+        return;
     }
     if let Some(due) = shared.handoffs().add(records, Instant::now()) {
         tokio::spawn(read(shared.clone(), due));
     }
-    records
 }
 
 async fn read(shared: Shared, due: Instant) {

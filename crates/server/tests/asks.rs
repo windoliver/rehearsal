@@ -222,6 +222,85 @@ fn a_hand_off_leaves_rule_misses_for_the_next_budgeted_model_read() {
     assert_eq!([later(), later(), later()], [MODEL_READS, 1, 0]);
 }
 
+/// #188, point 1, in the order World asks for: the records come first, and the person is
+/// added from them.
+#[test]
+fn adding_a_person_reads_the_asks_already_stored_from_them() {
+    let root = people("asks-before-person");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::ingest_routes::routes::<Unwired>(),
+        server::situations::routes::<Unwired>(),
+        server::commitments_routes::routes(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+        server::intake_routes::routes(server::context_items::ContextItems::Absent),
+    ]));
+    let file = running.info();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = send_json(file, "POST", path, &body);
+        assert_eq!(code, 200, "{body} → {reply}");
+        reply
+    };
+    post("/scope", json!({"action":"add","source":"chat"}));
+    post(
+        "/scope",
+        json!({"action":"allow","source":"chat","on":"all"}),
+    );
+    let said = |id: &str, from: &str, machine: bool, text: &str| {
+        json!({"type":"message", "native_id":id, "source_ts":"2026-11-30T09:00:00Z",
+            "thread_id":format!("dm-{from}"), "sender_id":from, "is_from_self":from == YOU,
+            "automated":machine, "recipients":{"to":[if from == YOU { "wren" } else { YOU }], "cc":[]},
+            "body_text":text})
+    };
+    let ask = "Can you check the trailer lights before Saturday?";
+    let mut old = said("7", "wren", false, ask);
+    old["source_ts"] = json!("2026-11-01T09:00:00Z");
+    let receipt = post(
+        "/ingest",
+        json!({"source":"chat", "account_id":YOU, "records":[
+            said("1", "wren", false, "The trailer is back in the yard."),
+            said("2", "wren", false, ask),
+            said("3", "wren", true, ask),
+            said("4", "ode", false, "The oars arrived."),
+            said("5", "ode", false, ask),
+            said("6", YOU, false, "Thanks, I saw it."),
+            old,
+        ]}),
+    );
+    // Neither sender is in World, so no pass was due, and none is now.
+    assert!(receipt.get("pass").is_none(), "{receipt}");
+    let pending = || read(file, "/view/today")["pendingRecords"].clone();
+    assert_eq!(pending(), 0);
+    assert!(owed(file).is_empty());
+
+    let drafts = post("/intake", json!({"action":"list"}));
+    let draft = |name: &str| {
+        let rows = drafts.as_array().unwrap();
+        let row = rows.iter().find(|d| d["input"]["name"] == name);
+        row.unwrap_or_else(|| panic!("{drafts}"))["id"].clone()
+    };
+    post("/intake", json!({"action":"confirm","id":draft("wren")}));
+    // Today counts the two messages Wren wrote: not the machine's, not yours, not Ode's,
+    // and not one too old to be read for an ask.
+    assert_eq!(pending(), 2);
+    eventually("Today lists the ask Wren sent earlier", || {
+        owed(file) == ["wren"] && pending() == 0
+    });
+
+    // With nothing stored from someone, adding them leaves nothing to read.
+    let draft = post(
+        "/intake",
+        json!({"action":"draft", "input":{
+        "mode":"person", "name":"Ines Vale", "kind":"person", "sentence":"Ines keeps the yard keys.",
+        "answers":["I asked for the keys.", "When the yard was shut", "Opened it", "ines-vale", "chat"],
+        "from":"", "to":""}}),
+    );
+    post("/intake", json!({"action":"confirm","id":draft["id"]}));
+    assert_eq!(pending(), 0);
+    running.stop();
+}
+
 #[test]
 fn sentences_2_and_5_a_replayed_mailbox_owes_the_ask_at_once_and_raises_both_triggers() {
     let root = people("asks-mailbox");

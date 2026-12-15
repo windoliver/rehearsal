@@ -540,6 +540,13 @@
         "name": {
           "$ref": "#/definitions/Text"
         },
+        "also": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The names of what was merged into it. A search finds it by these too."
+        },
         "kind": {
           "$ref": "#/definitions/Text",
           "description": "The kind without its pack's prefix, as the address of a card has it."
