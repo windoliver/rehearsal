@@ -2470,6 +2470,47 @@ fn record_identifiers_need_confirmation_and_removal_ungroups_the_asks() {
     w.running.stop();
 }
 
+/// #183, points 1 to 3, for a team: its channel is suggested from the records, and they
+/// join the team once you tie it.
+#[test]
+fn a_team_holds_its_channel_and_gets_the_records_in_it() {
+    let w = World::new(
+        "team-channel",
+        &["people", "work"],
+        &[],
+        &[("storage", "people/team", &[], &[])],
+    );
+    for n in 0..3 {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[
+                ("sender_id", "tom"),
+                ("source", "chat"),
+                ("thread_id", &format!("chat-{n}")),
+                ("channel_id", "C-storage"),
+                ("body_text", "The disks are full again."),
+            ],
+        );
+    }
+    assert_eq!(w.page("storage", 1)["total"], 0);
+    let world = w.get("/view/world");
+    let found = world["panels"]["found"]["data"]["identifiers"].as_array();
+    let channel = found.unwrap().iter().find(|d| d["field"] == "channel_id");
+    let channel = channel.unwrap_or_else(|| panic!("no channel to tie: {found:?}"));
+    assert_eq!(channel["value"], "C-storage");
+    assert_eq!(channel["count"], 3);
+    w.post(json!({"action":"tie","id":channel["id"],"entity":"storage"}));
+    assert_eq!(w.page("storage", 1)["total"], 3);
+    // A team's channel does not make the team a project in the weekly note.
+    let (code, note) = send_json(w.running.info(), "GET", "/status-note", &Value::Null);
+    assert_eq!(code, 200, "{note}");
+    let groups = note["groups"].as_array().unwrap();
+    assert!(groups.iter().all(|g| g["project"].is_null()), "{note}");
+    w.running.stop();
+}
+
 #[test]
 fn record_identifiers_match_only_their_fields_and_only_one_owner() {
     let w = World::new("identifier-fields", &["people", "work"], &[], &[]);
