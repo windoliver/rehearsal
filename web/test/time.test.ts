@@ -1,6 +1,6 @@
 // #201: a screen writes every time through one formatter, in the reader's zone.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { date, datedDay, day } from "../src/app/time";
+import { date, datedDay, day } from "../src/time";
 
 beforeEach(() => {
   vi.stubEnv("TZ", "America/Los_Angeles");
@@ -12,24 +12,25 @@ afterEach(() => {
 });
 
 it("writes a moment, and its day, in the reader's zone", () => {
-  expect(date("2026-12-14T21:44:00Z")).toMatch(/14\D.*\b(1|13):44/);
+  expect(date("2026-12-14T21:44:00Z")).toBe("Mon 14 Dec 13:44");
   // Still the evening of the 14th in Los Angeles.
-  expect(date("2026-12-15T04:30:00Z")).toMatch(/14\D.*\b(8|20):30/);
-  expect(day("2026-12-15T04:30:00Z")).toMatch(/\b14\b/);
+  expect(date("2026-12-15T04:30:00Z")).toBe("Mon 14 Dec 20:30");
+  expect(day("2026-12-15T04:30:00Z")).toBe("14 Dec");
 });
 
 it("keeps a day with no time on that day in every zone", () => {
   // A due date given as a day is kept until the last second of that day in UTC.
   for (const at of ["2026-12-15", "2026-12-15T23:59:59Z"]) {
-    expect(day(at)).toMatch(/\b15\b/);
+    expect(day(at)).toBe("15 Dec");
     expect(date(at)).toBe(day(at));
   }
 });
 
 it("says the year only when it is not this one, unless the words are kept", () => {
-  expect(day("2026-12-14")).not.toContain("2026");
-  expect(datedDay("2026-12-14")).toContain("2026");
-  expect(day("2027-01-02")).toContain("2027");
+  expect(day("2026-12-14")).toBe("14 Dec");
+  expect(datedDay("2026-12-14")).toBe("14 Dec 2026");
+  expect(day("2027-01-02")).toBe("2 Jan 2027");
+  expect(date("2027-01-02T20:00:00Z")).toBe("Sat 2 Jan 2027 12:00");
   // New Year's Eve in Los Angeles, the new year in UTC.
-  expect(day("2027-01-01T04:30:00Z")).not.toContain("2027");
+  expect(day("2027-01-01T04:30:00Z")).toBe("31 Dec");
 });

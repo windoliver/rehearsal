@@ -217,7 +217,7 @@
         },
         "why": {
           "$ref": "#/definitions/Text",
-          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 links point to it.\""
+          "description": "Why it ranks where it does, in counts: \"3 of 40. 2 outgoing links.\""
         },
         "details": {
           "$ref": "#/definitions/Details"
@@ -299,6 +299,31 @@
           ],
           "additionalProperties": false,
           "description": "A reply in the same thread as a message you sent at `sent`."
+        },
+        "identifierFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          }
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/Identifier"
+              },
+              "since": {
+                "$ref": "#/definitions/At"
+              }
+            },
+            "required": [
+              "key",
+              "since"
+            ],
+            "additionalProperties": false
+          }
         },
         "statements": {
           "type": "array",
@@ -894,6 +919,29 @@
       ],
       "additionalProperties": false,
       "description": "The newest few, and how many there are. Text from a record: the app opens none."
+    },
+    "Identifier": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/Text"
+        },
+        "value": {
+          "$ref": "#/definitions/Text"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "account_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
     },
     "Statement": {
       "type": "object",

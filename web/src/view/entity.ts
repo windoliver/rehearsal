@@ -1,5 +1,6 @@
 import type { At, Figure, Grounding, Item, Line, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
 import type { GraphEntity, Linked } from "./map";
+import type { Identifier } from "./world";
 
 /** A belief, written as situation and behaviour. No type labels and no trait scores. */
 export interface Belief {
@@ -138,6 +139,8 @@ export type Attached =
   | (Counted & { type: "forecasts"; items: Forecasted[] });
 
 export interface Overview extends GraphEntity {
+  identifierFields?: Text[];
+  identifiers?: { key: Identifier; since: At }[];
   /** Every one its total counts: the most confident first, then what its kind models. */
   statements: Statement[];
   /** Every type, also those with nothing attached. */

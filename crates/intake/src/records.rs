@@ -241,6 +241,7 @@ impl Intake<'_> {
                 kind: kind.map(|k| k.kind.to_string()).unwrap_or_default(),
                 sentence,
                 answers: vec![],
+                identifiers: vec![],
                 from: if c.turns > 0 { key } else { c.name },
                 to: String::new(),
             };

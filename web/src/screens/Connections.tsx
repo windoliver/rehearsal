@@ -2,7 +2,7 @@ import { Pixel } from "../parts/Pixel";
 import { useState } from "react";
 import type { Linked, Overview, Totals } from "../view";
 import { Link } from "../app/Link";
-import { date, datedDay, day } from "../app/time";
+import { date, datedDay, day } from "../time";
 import { navigate } from "../app/router";
 import { served } from "../data/source";
 import { post } from "./erase";
@@ -246,7 +246,7 @@ export function Relationship({
           {a.recent.slice(0, 2).map((event, n) => (
             <div className="source-line" key={n}>
               <small>
-                {event.direction === "Transcript" ? "Transcript · imported " + day(event.at) : recordName(event) + " " + date(event.at)} · {event.source}
+                {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {date(event.at)} · {event.source}
               </small>
               <p>{event.body || event.title}</p>
             </div>
@@ -257,7 +257,7 @@ export function Relationship({
               {a.recent.slice(2).map((event, n) => (
                 <div className="source-line" key={n}>
                   <small>
-                    {recordName(event)} · {day(event.at)} · {event.source}
+                    {recordName(event)} · {date(event.at)} · {event.source}
                   </small>
                   <p>{event.body || event.title}</p>
                 </div>

@@ -2,17 +2,26 @@
 // read more. Read-only, from the same view as the card, for an entity of any kind. A
 // thread, file or link is text from a record, so it is never made into something to open.
 import { useCallback, useState, type ReactNode } from "react";
-import { day } from "../app/time";
+import { day } from "../time";
 import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Rich } from "../parts/Rich";
-import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement } from "../view";
+import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
 import { linkLabel, recordName, shortLabel, since } from "./Connections";
 import { sentence } from "./decision/shared";
 
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+/** What is attached to an entity, in counts. */
+export const tally = (t: Totals) =>
+  line(
+    count(t.records, "record"),
+    count(t.statements, "statement"),
+    count(t.links, "link"),
+    count(t.decisions, "open question"),
+    count(t.promises, "open request or promise", "open requests and promises"),
+  );
 export const quietLabel = (n: Pick<GraphNode, "state" | "last">) =>
   n.state === "quiet" ? (n.last ? "Quiet since " + day(n.last) : "Quiet") : undefined;
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
@@ -131,10 +140,11 @@ function Pages<T>({ what, rows, per, children }: { what: string; rows: T[]; per:
   );
 }
 
-function Records({ id }: { id: string }) {
+/** The records of an entity or a lead, by its part of the address: `entity/maya`. */
+export function Records({ of }: { of: string }) {
   const [page, go] = useState(1);
   const query = useCallback(() => "?page=" + page, [page]);
-  const state = useView<RecordPage>("entity/" + encodeURIComponent(id) + "/records", undefined, variant(), query);
+  const state = useView<RecordPage>(of + "/records", undefined, variant(), query);
   if (state.status === "loading") return <p role="status">Loading records…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const { total, pages, items } = state.view;
@@ -169,15 +179,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
         <StateBadge badge={{ text: quietLabel(node) ?? "Active", tone: node.state === "quiet" ? "neutral" : "good" }} />
         <small>{node.last ? "Last record " + day(node.last) : t.records ? "No past record yet" : "No record yet"}</small>
       </div>
-      <p>
-        {line(
-          count(t.records, "record"),
-          count(t.statements, "statement"),
-          count(t.links, "link"),
-          count(t.decisions, "open question"),
-          count(t.promises, "open request or promise", "open requests and promises"),
-        )}
-      </p>
+      <p>{tally(t)}</p>
       <p>Ranks {why}</p>
       {statements.length > 0 && (
         <>
@@ -211,7 +213,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
                 />
               )}
             </Pages>
-            <Records id={node.id} />
+            <Records of={"entity/" + encodeURIComponent(node.id)} />
             <h4>Kind · {words(view.kind)}</h4>
             {details.about && <p>{sentence(details.about).replace(/\.?$/, ".")}</p>}
             <Rows rows={declared(details, true)} />

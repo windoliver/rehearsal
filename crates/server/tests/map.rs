@@ -88,7 +88,11 @@ impl World {
             .unwrap();
         }
         drop(db);
-        let routes = vec![server::intake_routes::routes(ContextItems::Absent)];
+        let routes = vec![
+            server::intake_routes::routes(ContextItems::Absent),
+            server::map_routes::routes(),
+            server::status_note::routes(),
+        ];
         World {
             running: start_with(&root, routes, vec![]),
             next: 0.into(),
@@ -329,6 +333,17 @@ fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
             .map(|g| g["name"].as_str().unwrap().to_owned());
         let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
         let scores = ["north-office", "south-office", "pump-1"].map(score);
+        assert_eq!(
+            score("berth-4"),
+            score("north-office") + score("south-office"),
+            "both ends of each confirmed dependency count toward attention"
+        );
+        assert!(
+            w.card("berth-4")["why"]
+                .as_str()
+                .unwrap()
+                .contains("outgoing")
+        );
         w.running.stop();
         (names.collect::<Vec<_>>(), groups, scores, first)
     };
@@ -1825,5 +1840,229 @@ fn version_four_of_the_model_has_this_shape() {
         ("record", vec!["at", "body", "direction", "source", "title"]),
     ]);
     assert_eq!(shape, written);
+    w.running.stop();
+}
+
+// #183. The same records count on the card, in both questions and in the note.
+#[test]
+fn record_identifiers_need_confirmation_and_removal_ungroups_the_asks() {
+    let w = World::new(
+        "record-identifiers",
+        &["people", "work"],
+        &[],
+        &[
+            ("harbor", "work/project", &[], &[]),
+            ("tomas", "people/person", &[("handle", "tom")], &[]),
+        ],
+    );
+    for n in 0..5 {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[
+                ("sender_id", "tom"),
+                ("recipients", r#"{"to":["you"]}"#),
+                ("is_from_self", "false"),
+                ("source", "chat"),
+                ("thread_id", &format!("chat-{n}")),
+                ("channel_id", "C-harbor"),
+                ("body_text", &format!("Can you check plan {n}?")),
+            ],
+        );
+    }
+    for _ in 0..3 {
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[("title", "Harbor billing sync"), ("source", "calendar")],
+        );
+    }
+    // A separate series with the same title has its own explicit identifier.
+    w.saw(
+        "event",
+        LATELY,
+        &[],
+        &[("title", "Harbor billing sync"), ("series", "other-series")],
+    );
+    let db = w.running.shared().db();
+    let world = wire::world(db).unwrap();
+    let read = advisor::situations::Advisor::new(db, &world, vec![])
+        .unwrap()
+        .read_asks(None, w.running.shared().now())
+        .unwrap();
+    assert_eq!(read.asks, 5);
+    let get = |path: &str| {
+        let (code, v) = send_json(w.running.info(), "GET", path, &Value::Null);
+        assert_eq!(code, 200, "{v}");
+        v
+    };
+    let check = |records: usize, group: Value| {
+        let card = w.card("harbor");
+        assert_eq!(card["node"]["totals"]["records"], records);
+        assert_eq!(w.page("harbor", 1)["total"], records);
+        assert_eq!(
+            get("/view/map?ask=quiet&kind=project")["data"]["matched"],
+            usize::from(records == 0)
+        );
+        let top = &get("/view/map?ask=top&kind=project")["data"]["entities"][0];
+        assert_eq!(top["totals"]["records"], records);
+        assert_eq!(top["score"].as_u64().unwrap() > 0, records > 0);
+        let note = get("/status-note");
+        assert_eq!(note["groups"][0]["project"], group, "{note}");
+        assert_eq!(note["groups"][0]["lines"].as_array().unwrap().len(), 5);
+    };
+    let found = w.get("/view/world")["panels"]["found"]["data"]["identifiers"].clone();
+    check(0, Value::Null);
+    for (field, value, count) in [
+        ("channel_id", "C-harbor", 5),
+        ("series", "Harbor billing sync", 3),
+    ] {
+        let suggestion = found
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["field"] == field)
+            .unwrap();
+        assert_eq!(suggestion["value"], value);
+        assert_eq!(suggestion["count"], count);
+        w.post(json!({"action":"tie","id":suggestion["id"],"entity":"harbor"}));
+    }
+    check(8, json!("harbor"));
+    let card = w.card("harbor");
+    let ids = card["identifiers"].as_array().unwrap();
+    assert_eq!(ids.len(), 2);
+    assert!(
+        card["recent"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["direction"] == "Message")
+    );
+    assert_eq!(card["node"]["totals"]["received"], 0);
+    assert_eq!(ids[0]["since"], "2026-12-01T09:00:00Z");
+    assert_eq!(ids[0]["key"]["source"], "chat");
+    assert_eq!(ids[1]["key"]["source"], "calendar");
+    assert_eq!(
+        card["statements"].as_array().unwrap().len() as u64,
+        card["node"]["totals"]["statements"]
+    );
+    for (n, id) in ids.iter().enumerate() {
+        w.post(json!({"action":"untie","entity":"harbor","previous":id}));
+        check(if n == 0 { 3 } else { 0 }, Value::Null);
+    }
+    w.running.stop();
+}
+
+#[test]
+fn record_identifiers_match_only_their_fields_and_only_one_owner() {
+    let w = World::new("identifier-fields", &["people", "work"], &[], &[]);
+    let keys = json!([
+        {"field":"channel_id","value":"shared","source":"chat"},
+        {"field":"thread_id","value":"T-1","source":"mail"},
+        {"field":"thread_id","value":"T-2","source":"mail"},
+        {"field":"tracker_id","value":"TR-2","source":"tracker"},
+        {"field":"file_address","value":"Plan.pdf","source":"mail"},
+        {"field":"link_address","value":"https://example.invalid/Doc","source":"chat"}
+    ]);
+    let project = json!({"mode":"thing","kind":"work/project","name":"Pier","sentence":"Renew the pier.",
+        "event":"Opened","dependencies":"Tide","prediction":"Will it open?","source":"Logs","identifiers":keys});
+    let import =
+        |apply| w.post(json!({"action":"import","world":{"entities":[project]},"apply":apply}));
+    let preview = import(false);
+    assert_eq!(preview["entities"][0]["identifiers"][1]["value"], "T-1");
+    assert_eq!(w.map()["nodes"], json!([]));
+    import(true);
+    for (field, value) in [
+        ("channel_id", "shared"),
+        ("thread_id", "T-1"),
+        ("thread_id", "T-2"),
+        ("tracker_id", "TR-2"),
+        ("attachments", r#"[{"name":"Plan.pdf"}]"#),
+        ("body_text", "See https://example.invalid/Doc."),
+    ] {
+        w.saw("message", LATELY, &[], &[(field, value)]);
+    }
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("channel_id", "T-1"),
+            ("sender_id", "shared"),
+            ("thread_id", "TR-2"),
+            ("body_text", "See https://example.invalid/doc"),
+            ("subject", "Plan.pdf"),
+        ],
+    );
+    w.saw("event", LATELY, &[], &[("title", "Pier")]);
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[("sender_id", "https://example.invalid/Doc")],
+    );
+    // The tracker CSV maps its Key column to the project event's subject.
+    w.saw("work/landed", LATELY, &["TR-2"], &[]);
+    w.saw("work/landed", LATELY, &["TR-2"], &[("tracker_id", "TR-3")]);
+    w.saw("message", LATELY, &["TR-2"], &[]);
+    assert_eq!(w.page("pier", 1)["total"], 7);
+    let (code, note) = send_json(w.running.info(), "GET", "/status-note", &Value::Null);
+    assert_eq!(code, 200, "{note}");
+    assert_eq!(note["groups"][0]["project"], "pier");
+    let draft = w.post(json!({"action":"draft","input":{"mode":"thing","kind":"work/project","name":"Quay",
+        "sentence":"Renew the quay.","answers":["Opened","Tide","Will it open?","Logs"],"identifiers":[keys[0]]}}));
+    assert_eq!(w.page("pier", 1)["total"], 7);
+    w.post(json!({"action":"confirm","id":draft["id"]}));
+    assert_eq!(w.page("pier", 1)["total"], 6);
+    assert_eq!(w.page("quay", 1)["total"], 0);
+    w.running.stop();
+}
+
+#[test]
+fn record_identifiers_reject_bad_fields_stale_counts_and_ignored_suggestions() {
+    let w = World::new(
+        "identifier-review",
+        &["people", "work"],
+        &[],
+        &[("harbor", "work/project", &[], &[])],
+    );
+    let reject = |action: Value| {
+        let (code, _) = send_json(w.running.info(), "POST", "/intake", &action);
+        assert_eq!(code, 400, "{action}");
+    };
+    for field in ["name", "body_text", "email"] {
+        reject(
+            json!({"action":"identify","entity":"harbor","identifier":{"field":field,"value":"Harbor","source":"me"}}),
+        );
+    }
+    let message = || {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[(
+                "body_text",
+                "https://example.invalid/p and https://example.invalid/p",
+            )],
+        )
+    };
+    let found = || w.get("/view/world")["panels"]["found"]["data"]["identifiers"].clone();
+    message();
+    assert_eq!(found(), json!([]));
+    message();
+    let old = found()[0]["id"].clone();
+    assert!(old.is_string());
+    message();
+    reject(json!({"action":"tie","entity":"harbor","id":old}));
+    assert_eq!(w.page("harbor", 1)["total"], 0);
+    let current = found();
+    assert_eq!(current[0]["count"], 3);
+    w.post(json!({"action":"dismiss","id":current[0]["id"]}));
+    message();
+    assert_eq!(found(), json!([]));
+    w.post(json!({"action":"identify","entity":"harbor","identifier":{"field":"link_address","value":"https://example.invalid/p","source":"Meeting log"}}));
+    assert_eq!(w.page("harbor", 1)["total"], 4);
     w.running.stop();
 }

@@ -3,7 +3,7 @@
 // totals, never the length of a list that was cut.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "../app/Link";
-import { date, day } from "../app/time";
+import { date, day, plain } from "../time";
 import { served, useView, variant, type ViewState } from "../data/source";
 import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
@@ -69,7 +69,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
       }));
     case "statements":
       return g.items.map((st) => ({
-        id: itemId(g.type, st.when, st.then, st.basis),
+        id: itemId(g.type, st.when, st.then, plain(st.basis)),
         tone: "model",
         symbol: "?",
         label: partName(st.then),

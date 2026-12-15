@@ -854,10 +854,13 @@ fn a_balance_question_opens_from_an_ofx_statement_and_settles_from_the_banks_lat
     assert!(
         units(&points[0], 4) >= units("5594.95", 4) && units(&points[4], 4) <= units("7469.20", 4)
     );
+    // It is the account's first balance, and still a month plays from it: the runs spread,
+    // and some cross the floor (#203).
+    assert!(units(&points[0], 4) < units(&points[4], 4), "{points:?}");
     let Distribution::Outcomes(p) = &under.distribution else {
         panic!("not named outcomes")
     };
-    assert!((0.0..1.0).contains(&p["yes"]), "{p:?}");
+    assert!(p["yes"] > 0.0 && p["yes"] < 1.0, "{p:?}");
     assert!(
         l.current(&on.id).is_none(),
         "nothing read past its due date yet: {:?}",
@@ -911,6 +914,16 @@ fn a_balance_question_opens_from_an_ofx_statement_and_settles_from_the_banks_lat
     assert_eq!(loss.unit, "USD");
     let want = pinball(&points, "6535.15");
     assert_eq!(units(&loss.amount.to_string(), 7), want, "{loss}");
+
+    // #203. The Ledger names the account as the other screens do, not by its number.
+    let view = server::views::ledger::view(&db, t("2026-04-02T09:00:00Z"), &[]).unwrap();
+    let server::views::Panel::Ready { data, .. } = view.panels.forecasts;
+    let named = "Everyday account: ";
+    assert!(
+        !data.rows.is_empty() && data.rows.iter().all(|r| r.text.starts_with(named)),
+        "{:#?}",
+        data.rows
+    );
     assert!(
         l.current(&under.id).is_none(),
         "its floor question runs to 1 May"
@@ -1115,12 +1128,7 @@ fn a_money_situation_opens_compare_in_the_money_view_and_its_number_question_set
             twelve.abs() < units("600.00", 4),
             "{band} at month 12: {twelve}"
         );
-        assert!(
-            (a[12] - w[12]).abs() < units("600.00", 4),
-            "{band}: {} against {}",
-            a[12],
-            w[12]
-        );
+        assert_eq!(a, w, "a question alone cannot change the {band} cash path");
     }
     let share = |c: &serde_json::Value| c["under_floor"].as_f64().unwrap();
     assert!(share(wait) > 0.05 && share(wait) < 0.95, "{}", share(wait));
@@ -1130,7 +1138,7 @@ fn a_money_situation_opens_compare_in_the_money_view_and_its_number_question_set
         share(cut),
         share(ask)
     );
-    assert!((share(ask) - share(wait)).abs() < 0.1);
+    assert_eq!(share(ask), share(wait));
     let (_, again) = read(&file, &format!("/view/compare/{}/money", situation.id));
     assert_eq!(again, view, "seeded: the same situation reads the same");
     let (code, missing) = read(&file, "/view/compare/sit-none/money");
@@ -1161,9 +1169,47 @@ fn a_money_situation_opens_compare_in_the_money_view_and_its_number_question_set
         "bank",
     );
     let l = ledger(&db);
-    let found = &l.current(&on.id).expect("it settled").found;
+    let settlement = l.current(&on.id).expect("it settled");
+    let found = &settlement.found;
     let Resolved::Value(Value::Decimal(actual)) = found else {
         panic!("not an exact amount: {found:?}")
     };
     assert_eq!(actual.amount.to_string(), "6535.15");
+
+    let as_of = t("2026-04-02T09:00:00Z");
+    let ledger_view = server::views::ledger::view(&db, as_of, &[]).unwrap();
+    let server::views::Panel::Ready { data, .. } = ledger_view.panels.forecasts;
+    let balance = data.rows.iter().find(|r| r.result == "value").unwrap();
+    assert_eq!(
+        (balance.text.as_str(), cut["about"].as_str()),
+        (
+            "Everyday account: What will the balance be in 35 days?",
+            Some("spend $250 less per month, starting this month")
+        )
+    );
+    // Compare with the actual pinball loss. The first monthly draw now
+    // uses the pack currency even before a prior balance is available.
+    let Loss::Decimal(loss) = &l.score_of(&settlement.id).expect("scored balance").value else {
+        panic!("expected an exact balance loss")
+    };
+    let exact = loss.amount.to_string();
+    assert_eq!(balance.money.as_ref().unwrap().score.as_ref(), Some(&exact));
+    let csv = server::views::ledger::csv(&db, as_of).unwrap();
+    assert!(
+        csv.contains(&format!("6535.15 USD,{exact},")),
+        "CSV retains exact loss {exact}"
+    );
+
+    // Bank downloads do not always include a user-friendly account name.
+    let mut unnamed = world.entities[&situation.subject].clone();
+    unnamed.keys.remove("name");
+    db.put_entity(&unnamed, as_of).unwrap();
+    let unnamed_view = server::views::ledger::view(&db, as_of, &[]).unwrap();
+    let server::views::Panel::Ready { data, .. } = unnamed_view.panels.forecasts;
+    assert!(data.rows.iter().all(|r| !r.text.contains("00004217")));
+    assert!(
+        data.rows
+            .iter()
+            .any(|r| r.text.starts_with("Account ending in 4217"))
+    );
 }

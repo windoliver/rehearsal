@@ -610,6 +610,10 @@
           "$ref": "#/definitions/Text",
           "description": "The best baseline's score on the same forecast, and which baseline it is."
         },
+        "money": {
+          "$ref": "#/definitions/ExactMoney",
+          "description": "A forecast of money: the amounts behind `outcome`, `score` and `baseline`, for the screen to write in the currency's format."
+        },
         "changed": {
           "$ref": "#/definitions/Text"
         },
@@ -632,6 +636,42 @@
         "text"
       ],
       "additionalProperties": false
+    },
+    "ExactMoney": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "$ref": "#/definitions/Text"
+        },
+        "outcome": {
+          "$ref": "#/definitions/Text"
+        },
+        "score": {
+          "$ref": "#/definitions/Text"
+        },
+        "best": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/definitions/Text"
+            },
+            "score": {
+              "$ref": "#/definitions/Text"
+            }
+          },
+          "required": [
+            "name",
+            "score"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "unit",
+        "outcome"
+      ],
+      "additionalProperties": false,
+      "description": "Exact amounts, each a decimal string in `unit`, a currency's code."
     },
     "Panel<Reliability>": {
       "anyOf": [

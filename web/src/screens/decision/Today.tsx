@@ -8,7 +8,7 @@ import { useRef, useState } from "react";
 import { Frame } from "../../app/App";
 import { Head, SettingsLinks } from "../../app/common";
 import { Link } from "../../app/Link";
-import { date, day } from "../../app/time";
+import { date, day } from "../../time";
 import { Card } from "../../parts/Panel";
 import { CountedList } from "../../parts/CountedList";
 import { AgentRequest } from "../../parts/AgentRequest";
@@ -145,8 +145,12 @@ function before(m: Meeting) {
     ...(m.to_raise.length ? [`To raise here: ${m.to_raise.map((r) => `"${r.text}"`).join("; ")}.`] : []),
   ].join(" ");
 }
-const party = (p: Party) => p.handle || p.entity || p.label || "You";
-function Items({ items, incoming = false }: { items: Item[]; incoming?: boolean }) {
+function Items({ items, subjects, incoming = false }: {
+  items: Item[];
+  subjects: TodayData["starters"]["subjects"];
+  incoming?: boolean;
+}) {
+  const party = (p: Party) => (p.entity && subjects[p.entity]?.name) || p.handle || p.label || p.entity || "You";
   return !items.length ? (
     <p className="src">Nothing open.</p>
   ) : (
@@ -156,7 +160,7 @@ function Items({ items, incoming = false }: { items: Item[]; incoming?: boolean 
           <b>
             {party(incoming ? i.owner : i.to)} · {i.what}
           </b>
-          <q className="ev">{i.sentence}</q>
+          {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
           <span>
             {i.due ? "Due " + date(i.due) : i.review_at ? "Review " + date(i.review_at) : "No date"}
             {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
@@ -238,6 +242,7 @@ export function LiveToday() {
   const missed = board?.missed ?? [];
   const held = v?.cards.filter((c) => c.verdict?.shown === "held_back") ?? [];
   const cards = v?.cards.filter((c) => !held.includes(c) && ![...later, ...missed, ...grouped].some((n) => n.of === c.id)) ?? [];
+  const items = v ? v.items.you_owe.length + v.items.owed_to_you.length : 0;
   const capture = v && {
     box,
     set: setBox,
@@ -322,14 +327,7 @@ export function LiveToday() {
       </div>
       <p className="sit-why" data-why="">
         {v?.starters.subjects[s.subject]?.name ?? sentence(s.subject)} · {s.trigger === "advisor/described" ? "Described by you" : "Surfaced by " + pretty(s.trigger)}
-        {s.quote
-          ? s.quote !== s.text && (
-              <>
-                {" "}
-                · <q className="ev">{s.quote}</q>
-              </>
-            )
-          : s.record && <> · Record {s.record}</>}
+        {s.quote && s.quote !== s.text && <> · <q className="ev">{s.quote}</q></>}
       </p>
       <div className="choices">
         {s.choices.map((c, i) => (
@@ -379,7 +377,7 @@ export function LiveToday() {
           <>
             {cards.length === 0 && held.length > 0
               ? "You can compare choices even when a recommendation is held back."
-              : `${cards.length} to decide · ${held.length} held back · ${v.items.you_owe.length + v.items.owed_to_you.length} open action items.`}{" "}
+              : `${cards.length} to decide · ${held.length} held back · ${items} open action ${items === 1 ? "item" : "items"}.`}{" "}
             {v.pendingRecords > 0 ? (
               <span role="status">
                 {v.pendingRecords} {v.pendingRecords === 1 ? "record" : "records"} waiting to be read.{" "}
@@ -443,11 +441,11 @@ export function LiveToday() {
               <div id="my-actions" className="ai2">
                 <div>
                   <h3 className="ai-h">You owe</h3>
-                  <Items items={v.items.you_owe} />
+                  <Items items={v.items.you_owe} subjects={v.starters.subjects} />
                 </div>
                 <div>
                   <h3 className="ai-h">Owed to you</h3>
-                  <Items items={v.items.owed_to_you} incoming />
+                  <Items items={v.items.owed_to_you} subjects={v.starters.subjects} incoming />
                 </div>
               </div>
               <CountedList name="Maybe" count={v.items.maybe.length} note="Dropped after 14 days">

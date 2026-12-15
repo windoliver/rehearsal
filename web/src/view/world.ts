@@ -1,5 +1,5 @@
 import type { Grounding, Item, Panel, ScreenBase, StateBadge, Text, Tier } from "./common";
-import type { Graph } from "./map";
+import type { Graph, Lead } from "./map";
 
 /** How a part of a kind is modelled, with its grounding. */
 export interface Modelled {
@@ -8,7 +8,20 @@ export interface Modelled {
   detail?: Text;
 }
 
+export interface Identifier {
+  field: Text;
+  value: Text;
+  source: Text;
+  account_id?: string;
+}
+
+export interface IdentifierSuggestion extends Identifier {
+  id: Text;
+  count: number;
+}
+
 export interface Kind {
+  identifierFields?: Text[];
   about?: string;
   attributes?: Array<{ label: string; value: string }>;
   notes?: Text[];
@@ -37,12 +50,37 @@ export interface Proposal {
   actions?: Text[];
 }
 
+/** A lead the map counts (issue 170). Its `id` opens its records, and Ignore takes it. */
+export interface FoundLead extends Lead {
+  id: Text;
+}
+
+export interface LeadList {
+  /**
+   * @minimum 0
+   * @TJS-type integer
+   */
+  total: number;
+  /**
+   * How many to draw before "Show all".
+   * @minimum 1
+   * @TJS-type integer
+   */
+  first: number;
+  /** The most important ones first. */
+  items: FoundLead[];
+}
+
 export interface Found {
+  identifiers?: IdentifierSuggestion[];
+  targets?: Record<string, Text[]>;
   items: Proposal[];
   /** Merge proposals: the same thing twice. */
   merges: Proposal[];
   /** Things that fit no kind. */
   unclassified: Proposal[];
+  /** Recurring names are in `items`, so `not_in_world` has the subjects and files. */
+  leads: Record<Lead["lead"], LeadList>;
 }
 
 export interface Pack {
@@ -82,6 +120,7 @@ export interface PendingDraft {
     mode: InterviewMode;
     kind: string;
     answers: Text[];
+    identifiers?: Identifier[];
     from: string;
     to: string;
   };

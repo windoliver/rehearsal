@@ -2,15 +2,16 @@
 //! and links they name (issue 166). They are the records its node counts. A place is text
 //! from a record: nothing here opens, fetches or follows one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Context, Result, ensure};
 use intake::Intake;
-use kernel::nouns::{Event, Value};
+use intake::identifiers;
+use kernel::nouns::Event;
 use kernel::schema::records::DOCUMENT;
 use serde::Serialize;
 
-use super::detail::{Recent, enveloped, excerpt, recent, subject, text};
+use super::detail::{Recent, excerpt, recent, subject, text};
 use super::join::Part;
 use super::{CAPS, Model};
 
@@ -21,6 +22,29 @@ pub struct Page {
     pub page: usize,
     pub pages: usize,
     pub items: Vec<Recent>,
+}
+
+impl Page {
+    /// Page `page` of these, from 1. Past the last one there is nothing.
+    pub(super) fn of<T>(
+        all: &[T],
+        page: usize,
+        row: impl Fn(&T) -> Option<Recent>,
+    ) -> Result<Page> {
+        ensure!(page > 0, "Pages start at 1");
+        let from = (page - 1).saturating_mul(CAPS.page);
+        Ok(Page {
+            total: all.len(),
+            page,
+            pages: all.len().div_ceil(CAPS.page),
+            items: all
+                .iter()
+                .skip(from)
+                .take(CAPS.page)
+                .filter_map(row)
+                .collect(),
+        })
+    }
 }
 
 /// Where to read more about an entity.
@@ -48,60 +72,26 @@ pub struct Place {
     pub records: usize,
 }
 
-/// The web addresses a text states, as it has them. An address is ASCII, so it ends at
-/// the first character that is not, or that no address holds. A full stop or bracket
-/// that closes the sentence around it is not part of it.
-fn addresses(text: &str) -> Vec<&str> {
-    let mut out = vec![];
-    let mut rest = text;
-    while let Some(at) = rest.find("http") {
-        let tail = &rest[at..];
-        let end = tail
-            .find(|c: char| !c.is_ascii_graphic() || "<>\"`{}|\\^[]".contains(c))
-            .unwrap_or(tail.len());
-        let mut url = &tail[..end];
-        loop {
-            let bare = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*']);
-            let bare = match bare.strip_suffix(')') {
-                Some(open) if bare.matches('(').count() < bare.matches(')').count() => open,
-                _ => bare,
-            };
-            if bare == url {
-                break;
-            }
-            url = bare;
-        }
-        if ["http://", "https://"].iter().any(|scheme| {
-            url.strip_prefix(scheme)
-                .is_some_and(|host| !host.is_empty())
-        }) {
-            out.push(url);
-        }
-        rest = &tail[end..];
-    }
-    out
+fn attachments(e: &Event) -> Vec<serde_json::Value> {
+    serde_json::from_str(text(e, "attachments")).unwrap_or_default()
 }
 
-/// The names of the files attached to a record, and its own if it is one.
-fn files(e: &Event) -> impl Iterator<Item = String> {
-    let attached = serde_json::from_str::<Vec<serde_json::Value>>(text(e, "attachments"));
-    let attached = attached.unwrap_or_default().into_iter();
-    let own = (e.kind.as_str() == DOCUMENT).then(|| subject(e));
-    attached
-        .filter_map(|a| a["name"].as_str().map(|name| excerpt(name, 200)))
-        .chain(own)
-        .filter(|name| !name.is_empty())
+/// The files attached to these records. An import keeps one it can read as a document
+/// too, with the same `raw_ref`.
+pub(super) fn attached(records: &[Event]) -> HashSet<String> {
+    let files = records.iter().flat_map(attachments);
+    files
+        .filter_map(|a| a["raw_ref"].as_str().map(str::to_owned))
+        .collect()
 }
 
-/// The addresses in what a record says. A thread's id can be one too, but nobody wrote it
-/// to be read.
-fn links(e: &Event) -> impl Iterator<Item = String> {
-    e.fields
-        .iter()
-        .filter(|(name, _)| name.as_str() != "thread_id" && !enveloped(name))
-        .filter_map(|(_, value)| Value::as_text(value))
-        .flat_map(addresses)
-        .map(|url| excerpt(url, 500))
+/// Whether a record is the document kept of one of these attached files.
+pub(super) fn is_copy(e: &Event, attached: &HashSet<String>) -> bool {
+    e.kind.as_str() == DOCUMENT && attached.contains(text(e, "raw_ref"))
+}
+
+pub(super) fn files(e: &Event) -> impl Iterator<Item = String> {
+    identifiers::files(e).map(|f| excerpt(&f, 200))
 }
 
 /// Places by key, in the order of the newest record that names each.
@@ -154,7 +144,7 @@ pub(super) fn places(records: &[(&Event, &Part<'_>)]) -> Places {
             threads.add(e, [(thread.to_owned(), subject(e))]);
         }
         named.add(e, files(e).map(same));
-        linked.add(e, links(e).map(same));
+        linked.add(e, identifiers::links(e).map(|url| same(excerpt(url, 500))));
     }
     Places {
         threads: threads.newest("No subject"),
@@ -179,31 +169,21 @@ impl<'a> Model<'a> {
 
     /// One page of an entity's records, from 1. Past the last one there is nothing.
     pub fn page(&self, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
-        ensure!(page > 0, "Pages start at 1");
         self.map
             .nodes
             .iter()
             .find(|n| n.id == id)
             .context("No such entity")?;
         let mine = self.records_of(id);
-        let items = mine
-            .iter()
-            .skip((page - 1).saturating_mul(CAPS.page))
-            .take(CAPS.page)
-            .filter_map(|(e, part)| recent(i, e, part, subject(e)).into_iter().next())
-            .collect();
-        Ok(Page {
-            total: mine.len(),
-            page,
-            pages: mine.len().div_ceil(CAPS.page),
-            items,
+        Page::of(&mine, page, |(e, part)| {
+            recent(i, e, part, subject(e)).into_iter().next()
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use intake::identifiers::addresses;
 
     #[test]
     fn an_address_ends_where_the_sentence_around_it_goes_on() {

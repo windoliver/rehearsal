@@ -129,15 +129,31 @@ pub fn money_view(db: &Db, id: &str, now: Time) -> Result<Json_, Refusal> {
         }));
     };
     let floor = text("floor").and_then(|f| f.parse::<Decimal>().ok());
-    let balance_at = history
+    let latest = history
         .iter()
         .filter(|e| {
             e.kind.as_str() == BALANCE
                 && e.entities.contains(subject)
                 && e.fields.contains_key("amount")
         })
-        .map(|e| e.at)
-        .max();
+        .max_by_key(|e| e.at);
+    let balance_at = latest.map(|e| e.at);
+    // An unrelated stale calendar or a newer transaction cannot tell us
+    // whether this particular balance source is current.
+    let stale = crate::views::sources::stale(db, now).map_err(internal)?;
+    let balance_stale = latest.is_some_and(|event| {
+        let lines = event
+            .fields
+            .get("seen_via")
+            .and_then(Value::as_text)
+            .and_then(|s| serde_json::from_str::<Vec<ingest::Line>>(s).ok())
+            .unwrap_or_default();
+        if lines.is_empty() {
+            now.since(event.at) > crate::views::sources::STALE_AFTER
+        } else {
+            lines.iter().all(|line| stale.contains(&line.source))
+        }
+    });
 
     let frame = Frame {
         as_of: now,
@@ -153,22 +169,56 @@ pub fn money_view(db: &Db, id: &str, now: Time) -> Result<Json_, Refusal> {
         },
     };
     let forms = forms::all();
+    let project = |choice: &Choice| {
+        engine::run_set(&world, &forms, &history, &frame, choice, PATHS, threads())
+            .map(|runs| {
+                runs.iter()
+                    .map(|r| path_of(&r.events, subject, &balance))
+                    .collect::<Vec<_>>()
+            })
+            .map_err(internal)
+    };
+
+    // An unanswered question has no financial effect. Use one neutral set
+    // of paths for both labels. Its two clock events also keep the first
+    // monthly draw paired with the cut-back choice. Nothing is committed.
+    let reacts = world
+        .schema
+        .behaviours
+        .values()
+        .any(|b| b.on.iter().any(|e| e.as_str() == "money/question"));
+    let neutral = situation
+        .choices
+        .iter()
+        .find(|c| !reacts && c.choice.as_str() == "money/ask_first")
+        .and_then(|c| world.schema.choices.get(&c.choice))
+        .filter(|c| informational_question(&c.change))
+        .map(|c| {
+            project(&Choice {
+                template: c.choice.clone(),
+                subject: subject.clone(),
+                change: c.change.clone(),
+            })
+        })
+        .transpose()?;
     let mut choices = Vec::new();
     for drafted in &situation.choices {
         let Some(template) = world.schema.choices.get(&drafted.choice) else {
             continue;
         };
-        let choice = Choice {
-            template: drafted.choice.clone(),
-            subject: subject.clone(),
-            change: started(&template.change),
+        let question_only = neutral.is_some() && drafted.choice.as_str() == "money/ask_first";
+        let own;
+        let paths = match &neutral {
+            Some(paths) if question_only || template.change == Change::Nothing => paths,
+            _ => {
+                own = project(&Choice {
+                    template: drafted.choice.clone(),
+                    subject: subject.clone(),
+                    change: started(&template.change),
+                })?;
+                &own
+            }
         };
-        let runs = engine::run_set(&world, &forms, &history, &frame, &choice, PATHS, threads())
-            .map_err(internal)?;
-        let paths: Vec<Path_> = runs
-            .iter()
-            .map(|r| path_of(&r.events, subject, &balance))
-            .collect();
         let mut low = Vec::new();
         let mut median = Vec::new();
         let mut high = Vec::new();
@@ -182,7 +232,7 @@ pub fn money_view(db: &Db, id: &str, now: Time) -> Result<Json_, Refusal> {
         }
         let under = paths.iter().filter(|p| p.under_floor).count();
         choices.push(json!({
-            "choice": drafted.choice, "about": drafted.about, "role": drafted.role,
+            "choice": drafted.choice, "about": drafted.about, "role": drafted.role, "question_only":question_only,
             "low": low, "median": median, "high": high,
             "under_floor": under as f64 / paths.len() as f64,
         }));
@@ -219,7 +269,11 @@ pub fn money_view(db: &Db, id: &str, now: Time) -> Result<Json_, Refusal> {
         "months": MONTHS,
         "paths": PATHS,
         "as_of": now,
-        "balance": { "amount": balance.to_string(), "at": balance_at.map(|t| t.to_string()[..10].to_owned()) },
+        "balance": {
+            "amount": balance.to_string(),
+            "at": balance_at.map(|t| t.to_string()[..10].to_owned()),
+            "stale": balance_stale,
+        },
         "floor": floor.map(|f| f.to_string()),
         "flow": flow,
         "cut": cut,
@@ -263,6 +317,22 @@ fn path_of(events: &[Event], account: &EntityId, now: &Decimal) -> Path_ {
         balances,
         under_floor,
     }
+}
+
+// Do not collapse a pack's modified choice or a modeled answer into waiting.
+fn informational_question(change: &Change) -> bool {
+    let Change::Inject(events) = change else {
+        return false;
+    };
+    let [question, balance] = events.as_slice() else {
+        return false;
+    };
+    question.event.as_str() == "money/question"
+        && question.after == Span(0)
+        && question.fields.is_empty()
+        && balance.event.as_str() == BALANCE
+        && balance.after == Span(1)
+        && balance.fields.is_empty()
 }
 
 /// The choice's change, with the month start put on the clock a second from now unless

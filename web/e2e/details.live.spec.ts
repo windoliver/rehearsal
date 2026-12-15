@@ -64,8 +64,8 @@ test("an entity's details say if it is active, what is attached and where to rea
     const detail = map.getByRole("region", { name: "Selected context" });
     const day = (days: number) => {
       const d = new Date(at(days));
-      const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
-      return d.toLocaleDateString("en-US", { day: "numeric", month: "short", year });
+      const year = d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear();
+      return d.getDate() + " " + d.toLocaleDateString("en", { month: "short" }) + year;
     };
 
     await expect(detail).toContainText("person");

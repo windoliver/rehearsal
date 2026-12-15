@@ -105,7 +105,7 @@ pub const SHAPES: [Shape; 9] = [
     Shape {
         question: Question::Leads,
         name: "leads",
-        about: "Worth a look, not facts. `lead` is missing_link, not_in_world or much_depends.",
+        about: "Worth a look, not facts. `lead` is missing_link, not_in_world or much_depends. One you ignored or drafted is left out.",
         needs: &[],
         takes: &["lead", "kind", "group", "limit"],
     },
@@ -839,23 +839,9 @@ impl<'m> Asked<'m, '_> {
             found.retain(|l| !l.local && !l.ends.iter().any(|id| self.kept(id)));
         }
         out.withheld = out.matched - found.len();
-        let score = |l: &leads::Found| l.ends.iter().map(|id| self.nodes[&**id].score).max();
-        found.sort_by(|a, b| {
-            (score(b).unwrap_or(0), b.count)
-                .cmp(&(score(a).unwrap_or(0), a.count))
-                .then_with(|| (&a.name, &a.ends).cmp(&(&b.name, &b.ends)))
-        });
         found.truncate(self.limit(CAPS.results));
-        let lead = |l: leads::Found| Lead {
-            lead: l.kind,
-            entities: l.ends.iter().map(|id| self.named(id)).collect(),
-            name: l.name,
-            count: l.count,
-            why: l.why,
-            said: l.said,
-            records: l.records,
-        };
-        out.leads = found.into_iter().map(lead).collect();
+        let leads = found.into_iter().map(|l| l.lead(|id| self.named(id)));
+        out.leads = leads.collect();
         Ok(out)
     }
 

@@ -2,7 +2,7 @@
 # among the choices, so a forecast that stopped you asking can still be tested.
 trigger: people/no_reply-v1
 about: people/person
-text: you wrote to them two days ago and no reply has come
+text: Your message is still awaiting a reply.
 after: people/message
 within: 2d
 fires_unless: {event_by: {event: people/replied}}

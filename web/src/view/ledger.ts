@@ -35,6 +35,14 @@ export interface VoidRow extends RowBase {
   reason: Text;
 }
 
+/** Exact amounts, each a decimal string in `unit`, a currency's code. */
+export interface ExactMoney {
+  unit: Text;
+  outcome: Text;
+  score?: Text;
+  best?: { name: Text; score: Text };
+}
+
 export interface ScoredRow extends RowBase {
   /** `value`: a number question, settled on the value read. */
   result: "yes" | "no" | "silent" | "value";
@@ -43,6 +51,9 @@ export interface ScoredRow extends RowBase {
   score: Text;
   /** The best baseline's score on the same forecast, and which baseline it is. */
   baseline?: Text;
+  /** A forecast of money: the amounts behind `outcome`, `score` and `baseline`, for the
+   * screen to write in the currency's format. */
+  money?: ExactMoney;
   changed: Text;
   /** A correction that replaced an earlier row in every score. */
   correction?: boolean;

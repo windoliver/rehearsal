@@ -3,7 +3,7 @@
 # alerts must be among what you import, or a dip under the floor reads as none.
 question: money/under_floor_by-v1
 about: money/account
-text: does its balance go under your floor in the next 90 days?
+text: Will the balance drop below your floor within 90 days?
 answer: {outcomes: ["yes", "no"]}
 horizon: 90d
 settle: {event_by: {event: money/below_floor}}

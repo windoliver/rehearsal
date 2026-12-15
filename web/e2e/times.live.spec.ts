@@ -12,13 +12,15 @@ const ZONE = "America/Los_Angeles";
 test.use({ timezoneId: ZONE, locale: "en-US" });
 
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 19) + "Z";
-const write = (at: string, options: Intl.DateTimeFormatOptions) => {
-  const year = (d: Date) => d.toLocaleString("en-US", { timeZone: ZONE, year: "numeric" });
-  const other = year(new Date(at)) !== year(new Date());
-  return new Date(at).toLocaleString("en-US", { timeZone: ZONE, month: "short", day: "numeric", ...(other && { year: "numeric" }), ...options });
+const part = (at: string | number, options: Intl.DateTimeFormatOptions) =>
+  new Date(at).toLocaleString("en-GB", { timeZone: ZONE, ...options });
+const day = (at: string) => {
+  const year = part(at, { year: "numeric" });
+  const on = part(at, { day: "numeric" }) + " " + part(at, { month: "short" });
+  return year === part(Date.now(), { year: "numeric" }) ? on : on + " " + year;
 };
-const moment = (at: string) => write(at, { hour: "numeric", minute: "2-digit" });
-const day = (at: string) => write(at, {});
+const moment = (at: string) =>
+  [part(at, { weekday: "short" }), day(at), part(at, { hour: "2-digit", minute: "2-digit" })].join(" ");
 
 test("one record has the same local time on Today, the card, the map and the Ledger", async ({ page }) => {
   test.setTimeout(240_000);

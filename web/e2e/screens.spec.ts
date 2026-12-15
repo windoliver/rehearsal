@@ -91,7 +91,7 @@ test.describe("every row of “Where each feature lives” has its panel", () =>
     ["Stated goals", "/world/person/maya", "entity", "goals", [/Hold the customer-facing date for Atlas/, /The 19th is the one date I can't move\./]],
     ["Forecasts and corrections", "/ledger", "ledger", "forecasts", [/correction/, /kept, no longer scored/]],
     ["Said versus happened", "/ledger", "ledger", "reliability", [/Said versus happened/, /148 forecasts, 5 bins/]],
-    ["The judge's spot checks", "/ledger", "ledger", "judge", [/Check the judge/, /Agree/, /Can't tell/]],
+    ["The judge's spot checks", "/ledger", "ledger", "judge", [/Review a reply/, /Agree/, /Can't tell/]],
     ["Scope, stale sources and sign-in errors", "/sources", "sources", "sources", [/4 DMs, #atlas/, /Stale/, /Needs sign-in/]],
     ["The never-read list", "/sources", "sources", "never", [/#hr-private/]],
     ["Automated senders, why, and your word on one", "/sources", "sources", "automated", [/631 records from 4 senders/, /notifications@code\.example/, /List-Id/, /you said it is a person/]],

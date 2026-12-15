@@ -1,5 +1,6 @@
 import { Link } from "../app/Link";
 import { Insights } from "./Insights";
+import { RecordIdentifiers } from "./RecordIdentifiers";
 import { Relationship, shortLabel } from "./Connections";
 import { served } from "../data/source";
 import { useState, type CSSProperties } from "react";
@@ -8,7 +9,7 @@ import { useIntake } from "./intake";
 import { useForget } from "./erase";
 import { isLive, pick, useView } from "../data/source";
 import { Frame } from "../app/App";
-import { day } from "../app/time";
+import { day } from "../time";
 import { Btn, Head, summaryOf } from "../app/common";
 import { Panel } from "../parts/Panel";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
@@ -68,6 +69,7 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
         {notice}
         {live && forget.dialog}
         {live && v?.overview && <Insights key={"insights-"+entity} view={v} intake={intake} />}
+        {live && v?.overview && <RecordIdentifiers key={"identifiers-"+entity} overview={v.overview} act={act} busy={busy} />}
         {live && v?.overview && <Relationship key={entity} overview={v.overview} name={title} person={v.kind==="person"} intake={intake} />}
         <Panel id="entity.beliefs" title="What the model believes" heading={(d) => ({ note: d.note })} flush panel={p((x) => x.panels.beliefs)} isEmpty={(d) => d.rows.length === 0} empty={nonPerson ? "No beliefs recorded yet." : live ? "No beliefs yet. Review an observation to add one." : "No beliefs yet. They are written once enough messages are read."}>
           {(d) => (
