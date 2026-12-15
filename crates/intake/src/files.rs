@@ -60,6 +60,9 @@ pub struct Profile {
     pub account: Option<String>,
     #[serde(default)]
     pub sources: Vec<String>,
+    /// Exact record identifiers scoped to a source account. They are not contact handles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identifiers: Vec<crate::world_import::ConfirmedIdentifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<AssumedRange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,6 +146,20 @@ impl Profile {
             .kinds
             .get(&e.kind)
             .context("Entity has an unknown kind")?;
+        // Existing world files allow account-scoped thread and channel changes
+        // on any card. Other identifiers must be declared by this kind.
+        for entry in &self.identifiers {
+            if !kind.keys.contains(&entry.key.field) {
+                entry.key.check()?;
+            }
+        }
+        crate::identifiers::validate(
+            kind,
+            self.identifiers
+                .iter()
+                .map(|i| &i.key)
+                .filter(|k| kind.keys.contains(&k.field)),
+        )?;
         for (k, v) in &e.keys {
             ensure!(
                 kind.keys.contains(k) && !v.trim().is_empty(),

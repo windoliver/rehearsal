@@ -105,10 +105,11 @@
 .km-places small { display: block; }
 .km-attached { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 14px; }
 .km-open { display: block; border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 12px; font-weight: 500; }
-.km-detail:has(.km-outcome) { padding: 14px 16px; }
-.km-detail:has(.km-outcome) p { margin: 6px 0; }
+.km-detail:has(.km-outcome) { padding: 10px 14px; font-size: var(--t-sm); }
+.km-detail:has(.km-outcome) h3 { margin-block: 6px 3px; font-size: 17px; }
+.km-detail:has(.km-outcome) p { margin: 4px 0; }
 .km-detail:has(.km-outcome) .km-open { margin-top: 9px; padding-top: 8px; }
-.km-outcome { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; font-size: var(--t-sm); margin-top: 10px; }
+.km-outcome { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; font-size: var(--t-sm); margin-top: 7px; }
 .km-outcome > div { grid-column: 1 / -1; height: 5px; background: var(--rule); }
 .km-outcome i { display: block; background: var(--tone); height: 100%; }
 .km-claim + .km-claim { border-top: 1px solid var(--rule); padding-top: 10px; margin-top: 10px; }
@@ -151,6 +152,26 @@
 .my-exchange { height: 7px; border-radius: 4px; overflow: hidden; background: var(--s2); }
 .my-exchange i { display: block; background: var(--s1); height: 100%; }
 .km-open[data-scored="false"] span { border: 1px dashed currentColor; border-radius: 4px; padding: 1px 5px; }
+
+/* Provenance uses a line pattern and a text explanation as well as colour. */
+.km-filter {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px;
+  font: inherit; color: var(--ink-2); background: var(--surface);
+  border: 1px solid var(--rule-2); border-radius: var(--r); cursor: pointer;
+}
+.km-filter::before { content: ""; width: 14px; border-top: 2px dashed currentColor; }
+.km-filter[aria-pressed=true] { color: var(--assumption); border-color: currentColor; }
+.km-filter[aria-pressed=false] { text-decoration: line-through; }
+.km-index { margin-block: var(--sp-5); }
+.km-index summary, .km-detail summary { cursor: pointer; color: var(--accent); }
+.km-index button {
+  display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--rule);
+  background: var(--surface); color: var(--ink); padding: 10px 4px; font: inherit; overflow-wrap: anywhere; cursor: pointer;
+}
+.km-index button:hover { background: var(--surface-2); }
+.km-detail[data-tone=fact] .km-kicker { --tone: var(--observed); }
+.km-detail[data-tone=model] .km-kicker { --tone: var(--assumption); }
+.km-detail[data-tone=run] .km-kicker { --tone: var(--mint); }
 
 /* What is attached to an expanded entity (issue 165). It lies over the stage and can be
    taller, so the entities stay where they are. Attached.tsx sets the place and the height

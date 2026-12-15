@@ -4,7 +4,7 @@
 # choice's runs play the reviewer's own record of reviews.
 trigger: work/review_stalled-v1
 about: work/change
-text: Your change is waiting on its reviewer with no review
+text: Your change is still waiting for a review.
 after: work/review_waiting
 within: 2d
 fires_unless: {first_of: {events: {reviewed: work/reviewed, merged: work/merged}, otherwise: "no"}}

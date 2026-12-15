@@ -1,5 +1,5 @@
 //! Driven by web/e2e/replies.live.spec.ts (#218). A data folder with the people pack and
-//! its invented people. Sam's message to Maya at 10:00 opens "how many hours until they
+//! its invented people. Sam's message to Maya at 10:00 opens "how long until they
 //! reply?". The harness prints `ready <url> <token> <data folder>`; the line `reply` hands
 //! in Maya's reply of 11:05, 65 minutes on, and it prints `ready` again.
 mod support;

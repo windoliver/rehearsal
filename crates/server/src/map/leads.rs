@@ -425,7 +425,7 @@ impl<'a> Model<'a> {
                 continue;
             }
             for (id, part) in parties {
-                if part.exchange(e) {
+                if part.evidence(e) {
                     out.entry(id).or_default().insert(title.clone());
                 }
             }

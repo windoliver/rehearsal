@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Context, Result, ensure};
 use intake::Intake;
-use kernel::nouns::{Event, Value};
+use intake::identifiers;
+use kernel::nouns::Event;
 use kernel::schema::records::DOCUMENT;
 use serde::Serialize;
 
-use super::detail::{Recent, enveloped, excerpt, recent, subject, text};
+use super::detail::{Recent, excerpt, recent, subject, text};
 use super::join::Part;
 use super::{CAPS, Model};
 
@@ -71,40 +72,6 @@ pub struct Place {
     pub records: usize,
 }
 
-/// The web addresses a text states, as it has them. An address is ASCII, so it ends at
-/// the first character that is not, or that no address holds. A full stop or bracket
-/// that closes the sentence around it is not part of it.
-fn addresses(text: &str) -> Vec<&str> {
-    let mut out = vec![];
-    let mut rest = text;
-    while let Some(at) = rest.find("http") {
-        let tail = &rest[at..];
-        let end = tail
-            .find(|c: char| !c.is_ascii_graphic() || "<>\"`{}|\\^[]".contains(c))
-            .unwrap_or(tail.len());
-        let mut url = &tail[..end];
-        loop {
-            let bare = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*']);
-            let bare = match bare.strip_suffix(')') {
-                Some(open) if bare.matches('(').count() < bare.matches(')').count() => open,
-                _ => bare,
-            };
-            if bare == url {
-                break;
-            }
-            url = bare;
-        }
-        if ["http://", "https://"].iter().any(|scheme| {
-            url.strip_prefix(scheme)
-                .is_some_and(|host| !host.is_empty())
-        }) {
-            out.push(url);
-        }
-        rest = &tail[end..];
-    }
-    out
-}
-
 fn attachments(e: &Event) -> Vec<serde_json::Value> {
     serde_json::from_str(text(e, "attachments")).unwrap_or_default()
 }
@@ -123,25 +90,8 @@ pub(super) fn is_copy(e: &Event, attached: &HashSet<String>) -> bool {
     e.kind.as_str() == DOCUMENT && attached.contains(text(e, "raw_ref"))
 }
 
-/// The names of the files attached to a record, and its own if it is one.
 pub(super) fn files(e: &Event) -> impl Iterator<Item = String> {
-    let own = (e.kind.as_str() == DOCUMENT).then(|| subject(e));
-    attachments(e)
-        .into_iter()
-        .filter_map(|a| a["name"].as_str().map(|name| excerpt(name, 200)))
-        .chain(own)
-        .filter(|name| !name.is_empty())
-}
-
-/// The addresses in what a record says. A thread's id can be one too, but nobody wrote it
-/// to be read.
-fn links(e: &Event) -> impl Iterator<Item = String> {
-    e.fields
-        .iter()
-        .filter(|(name, _)| name.as_str() != "thread_id" && !enveloped(name))
-        .filter_map(|(_, value)| Value::as_text(value))
-        .flat_map(addresses)
-        .map(|url| excerpt(url, 500))
+    identifiers::files(e).map(|f| excerpt(&f, 200))
 }
 
 /// Places by key, in the order of the newest record that names each.
@@ -194,7 +144,7 @@ pub(super) fn places(records: &[(&Event, &Part<'_>)]) -> Places {
             threads.add(e, [(thread.to_owned(), subject(e))]);
         }
         named.add(e, files(e).map(same));
-        linked.add(e, links(e).map(same));
+        linked.add(e, identifiers::links(e).map(|url| same(excerpt(url, 500))));
     }
     Places {
         threads: threads.newest("No subject"),
@@ -233,7 +183,7 @@ impl<'a> Model<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use intake::identifiers::addresses;
 
     #[test]
     fn an_address_ends_where_the_sentence_around_it_goes_on() {

@@ -43,7 +43,7 @@ const test = base.extend<{ served: { data: string; step: (line: string) => Promi
 });
 test.describe.configure({ timeout: 480_000 });
 
-const QUESTION = "Maya: how many hours until they reply?";
+const QUESTION = "Maya: how long until they reply?";
 const DECIMAL_TIME = /\d\.\d+ ?(hours|minutes|days)/;
 
 /** The Ledger's row for the question: its Said and Result cells, and all of its text. */
@@ -64,9 +64,9 @@ function terminalLine(data: string) {
 }
 
 test("a reply-time forecast from sent mail is written in words, and the CSV keeps its numbers", async ({ page, served }) => {
-  // Open: the Ledger's range is in words, for example "21 minutes to 17 hours".
+  // Open: the Ledger's range is in words, such as "37 minutes to 22 hours 40 minutes".
   const open = await ledgerRow(page);
-  expect(open.said).toMatch(/^(\d+ minutes?|\d+ hours?|\d+ days?|\d+) to \d+ (minutes?|hours|days)$/);
+  expect(open.said).toMatch(/^\d+ (hours?|minutes?)( \d+ minutes?)? to \d+ (hours?|minutes?)( \d+ minutes?)?$/);
   expect(open.result).toBe("Open");
   expect(open.text).not.toMatch(DECIMAL_TIME);
 
@@ -75,7 +75,7 @@ test("a reply-time forecast from sent mail is written in words, and the CSV keep
   const map = page.getByRole("region", { name: "Knowledge map" });
   await map.getByRole("button", { name: "person · Maya" }).click();
   const forecasts = map.getByRole("group", { name: "Attached to Maya" }).getByRole("region", { name: "Open forecasts", exact: true });
-  const row = forecasts.getByRole("button", { name: /how many hours until they reply/i });
+  const row = forecasts.getByRole("button", { name: /how long until they reply/i });
   await expect(row.locator("small")).toHaveText(open.said);
   await row.click();
   await expect(map.getByRole("region", { name: "Selected context" }).locator("b").first()).toHaveText(open.said);

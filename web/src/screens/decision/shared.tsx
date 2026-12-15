@@ -28,9 +28,11 @@ export const pretty = (s: string) =>
     .replace(/-v\d+$/, "")
     .replaceAll("_", " ");
 export const sentence = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
-export function pathSummary(text: string) {
+export function pathSummary(text: string, names: Record<string, string> = {}) {
   // Step names contain the participants followed by the pack's event ID.
-  return text.replace(/([\w.-]+) ([\w-]+\/[\w-]+)/g, (_, who, what) => sentence(who) + " " + pretty(what));
+  return text.replace(/([\w.-]+(?:, [\w.-]+)*) ([\w-]+\/[\w-]+)/g, (_, who: string, what: string) =>
+    who.split(", ").map(id => Object.hasOwn(names, id) ? names[id] : sentence(id)).join(", ") + " " + pretty(what)
+  );
 }
 export function fidelityReason(why: string) {
   if (why === "no model and prompt set are wired yet") return "Personal replies are unavailable because no model is connected";
@@ -48,41 +50,51 @@ export function rationale(c: Choice) {
   if (c.role === "ask_first") return "Check your assumptions before you decide.";
   if (c.why.startsWith("a move the pack lists for ")) {
     const trigger = c.why.slice("a move the pack lists for ".length);
-    return trigger === "advisor/described" ? "Suggested for the situation you described." : "Suggested by " + pretty(trigger) + ".";
+    return trigger === "advisor/described" ? "One option to compare." : "Available for " + pretty(trigger) + ".";
   }
   return sentence(c.why);
 }
-/** A date and time. The year is said only when it is not this year. */
-export const date = (s: string) => {
-  const d = new Date(s);
-  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
-  return d.toLocaleString(undefined, { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-};
+export { localMoment as date } from "../../time";
+
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const SECONDS: Record<string, number> = { seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800 };
+// Keep subunits on delivery times and interval endpoints. Rounding both
+// endpoints to the same hour could hide a spread the simulation actually saw.
+const SECONDS: Record<string, number> = {
+  second: 1, seconds: 1, minute: 60, minutes: 60, hour: 3600, hours: 3600,
+  day: 86400, days: 86400, week: 604800, weeks: 604800,
+};
 /** Whether `amount` and `range` write this unit in words. */
 export const isTime = (unit: string) => Object.hasOwn(SECONDS, unit);
-/** Minutes up to an hour and a half, hours up to a day and a half, then days:
- * the same steps as `span_words` in crates/advisor/src/rehearse/timing.rs. */
-function rounded(value: number, unit: string) {
-  const s = Math.round(value * SECONDS[unit]);
-  const [size, name] = s < 90 * 60 ? [60, "minute"] : s < 36 * 3600 ? [3600, "hour"] : [86400, "day"];
-  const n = Math.max(1, Math.round(s / size));
-  return { n, name, text: n + " " + name + (n === 1 ? "" : "s") };
+const count = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s");
+function duration(value: number, unit: string) {
+  const days = SECONDS[unit] >= 86400;
+  const scale = days ? 24 : 60;
+  const total = Math.round(Math.abs(value) * SECONDS[unit] / (days ? 3600 : 60));
+  const major = Math.floor(total / scale), minor = total % scale;
+  if (!total && value !== 0) return days ? "under an hour" : "under a minute";
+  const parts = [];
+  if (major) parts.push(count(major, days ? "day" : "hour"));
+  if (minor || !major) parts.push(count(minor, days ? "hour" : "minute"));
+  return (value < 0 ? "−" : "") + parts.join(" ");
 }
-/** An amount with its unit. A time is in words: "37 minutes", "about 6 hours". */
+
+/** Reply medians follow span_words in advisor so practice and Compare agree. `amount` and
+ * `range` have twins for the server and the terminal: `amount_words` and `range_words` in
+ * crates/advisor/src/rehearse/timing.rs. Change them together. */
 export function amount(value: number, unit: string) {
-  if (!SECONDS[unit]) return number.format(value) + " " + unit;
-  const { name, text } = rounded(value, unit);
-  return name === "minute" ? text : "about " + text;
+  if (!isTime(unit)) return number.format(value) + " " + unit;
+  if (SECONDS[unit] >= 86400 || value < 0) return duration(value, unit);
+  const s = Math.round(value * SECONDS[unit]);
+  if (s < 90 * 60) return count(Math.max(1, Math.round(s / 60)), "minute");
+  return "about " + (s < 36 * 3600 ? count(Math.round(s / 3600), "hour") : count(Math.round(s / 86400), "day"));
 }
-/** A range of amounts. A time is in words: "20 minutes to 17 hours", as `span_range`
- * in crates/advisor/src/rehearse/timing.rs writes it for the terminal. */
+
 export function range(low: number, high: number, unit: string) {
-  if (!SECONDS[unit]) return number.format(low) + "–" + number.format(high);
-  const [a, b] = [rounded(low, unit), rounded(high, unit)];
-  if (a.text === b.text) return amount(low, unit);
-  return (a.name === b.name ? a.n : a.text) + " to " + b.text;
+  if (!isTime(unit)) return number.format(low) + "–" + number.format(high);
+  const a = duration(low, unit), b = duration(high, unit);
+  if (a === b) return a;
+  const shared = /^(\d+) (\w+)$/.exec(a);
+  return (shared && b.endsWith(" " + shared[2]) && b.split(" ").length === 2 ? shared[1] : a) + " to " + b;
 }
 export const key = encodeURIComponent;
 
@@ -255,19 +267,32 @@ export function simulationNote(why: string) {
     : why;
 }
 
-export function Pick({ verdict, choices }: { verdict?: Verdict; choices: Choice[] }) {
-  if (!verdict) return <span>Waiting for simulation results.</span>;
-  const picked = choices.find((c) => c.choice === verdict.choice);
+export function verdictReason(why: string) {
   const reason =
-    verdict.why === "no scored record under this set-up yet"
+    why === "no scored record under this set-up yet"
       ? "There are no past results to check this forecast against yet. You can still compare the options."
-      : verdict.why === "the choices' 80% intervals overlap"
+      : why === "the choices' 80% intervals overlap"
         ? "The results are too close to call. The estimated ranges overlap."
-        : verdict.why;
+        : why;
+  return simulationNote(reason);
+}
+
+// A completed job can be read before the advisor publishes its verdict.
+// Explain known limits without choosing a winner or running a second gate.
+export function missingVerdict(scored?: number) {
+  if (scored === 0) return verdictReason("no scored record under this set-up yet");
+  return "The recommendation check has no saved result yet. A simulated lead alone is insufficient.";
+}
+
+export function Pick({ verdict, choices, complete, scored }: {
+  verdict?: Verdict; choices: Choice[]; complete?: boolean; scored?: number;
+}) {
+  if (!verdict) return <span>{complete ? "No recommendation. " + missingVerdict(scored) : "Waiting for simulation results."}</span>;
+  const picked = choices.find((c) => c.choice === verdict.choice);
   return (
     <>
       <b>{picked ? "Pick · " + sentence(picked.about) : verdict.shown === "held_back" ? "Recommendation held back" : "No recommendation"}</b> ·{" "}
-      {simulationNote(reason)}
+      {verdictReason(verdict.why)}
     </>
   );
 }

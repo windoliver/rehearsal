@@ -49,6 +49,34 @@ fn lines(query: Option<&str>) -> Result<usize, Response> {
     }
 }
 
+// Read the latest confirmed bindings only. Opening a full intake session
+// here would also process changed files, which a note must never do.
+fn bindings(
+    db: &store::Db,
+) -> anyhow::Result<Vec<(String, Vec<intake::world_import::ConfirmedIdentifier>)>> {
+    let rows: Vec<(String, String)> = db.read_sql(|c| {
+        if !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='intake_versions')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(Vec::new());
+        }
+        c.prepare(
+            "SELECT coalesce(m.into_entity,e.id), json_extract(v.body,'$.identifiers')
+             FROM entities e JOIN intake_versions v ON v.seq=(
+               SELECT max(seq) FROM intake_versions WHERE object='entity:'||e.id)
+             LEFT JOIN ingest_merges m ON m.from_entity=e.id AND m.unmerged_at IS NULL
+             WHERE e.erased=0 AND json_array_length(v.body,'$.identifiers')>0",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+    })?;
+    rows.into_iter()
+        .map(|(id, raw)| Ok((id, serde_json::from_str(&raw)?)))
+        .collect()
+}
+
 /// `GET /status-note`.
 async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Response {
     let lines = match lines(query.as_deref()) {
@@ -62,7 +90,22 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
         let lock = writing(db.root());
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = shared.now();
-        let note = status_note::draft(db, &world, &TimeZone::system(), lines, now)
+        let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
+        let mut index = intake::identifiers::Index::new(&world.schema);
+        for entity in world.entities.values() {
+            index.add_entity(entity.id.as_str(), entity);
+        }
+        for (id, keys) in &confirmed {
+            index.add(id, keys);
+        }
+        let note =
+            status_note::draft_with_bindings(db, &world, &TimeZone::system(), lines, now, |e| {
+                index
+                    .named(e)
+                    .into_iter()
+                    .map(kernel::nouns::EntityId::new)
+                    .collect()
+            })
             .map_err(|e: Error| internal(e.to_string()))?;
         Ok(Json(note).into_response())
     };

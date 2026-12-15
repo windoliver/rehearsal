@@ -16,6 +16,8 @@ pub struct Signals {
     pub promises: usize,
     /// Confirmed links that point to it and mean it is depended on.
     pub pointing: usize,
+    /// Confirmed dependencies starting at this entity, excluding self-links.
+    pub outgoing: usize,
     /// Confirmed links from it to supporting or challenging evidence.
     pub evidence: usize,
     /// Both kinds of link by strength: a strong one counts 1, a weak one a third.
@@ -70,7 +72,7 @@ fn some(n: usize, one: &str, many: &str) -> Option<String> {
 
 /// Each signal in words, in the order [`why`] gives them, and whether it rests on the
 /// entity. Its links to evidence go from it, and its records are only activity.
-fn signals(s: &Signals) -> [(bool, Option<String>); 6] {
+fn signals(s: &Signals) -> [(bool, Option<String>); 7] {
     [
         (
             true,
@@ -92,6 +94,7 @@ fn signals(s: &Signals) -> [(bool, Option<String>); 6] {
             true,
             some(s.pointing, "link points to it", "links point to it"),
         ),
+        (false, some(s.outgoing, "outgoing link", "outgoing links")),
         (
             false,
             some(s.evidence, "link to evidence", "links to evidence"),
@@ -141,6 +144,7 @@ mod tests {
             decisions: open,
             promises: 0,
             pointing: 0,
+            outgoing: 0,
             evidence: 0,
             links,
             forecasts,
@@ -187,13 +191,14 @@ mod tests {
     }
 
     #[test]
-    fn links_to_evidence_and_records_rank_it_but_rest_on_nothing() {
+    fn outgoing_dependencies_evidence_and_records_rank_it_but_do_not_rest_on_it() {
         let s = Signals {
             decisions: 0,
             promises: 0,
             pointing: 3,
+            outgoing: 1,
             evidence: 2,
-            links: 5.,
+            links: 6.,
             forecasts: 1,
             records: 4,
         };
@@ -204,7 +209,7 @@ mod tests {
         assert_eq!(
             why(&s, 1, 2),
             format!(
-                "1 of 2. 3 links point to it. 2 links to evidence. 1 open forecast about it. 4 records in {RECENT} days."
+                "1 of 2. 3 links point to it. 1 outgoing link. 2 links to evidence. 1 open forecast about it. 4 records in {RECENT} days."
             )
         );
     }

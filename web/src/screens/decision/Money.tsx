@@ -10,6 +10,7 @@ import { percent, sentence, series } from "./shared";
 type Path = {
   choice: string;
   about: string;
+  question_only?: boolean;
   role: "move" | "ask_first" | "do_nothing";
   low: string[];
   median: string[];
@@ -23,7 +24,7 @@ export type Money = {
   unit?: string | null;
   months: number;
   paths: number;
-  balance?: { amount: string; at?: string | null };
+  balance?: { amount: string; at?: string | null; stale?: boolean };
   floor?: string | null;
   flow?: { low?: string | null; median?: string | null; high?: string | null; grounding: string } | null;
   cut?: string | null;
@@ -56,11 +57,17 @@ export function toPaths(m: Money): ComparePathsView {
     ? m.choices
         .filter((c) => c !== nothing)
         .map((c) => {
+          if (c.question_only) {
+            return {
+              title: sentence(c.about),
+              detail: ["Asking has no modeled effect on cash flow. It uses the same monthly draws as doing nothing."],
+            };
+          }
           const gap = end(c) - end(nothing);
           const floorText =
             floor === undefined
               ? "."
-              : `; under your floor in ${percent(c.under_floor)}% of paths against ${percent(nothing.under_floor)}%.`;
+              : `. Under your floor in ${percent(c.under_floor)}% of paths against ${percent(nothing.under_floor)}%.`;
           return {
             title: sentence(c.about),
             detail: [
@@ -79,7 +86,11 @@ export function toPaths(m: Money): ComparePathsView {
     panels: {
       paths: ready({
         heading: `Balance over the next ${N} months, ${m.paths.toLocaleString()} paths per choice`,
-        note: [m.unit, at && `from the balance on ${day(at)}`].filter(Boolean).join(" · "),
+        note: [
+          m.unit,
+          at && `from the balance on ${day(at)}`,
+          m.balance?.stale && "This balance may be out of date. Check your latest statement before choosing.",
+        ].filter(Boolean).join(" · "),
         floor: floor === undefined ? undefined : { value: floor, label: `your floor, ${money(floor)}` },
         max: top * 1.05,
         min: bottom < 0 ? bottom * 1.05 : 0,
@@ -132,7 +143,7 @@ export function toPaths(m: Money): ComparePathsView {
         text:
           m.choices.length === 0
             ? m.why
-            : "Arithmetic and random draws, written in code. No language model produces these numbers. Each month's net flow is drawn from a fitted spread and added to the balance to the cent. Asking first is played like doing nothing: nothing here models what an answer would change. It is a planning aid, not advice.",
+            : "Arithmetic and random draws, written in code. No language model produces these numbers. Each month's net flow is drawn from a fitted spread and added to the balance to the cent.",
       }),
     },
   };

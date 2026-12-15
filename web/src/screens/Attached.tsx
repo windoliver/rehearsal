@@ -3,6 +3,7 @@
 // totals, never the length of a list that was cut.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "../app/Link";
+import { localMoment as stamp } from "../time";
 import { served, useView, variant, type ViewState } from "../data/source";
 import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
@@ -23,7 +24,7 @@ const NAMES: Record<Kind, { title: string; one: string }> = {
 };
 const count = (n: number) => n.toLocaleString("en");
 const day = (at: string) => at.slice(0, 10);
-export const stamp = (at: string) => day(at) + " · " + at.slice(11, 16) + " UTC";
+export { stamp };
 
 /** The bodies that need the map around them: one leads to a neighbour, one to a comparison. */
 export interface Bodies {

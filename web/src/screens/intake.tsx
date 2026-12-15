@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import type { GraphNode, Intake, InterviewMode, PendingDraft } from "../view";
+import type { GraphNode, Intake, InterviewMode, Kind, PendingDraft } from "../view";
+import { DraftIdentifiers, fieldName, identifiers } from "./RecordIdentifiers";
 import { GroundingBadge } from "../parts/Badge";
 
 export function useIntake() {
@@ -27,6 +28,10 @@ export function useIntake() {
               confirm: "Confirmed.",
               draft: "Draft saved for review.",
               ignore: "Dismissed.",
+              identify: "Identifier confirmed.",
+              tie: "Identifier confirmed.",
+              untie: "Identifier removed.",
+              dismiss: "Dismissed.",
               edit: "Statement saved.",
               delete: "Row closed.",
               merge: "Merged.",
@@ -69,7 +74,7 @@ export function Interview({
 }: {
   intake: Intake;
   nodes: GraphNode[];
-  kinds: string[];
+  kinds: Kind[];
   start?: Start;
   open: (s?: Start) => void;
   act: Act;
@@ -78,6 +83,8 @@ export function Interview({
 }) {
   const input = start?.draft?.input;
   const [mode, setMode] = useState<InterviewMode>(input?.mode ?? start?.mode ?? "thing");
+  const [selected, setSelected] = useState(input?.kind ?? start?.kind ?? "");
+  const fields = kinds.find((k) => k.name === selected)?.identifierFields;
   const [account, setAccount] = useState(input?.mode === "person" ? input.answers[0] : "");
   const [from, setFrom] = useState(input?.from ?? start?.from ?? "");
   const [to, setTo] = useState(input?.to ?? start?.to ?? "");
@@ -96,6 +103,7 @@ export function Interview({
       kind,
       from: field("from"),
       to: field("to"),
+      identifiers: identifiers(form),
       answers: prompts[mode].map((_, i) => field("answer" + i)),
     };
     if (await act("draft", { input: entry, replace: start?.draft?.id ?? start?.id })) open();
@@ -127,9 +135,9 @@ export function Interview({
           {(mode === "thing" || mode === "number") && (
             <label>
               What kind is it?
-              <input required name="kind" defaultValue={input?.kind ?? start.kind} list="known-kinds" aria-describedby="kind-hint" />
+              <input required name="kind" value={selected} onChange={(e) => setSelected(e.target.value)} list="known-kinds" aria-describedby="kind-hint" />
               <datalist id="known-kinds">
-                {kinds.map((kind) => <option key={kind} value={kind} />)}
+                {kinds.map(({ name }) => <option key={name} value={name} />)}
               </datalist>
             </label>
           )}
@@ -151,7 +159,7 @@ export function Interview({
         </div>
         {(mode === "thing" || mode === "number") && (
           <div className="src" id="kind-hint">
-            Choose a listed kind to use its model{kinds.includes("work/project") && ", for example work/project"}. Type a new kind such as vendor to start with your own assumptions.
+            Choose a listed kind to use its model{kinds.some((k) => k.name === "work/project") && ", for example work/project"}. Type a new kind such as vendor to start with your own assumptions.
           </div>
         )}
         <div className="src">Interview · {prompts[mode].length} questions</div>
@@ -177,6 +185,9 @@ export function Interview({
               )}
             </label>
           ),
+        )}
+        {(mode === "thing" || mode === "number") && !!fields?.length && (
+          <DraftIdentifiers key={selected} fields={fields} initial={selected === input?.kind ? input.identifiers : undefined} />
         )}
         <div className="actions">
           <button type="submit" className="btn btn-p" disabled={busy}>
@@ -211,6 +222,12 @@ export function Interview({
                 </dd>
               </>
             )}
+            {d.identifiers?.map((key) => (
+              <div key={JSON.stringify(key)}>
+                <dt>{fieldName(key.field)}</dt>
+                <dd>{[key.value, key.source, key.account_id].filter(Boolean).join(" · ")}</dd>
+              </div>
+            ))}
             {prompts[d.mode].map((q, k) => (
               <div key={q}>
                 <dt>{q}</dt>

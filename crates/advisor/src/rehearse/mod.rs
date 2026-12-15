@@ -64,7 +64,7 @@ pub use ask::{Asked, Origin, Said, Used};
 pub use first::{FIRST, FirstDraft, SUGGESTION, WRITES, Written};
 pub use notes::{DRAFT, LONG, Note, Variation, Varied, notes, vary};
 pub use persona::{Card, PROMPT, Reply, STANCES, Unwired, Voice, Wire, means, prompt, register};
-pub use timing::{Expect, Timing, span_of, span_range, span_words};
+pub use timing::{Expect, Timing, amount_words, range_words, span_words};
 
 /// Persona replies sampled for one turn, or one re-run.
 pub const SAMPLES: usize = 20;
@@ -238,6 +238,17 @@ pub struct SampleShown {
     pub means: &'static str,
 }
 
+impl Reply {
+    fn shown(&self, sample: usize) -> SampleShown {
+        SampleShown {
+            sample,
+            says: self.says.clone(),
+            stance: self.stance,
+            means: means(self.stance),
+        }
+    }
+}
+
 /// How many of the samples took one stance.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StanceCount {
@@ -347,6 +358,7 @@ pub struct Rehearse<'a> {
     db: &'a Db,
     world: &'a World,
     voice: Option<&'a dyn Voice>,
+    preview: Option<&'a dyn Fn(&SampleShown)>,
 }
 
 /// The seed of a turn: its own stream of the rehearsal's seed.
@@ -379,7 +391,19 @@ impl<'a> Rehearse<'a> {
     ) -> Result<Rehearse<'a>> {
         tables::make(db)?;
         Fidelity::open(db)?;
-        Ok(Rehearse { db, world, voice })
+        Ok(Rehearse {
+            db,
+            world,
+            voice,
+            preview: None,
+        })
+    }
+
+    /// Release the same first valid sample as the completed turn, without
+    /// committing a partial draw or reporting a distribution before it exists.
+    pub fn with_preview(mut self, preview: &'a dyn Fn(&SampleShown)) -> Self {
+        self.preview = Some(preview);
+        self
     }
 
     pub fn rehearsal(&self, id: &str) -> Result<Rehearsal> {
@@ -557,6 +581,7 @@ impl<'a> Rehearse<'a> {
         let seeds = draw_seeds(turn.frame.seed, draw);
         let mut keys = Vec::with_capacity(seeds.len());
         let mut label = card.label.clone();
+        let mut preview = self.preview;
         for seed in &seeds {
             let mut request = Request::new(PROMPT, *seed);
             request.content = content.clone();
@@ -565,6 +590,12 @@ impl<'a> Rehearse<'a> {
                     label = answer.label.clone();
                     keys.push(match answer.outcome {
                         Outcome::Value(reply) if (1..=5).contains(&reply.stance) => {
+                            if let Some(show) = preview.take()
+                                && let Behavioural::Shown { predictions, .. } =
+                                    Fidelity::open(self.db)?.release(pass, &reply, None, now)?
+                            {
+                                show(&predictions.shown(keys.len() + 1));
+                            }
                             Some(answer.key)
                         }
                         _ => None,
@@ -621,14 +652,10 @@ impl<'a> Rehearse<'a> {
                 None => None,
             });
         }
-        let shown = said.iter().enumerate().find_map(|(i, s)| {
-            s.as_ref().map(|s| SampleShown {
-                sample: i + 1,
-                says: s.says.clone(),
-                stance: s.stance,
-                means: means(s.stance),
-            })
-        });
+        let shown = said
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| s.as_ref().map(|s| s.shown(i + 1)));
         let spread = STANCES
             .iter()
             .map(|(stance, m)| StanceCount {

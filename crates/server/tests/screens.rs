@@ -1237,9 +1237,15 @@ fn ledger_pages_keep_groups_ties_citations_and_whole_history_scores() {
         assert_eq!(row["context"].is_null(), forecast.shown, "{}", row["text"]);
     }
     assert!(all[0]["context"].is_null());
+    assert!(
+        !tile(&read(53), "Scored, last 30 days")["note"]
+            .as_str()
+            .unwrap()
+            .contains("shadow")
+    );
     assert_eq!(
         all.last().unwrap()["context"],
-        "Saved but too uncertain to show at the time"
+        "No single outcome cleared the confidence threshold when saved"
     );
     // A second connection can append a future row. At the cut the snapshot
     // must advance even without a further write on the server connection.

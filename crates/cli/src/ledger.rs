@@ -5,7 +5,7 @@
 use std::process::{Command as Process, ExitCode, Stdio};
 use std::time::Duration;
 
-use advisor::rehearse::{span_of, span_range};
+use advisor::rehearse::range_words;
 use serde_json::Value;
 use server::ServerFile;
 use server::client;
@@ -64,8 +64,8 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("")
 }
 
-/// What a row said: `62%`, `21 minutes to 17 hours` as the screen writes a time, or
-/// `900–1200 USD`.
+/// What a row said: `62%`, `900–1200 USD`, or a time as the screen writes it, such as
+/// `21 minutes to 17 hours 13 minutes`.
 fn said(row: &Value) -> String {
     let s = &row["said"];
     match text(s, "shape") {
@@ -77,10 +77,7 @@ fn said(row: &Value) -> String {
                 s["hi"].as_f64().unwrap_or(0.0),
                 text(s, "unit"),
             );
-            match (span_of(lo, unit), span_of(hi, unit)) {
-                (Some(lo), Some(hi)) => span_range(lo, hi),
-                _ => format!("{lo}–{hi} {unit}"),
-            }
+            range_words(lo, hi, unit).unwrap_or_else(|| format!("{lo}–{hi} {unit}"))
         }
     }
 }

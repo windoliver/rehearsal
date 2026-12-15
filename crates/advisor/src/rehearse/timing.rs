@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use kernel::engine::{Frame, World, simulate_run};
 use kernel::nouns::{BehaviourId, Change, Choice, ChoiceTemplateId, EntityId, Event, Span, Time};
+use kernel::questions::time_unit;
 use kernel::schema::Grounding;
 use serde::Serialize;
 
@@ -175,50 +176,64 @@ pub(super) fn linked(
 /// A span in words: 50 minutes, about 3 hours, about 2 days. Compare writes its times in
 /// the same steps: `amount` in web/src/screens/decision/shared.tsx.
 pub fn span_words(span: Span) -> String {
-    let step = step(span);
-    let words = counted(step);
-    if step.1 == "minute" {
-        words
-    } else {
-        format!("about {words}")
-    }
-}
-
-/// Two spans as a range in the same steps, as `range` in
-/// web/src/screens/decision/shared.tsx writes one: 21 minutes to 17 hours, 3 to 5 days.
-/// Ends that round alike are one span.
-pub fn span_range(low: Span, high: Span) -> String {
-    let (a, b) = (step(low), step(high));
-    if a == b {
-        span_words(low)
-    } else if a.1 == b.1 {
-        format!("{} to {}", a.0, counted(b))
-    } else {
-        format!("{} to {}", counted(a), counted(b))
-    }
-}
-
-/// An amount in a unit of time as a span, to the second: 1.0833 hours is 65 minutes.
-/// `None` when the unit is not one of time.
-pub fn span_of(value: f64, unit: &str) -> Option<Span> {
-    kernel::questions::time_unit(unit).map(|s| Span((value * s as f64).round() as i64))
-}
-
-/// A span rounded to its step: whole minutes below an hour and a half, whole hours below
-/// a day and a half, then whole days.
-fn step(span: Span) -> (i64, &'static str) {
     let s = span.0.max(0);
     if s < 90 * 60 {
-        (((s + 30) / 60).max(1), "minute")
+        let n = ((s + 30) / 60).max(1);
+        format!("{n} minute{}", if n == 1 { "" } else { "s" })
     } else if s < 36 * 3_600 {
-        ((s + 1_800) / 3_600, "hour")
+        format!("about {} hours", (s + 1_800) / 3_600)
     } else {
-        ((s + 43_200) / 86_400, "day")
+        format!("about {} days", (s + 43_200) / 86_400)
     }
 }
 
-fn counted((n, name): (i64, &str)) -> String {
-    format!("{n} {name}{}", if n == 1 { "" } else { "s" })
+/// An amount of time in words, as `amount` in web/src/screens/decision/shared.tsx writes
+/// it: 65 minutes, about 6 hours, 7 days 10 hours. `None` when the unit is not one of time.
+pub fn amount_words(value: f64, unit: &str) -> Option<String> {
+    let seconds = time_unit(unit)?;
+    Some(if seconds >= 86_400 || value < 0.0 {
+        duration(value, seconds)
+    } else {
+        span_words(Span((value * seconds as f64).round() as i64))
+    })
+}
+
+/// A range of times in words, as `range` in web/src/screens/decision/shared.tsx writes it:
+/// 21 minutes to 17 hours 13 minutes, 3 to 26 days. `None` when the unit is not one of time.
+pub fn range_words(low: f64, high: f64, unit: &str) -> Option<String> {
+    let seconds = time_unit(unit)?;
+    let (a, b) = (duration(low, seconds), duration(high, seconds));
+    if a == b {
+        return Some(a);
+    }
+    let single = |s: &str| {
+        let (n, name) = s.split_once(' ')?;
+        (n.parse::<u64>().is_ok() && !name.contains(' ')).then(|| (n.to_owned(), name.to_owned()))
+    };
+    Some(match (single(&a), single(&b)) {
+        (Some((n, name)), Some((_, same))) if name == same => format!("{n} to {b}"),
+        _ => format!("{a} to {b}"),
+    })
+}
+
+/// To the minute, or to the hour when the unit is days or longer.
+fn duration(value: f64, seconds: i64) -> String {
+    let (step, scale, major, minor, none) = if seconds >= 86_400 {
+        (3_600.0, 24, "day", "hour", "under an hour")
+    } else {
+        (60.0, 60, "hour", "minute", "under a minute")
+    };
+    let total = (value.abs() * seconds as f64 / step).round() as i64;
+    if total == 0 && value != 0.0 {
+        return none.into();
+    }
+    let count = |n: i64, name: &str| format!("{n} {name}{}", if n == 1 { "" } else { "s" });
+    let words = match (total / scale, total % scale) {
+        (0, n) => count(n, minor),
+        (n, 0) => count(n, major),
+        (n, m) => format!("{} {}", count(n, major), count(m, minor)),
+    };
+    format!("{}{words}", if value < 0.0 { "\u{2212}" } else { "" })
 }
 
 /// The message a rehearsal turn is: the choice given, when it puts an event on the clock
@@ -352,6 +367,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_approximate_reply_median_does_not_imply_minute_precision_for_long_waits() {
+        let measured = Timing::measured(
+            Span(172800),
+            0.6,
+            Some(6.05),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(measured.delay.as_deref(), Some("about 6 hours"));
+        assert_eq!(measured.delay_seconds, Some(21780));
+    }
+
+    #[test]
     fn spans_in_words() {
         assert_eq!(span_words(Span(50 * 60)), "50 minutes");
         assert_eq!(span_words(Span(20)), "1 minute");
@@ -360,20 +389,32 @@ mod tests {
     }
 
     /// #218: the terminal ledger read "0.34305–17.2167 hours" and "1.0833333333333333 hours".
+    /// The ranges of days and of six hours are those of web/test/decision.test.tsx.
     #[test]
-    fn ranges_and_amounts_of_time_in_words() {
-        let hours = |h: f64| span_of(h, "hours").unwrap();
+    fn times_and_ranges_read_as_the_screens_write_them() {
+        let range = |low, high, unit| range_words(low, high, unit).unwrap();
         assert_eq!(
-            span_range(hours(0.34305), hours(17.2167)),
-            "21 minutes to 17 hours"
+            range(0.34305, 17.2167, "hours"),
+            "21 minutes to 17 hours 13 minutes"
         );
         assert_eq!(
-            span_range(hours(2.6 * 24.0), hours(25.7 * 24.0)),
-            "3 to 26 days"
+            range(5.9, 6.2, "hours"),
+            "5 hours 54 minutes to 6 hours 12 minutes"
         );
-        assert_eq!(span_range(hours(5.9), hours(6.2)), "about 6 hours");
-        assert_eq!(span_words(hours(1.0833333333333333)), "65 minutes");
-        assert_eq!(span_of(1.5, "litres"), None);
+        assert_eq!(
+            range(2.6, 25.7, "days"),
+            "2 days 14 hours to 25 days 17 hours"
+        );
+        assert_eq!(range(3.0, 26.0, "days"), "3 to 26 days");
+        assert_eq!(range(1.0, 3.0, "hours"), "1 hour to 3 hours");
+        assert_eq!(range(0.001, 2.0, "hours"), "under a minute to 2 hours");
+        assert_eq!(range(3.0, 3.0, "days"), "3 days");
+        let amount = |value, unit| amount_words(value, unit).unwrap();
+        assert_eq!(amount(1.0833333333333333, "hours"), "65 minutes");
+        assert_eq!(amount(6.05, "hours"), "about 6 hours");
+        assert_eq!(amount(7.4, "days"), "7 days 10 hours");
+        assert_eq!(amount_words(1.5, "litres"), None);
+        assert_eq!(range_words(1.5, 2.0, "litres"), None);
     }
 
     /// #204: the summary read "median among replies 6.05 hours".
