@@ -341,6 +341,12 @@ fn a_pick_needs_thirty_scored_forecasts_that_beat_baselines_a_clear_gap_and_a_le
         f.flips = true;
         flips.sensitivity.low = Some(f);
         held(&flips, &earned);
+        // #202: it names the input as the card and Compare do, never by id.
+        let why = gate::verdict(&flips, &earned, None).why().to_owned();
+        assert!(
+            why.contains("the weakest input, Time to reply, is"),
+            "{why}"
+        );
     }
 }
 

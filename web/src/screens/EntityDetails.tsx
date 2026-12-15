@@ -22,8 +22,8 @@ export const tally = (t: Totals) =>
     count(t.decisions, "open question"),
     count(t.promises, "open request or promise", "open requests and promises"),
   );
-export const quietLabel = (n: Pick<GraphNode, "state" | "last">) =>
-  n.state === "quiet" ? (n.last ? "Quiet since " + day(n.last) : "Quiet") : undefined;
+export const quietLabel = (n: Pick<GraphNode, "state" | "since">) =>
+  n.state === "quiet" ? (n.since ? "Quiet since " + day(n.since) : "Quiet") : undefined;
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
 export const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
 

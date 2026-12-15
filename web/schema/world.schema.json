@@ -422,6 +422,10 @@
           "type": "string",
           "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
         },
+        "since": {
+          "type": "string",
+          "description": "When its quiet counts from (`At`): its last record or, with none yet, when you added it or last changed it. A quiet entity is quiet since then."
+        },
         "sources": {
           "type": "array",
           "items": {
@@ -446,6 +450,7 @@
         "score",
         "totals",
         "last",
+        "since",
         "sources"
       ],
       "additionalProperties": false

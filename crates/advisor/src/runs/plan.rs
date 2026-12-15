@@ -49,6 +49,16 @@ pub struct Weakest {
     pub best: f64,
     pub high: f64,
     pub sure: f64,
+    /// Its name for the reader. [`Runner::shown`](super::Runner::shown) reads it from the
+    /// card and the pack each time; no plan or result saves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<String>,
+}
+
+impl Weakest {
+    pub fn name(&self) -> &str {
+        self.measure.as_deref().unwrap_or(forms::assumed::UNNAMED)
+    }
 }
 
 /// Starting values of the subject's assumed timing model. Capture only
@@ -417,6 +427,7 @@ fn weakest(
                     best: attr.map_or(range.best, |(_, v)| v),
                     high: bounds.high,
                     sure: bounds.sure,
+                    measure: None,
                 },
                 attr.map(|(name, _)| name.to_owned()),
             ))

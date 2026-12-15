@@ -645,7 +645,6 @@ production("World keeps a draft apart until confirmed and the card closes edited
   await expect(panel(page,"world","graph")).not.toContainText("Opal");
   await intake.getByRole("button", { name:"Confirm" }).click();
   const graph = panel(page, "world", "graph");
-  await graph.getByRole("switch", { name: "Show quiet entities" }).check();
   await expect(graph.getByRole("button",{name:/person · Opal/i})).toBeVisible();
   await expect(graph.getByText("assumed",{exact:true}).first()).toBeVisible();
   await graph.getByRole("link", { name: /Opal/ }).first().click();

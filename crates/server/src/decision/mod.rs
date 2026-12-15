@@ -250,23 +250,6 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
     .await
 }
 
-// Use the label as it was when the comparison ran. Keep free text out
-// of engine plans and never use a later edit to rename an earlier result.
-fn estimate_label(db: &store::Db, subject: &str, at: Time) -> Result<Option<String>> {
-    if !feedback::present(db, "intake_versions")? {
-        return Ok(None);
-    }
-    Ok(db.read_sql(|c| {
-        c.query_row(
-            "SELECT (SELECT json_extract(body,'$.range.param') FROM intake_versions
-             WHERE object='entity:'||? AND recorded_at<=? ORDER BY seq DESC LIMIT 1)",
-            (subject, at.0),
-            |row| row.get(0),
-        )
-        .map_err(Into::into)
-    })?)
-}
-
 async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Response {
     read(s, move |s| {
         let w = world(s)?;
@@ -320,13 +303,9 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 }
                 // Use the saved setup even if a card or pack has since changed.
                 // Withheld runs must not reveal their inputs.
-                let measure = if plan.subject_input.as_deref() == Some("estimate") && plan.timing.is_some() {
-                    estimate_label(s.db(), sit.subject.as_str(), plan.frame.recorded_at)?
-                } else { None };
                 data["basis"] = json!({
-                    "measure": measure,
-                    "timingBehaviour": plan.timing.as_ref().and(plan.weakest.as_ref()).map(|w| &w.behaviour),
                     "classes": plan.frame.setup.behaviours.iter().map(|b| &b.class).collect::<Vec<_>>(),
+                    "measure": shown.sensitivity.weakest.as_ref().map(|w| w.name()),
                     "timing": plan.timing,
                     "sharedReply": plan.frame.setup.behaviours.iter()
                         .any(|b| b.behaviour.as_str() == "people/reply_assumed-v1"),

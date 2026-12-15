@@ -12,5 +12,5 @@ grounding: assumed
 on: [people/message, people/question]
 emits: [people/replied]
 settable: [chance]
-params: {chance: 0.5, delay: 1, unit: hours}
+params: {chance: 0.5, delay: 1, unit: hours, measure: Time to reply}
 assumed: {param: delay, low: 0.25, best: 1, high: 24, sure: 0.8}

@@ -85,11 +85,13 @@ pub(crate) struct Kept {
     pub said: Vec<Said>,
 }
 
-/// Only the reviewed numeric range belongs in the run plan. The intake
-/// tables are optional, and the rest of a card can contain private text.
+/// The estimate on the subject's card as it stood at `at`. Only the reviewed numeric
+/// range belongs in the run plan. The intake tables are optional, and the rest of a card
+/// can contain private text.
 pub(super) fn estimate(
     db: &Db,
     subject: &str,
+    at: Time,
 ) -> Result<Option<kernel::schema::AssumedRange>, Error> {
     let range: Option<String> = db.read_sql(|c| {
         if !c.query_row(
@@ -101,8 +103,8 @@ pub(super) fn estimate(
         }
         c.query_row(
             "SELECT json_extract(body,'$.range') FROM intake_versions
-            WHERE object='entity:'||? ORDER BY seq DESC LIMIT 1",
-            [subject],
+            WHERE object='entity:'||?1 AND recorded_at<=?2 ORDER BY seq DESC LIMIT 1",
+            params![subject, at.0],
             |r| r.get(0),
         )
         .optional()

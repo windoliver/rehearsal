@@ -10,9 +10,14 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use kernel::api::{LogId, Row, Store};
-use kernel::nouns::{Entity, Event, Relation, Value as Field};
+use kernel::engine::Frame;
+use kernel::ledger::{Forecast, Origin, SetupKey};
+use kernel::nouns::{Entity, EntityId, Event, EventId, Relation, Time, Value as Field};
+use kernel::questions::Distribution;
+use schedule::ManualClock;
 use serde_json::{Value, json};
 use server::context_items::ContextItems;
 use server::{Running, wire};
@@ -50,6 +55,7 @@ type Thing<'a> = (
 
 struct World {
     running: Running,
+    clock: Arc<ManualClock>,
     next: std::cell::Cell<usize>,
 }
 
@@ -89,12 +95,15 @@ impl World {
         }
         drop(db);
         let routes = vec![
+            server::core_routes(),
             server::intake_routes::routes(ContextItems::Absent),
             server::map_routes::routes(),
             server::status_note::routes(),
         ];
+        let clock = clock();
         World {
-            running: start_with(&root, routes, vec![]),
+            running: start(options(&root, &clock).routes(routes)),
+            clock,
             next: 0.into(),
         }
     }
@@ -457,7 +466,10 @@ fn every_kind_of_an_installed_pack_is_on_the_map() {
     assert_eq!(groups["harbour/berth"]["name"], "berth");
     assert_eq!(groups["harbour/berth"]["entities"], 1);
     assert_eq!(groups["harbour/berth"]["active"], 1);
-    assert_eq!(groups["harbour/office"]["quiet"], 1);
+    assert_eq!(
+        groups["harbour/office"]["quiet"], 0,
+        "south-office has no record and was added 30 days ago"
+    );
 
     for (id, kind, records) in [
         ("tank-a", "_toy/tank", 2),
@@ -511,7 +523,7 @@ fn every_kind_of_an_installed_pack_is_on_the_map() {
     let bare = node(&map, "south-office");
     assert_eq!(
         (&bare["name"], &bare["kind"], &bare["state"]),
-        (&json!("south-office"), &json!("office"), &json!("quiet"))
+        (&json!("south-office"), &json!("office"), &json!("active"))
     );
     assert_eq!(
         (&bare["score"], &bare["totals"]["records"]),
@@ -783,7 +795,11 @@ fn quiet_after_sixty_days_and_the_map_opens_on_an_active_entity() {
         map["start"], "tank",
         "a quiet exchange cannot take first place"
     );
-    assert_eq!(node(&map, "empty")["state"], "quiet");
+    assert_eq!(
+        node(&map, "empty")["state"],
+        "active",
+        "nothing has happened yet, and it was added 30 days ago"
+    );
     assert_eq!(node(&map, "empty")["last"], "");
     assert_eq!(node(&map, "empty")["totals"]["records"], 1);
     w.message(
@@ -831,6 +847,8 @@ fn open_decisions_requests_and_forecasts_keep_otherwise_quiet_entities_active() 
             ),
         ],
     );
+    // They were added 65 days ago, with no record since.
+    w.clock.set(t("2027-01-05T09:00:00Z"));
     let s = w.running.shared();
     let now = s.now();
     let world = wire::world(s.db()).unwrap();
@@ -879,6 +897,154 @@ fn open_decisions_requests_and_forecasts_keep_otherwise_quiet_entities_active() 
     assert_eq!(node(&map, "kim")["state"], "quiet");
     assert_eq!(node(&map, "jo")["state"], "quiet");
     assert_eq!(map["start"], "reader99999");
+    w.running.stop();
+}
+
+/// The entities `map quiet` lists. The map hides the same ones.
+fn quiet(w: &World) -> BTreeSet<String> {
+    let path = "/view/map?ask=quiet";
+    let (code, v) = send_json(w.running.info(), "GET", path, &Value::Null);
+    assert_eq!(code, 200, "{v}");
+    validate("map", &v);
+    let rows = v["data"]["entities"].as_array().unwrap().iter();
+    let listed: BTreeSet<String> = rows.map(|r| r["id"].as_str().unwrap().into()).collect();
+    let map = w.map();
+    let nodes = map["nodes"].as_array().unwrap().iter();
+    let hidden = nodes.filter(|n| n["state"] == "quiet");
+    let hidden: BTreeSet<String> = hidden.map(|n| n["id"].as_str().unwrap().into()).collect();
+    assert_eq!(listed, hidden, "map quiet and the map disagree");
+    listed
+}
+
+/// #169: something you just added is on the map. With no record, it goes quiet 60 days
+/// after you added it.
+#[test]
+fn an_entity_with_no_record_counts_from_the_day_you_added_it() {
+    let w = World::new(
+        "map-quiet-added",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-4", "harbour/berth", &[("berth_no", "B4")], &[]),
+            ("south-office", "harbour/office", &[], &[]),
+        ],
+    );
+    w.saw("harbour/moored", LATELY, &["berth-4"], &[]);
+    assert_eq!(quiet(&w), BTreeSet::new(), "added 30 days ago");
+    // It is quiet since the day it was added. With a record, since its last record.
+    let map = w.map();
+    let office = node(&map, "south-office");
+    assert_eq!(
+        (&office["last"], &office["since"]),
+        (&json!(""), &json!("2026-11-01T09:00:00Z"))
+    );
+    let berth = node(&map, "berth-4");
+    assert_eq!(
+        (&berth["last"], &berth["since"]),
+        (
+            &json!("2026-11-28T10:00:00Z"),
+            &json!("2026-11-28T10:00:00Z")
+        )
+    );
+    w.clock.set(t("2026-12-30T23:00:00Z"));
+    assert_eq!(quiet(&w), BTreeSet::new());
+    w.clock.set(t("2026-12-31T00:00:00Z"));
+    let only = BTreeSet::from(["south-office".to_owned()]);
+    assert_eq!(quiet(&w), only, "60 days after it was added");
+    w.running.stop();
+}
+
+/// Commit an open forecast about `subject`, opened by the record `opened_by`.
+fn forecast(db: &Db, subject: &str, opened_by: &str, now: Time) {
+    let world = wire::world(db).unwrap();
+    let mut templates = world.schema.questions.values();
+    let template = templates
+        .find(|q| q.question.as_str() == "people/replies_within-v1")
+        .unwrap();
+    let declared = wire::Loop::read(db).unwrap().scoring().observer_keys;
+    let setup =
+        SetupKey::for_template(&world.schema, &template.question, &declared, None, None).unwrap();
+    let mut question = template.fill(EntityId::new(subject), now, vec![]);
+    question.stimulus = Some(EventId::new(opened_by));
+    let frame = Frame {
+        as_of: now,
+        recorded_at: now,
+        horizon: question.due,
+        seed: 1,
+        setup,
+    };
+    let said = BTreeMap::from([("yes".into(), 0.5), ("no".into(), 0.5)]);
+    let f = Forecast::new(
+        question,
+        frame,
+        Distribution::Outcomes(said),
+        Origin::Shadow,
+        now,
+    );
+    db.append(LogId::Ledger, now, &[Row::Forecast(f)], None)
+        .unwrap();
+}
+
+/// #169, point 3: an entity named in an open decision or forecast is never hidden. That
+/// includes the others on the record that raised it, and not as what it is about.
+#[test]
+fn whoever_is_on_the_record_behind_an_open_decision_or_forecast_is_not_quiet() {
+    let names = ["maya", "dan", "pia", "noor", "lee"];
+    let keys = names.map(|id| format!("{id}@example.invalid"));
+    let keys = keys.each_ref().map(|email| [("email", email.as_str())]);
+    let things: Vec<Thing> = names
+        .iter()
+        .zip(&keys)
+        .map(|(id, key)| (*id, "people/person", key.as_slice(), &[] as &[(&str, f64)]))
+        .collect();
+    let w = World::new("map-quiet-named", &["people"], &[], &things);
+    let both = |from: &str, to: &str, subject: &str| {
+        let to = format!("{to}@example.invalid");
+        let to = ["sam@example.invalid", to.as_str()];
+        let from = format!("{from}@example.invalid");
+        w.message("2026-09-01T10:00:00Z", &from, &to, subject)
+    };
+    let plan = both("maya", "dan", "Plan");
+    let keys = both("pia", "noor", "Keys");
+    let now = t("2027-01-15T09:00:00Z");
+    w.clock.set(now);
+    let all: BTreeSet<String> = names.iter().map(|id| (*id).to_owned()).collect();
+    assert_eq!(quiet(&w), all);
+
+    let db = w.running.shared().db();
+    forecast(db, "pia", &keys, now);
+    let world = wire::world(db).unwrap();
+    let s = advisor::situations::Advisor::new(db, &world, vec![])
+        .unwrap()
+        .describe("Should I ask for the plan?", Some(&"maya".into()), now)
+        .unwrap();
+    // As a trigger raises it: by a record, which names Dan too.
+    db.write_sql(|tx| {
+        tx.execute(
+            "UPDATE advisor_situations SET raised_by=?1, body=json_set(body,'$.raised_by',?1) WHERE id=?2",
+            [&plan, &s.id],
+        )
+    })
+    .unwrap();
+    let only = BTreeSet::from(["lee".to_owned()]);
+    assert_eq!(
+        quiet(&w),
+        only,
+        "Dan and Noor are on the records behind them"
+    );
+    let map = w.map();
+    for (id, kind) in [("dan", "decisions"), ("noor", "forecasts")] {
+        assert_eq!(
+            node(&map, id)["totals"][kind],
+            0,
+            "{id} is named in it, and it is not about {id}"
+        );
+    }
+
+    // Once the decision's time has passed, it keeps nobody on the map.
+    w.clock.set(s.deadline.plus(kernel::nouns::Span(86_400)));
+    let left = quiet(&w);
+    assert!(left.contains("maya") && left.contains("dan"), "{left:?}");
     w.running.stop();
 }
 
@@ -1798,7 +1964,7 @@ fn version_four_of_the_model_has_this_shape() {
             "node",
             vec![
                 "col", "group", "id", "kind", "last", "local", "name", "row", "score", "scored",
-                "sources", "state", "totals",
+                "since", "sources", "state", "totals",
             ],
         ),
         (
@@ -1902,8 +2068,9 @@ fn record_identifiers_need_confirmation_and_removal_ungroups_the_asks() {
         let card = w.card("harbor");
         assert_eq!(card["node"]["totals"]["records"], records);
         assert_eq!(w.page("harbor", 1)["total"], records);
+        // With no record it counts from the day it was added, 30 days ago.
         assert_eq!(
-            get("/view/map?ask=quiet&kind=project")["data"]["matched"],
+            get("/view/map?ask=quiet&kind=project&days=10")["data"]["matched"],
             usize::from(records == 0)
         );
         let top = &get("/view/map?ask=top&kind=project")["data"]["entities"][0];

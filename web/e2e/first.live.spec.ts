@@ -336,7 +336,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await compare.click();
     const reasoning = page.getByRole("region",{name:"Behind this comparison"});
     await expect(reasoning).toContainText(/50%.*starting/i);
-    await expect.soft(reasoning).toContainText("Reply time · 1 hour", {timeout:1200});
+    await expect.soft(reasoning).toContainText("Time to reply · 1 hour", {timeout:1200});
     await expect(reasoning).toContainText(/reply within two days/i);
     await expect(reasoning).toContainText("agreement");
     const replyTime = page.locator(".cmp tr").filter({hasText:"Median among replies"});
@@ -394,7 +394,6 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await capture("tour-handoff", ".agent-import");
     await page.getByRole("link", { name: "World", exact: true }).click();
     const graph = panel(page, "world", "graph");
-    await graph.getByRole("switch", { name: "Show quiet entities" }).check();
     await expect(graph.locator(".relation-list")).toContainText("Maya → Cedar · Reviews");
     await expect(graph).toContainText("Cedar Mill");
     await expect(graph).toContainText("Adds delay");
@@ -612,6 +611,15 @@ test("the knowledge map walks from a dated message to a statement, model link an
   await hearJobs(page);
   await withLauncher(page, "map", async () => {
     await expect(page).toHaveURL(/\/world$/);
+    // #169. The demo was all added today, so nothing in it is quiet yet. Show the two with no
+    // record as they will be after 60 days, to see that hiding them changes no run.
+    await page.route((url) => url.pathname === "/view/world", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const n of json.panels.graph.data.nodes) if (["cedar-mill", "packing-time"].includes(n.id)) n.state = "quiet";
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
     const map = page.getByRole("region",{name:"Knowledge map"});
     const detail = map.getByRole("region",{name:"Selected context"});
     const select = (name:RegExp) => map.getByRole("button",{name}).first().click({timeout:5000});
@@ -661,6 +669,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await quiet.check();
     await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
     expect(await snapshot()).toEqual(full);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     // The desktop demo should expose both actions without scrolling inside a panel.
     const clipped = await detail.evaluate(el => {
       const edge = el.getBoundingClientRect().bottom;
@@ -728,6 +737,7 @@ test("a profile labels suggestions separately from evidence and explains the mod
     await insights.getByText("How this is modeled").click();
     await expect(insights).toContainText("people/reply_assumed");
     await expect(insights).toContainText("50%");
+    await expect(insights).toContainText("Time to reply 0.25–24 hours");
     await expect(insights).toContainText("Voice");
     expect(writes).toEqual([]);
     await page.getByRole("link", { name: "Open map" }).click();
@@ -942,7 +952,7 @@ test("field demo opens a four-choice simulation for a new kind and checks the or
     await expect(explanation).toContainText("4 hours");
     await expect.soft(explanation).toContainText("Hours per upload · 4 hours",{timeout:1200});
     await expect.soft(page.locator(".explain-comparison")).toContainText("Would a higher estimate for “Hours per upload” change your choice?", {timeout:1600});
-    await expect.soft(panel(page,"compare","ranking")).toContainText("If hours per upload were", {timeout:1600});
+    await expect.soft(panel(page,"compare","ranking")).toContainText("If Hours per upload were", {timeout:1600});
     await expect.soft(panel(page,"compare","split")).not.toContainText("Cedar-ridge", {timeout:1200});
     await page.getByRole("link",{name:"Open map"}).click();
     await page.getByRole("link",{name:/Open Cedar Ridge/}).click();
@@ -1376,6 +1386,8 @@ test("thin reply evidence offers one scoped conversation without leaking the sub
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     const why=page.getByRole("region",{name:"Behind this comparison"});
     await expect(why).toContainText("Gmail, Outlook or Slack",{timeout:30000});
+    await expect(why).toContainText("Time to reply · 1 hour.");
+    await expect(page.locator("main")).not.toContainText(/starting delay|delay of/i);
     const writes:string[]=[];
     page.on("request",request=>{if(request.method()==="POST") writes.push(new URL(request.url()).pathname);});
     await why.getByRole("link",{name:"Check one conversation"}).click();
@@ -1391,6 +1403,9 @@ test("an assumed duration asks for a dated measurement", async ({page}) => {
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     const why=page.getByRole("region",{name:"Behind this comparison"});
     await expect(why).toContainText("dated log",{timeout:120000});
+    // #202: one estimate has one name here, in the ranking note and on the card.
+    await expect(why).toContainText("Hours per upload · 4 hours");
+    await expect(page.locator("main")).not.toContainText(/starting delay|delay of/i);
     await expect(why).not.toContainText("Gmail");
     await why.getByRole("link",{name:"Check a measurement"}).click();
     await checkAgentLinks(page,/measurement.*units.*before reading/i);
@@ -1587,8 +1602,7 @@ test("a reviewed chat excerpt suggests an estimate correction on the existing ca
 
 test("a crowded map explains its limits and opens hidden links without leaving the subject", async ({page}) => {
   await withLauncher(page, "map", async folder => {
-    // Every linked subject needs a real card. Quiet subjects are hidden by
-    // default, so include them explicitly before exercising the connection cap.
+    // Every linked subject needs a real card.
     const file = join(folder, "orchards.json");
     writeFileSync(file, JSON.stringify({entities: Array.from({length: 8}, (_, i) => ({
       mode: "thing", name: "Orchard " + i, kind: "work/project", sentence: "A survey site.",
@@ -1614,7 +1628,6 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     const detail = map.getByRole("region",{name:"Selected context"});
     await expect(detail).toContainText("Last record", {timeout:15000});
     await expect(detail.locator(".km-state")).toContainText(/Last record [78] Dec/);
-    await map.getByRole("switch", {name:"Show quiet entities"}).check();
     await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
     await expect(map.getByRole("button",{name:/Reviews.*Cedar/}).last()).toHaveAccessibleDescription(/assumption/i);
     await detail.getByText("2 more model parts").click();

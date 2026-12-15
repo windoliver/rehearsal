@@ -24,7 +24,7 @@ use intake::Intake;
 use intake::packs::map::Tuning;
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::Forecast;
-use kernel::nouns::{Belief, BeliefState, Event, Span, Time, Value};
+use kernel::nouns::{Belief, BeliefState, Event, EventId, Span, Time, Value};
 use kernel::schema::Grounding;
 use kernel::schema::records::{EVENT, TRANSACTION, is_record_type};
 use scoring::ledger::{Ledger, is_live};
@@ -151,6 +151,13 @@ pub struct Node {
     /// When its last record as of the app's clock happened ([`when`]). Empty if it has none yet.
     pub last: String,
     pub sources: BTreeSet<String>,
+    /// When its quiet counts from: its last record or, with none yet, when you added it or
+    /// last changed it. A quiet entity is quiet since then.
+    pub since: String,
+    /// Something open names it: a decision, request, promise or forecast, or the record
+    /// that raised one.
+    #[serde(skip)]
+    pub open: bool,
     /// The part of the open total you owe, and when you last exchanged something.
     /// Both ways reads these without adding fields to every map response.
     #[serde(skip)]
@@ -245,6 +252,8 @@ struct Tally {
     /// When the last record in which it and you, or others, speak or meet happened.
     exchanged: String,
     sources: BTreeSet<String>,
+    /// On the record that raised an open decision or opened an open forecast.
+    named: bool,
 }
 
 /// What the records say of two entities named together.
@@ -263,7 +272,8 @@ pub struct Model<'a> {
     pub scored: BTreeSet<String>,
     records: &'a [Event],
     parties: Vec<Parties<'a, 'a>>,
-    ids: HashSet<&'a str>,
+    /// Where each record is in `records`.
+    ids: HashMap<&'a str, usize>,
     pairs: BTreeMap<(&'a str, &'a str), Pair>,
     /// The pairs seen together that the map counts and does not list.
     unlisted: Vec<(&'a str, &'a str)>,
@@ -316,9 +326,9 @@ fn quiet_before(now: Time, days: i64) -> String {
     day(now.plus(Span(-days * 86_400)))
 }
 
-/// Nothing open, and no record since the cutoff.
-fn is_quiet(t: &Totals, last: &str, cutoff: &str) -> bool {
-    t.decisions + t.promises + t.forecasts == 0 && on(last) <= cutoff
+/// Nothing open names it, and nothing has come since the cutoff.
+fn is_quiet(open: bool, since: &str, cutoff: &str) -> bool {
+    !open && on(since) <= cutoff
 }
 
 /// The order of every list of entities: by score, then the day of the newest record, then
@@ -332,6 +342,15 @@ fn most_important(a: &Node, b: &Node) -> std::cmp::Ordering {
 /// The last part of a pack's name, in words: `pack/fed_by` is "fed by".
 fn plain(id: &str) -> String {
     kind_name(id).replace('_', " ")
+}
+
+/// When you added each entity, or last changed its keys or what you stated of it.
+fn added(s: &Shared) -> Result<HashMap<String, Time>> {
+    Ok(s.db().read_sql(|c| {
+        c.prepare("SELECT id, recorded_at FROM entities WHERE erased=0")?
+            .query_map([], |r| Ok((r.get(0)?, Time(r.get(1)?))))?
+            .collect()
+    })?)
 }
 
 pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<Model<'a>> {
@@ -352,7 +371,11 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         scored: scored(s)?,
         records,
         parties: records.iter().map(|e| join.parties(e)).collect(),
-        ids: records.iter().map(|e| e.id.as_str()).collect(),
+        ids: records
+            .iter()
+            .enumerate()
+            .map(|(n, e)| (e.id.as_str(), n))
+            .collect(),
         pairs: BTreeMap::new(),
         unlisted: vec![],
         tuning: Tuning::read(s.root(), &i.schema)?,
@@ -376,9 +399,9 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         }
     }
     count_statements(s, i, &mut tallies, now)?;
-    count_open(s, i, &join, &mut tallies, now)?;
+    count_open(s, i, &join, &model, &mut tallies, now)?;
     let local = access::local(s, i, records, |n| model.names(n).collect())?;
-    model.nodes(i, tallies, &local, now);
+    model.nodes(i, tallies, &added(s)?, &local, now);
     Ok(model)
 }
 
@@ -397,7 +420,7 @@ fn scored(s: &Shared) -> Result<BTreeSet<String>> {
 impl<'a> Model<'a> {
     /// The record an event was read off, if the log still holds it.
     fn source_of(&self, e: &'a Event) -> Option<&'a str> {
-        join::read_off(e).and_then(|id| self.ids.get(id).copied())
+        join::read_off(e).and_then(|id| Some(*self.ids.get_key_value(id)?.0))
     }
 
     /// A reading names whom its record is about. Give the record those names.
@@ -414,6 +437,12 @@ impl<'a> Model<'a> {
                 self.parties[n].entry(id).or_insert(Part::Named);
             }
         }
+    }
+
+    /// Everyone on the record with this id, if the log holds it.
+    fn on_record(&self, id: Option<&EventId>) -> impl Iterator<Item = &'a str> + '_ {
+        let n = id.and_then(|id| self.ids.get(id.as_str()).copied());
+        n.into_iter().flat_map(|n| self.names(n))
     }
 
     /// Every entity on record `n`.
@@ -582,6 +611,7 @@ impl<'a> Model<'a> {
         &mut self,
         i: &Intake,
         mut tallies: BTreeMap<&str, Tally>,
+        added: &HashMap<String, Time>,
         local: &BTreeSet<String>,
         now: Time,
     ) {
@@ -627,7 +657,15 @@ impl<'a> Model<'a> {
             let kind = kind_name(id_of_kind).to_owned();
             let tuned = self.tuning.group(&p.entity.kind);
             let group = tuned.unwrap_or(id_of_kind).to_owned();
-            let state = if is_quiet(&t.totals, &t.last, &cutoff) {
+            let open = t.named || t.totals.decisions + t.totals.promises + t.totals.forecasts > 0;
+            // With no record yet, count from the day you added it, so what you just added
+            // is on the map.
+            let since = if t.last.is_empty() {
+                added.get(id).map(Time::to_string).unwrap_or_default()
+            } else {
+                t.last.clone()
+            };
+            let state = if is_quiet(open, &since, &cutoff) {
                 State::Quiet
             } else {
                 State::Active
@@ -686,6 +724,8 @@ impl<'a> Model<'a> {
                 totals: t.totals,
                 last: t.last,
                 sources: t.sources,
+                since,
+                open,
                 you_owe: t.you_owe,
                 exchanged: t.exchanged,
             });
@@ -770,19 +810,26 @@ fn count_open<'a>(
     s: &Shared,
     i: &Intake<'_>,
     join: &Join<'a>,
+    model: &Model<'a>,
     tallies: &mut BTreeMap<&'a str, Tally>,
     now: Time,
 ) -> Result<()> {
-    for (id, _) in decisions(s, i, join, now)? {
+    for (id, decision) in decisions(s, i, join, now)? {
         tallies.entry(id).or_default().totals.decisions += 1;
+        for named in model.on_record(decision.raised_by.as_ref()) {
+            tallies.entry(named).or_default().named = true;
+        }
     }
     for (id, item) in promises(s, join)? {
         let tally = tallies.entry(id).or_default();
         tally.totals.promises += 1;
         tally.you_owe += usize::from(item.owner.is_you());
     }
-    for (id, _) in forecasts(&Ledger::read(s.db(), now)?, join) {
+    for (id, f) in forecasts(&Ledger::read(s.db(), now)?, join) {
         tallies.entry(id).or_default().totals.forecasts += 1;
+        for named in model.on_record(f.question.stimulus.as_ref()) {
+            tallies.entry(named).or_default().named = true;
+        }
     }
     Ok(())
 }

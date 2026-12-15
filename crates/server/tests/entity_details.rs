@@ -658,7 +658,7 @@ fn project_record_ids_are_explicit_scoped_unique_and_revocable() {
         json!({"identifiers":[{"entity":id,"source":"mail",
         "account_id":SAM,"field":"thread_id","value":"survey","remove":remove}]})
     };
-    assert_eq!(card()["node"]["state"], "quiet");
+    assert_eq!(card()["node"]["last"], "");
     assert_eq!(card()["node"]["local"], false);
     // #183. Only this account has two messages in the thread.
     let world = read(&file, "/view/world");
@@ -707,7 +707,7 @@ fn project_record_ids_are_explicit_scoped_unique_and_revocable() {
     import(bind("delta", true), true);
     assert_eq!(card()["node"]["totals"]["records"], 2);
     import(bind("cedar", true), true);
-    assert_eq!(card()["node"]["state"], "quiet");
+    assert_eq!(card()["node"]["last"], "");
     assert_eq!(card()["node"]["local"], false);
 
     // Same source and value, different field. Only the channel's own message joins.

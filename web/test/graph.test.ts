@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { layoutGraph } from "../src/screens/World";
-import type { Graph, GraphLink, WorldView } from "../src/view";
+import { quietLabel } from "../src/screens/EntityDetails";
+import { day } from "../src/time";
+import type { Graph, GraphLink, GraphNode, WorldView } from "../src/view";
 
 // The fixture has the shape the server writes, with every field.
 const filled = JSON.parse(
@@ -43,4 +45,14 @@ test("a shared endpoint appears once and every node retains a distinct position"
 test("a pair only seen together does not move anything on the grid", () => {
   const seen = { ...graph, links: [link("lee", "cedar", "observed"), ...graph.links] };
   expect(layoutGraph(seen, false)).toEqual(layoutGraph(graph, false));
+});
+
+// #169: a quiet entity says since when, even one with no record. It counts from the day
+// it was added, which the server sends as `since`.
+test("a quiet entity is quiet since its last record or, with none, the day it was added", () => {
+  const added: GraphNode = { ...base.nodes[0], state: "quiet", last: "", since: "2026-01-05" };
+  const seen: GraphNode = { ...added, last: "2026-01-05" };
+  expect(quietLabel(added)).toBe("Quiet since " + day("2026-01-05"));
+  expect(quietLabel(seen)).toBe("Quiet since " + day("2026-01-05"));
+  expect(quietLabel({ ...added, state: "active" })).toBeUndefined();
 });
