@@ -333,6 +333,30 @@
             "additionalProperties": false
           }
         },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "$ref": "#/definitions/Text"
+              },
+              "at": {
+                "$ref": "#/definitions/At"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "at",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "description": "What records said of it that you confirmed, the newest first (issue 184)."
+        },
         "statements": {
           "type": "array",
           "items": {
@@ -540,6 +564,13 @@
         "name": {
           "$ref": "#/definitions/Text"
         },
+        "also": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The names of what was merged into it. A search finds it by these too."
+        },
         "kind": {
           "$ref": "#/definitions/Text",
           "description": "The kind without its pack's prefix, as the address of a card has it."
@@ -580,6 +611,11 @@
           "minimum": 0,
           "maximum": 100
         },
+        "place": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Its place among them all by that score, from 1."
+        },
         "totals": {
           "$ref": "#/definitions/Totals"
         },
@@ -613,6 +649,7 @@
         "local",
         "state",
         "score",
+        "place",
         "totals",
         "last",
         "since",

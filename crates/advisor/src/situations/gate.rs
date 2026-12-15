@@ -19,10 +19,10 @@
 use std::collections::BTreeSet;
 
 use kernel::nouns::ChoiceTemplateId;
-use scoring::ledger::TrackRecord;
+use scoring::ledger::{Ledger, TrackRecord};
 use serde::{Deserialize, Serialize};
 
-use crate::runs::Shown;
+use crate::runs::{Plan, Shown};
 
 /// Scored forecasts under the set-up that a pick needs.
 pub const RECORD: usize = 30;
@@ -68,7 +68,7 @@ impl Verdict {
     }
 }
 
-/// The record under the lead question's set-up.
+/// The record under the set-up of the question the choices are ranked on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub setup: String,
@@ -93,6 +93,28 @@ impl Record {
                 ..Record::default()
             },
         }
+    }
+
+    /// The record a run set is judged by.
+    pub fn under(plan: &Plan, ledger: &Ledger) -> Record {
+        Record::least(plan.setups().map(|setup| {
+            let setup = setup.digest();
+            Record::of(&setup, ledger.track_record(&setup).as_ref())
+        }))
+    }
+
+    /// One record for choices ranked on more than one question, a person's and a team's
+    /// (issue #197): a pick needs the record of each, so it is the least of them.
+    pub fn least(records: impl IntoIterator<Item = Record>) -> Record {
+        records
+            .into_iter()
+            .reduce(|a, b| Record {
+                setup: a.setup,
+                scored: a.scored.min(b.scored),
+                compared: a.compared.min(b.compared),
+                beats_baselines: a.beats_baselines && b.beats_baselines,
+            })
+            .unwrap_or_default()
     }
 }
 

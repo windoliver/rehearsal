@@ -26,10 +26,7 @@ pub(crate) fn withheld<V: Wire>(s: &Shared, plan: &Plan, job: &str) -> Result<Op
     let mut people = speakers(s, job)?;
     if people.is_empty()
         && !plan
-            .frame
-            .setup
-            .behaviours
-            .iter()
+            .behaviours()
             .any(|b| b.form == forms::voice::VOICE.form)
     {
         return Ok(None);
@@ -222,9 +219,12 @@ pub(crate) fn simulation<V: Wire>(
         .iter()
         .find(|c| c.seeds_done.contains(&seed))
         .context("This run has not completed")?;
-    let mut data = json!({"settings":settings(s),"id":id,"seed":seed,"job":job,"person":sit.subject,"choice":choice.choice,
-        "canRehearse":is_person(&w,&sit.subject),
-        "about":sit.choices.iter().find(|c| c.choice == choice.choice).map(|c| &c.about),
+    let drafted = sit.choices.iter().find(|c| c.choice == choice.choice);
+    // Whom this choice asks: the choices of one ask can be for different people and teams.
+    let who = drafted.map_or(&sit.subject, |c| c.subject(&sit.subject));
+    let mut data = json!({"settings":settings(s),"id":id,"seed":seed,"job":job,"person":who,"choice":choice.choice,
+        "canRehearse":is_person(&w,who),
+        "about":drafted.map(|c| &c.about),
         "text":sit.text,"partial":shown.partial,"failed":choice.failed,"asked":choice.asked});
     if let Some(why) = withheld::<V>(s, &plan, job)? {
         data["withheld"] = json!(why);

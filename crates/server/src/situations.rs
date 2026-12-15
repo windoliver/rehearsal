@@ -25,7 +25,7 @@
 
 mod handoff;
 
-pub(crate) use handoff::{Handoffs, handed_in};
+pub(crate) use handoff::{Handoffs, handed_in, people_added};
 
 use std::collections::BTreeMap;
 use std::path::{Path as FolderPath, PathBuf};
@@ -47,6 +47,7 @@ use serde::Deserialize;
 use store::Db;
 
 use crate::simulate::{SYNC_AFTER, Working, last_sync};
+use crate::status_note::{Bindings, bindings, named};
 use crate::{Route, RouteModule, Shared, wire};
 
 /// The largest body the routes read.
@@ -126,14 +127,15 @@ async fn body<T: serde::de::DeserializeOwned>(request: Request) -> Result<T, Res
         .map_err(|e| refused(StatusCode::BAD_REQUEST, format!("the body: {e}")))
 }
 
-/// The world and the trigger templates of the data folder's packs. A trigger template
-/// that does not load is left out.
-fn setup(db: &Db, now: Time) -> Result<(World, Vec<triggers::Template>), String> {
+/// The world and the trigger templates of the data folder's packs, and the record
+/// identifiers confirmed on its cards. A trigger template that does not load is left out.
+fn setup(db: &Db, now: Time) -> Result<(World, Vec<triggers::Template>, Bindings), String> {
     let mut world = wire::world(db)?;
     let packs = wire::packs(db.root())?;
     let templates = intake::methods::decision_templates(db, now, &mut world, packs)
         .map_err(|e| e.to_string())?;
-    Ok((world, templates))
+    let confirmed = bindings(db).map_err(|e| e.to_string())?;
+    Ok((world, templates, confirmed))
 }
 
 /// One writer at a time on a data folder's situations. The scheduled pass, a route and a
@@ -157,8 +159,9 @@ fn for_folder<'a>(
     db: &'a Db,
     world: &'a World,
     templates: Vec<triggers::Template>,
+    confirmed: &'a Bindings,
 ) -> Result<Advisor<'a>, Error> {
-    let advisor = Advisor::new(db, world, templates)?;
+    let advisor = Advisor::new(db, world, templates)?.with_identifiers(named(world, confirmed));
     if let Some(root) = std::env::var_os("REHEARSAL_EXAMPLE_ROOT")
         && let Ok(example) = std::fs::canonicalize(root)
         && std::fs::canonicalize(db.root()).is_ok_and(|folder| folder == example)
@@ -179,8 +182,8 @@ fn with_advisor<T>(
     let db = shared.db();
     let lock = writing(db.root());
     let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
-    let (world, templates) = setup(db, shared.now()).map_err(internal)?;
-    let advisor = for_folder(db, &world, templates).map_err(error)?;
+    let (world, templates, confirmed) = setup(db, shared.now()).map_err(internal)?;
+    let advisor = for_folder(db, &world, templates, &confirmed).map_err(error)?;
     f(&advisor).map_err(error)
 }
 
@@ -284,7 +287,7 @@ struct RecommendBody {
     about: Option<EntityId>,
     #[serde(default)]
     project: Option<EntityId>,
-    /// Two to four people to put the ask in `text` to (issue #134).
+    /// Two to four people or teams to put the ask in `text` to (issues #134 and #197).
     #[serde(default)]
     candidates: Vec<EntityId>,
     #[serde(default = "wait_ms")]
@@ -478,7 +481,7 @@ async fn plan(State(shared): State<Shared>, Path(id): Path<String>, request: Req
 async fn list_triggers(State(shared): State<Shared>) -> Response {
     blocking(shared, |shared| {
         if !situations::present(shared.db()).map_err(error)? {
-            let (_, templates) = setup(shared.db(), shared.now()).map_err(internal)?;
+            let (_, templates, _) = setup(shared.db(), shared.now()).map_err(internal)?;
             let names: Vec<_> = templates
                 .iter()
                 .map(|t| serde_json::json!({"trigger": t.trigger, "mode": "active"}))
@@ -515,8 +518,8 @@ fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
     // /recommend. Never play a newly submitted decision in an older world.
     let lock = writing(cx.db.root());
     let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-    let (world, templates) = setup(cx.db, cx.now)?;
-    let advisor = for_folder(cx.db, &world, templates).map_err(|e| e.to_string())?;
+    let (world, templates, confirmed) = setup(cx.db, cx.now)?;
+    let advisor = for_folder(cx.db, &world, templates, &confirmed).map_err(|e| e.to_string())?;
     let passed = advisor.pass(cx.now).map_err(|e| e.to_string())?;
     let pending = advisor.pending().map_err(|e| e.to_string())?;
     drop(guard);
@@ -538,7 +541,12 @@ fn scheduled(cx: &JobContext<'_>) -> Result<(), String> {
     }
     if played || !passed.raised.is_empty() {
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
-        advisor.pass(cx.now).map_err(|e| e.to_string())?;
+        // Read the cards again. One confirmed while the runs played may name a team whose
+        // asks another pass has read, and a pass that does not know it takes them back.
+        let (world, templates, confirmed) = setup(cx.db, cx.now)?;
+        for_folder(cx.db, &world, templates, &confirmed)
+            .and_then(|advisor| advisor.pass(cx.now))
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

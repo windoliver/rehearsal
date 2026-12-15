@@ -7,7 +7,8 @@ import { Methods } from "./decision/Library";
 import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { AddPack } from "./AddPack";
-import { Interview, useIntake, type Start } from "./intake";
+import { CHOICES, Interview, useIntake, type Start } from "./intake";
+import { DraftedThings, Statuses } from "./Drafted";
 import { Leads, useLook } from "./Leads";
 import { Link } from "../app/Link";
 import { navigate } from "../app/router";
@@ -55,13 +56,17 @@ function WorldGraph({ g }: { g: Graph }) {
   const [chosen, choose] = useState<string>();
   const nodes = live ? layoutGraph(g, narrow) : g.nodes;
   const NH = nodes.some((n) => n.state === "quiet") ? 54 : 40;
+  // The height of a box grows evenly with its score, up to twice as high (#167). A row is
+  // as high as the highest, and each box stands in its middle.
+  const high = (n: Graph["nodes"][number]) => Math.round(NH * (1 + n.score / 100));
+  const row = Math.max(...nodes.map(high));
   const DX = live ? 235 : 200;
-  const DY = live ? 112 : 85;
+  const DY = (live ? 112 : 85) + row - NH;
   const PY = live && links.length ? 51 : 20;
   const cols = Math.max(...nodes.map((n) => n.col)) + 1;
   const rowsN = Math.max(...nodes.map((n) => n.row)) + 1;
-  const W = PX * 2 + DX * (cols - 1) + NW, H = PY * 2 + DY * (rowsN - 1) + NH;
-  const at = new Map(nodes.map((n) => [n.id, { x: PX + n.col * DX, y: PY + n.row * DY, n }]));
+  const W = PX * 2 + DX * (cols - 1) + NW, H = PY * 2 + DY * (rowsN - 1) + row;
+  const at = new Map(nodes.map((n) => [n.id, { x: PX + n.col * DX, y: PY + n.row * DY + (row - high(n)) / 2, h: high(n), n }]));
   const linkId = (l: Graph["links"][number]) => [l.known, l.from, l.kind, l.to, l.since].join(" ");
   const open = live ? shown.find((l) => linkId(l) === chosen) : undefined;
   const ends = open && { from: at.get(open.from)?.n, to: at.get(open.to)?.n };
@@ -86,28 +91,28 @@ function WorldGraph({ g }: { g: Graph }) {
           if (vertical) {
             // Leave the intervening cards clear on a phone.
             const x = a.x - 20 - (index % 2) * 10;
-            const y1 = a.y + NH / 2, y2 = b.y + NH / 2;
+            const y1 = a.y + a.h / 2, y2 = b.y + b.h / 2;
             d = `M${a.x} ${y1}H${x}V${y2}H${b.x - 2}`;
             [lx, ly, anchor] = [x - 5, (y1 + y2) / 2, "middle"];
           } else if (live && a.n.row === b.n.row && Math.abs(a.n.col - b.n.col) > 1) {
             // Route a long edge above the intervening nodes.
-            const y = a.y - 21 - (index % 2) * 12;
+            const y = PY + a.n.row * DY - 21 - (index % 2) * 12;
             const x1 = a.x + NW / 2, x2 = b.x + NW / 2;
             d = `M${x1} ${a.y}V${y}H${x2}V${b.y - 2}`;
             [lx, ly, anchor] = [(x1 + x2) / 2, y - 6, "middle"];
           } else if (a.n.row === b.n.row) {
             const right = b.x > a.x;
-            const x1 = right ? a.x + NW : a.x, x2 = right ? b.x - 2 : b.x + NW + 2, y = a.y + NH / 2;
+            const x1 = right ? a.x + NW : a.x, x2 = right ? b.x - 2 : b.x + NW + 2, y = a.y + a.h / 2;
             d = `M${x1} ${y}H${x2}`;
             [lx, ly, anchor] = [(x1 + x2) / 2, y - 6, "middle"];
           } else if (a.n.col === b.n.col) {
             const down = b.y > a.y;
-            const y1 = down ? a.y + NH : a.y, y2 = down ? b.y - 2 : b.y + NH + 2, x = a.x + NW / 2;
+            const y1 = down ? a.y + a.h : a.y, y2 = down ? b.y - 2 : b.y + b.h + 2, x = a.x + NW / 2;
             d = `M${x} ${y1}V${y2}`;
             [lx, ly, anchor] = [x + 8, (y1 + y2) / 2 + 4, "start"];
           } else {
             const down = b.y > a.y;
-            const x1 = a.x + NW / 2, y1 = down ? a.y + NH : a.y, x2 = b.x + NW / 2, y2 = down ? b.y - 2 : b.y + NH + 2;
+            const x1 = a.x + NW / 2, y1 = down ? a.y + a.h : a.y, x2 = b.x + NW / 2, y2 = down ? b.y - 2 : b.y + b.h + 2;
             d = `M${x1} ${y1}L${x2} ${y2}`;
             [lx, ly, anchor] = [(x1 + x2) / 2 + 8, (y1 + y2) / 2, "start"];
           }
@@ -134,18 +139,18 @@ function WorldGraph({ g }: { g: Graph }) {
             </g>
           );
         })}
-        {[...at.values()].map(({ x, y, n }) => (
+        {[...at.values()].map(({ x, y, h, n }) => (
           <a key={n.id} href={live ? `/world/${n.kind}/${n.id}` : undefined} aria-label={live ? n.name : undefined} aria-description={quietLabel(n)}>
           {live && <title>{n.name} · {n.kind}</title>}
           <g data-node={n.id} data-scored={String(n.scored)} data-quiet={n.state === "quiet" || undefined}>
-            <rect className={`wn${n.you ? " wn-a" : ""}${n.scored ? "" : " wn-d"}`} x={x} y={y} width={NW} height={NH} rx={6} />
-            <text className="wt" x={x + NW / 2} y={y + 18} textAnchor="middle">
+            <rect className={`wn${n.you ? " wn-a" : ""}${n.scored ? "" : " wn-d"}`} x={x} y={y} width={NW} height={h} rx={6} />
+            <text className="wt" x={x + NW / 2} y={y + (h - NH) / 2 + 18} textAnchor="middle">
               {live && n.name.length > 18 ? n.name.slice(0, 17) + "…" : n.name}
             </text>
-            <text className="wk" x={x + NW / 2} y={y + 32} textAnchor="middle">
+            <text className="wk" x={x + NW / 2} y={y + (h - NH) / 2 + 32} textAnchor="middle">
               {live && n.kind.length > 10 && !n.scored ? `${n.kind.slice(0, 9)}… · assumed` : n.scored ? n.kind : `${n.kind} · assumed`}
             </text>
-            {n.state === "quiet" && <text className="wk" x={x + NW / 2} y={y + 46} textAnchor="middle">{quietLabel(n)}</text>}
+            {n.state === "quiet" && <text className="wk" x={x + NW / 2} y={y + (h - NH) / 2 + 46} textAnchor="middle">{quietLabel(n)}</text>}
           </g>
           </a>
         ))}
@@ -238,7 +243,7 @@ function byKind(items: Proposal[]) {
 }
 
 const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
-const foundIn = (d: Found) => d.items.length + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + leadsOf(d);
+const foundIn = (d: Found) => d.items.length + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + (d.things?.length ?? 0) + (d.statuses?.length ?? 0) + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -256,6 +261,7 @@ export function World({ which }: { which: string }) {
   }
   function decide(item: Proposal, label: string) {
     if (label === "Define a kind") return open({ id: item.id, name: item.name });
+    if (CHOICES[label]) return void act("settle", { id: item.id, choice: CHOICES[label] });
     const action = label === "Add" || label === "Add as team" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
     void act(action, { id: item.id });
   }
@@ -312,10 +318,15 @@ export function World({ which }: { which: string }) {
           <ProposalGroup key={kind + items.map((item) => item.review).join()} kind={kind} items={items}
             decide={decide} act={act} busy={busy} />
         )) : d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
+        const things = d.things ?? [];
         return (
           <>
-            {leadsOf(d) === 0 ? names : <>
-              <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length} {...leading}>{names}</Leads>
+            {!!d.statuses?.length && <Statuses statuses={d.statuses} act={act} busy={busy} />}
+            {leadsOf(d) + things.length === 0 ? names : <>
+              <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length + things.length} {...leading}>
+                {things.length > 0 && <DraftedThings things={things} act={act} busy={busy} />}
+                {names}
+              </Leads>
               <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
               <Leads title="Should talk" list={d.leads.should_talk} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />

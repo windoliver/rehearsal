@@ -2,6 +2,7 @@
 //! explicitly authored YAML file crosses into the versioned world.
 #![forbid(unsafe_code)]
 
+pub mod alike;
 mod files;
 pub mod identifiers;
 mod interview;
@@ -9,6 +10,7 @@ pub mod methods;
 pub mod named;
 pub mod packs;
 mod records;
+pub mod things;
 pub mod transcript;
 pub mod world_import;
 
@@ -31,6 +33,10 @@ pub struct Intake<'a> {
     pub schema: Schema,
     pub profiles: BTreeMap<String, Profile>,
     pub merged: BTreeMap<String, String>,
+    /// When each of those was merged.
+    merged_at: BTreeMap<String, Time>,
+    /// Pairs you were asked about before an entity is saved. Your choice is kept after it.
+    asked: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -137,12 +143,18 @@ impl Intake<'_> {
     }
 
     pub fn propose(&self, input: Interview) -> Result<Draft> {
-        self.revise(input, None)
+        self.revise(input, None, BTreeSet::new())
     }
 
     /// Carry the source restrictions across edits. A source tag supplied by
-    /// the client can add restrictions but cannot drop one from a record.
-    pub fn revise(&self, mut input: Interview, replace: Option<&str>) -> Result<Draft> {
+    /// the client can add restrictions but cannot drop one from a record. `sources` are
+    /// those of the records it is drafted from.
+    pub fn revise(
+        &self,
+        mut input: Interview,
+        replace: Option<&str>,
+        mut sources: BTreeSet<String>,
+    ) -> Result<Draft> {
         ensure!(
             input.mode != Mode::Record,
             "Only observed records can be counted"
@@ -163,13 +175,14 @@ impl Intake<'_> {
         }
         input.check(self)?;
         let id = digest(&("interview", &input, self.now, log.len()));
+        sources.extend(prior.iter().flat_map(|d| d.sources.iter().cloned()));
         let d = Draft {
             id,
             input,
             count: 0,
             unclassified: false,
             held_back: false,
-            sources: prior.map(|d| d.sources.clone()).unwrap_or_default(),
+            sources: sources.into_iter().collect(),
         };
         self.append(&d.id, Some(d.clone()), "propose")?;
         if let Some(prev) = prior {
@@ -190,6 +203,9 @@ impl Intake<'_> {
     }
 
     pub fn ignore(&self, id: &str) -> Result<()> {
+        if self.ignore_offered(id)? {
+            return Ok(());
+        }
         ensure!(
             self.log()?.get(id).is_some_and(Option::is_some)
                 || self.merges()?.iter().any(|m| m.id == id),
@@ -204,11 +220,9 @@ impl Intake<'_> {
 
     /// A proposal hash is not the id accepted by recommend or simulate.
     pub fn confirm_with_entity(&mut self, id: &str) -> Result<Option<String>> {
-        let d = self
-            .log()?
-            .remove(id)
-            .flatten()
-            .ok_or_else(|| anyhow::anyhow!("No such pending draft"))?;
+        let Some(d) = self.log()?.remove(id).flatten() else {
+            return self.confirm_offered(id);
+        };
         if d.count > 0 {
             ensure!(
                 self.current_counts()?
@@ -235,8 +249,19 @@ impl Intake<'_> {
     pub fn review(&mut self, kind: &str, reviews: &[String], decision: Decision) -> Result<()> {
         let mut log = self.log()?;
         let mut drafts = Vec::new();
-        for found in self.current_counts()? {
-            if found.unclassified || found.held_back || found.input.kind != kind {
+        let counts = self.current_counts()?;
+        // Each of these has a choice of its own.
+        let alike: BTreeSet<_> = self
+            .alike(&self.adds(&counts))?
+            .into_iter()
+            .filter_map(|p| p.draft)
+            .collect();
+        for found in counts {
+            if found.unclassified
+                || found.held_back
+                || found.input.kind != kind
+                || alike.contains(&found.id)
+            {
                 continue;
             }
             let d = log.remove(&found.id).flatten().context(CHANGED)?;
@@ -250,6 +275,13 @@ impl Intake<'_> {
         if matches!(decision, Decision::Add) {
             for d in &drafts {
                 d.input.check(self)?;
+            }
+            // Two new ones on one list are both added, and World asks about them next.
+            let mut names = alike::Names::default();
+            for new in self.adds(&drafts) {
+                let near = names.near(&new.entity, &new.kind, &new.name);
+                self.asked.extend(near.into_iter().map(|p| p.id));
+                names.add(&new.entity, &new.kind, &new.name);
             }
         }
         for d in drafts {

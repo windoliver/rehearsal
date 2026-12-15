@@ -34,6 +34,7 @@ use store::Db;
 
 use crate::settings::{Review, Settings};
 use crate::situations::writing;
+use crate::status_note::{bindings, named};
 use crate::{Route, RouteModule, Shared, wire};
 
 /// The largest body the routes read.
@@ -219,11 +220,17 @@ async fn answer(
 /// situations' lock.
 fn scheduled<N: Notify + Default>(cx: &JobContext<'_>) -> Result<(), String> {
     let settings = wire::read_settings(cx.db.root());
-    let (world, templates) = setup(cx.db)?;
-    let d = Delivery::new(cx.db, &world, config(&settings)).map_err(|e| e.to_string())?;
     let hours = wire::yours(&settings);
+    // The cards are read under the lock: a pass over older ones would take back what
+    // another pass read off a card confirmed since.
     let lock = writing(cx.db.root());
     let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let (world, templates) = setup(cx.db)?;
+    let confirmed = bindings(cx.db).map_err(|e| e.to_string())?;
+    let named = named(&world, &confirmed);
+    let d = Delivery::new(cx.db, &world, config(&settings))
+        .map_err(|e| e.to_string())?
+        .with_identifiers(&named);
     d.link(&templates, &hours, cx.now)
         .map_err(|e| e.to_string())?;
     d.tick(&templates, &N::default(), cx.now)

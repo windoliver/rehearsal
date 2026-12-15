@@ -39,6 +39,9 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 commitments = { path = "../commitments" }
 # The persona reply's schema, as the gateway checks it (package 4.3).
 schemars = "1.2.3"
+# Whether an address is a machine's, as ingest marks it: a list's headers hide that mark
+# (issue 197). The tests read transcripts and recorded chat through the real importers.
+sources = { path = "../sources" }
 
 [dev-dependencies]
 # The tests turn the first-wording switches on; the app never does.
@@ -46,7 +49,5 @@ advisor = { path = ".", features = ["first-wording"] }
 spec = { path = "../../spec" }
 # Rehearsal's tests run package 3.5's fidelity test first, on stored persona replies.
 evals = { path = "../../evals" }
-# Coding-agent session check-ins read transcripts through the real importer (issue 135).
-sources = { path = "../sources" }
 # Your word on whether a sender is a machine, as Sources keeps it (issue #128).
 ingest = { path = "../ingest" }

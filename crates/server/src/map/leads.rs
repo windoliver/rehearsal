@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
-use intake::{Intake, Mode};
+use intake::{Draft, Intake, Mode, things::holds};
 use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
 use serde::{Deserialize, Serialize};
@@ -133,15 +133,6 @@ impl Found<'_> {
     }
 }
 
-/// Whether `text` holds `name` as whole words: "delivery" does not hold "eli".
-fn holds(text: &str, name: &str) -> bool {
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
-    text.match_indices(name).any(|(at, _)| {
-        let (before, after) = (&text[..at], &text[at + name.len()..]);
-        !word(before.chars().next_back()) && !word(after.chars().next())
-    })
-}
-
 /// What a record may name someone by: a speaker, who it was with, or a short field.
 fn names(e: &Event) -> BTreeSet<String> {
     let fields = e.fields.values().filter_map(Value::as_text);
@@ -159,15 +150,16 @@ impl<'a> Model<'a> {
     /// Every lead you have not ignored, the most important first.
     pub(super) fn leads(&self, s: &Shared, i: &Intake<'_>) -> Result<Vec<Found<'a>>> {
         let own = self.lead_records(s)?;
-        let mut out = self.recurring_names(s, i, &own)?;
-        out.extend(self.counted(s, i, &own)?);
+        let proposals = i.current_counts()?;
+        let mut out = self.counted(s, i, &own, &proposals)?;
+        out.extend(self.recurring_names(s, proposals, &own)?);
         Ok(self.in_order(out))
     }
 
     /// The same leads by kind, without the names World proposes itself.
-    pub fn discover(&self, s: &Shared, i: &Intake<'_>) -> Result<Discover> {
+    pub fn discover(&self, s: &Shared, i: &Intake<'_>, proposals: &[Draft]) -> Result<Discover> {
         let mut kinds: [Vec<Found>; 4] = Default::default();
-        for lead in self.in_order(self.counted(s, i, &self.lead_records(s)?)?) {
+        for lead in self.in_order(self.counted(s, i, &self.lead_records(s)?, proposals)?) {
             kinds[lead.kind as usize].push(lead);
         }
         let named = |id: &str| {
@@ -202,22 +194,38 @@ impl<'a> Model<'a> {
         Ok(self.leads(s, i)?.iter().any(|l| l.id == id))
     }
 
-    /// One page of the records behind a lead or a pending identifier, from 1.
+    /// The sources of every record behind a lead. World lists only the newest of them.
+    pub(crate) fn lead_sources(
+        &self,
+        s: &Shared,
+        i: &Intake<'_>,
+        id: &str,
+    ) -> Result<BTreeSet<String>> {
+        let lead = self.leads(s, i)?.into_iter().find(|l| l.id == id);
+        let lead = lead.context("This lead is no longer there")?;
+        Ok(access::Stay::read(s)?.sources(&lead.records))
+    }
+
+    /// One page of the records behind a lead, a draft or a pending identifier, from 1.
     pub fn behind(&self, s: &Shared, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
+        let newest = |mut records: Vec<&'a Event>| {
+            records.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            records
+        };
         let records = if let Some(lead) = self.leads(s, i)?.into_iter().find(|l| l.id == id) {
             lead.records
+        } else if let Some(ids) = i.offered(self.records)?.behind(id) {
+            let cited = self.records.iter();
+            newest(cited.filter(|e| ids.contains(e.id.as_str())).collect())
         } else {
             // Recount as at confirmation. A stale review ID must not show a different
             // account's records, even when the field and value are identical.
-            let mut suggestion = i
+            let suggestion = i
                 .identifier_suggestions(self.records, &i.identifier_targets()?)?
                 .into_iter()
                 .find(|item| item.id == id)
                 .context("This lead is no longer there")?;
-            suggestion
-                .records
-                .sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
-            suggestion.records
+            newest(suggestion.records)
         };
         Page::of(&records, page, |e| {
             recent(i, e, &Part::Named, subject(e)).into_iter().next()
@@ -252,8 +260,15 @@ impl<'a> Model<'a> {
     }
 
     /// All but the recurring names. One you ignored is left out, and so is one that a draft
-    /// of yours already covers, until you discard the draft.
-    fn counted(&self, s: &Shared, i: &Intake<'_>, own: &[usize]) -> Result<Vec<Found<'a>>> {
+    /// of yours already covers, until you discard the draft. So is a subject or a file that
+    /// has a recurring name, proposed now or ignored before: a name is offered once.
+    fn counted(
+        &self,
+        s: &Shared,
+        i: &Intake<'_>,
+        own: &[usize],
+        proposals: &[Draft],
+    ) -> Result<Vec<Found<'a>>> {
         let drafts = i.drafts()?.into_iter().filter(|d| d.count == 0);
         let (links, things): (Vec<_>, Vec<_>) =
             drafts.map(|d| d.input).partition(|d| d.mode == Mode::Link);
@@ -261,15 +276,23 @@ impl<'a> Model<'a> {
         let links = links.iter().map(|d| (root(&d.from), root(&d.to))).collect();
         let things = things.iter().filter(|d| d.mode != Mode::Kind);
         let known = i.profiles.values().map(|p| &p.name);
+        let offered = i.offered(self.records)?.things;
         let known = known.chain(things.map(|d| &d.name));
+        let known = known.chain(offered.iter().map(|t| &t.name));
         let known = known.map(|name| name.trim().to_lowercase());
         let known: Vec<String> = known.filter(|name| !name.is_empty()).collect();
         let mut out = self.missing_links(own, &links);
         out.extend(self.not_in_world(s, own, &known)?);
         out.extend(self.much_depends(s, own)?);
         out.extend(self.should_talk(s, i, own));
-        let past = i.past_drafts()?;
-        out.retain(|l| !past.contains(&l.id));
+        let mut covered = i.past_drafts()?;
+        covered.extend(proposals.iter().map(|d| d.id.clone()));
+        let named = |l: &Found| {
+            l.name
+                .as_ref()
+                .is_some_and(|n| Intake::recurs_in(n, &covered))
+        };
+        out.retain(|l| !covered.contains(&l.id) && !named(l));
         Ok(out)
     }
 
@@ -312,7 +335,12 @@ impl<'a> Model<'a> {
     }
 
     /// The names World already offers to add.
-    fn recurring_names(&self, s: &Shared, i: &Intake<'_>, own: &[usize]) -> Result<Vec<Found<'a>>> {
+    fn recurring_names(
+        &self,
+        s: &Shared,
+        proposals: Vec<Draft>,
+        own: &[usize],
+    ) -> Result<Vec<Found<'a>>> {
         let stay = access::Stay::read(s)?;
         let mut named: HashMap<String, Vec<&'a Event>> = HashMap::new();
         for n in own {
@@ -321,8 +349,8 @@ impl<'a> Model<'a> {
             }
         }
         let notices = self.notices();
-        let drafts = i.current_counts()?.into_iter();
-        Ok(drafts
+        Ok(proposals
+            .into_iter()
             .map(|draft| {
                 let from = privacy::handle(&draft.input.from);
                 let records = notices.get(&from).or_else(|| named.get(&from));

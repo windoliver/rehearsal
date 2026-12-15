@@ -16,8 +16,7 @@
 .km-guided .km-row { height: 32px; }
 .km-guided .km-row em { display: none; }
 .km-guided .km-detail .km-row { height: auto; min-height: 36px; padding: 8px 4px; white-space: normal; }
-.km-guided .km-pin.km-tie, .km-guided .km-pin.km-tie .km-dot { width: 46px; height: 46px; }
-.km-guided .km-tie .pixel { width: 27px; height: 27px; }
+.km-guided .km-pin.km-tie, .km-guided .km-pin.km-tie .km-dot { width: var(--size); height: var(--size); }
 .km-guided a.km-pin { text-decoration: none; }
 .km-guided .km-label { max-width: min(17cqw, 150px); text-align: center; }
 .km-guided .km-label small { color: var(--ink-2); }
@@ -37,6 +36,6 @@
   .km-guided .km-row em::before { content: "→ "; }
   .km-guided .km-row small { max-width: none; }
   .km-guided .km-pin.km-pin[data-tone] { position: static; transform: none; display: flex; align-items: center; gap: 14px; width: auto; height: auto; min-height: 48px; }
-  .km-guided .km-pin.km-pin[data-tone] .km-dot { flex: none; width: 37px; height: 37px; }
+  .km-guided .km-pin.km-pin[data-tone] .km-dot { flex: none; width: calc(var(--size, 46px) * .8); height: calc(var(--size, 46px) * .8); }
   .km-guided .km-label { position: static; max-width: none; white-space: normal; text-align: left; font-size: var(--t-sm); }
 }

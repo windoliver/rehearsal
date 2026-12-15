@@ -198,6 +198,15 @@ test("add a person by keyboard, review the draft and describe the first decision
   expect(seen.failed).toEqual([]);
 });
 
+/** An example's mail, dated as `start` dates it: from Monday of last week (#235). */
+function recent(file: string) {
+  const back = ((new Date().getUTCDay() + 6) % 7) + 7;
+  const day = (ago: number) => new Date(Date.now() - ago * 86400_000).toISOString().slice(0, 10);
+  return readFileSync(join(ROOT, "integrations/examples", file), "utf8")
+    .replaceAll("2026-12-07", day(back))
+    .replaceAll("2026-12-08", day(back - 1));
+}
+
 async function withLauncher(page: Page, mode: "personal" | "demo" | "map" | "calibration" | "updates" | "field" | "case", check: (personal: string) => Promise<void>) {
   test.setTimeout(180_000);
   const dir = mkdtempSync(join(tmpdir(), "rehearsal demo "));
@@ -627,7 +636,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await select(/Received message/);
     await expect(detail).toContainText("one section at a time");
     await expect(detail).toContainText("demo-mail");
-    const received = new Date("2026-12-07T22:00:00Z");
+    const received = new Date(JSON.parse(recent("cedar-review.json")).records[1].source_ts);
     await expect.soft(detail).toContainText(received.toTimeString().slice(0,5), {timeout:1200});
     await expect.soft(detail).not.toContainText(" UTC", {timeout:1200});
     await expect.soft(map.getByRole("button",{name:/^Statement.*Replied/}).first()).not.toContainText("Observation");
@@ -1015,8 +1024,7 @@ test("agent snapshots stay in scope and a new message appears on Today without a
     const dir = mkdtempSync(join(tmpdir(), "rehearsal-approved-"));
     const snapshot = join(dir, "conversation.json");
     const cli = ["--data", folder, "watch"];
-    const fixture = (file:string) => readFileSync(join(ROOT,"integrations/examples",file),"utf8");
-    writeFileSync(snapshot,fixture("cedar-review.json"));
+    writeFileSync(snapshot,recent("cedar-review.json"));
     const watcher = spawn(BINARY, [...cli,snapshot,"--source","demo-mail","--account","sam@example.com","--every","1"], {stdio:"ignore"});
     const link = (name:string) => page.getByRole("link",{name,exact:true}).first().click();
     try {
@@ -1034,7 +1042,7 @@ test("agent snapshots stay in scope and a new message appears on Today without a
       await expect(item).not.toContainText("maya@example.org");
       const draft = page.getByLabel("Draft for someone else");
       await expect(draft).toHaveValue(/\nCedar\n- Next: answer Maya/);
-      const fresh = JSON.parse(fixture("cedar-rescheduled.json"));
+      const fresh = JSON.parse(recent("cedar-rescheduled.json"));
       fresh.records[2].source_ts = new Date().toISOString().slice(0,19)+"Z";
       writeFileSync(snapshot+".new",JSON.stringify(fresh));
       renameSync(snapshot+".new",snapshot);

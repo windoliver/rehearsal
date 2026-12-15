@@ -396,6 +396,141 @@ fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
     assert_eq!(first, "arrivals");
 }
 
+/// Issue 167, points 2 and 9: a link counts for more when what it comes from matters more,
+/// and one order serves the map, a list and what is attached. Both offices run two berths.
+#[test]
+fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
+    let w = World::new(
+        "map-importance",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-1", "harbour/berth", &[("berth_no", "B1")], &[]),
+            ("berth-2", "harbour/berth", &[("berth_no", "B2")], &[]),
+            ("berth-3", "harbour/berth", &[("berth_no", "B3")], &[]),
+            ("office-a", "harbour/office", &[], &[]),
+            ("office-b", "harbour/office", &[], &[]),
+        ],
+    );
+    for (from, to) in [
+        ("berth-1", "office-a"),
+        ("berth-2", "office-b"),
+        ("berth-3", "office-a"),
+        ("berth-3", "office-b"),
+    ] {
+        let r = Relation {
+            kind: "harbour/run_by".into(),
+            from: from.into(),
+            to: to.into(),
+            since: t("2026-10-01T00:00:00Z"),
+            until: None,
+        };
+        w.running.shared().db().put_relation(&r, t(ADDED)).unwrap();
+    }
+    for _ in 0..30 {
+        w.saw("harbour/moored", LATELY, &["B2"], &[]);
+    }
+    // Too long ago to count for either. It puts berth 3 and office A on a record together.
+    w.saw(
+        "harbour/moored",
+        "2026-09-01T10:00:00Z",
+        &["B3", "office-a"],
+        &[],
+    );
+    let map = w.map();
+    let score = |id: &str| node(&map, id)["score"].as_u64().unwrap();
+    assert_eq!(
+        ["berth-1", "berth-2", "berth-3", "office-a", "office-b"].map(score),
+        // Berth 2 scores 18, so the link from it counts 1.18 times.
+        [3, 18, 6, 6, 7]
+    );
+    let mut nodes: Vec<&Value> = map["nodes"].as_array().unwrap().iter().collect();
+    nodes.sort_by_key(|n| n["place"].as_u64());
+    let ids = |rows: &[&Value]| -> Vec<String> {
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let order = ["berth-2", "office-b", "berth-3", "office-a", "berth-1"];
+    assert_eq!(ids(&nodes), order);
+    let (code, top) = send_json(w.running.info(), "GET", "/view/map?ask=top", &Value::Null);
+    assert_eq!(code, 200, "{top}");
+    let top = &top["data"]["entities"];
+    assert_eq!(
+        ids(&top.as_array().unwrap().iter().collect::<Vec<_>>()),
+        order
+    );
+    // Both links are as strong. The one to the office that matters more is first, though
+    // only the other is on a record with the berth.
+    let card = w.card("berth-3");
+    let links = card["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["type"] == "links")
+        .unwrap()["items"]
+        .clone();
+    assert_eq!(
+        ids(&links.as_array().unwrap().iter().collect::<Vec<_>>()),
+        ["office-b", "office-a"]
+    );
+    w.running.stop();
+}
+
+/// Issue 167, point 9: the screen draws the first few of these, so what matters most leads.
+/// By name they come the other way round.
+#[test]
+fn links_seen_in_records_lead_with_what_matters_most() {
+    let berth = |n: usize| ["B1", "B2", "B3", "B4", "B5", "B6"][n - 1];
+    let keys: Vec<[(&str, &str); 1]> = (1..=6).map(|n| [("berth_no", berth(n))]).collect();
+    let w = World::new(
+        "map-seen-order",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-1", "harbour/berth", &keys[0], &[]),
+            ("berth-2", "harbour/berth", &keys[1], &[]),
+            ("berth-3", "harbour/berth", &keys[2], &[]),
+            ("berth-4", "harbour/berth", &keys[3], &[]),
+            ("berth-5", "harbour/berth", &keys[4], &[]),
+            ("berth-6", "harbour/berth", &keys[5], &[]),
+        ],
+    );
+    // One record each with berth 1. Alone, berth 3 has ten more and berth 4 thirty.
+    for (n, more) in [(2, 0), (3, 10), (4, 30)] {
+        w.saw("harbour/moored", LATELY, &[berth(1), berth(n)], &[]);
+        for _ in 0..more {
+            w.saw("harbour/moored", LATELY, &[berth(n)], &[]);
+        }
+    }
+    // Berths 5 and 6 are on no record with it. Their records hold the same address.
+    let plan = [("url", "https://docs.example.invalid/d/harbour-plan")];
+    for n in [1, 5, 6] {
+        w.saw("harbour/moored", LATELY, &[berth(n)], &plan);
+    }
+    for _ in 0..20 {
+        w.saw("harbour/moored", LATELY, &[berth(6)], &[]);
+    }
+    let card = w.card("berth-1");
+    let links: Vec<_> = card["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["id"].as_str().unwrap(), l["records"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("berth-4", 1),
+            ("berth-3", 1),
+            ("berth-2", 1),
+            ("berth-6", 0),
+            ("berth-5", 0)
+        ]
+    );
+    w.running.stop();
+}
+
 /// A file that names what its pack does not declare is refused when the pack is added.
 #[test]
 fn a_pack_whose_map_file_is_wrong_is_not_installed() {
@@ -1782,7 +1917,8 @@ fn the_statements_counted_are_the_ones_on_the_card() {
                 .any(|n| n["id"] == *id)
         })
         .unwrap();
-    assert_eq!(counted(&map, root), listed(root) as u64, "merged");
+    // The merged card also lists the name the other one had (#186).
+    assert_eq!(counted(&map, root), listed(root) as u64 + 1, "merged");
     w.running.stop();
 }
 
@@ -2122,6 +2258,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         repo("web/src/screens/KnowledgeMap.tsx"),
         repo("web/src/screens/Attached.tsx"),
         repo("web/src/screens/links.tsx"),
+        repo("web/src/screens/Importance.tsx"),
         repo("web/src/view/map.ts"),
     ];
     files.extend(
@@ -2130,6 +2267,9 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
             .map(|f| f.unwrap().path()),
     );
     assert!(files.len() > 4, "{files:?}");
+    // The map's own route, and its leads in World.
+    files.push(repo("crates/server/src/map_routes.rs"));
+    files.push(repo("web/src/screens/Leads.tsx"));
     let mut named = BTreeMap::new();
     for file in files {
         let found: Vec<String> = words(&code(&file))
@@ -2248,6 +2388,8 @@ fn version_six_of_the_model_has_this_shape() {
         ("caps", fields(&map["caps"])),
         ("group", fields(&map["groups"][0])),
         ("node", fields(&map["nodes"][0])),
+        ("importance", fields(&map["importance"])),
+        ("signal", fields(&map["importance"]["signals"][0])),
         ("totals", fields(&map["nodes"][0]["totals"])),
         ("link", fields(&map["links"][0])),
     ]);
@@ -2270,6 +2412,7 @@ fn version_six_of_the_model_has_this_shape() {
                 "description",
                 "groups",
                 "hidden",
+                "importance",
                 "links",
                 "nodes",
                 "relations",
@@ -2304,10 +2447,12 @@ fn version_six_of_the_model_has_this_shape() {
         (
             "node",
             vec![
-                "col", "group", "id", "kind", "last", "local", "name", "row", "score", "scored",
-                "since", "sources", "state", "totals",
+                "col", "group", "id", "kind", "last", "local", "name", "place", "row", "score",
+                "scored", "since", "sources", "state", "totals",
             ],
         ),
+        ("importance", vec!["about", "limits", "signals"]),
+        ("signal", vec!["counts", "full", "worth"]),
         (
             "totals",
             vec![
@@ -2463,6 +2608,47 @@ fn record_identifiers_need_confirmation_and_removal_ungroups_the_asks() {
         w.post(json!({"action":"untie","entity":"harbor","previous":id}));
         check(if n == 0 { 3 } else { 0 }, Value::Null);
     }
+    w.running.stop();
+}
+
+/// #183, points 1 to 3, for a team: its channel is suggested from the records, and they
+/// join the team once you tie it.
+#[test]
+fn a_team_holds_its_channel_and_gets_the_records_in_it() {
+    let w = World::new(
+        "team-channel",
+        &["people", "work"],
+        &[],
+        &[("storage", "people/team", &[], &[])],
+    );
+    for n in 0..3 {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[
+                ("sender_id", "tom"),
+                ("source", "chat"),
+                ("thread_id", &format!("chat-{n}")),
+                ("channel_id", "C-storage"),
+                ("body_text", "The disks are full again."),
+            ],
+        );
+    }
+    assert_eq!(w.page("storage", 1)["total"], 0);
+    let world = w.get("/view/world");
+    let found = world["panels"]["found"]["data"]["identifiers"].as_array();
+    let channel = found.unwrap().iter().find(|d| d["field"] == "channel_id");
+    let channel = channel.unwrap_or_else(|| panic!("no channel to tie: {found:?}"));
+    assert_eq!(channel["value"], "C-storage");
+    assert_eq!(channel["count"], 3);
+    w.post(json!({"action":"tie","id":channel["id"],"entity":"storage"}));
+    assert_eq!(w.page("storage", 1)["total"], 3);
+    // A team's channel does not make the team a project in the weekly note.
+    let (code, note) = send_json(w.running.info(), "GET", "/status-note", &Value::Null);
+    assert_eq!(code, 200, "{note}");
+    let groups = note["groups"].as_array().unwrap();
+    assert!(groups.iter().all(|g| g["project"].is_null()), "{note}");
     w.running.stop();
 }
 
@@ -2668,6 +2854,147 @@ fn map_answers_include_confirmed_identifier_statements_until_removed() {
     let previous = &w.card("pier")["identifiers"][0];
     w.post(json!({"action":"untie","entity":"pier","previous":previous}));
     assert_eq!(find(), 0);
+    w.running.stop();
+}
+
+/// Issue 186. A short name for a project you have: one entity with the records of both,
+/// until you undo it. Every name, channel and message is invented.
+#[test]
+fn the_same_thing_under_two_names_has_the_records_of_both_until_undone() {
+    const LONG: &str = "harbor-billing-migration";
+    let w = World::new("two-names", &["people", "work"], &[], &[]);
+    let project = |name: &str, channel: &str| {
+        json!({"mode":"thing","kind":"work/project","name":name,"sentence":"Move the billing.",
+            "event":"It ships","dependencies":"Review","prediction":"Will it ship?","source":"Plan",
+            "identifiers":[{"field":"channel_id","value":channel,"source":"chat"}]})
+    };
+    let import = |entity: Value, duplicates: Value, apply: bool| {
+        let world = json!({"entities":[entity],"duplicates":duplicates});
+        w.post(json!({"action":"import","world":world,"apply":apply}))
+    };
+    import(
+        project("Harbor billing migration", "C-move"),
+        json!([]),
+        true,
+    );
+    for (channel, count) in [("C-move", 3), ("C-harbor", 2)] {
+        for _ in 0..count {
+            w.saw("message", LATELY, &[], &[("channel_id", channel)]);
+        }
+    }
+    // A message that only says the name joins nothing.
+    let said = [
+        ("subject", "Harbor billing"),
+        ("body_text", "Harbor billing"),
+    ];
+    w.saw("message", LATELY, &[], &said);
+
+    let short = project("Harbor billing", "C-harbor");
+    let plan = import(short.clone(), json!([]), false);
+    let pair = &plan["duplicates"][0];
+    assert_eq!(pair["other"], LONG, "{plan}");
+    let world = json!({"entities":[short],"duplicates":[]});
+    let unanswered = json!({"action":"import","world":world,"apply":true});
+    assert_eq!(
+        send_json(w.running.info(), "POST", "/intake", &unanswered).0,
+        400
+    );
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(w.page(LONG, 1)["total"], 3);
+
+    import(short, json!([pair["choices"]["Same thing"]]), true);
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(w.page(LONG, 1)["total"], 5);
+    // The card has the other name and its channel, and either name opens it.
+    let card = w.card(LONG);
+    let keys = card["identifiers"].as_array().unwrap();
+    let values: Vec<_> = keys.iter().map(|k| k["key"]["value"].as_str()).collect();
+    assert_eq!(
+        values,
+        [Some("C-move"), Some("Harbor billing"), Some("C-harbor")]
+    );
+    assert_eq!(keys[1]["key"]["field"], "name");
+    assert_eq!(keys[1]["since"], "2026-12-01T09:00:00Z");
+    assert_eq!(
+        card["statements"].as_array().unwrap().len() as u64,
+        card["node"]["totals"]["statements"]
+    );
+    assert_eq!(w.card("Harbor%20billing")["node"]["id"], LONG);
+    assert_eq!(w.map()["nodes"][0]["also"], json!(["Harbor billing"]));
+    // A channel that came with the other name can be taken off this card.
+    w.post(json!({"action":"untie","entity":LONG,"previous":keys[2]}));
+    assert_eq!(w.page(LONG, 1)["total"], 3);
+    w.post(json!({"action":"identify","entity":LONG,"identifier":keys[2]["key"]}));
+    assert_eq!(w.page(LONG, 1)["total"], 5);
+
+    let merges = || w.get("/view/world")["panels"]["found"]["data"]["merges"].clone();
+    assert_eq!(merges()[0]["actions"], json!(["Undo merge"]));
+    w.post(json!({"action":"undo","id":merges()[0]["id"]}));
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(w.page("harbor-billing", 1)["total"], 0);
+    assert_eq!(merges(), json!([]));
+    w.running.stop();
+}
+
+/// Issue 186, point 4. A draft from records is listed with the entity it may be.
+#[test]
+fn a_draft_from_records_is_shown_with_the_entity_it_may_already_be() {
+    let w = World::new(
+        "draft-names",
+        &["people", "delivery"],
+        &[],
+        &[(
+            "north-pier",
+            "delivery/supplier",
+            &[("name", "North Pier")],
+            &[],
+        )],
+    );
+    for name in ["North Pier Supplies", "Kestrel Freight", "Kestrel"] {
+        for _ in 0..2 {
+            w.saw("document", LATELY, &[], &[("counterparty", name)]);
+        }
+    }
+    let found = || w.get("/view/world")["panels"]["found"]["data"].clone();
+    let first = found();
+    let names = |list: &Value| -> Vec<String> {
+        let rows = list.as_array().unwrap().iter();
+        rows.map(|r| r["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        names(&first["items"]),
+        ["Kestrel", "Kestrel Freight"],
+        "{first}"
+    );
+    assert_eq!(
+        names(&first["merges"]),
+        ["North Pier Supplies and North Pier"]
+    );
+    let pair = &first["merges"][0];
+    assert_eq!(
+        pair["actions"],
+        json!(["Same thing", "Part of", "Different"])
+    );
+    // The terminal and the agent tools list the same pair.
+    let listed = w.post(json!({"action":"list"}));
+    let drafts = listed.as_array().unwrap().iter();
+    let alike: Vec<_> = drafts.filter(|d| d["alike"].is_array()).collect();
+    assert_eq!(alike.len(), 1);
+    assert_eq!(alike[0]["alike"][0]["id"], pair["id"]);
+    // Adding every draft of the kind leaves this one for its own choice.
+    // Two new names on the list that are alike are added, and asked about next.
+    let reviews = json!([first["items"][0]["review"], first["items"][1]["review"]]);
+    w.post(
+        json!({"action":"review","kind":"delivery/supplier","reviews":reviews,"decision":"add"}),
+    );
+    assert_eq!(w.map()["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(found()["merges"].as_array().unwrap().len(), 2);
+
+    w.post(json!({"action":"settle","id":pair["id"],"choice":"different"}));
+    let after = found();
+    assert_eq!(names(&after["merges"]), ["Kestrel Freight and Kestrel"]);
+    assert_eq!(names(&after["items"]), ["North Pier Supplies"]);
     w.running.stop();
 }
 

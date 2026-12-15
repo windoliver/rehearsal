@@ -1,9 +1,11 @@
 # A team decides together. Its members are people; how their replies become a decision
-# is stated as an assumption until a team has a settled record of its own.
+# is stated as an assumption until a team has a settled record of its own. An ask to the
+# team and its reply are events of the team's own, apart from what its members are asked
+# and answer one by one.
 kind: people/team
-version: 2
+version: 4
 about: a group that decides together, such as the storage team
-keys: [name, email, handle]
+keys: [name, email, handle, channel_id]
 attributes:
   decisions:
     type: number
@@ -20,6 +22,12 @@ events:
   people/held:
     version: 1
     about: the team held a proposal over without deciding it
+  people/team_asked:
+    version: 1
+    about: "you asked the team something: a message you sent in its channel or to its list address"
+  people/team_replied:
+    version: 1
+    about: "someone on the team replied: the first message after your ask, in its thread, from anyone but you"
 relations:
   people/led_by:
     version: 1

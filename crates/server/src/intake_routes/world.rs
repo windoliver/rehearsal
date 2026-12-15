@@ -1,7 +1,9 @@
 //! The World graph, the kind list, record counts and the intake panel.
+use super::access;
 use crate::remember::Door;
 use crate::{Shared, map::filter::Filter, views::Panel};
 use anyhow::Result;
+use intake::alike::{Alike, Choice};
 use intake::{Intake, Mode, questions};
 use kernel::nouns::Time;
 use kernel::schema::{Grounding, Target};
@@ -20,12 +22,80 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
     }
 }
 
+/// What waits in World beside the proposals, as the CLI and an agent list it. What a
+/// record that stays on this machine says is left out.
+pub(super) fn offered(s: &Shared, i: &Intake) -> Result<Vec<Value>> {
+    let records = i.records()?;
+    let offered = i.offered(&records)?;
+    let stay = access::Stay::read(s)?;
+    let kept = |id: &str| {
+        let behind = offered.behind(id).unwrap_or_default();
+        let cited = records.iter().filter(|e| behind.contains(e.id.as_str()));
+        stay.here(&cited.collect::<Vec<_>>())
+    };
+    let row = |id: String, kind: &str, name: String, sentence: &str| {
+        let kept = kept(&id);
+        let (name, sentence) = if kept {
+            let name = format!("A drafted {kind}");
+            (
+                name,
+                "Its records stay on this machine. Review it in World.",
+            )
+        } else {
+            (name, sentence)
+        };
+        let row = json!({"id":id,"input":{"kind":kind,"name":name,"sentence":sentence}});
+        (kept, row)
+    };
+    let things = offered.things.iter().map(|t| {
+        let kind = super::kind_name(t.kind.as_str());
+        row(t.id(), kind, t.name.clone(), &t.summary)
+    });
+    let statuses = offered.statuses.iter().map(|w| {
+        let name = format!("{} · {}", i.profiles[&w.about].name, w.said.status);
+        row(w.id(), "statement", name, &w.quote)
+    });
+    let (kept, rows): (Vec<_>, _) = things.chain(statuses).unzip();
+    let mut rows = reviewed(i, rows)?;
+    // A pair has the name of its draft.
+    for (row, _) in rows.iter_mut().zip(kept).filter(|(_, kept)| *kept) {
+        row.as_object_mut().map(|row| row.remove("alike"));
+    }
+    Ok(rows)
+}
+
+/// Drafts as a client reviews them: each with the entities it may already be (#186). Any
+/// row with the `id` of a draft that waits will do, whoever drafted it.
+pub(super) fn reviewed(i: &Intake, mut rows: Vec<Value>) -> Result<Vec<Value>> {
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let pairs = i.alike(&i.waiting()?)?;
+    for row in &mut rows {
+        let own = pairs
+            .iter()
+            .filter(|p| p.draft.as_deref() == row["id"].as_str());
+        let alike: Vec<_> = own.map(|p| pair(p, json!(p))).collect();
+        if !alike.is_empty() {
+            row["alike"] = json!(alike);
+        }
+    }
+    Ok(rows)
+}
+
+fn pair(p: &Alike, mut row: Value) -> Value {
+    row["detail"] = json!(p.detail());
+    row["actions"] = json!(Choice::ALL.map(Choice::label));
+    row
+}
+
 pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> Result<Value> {
     let db = s.db();
     let records = i.records()?;
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
-    let leads = model.discover(s, i)?;
+    let proposals = proposals::<D>(s, i)?;
+    let leads = model.discover(s, i, &proposals)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
     let mut kinds = vec![];
@@ -81,7 +151,16 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let mut items = vec![];
     let mut held = vec![];
     let mut unclassified = vec![];
-    for d in proposals::<D>(s, i)? {
+    let offered = i.offered(&records)?;
+    let mut new = i.adds(&proposals);
+    new.extend(offered.things.iter().map(|t| t.adds()));
+    let alike = i.alike(&new)?;
+    let flagged = |id: &str| alike.iter().any(|p| p.draft.as_deref() == Some(id));
+    for d in proposals {
+        // It is listed with the entity it may be.
+        if flagged(&d.id) {
+            continue;
+        }
         let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
         if d.held_back {
             item["detail"] = json!(format!("{} · {} messages", d.input.sentence, d.count));
@@ -103,14 +182,36 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     }
     let targets = i.identifier_targets()?;
     let identifiers = i.identifier_suggestions(&records, &targets)?;
+    let things = offered.things.iter().filter(|t| !flagged(&t.id()));
+    let things: Vec<_> = things.map(|t| {
+        json!({"id":t.id(),"name":t.name,"kind":super::kind_name(t.kind.as_str()),"summary":t.summary,
+            "count":t.records.len(),"identifiers":t.identifiers})
+    }).collect();
+    let statuses: Vec<_> = offered
+        .statuses
+        .iter()
+        .map(|w| {
+            let card = i.merged.get(&w.about).unwrap_or(&w.about);
+            json!({"id":w.id(),"entity":card,"name":i.profiles[card].name,"status":w.said.status,
+            "at":w.said.at,"quote":w.quote,"source":w.said.source})
+        })
+        .collect();
     let mut merges = vec![];
+    for p in &alike {
+        let name = format!("{} and {}", p.name, p.other_name);
+        merges.push(pair(p, json!({"id":p.id,"name":name})));
+    }
     for m in i.merges()? {
+        if alike.iter().any(|p| p.id == m.id) {
+            continue;
+        }
         let (Some(a), Some(b)) = (i.profiles.get(&m.from), i.profiles.get(&m.into)) else {
             continue;
         };
         merges.push(json!({"id":m.id,"name":format!("{} and {}",a.name,b.name),"detail":m.signals.join(" · "),"actions":if m.active{vec!["Undo merge"]}else{vec!["Merge","Keep apart"]}}));
     }
-    let drafts: Vec<_> = i.drafts()?.into_iter().filter(|d| d.count == 0).collect();
+    let drafts = i.drafts()?.into_iter().filter(|d| d.count == 0);
+    let drafts = reviewed(i, drafts.map(|d| json!(d)).collect())?;
     let prompts: BTreeMap<_, _> = [
         Mode::Kind,
         Mode::Thing,
@@ -148,7 +249,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
-            "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets})),
+            "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets,"things":things,"statuses":statuses})),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),

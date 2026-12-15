@@ -80,6 +80,7 @@ impl Config {
         for p in [
             intake::methods::recall_prompt(),
             intake::naming_prompt(),
+            intake::things::drafting_prompt(),
             memory::extraction_prompt(),
             advisor::situations::asks::prompt(),
         ] {

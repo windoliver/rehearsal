@@ -304,15 +304,15 @@ fn the_work_pack_reaches_tier_2_on_its_own_fixtures() {
     assert_eq!(report.tier, Tier::Runs);
 }
 
-/// The pack adds two kinds: the project, and the change put up for review (#131). Its
-/// team, its review meeting and a change's reviewer are the people pack's kinds, reached
+/// The pack adds three kinds: the project, the change put up for review (#131) and the
+/// document (#184). Its team, its review meeting and a change's reviewer are the people pack's kinds, reached
 /// through relations or named by events, not redefined here.
 #[test]
 fn a_project_is_its_own_kind_and_team_and_meeting_come_from_the_people_pack() {
     let pack = work();
     assert_eq!(pack.manifest.uses, vec!["people".to_owned()]);
     let kinds: Vec<&str> = pack.schema.kinds.keys().map(|k| k.as_str()).collect();
-    assert_eq!(kinds, vec!["work/change", "work/project"]);
+    assert_eq!(kinds, vec!["work/change", "work/document", "work/project"]);
     let reaches: BTreeSet<&str> = pack
         .schema
         .relation_types

@@ -210,11 +210,12 @@ pub(super) fn view(
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
-    let statements = statements(&card, &stated_on(s, p)?, p);
+    let statements = statements(&card, &stated_on(s, p)?, i, p);
     let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
     overview["attached"] = json!(attached);
     overview["statements"] = json!(statements);
-    overview["identifiers"] = json!(p.identifiers);
+    overview["identifiers"] = json!(i.identifiers_of(p.entity.id.as_str()));
+    overview["statuses"] = json!(i.statuses_of(p.entity.id.as_str()));
     if let Some(kind) = i.schema.kinds.get(&p.entity.kind) {
         overview["identifierFields"] = json!(intake::identifiers::fields(kind).collect::<Vec<_>>());
     }
@@ -284,7 +285,7 @@ pub(super) fn attached(
     let p = resolve(i, query)?;
     let records = i.records()?;
     let card = base(s, i, p, items, &records)?;
-    let statements = statements(&card, &stated_on(s, p)?, p);
+    let statements = statements(&card, &stated_on(s, p)?, i, p);
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
     let mut found = model.attached(s, i, p.entity.id.as_str(), &statements, Some(page))?;
@@ -333,7 +334,12 @@ fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, Time>> {
 /// Every statement the map counts for an entity: what memory holds about it, most
 /// confident first, then what you stated and what its kind models. A part its kind
 /// models is not from a day, so it has none.
-fn statements(card: &Value, stated_on: &BTreeMap<String, Time>, p: &Profile) -> Vec<Value> {
+fn statements(
+    card: &Value,
+    stated_on: &BTreeMap<String, Time>,
+    i: &Intake,
+    p: &Profile,
+) -> Vec<Value> {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let mut rows = list(&card["panels"]["beliefs"]["data"]["rows"]);
     rows.sort_by(|a, b| {
@@ -373,11 +379,12 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, Time>, p: &Profile) -> 
             };
             json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
         });
-    let identifiers = p.identifiers.iter().map(|entry| {
-        json!({"then":entry.text(), "grounding":"assumed",
-            "at":entry.since, "basis":format!("Your statement · {}", entry.key.source)})
+    let confirmed = i.confirmed_of(p.entity.id.as_str());
+    let confirmed = confirmed.iter().map(|(text, at, source)| {
+        json!({"then":text, "grounding":"assumed",
+            "at":at, "basis":format!("Your statement · {source}")})
     });
-    held.chain(identifiers).chain(modelled).collect()
+    held.chain(confirmed).chain(modelled).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<Words>) -> Figure {

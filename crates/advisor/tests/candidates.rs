@@ -141,12 +141,13 @@ fn an_ask_takes_two_to_four_different_people_and_nothing_else() {
     let db = fresh("candidates-refused");
     let world = world_with(&["priya", "lena", "omar"]);
     let advisor = advisor(&db, &world, runs());
+    // A person and a team may stand in one ask since issue #197. A meeting answers none.
     let cases: [(&[&str], &str); 5] = [
         (&["maya"], "two to four"),
         (&["maya", "tomas", "priya", "lena", "omar"], "two to four"),
         (&["maya", "maya"], "twice"),
         (&["maya", "nobody"], "not in your world"),
-        (&["maya", "storage"], "storage"),
+        (&["maya", "planning"], "people/meeting"),
     ];
     for (who, why) in cases {
         let who: Vec<EntityId> = who.iter().map(|w| id(w)).collect();
