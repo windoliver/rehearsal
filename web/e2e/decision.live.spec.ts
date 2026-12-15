@@ -74,6 +74,7 @@ test("a project without a common outcome can be reviewed without waiting for a n
     rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+const replyTiming = /how long until they reply/i;
 async function capture(page: Page, name: string) {
   const desktop = page.viewportSize()!;
   async function shot(label: string) {
@@ -100,7 +101,7 @@ async function capture(page: Page, name: string) {
       await expect(bars).toHaveCount(3);
       for (const bar of await bars.all()) await expect(bar).toBeInViewport({ ratio: 1 });
       await expect(page.getByText("Your own record", { exact: true })).toBeInViewport();
-      const timing = page.locator(".cmp").getByText(/how many hours until/i);
+      const timing = page.locator(".cmp").getByText(replyTiming);
       await button(page, "Show other outcomes").click();
       await expect(timing).toBeVisible();
       await button(page, "Hide other outcomes").click();
@@ -238,7 +239,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(
     page
       .locator(".cmp tr")
-      .filter({ hasText: /how many hours until/i })
+      .filter({ hasText: replyTiming })
       .locator("small")
       .filter({ hasText: "80% interval ·" })
       .first(),
@@ -398,6 +399,7 @@ test("older claims stay visible until reviewed and each choice starts with three
   await take.getByRole("radio", { name: /send them the message now/i }).check();
   await take.getByText("Guidance used").click();
   await expect(take.getByRole("checkbox")).toHaveCount(3);
+  await expect(page.locator(".cmp")).toContainText(replyTiming, { timeout: 180000 });
   await capture(page, "claim-limit");
   await take.getByRole("button", { name: "Show all" }).click();
   await expect(take.getByRole("checkbox")).toHaveCount(4);
