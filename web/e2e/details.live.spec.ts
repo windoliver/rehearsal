@@ -143,8 +143,11 @@ test("an entity's details say if it is active, what is attached and where to rea
     await map.getByRole("button", { name: "Show Tomas" }).click();
     await expect(detail.locator(".km-state")).toHaveText(`Quiet since ${day(90)}Last record ${day(90)}`);
     await expect(quiet).toBeChecked();
+    // Hidden again, Tomas gives way to the rest of his group (#164).
     await quiet.click();
-    await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
+    const group = map.getByRole("group", { name: "person", exact: true });
+    await expect(group.getByRole("link", { name: "Maya", exact: true })).toBeVisible();
+    await expect(group).not.toContainText("Tomas");
     await page.goBack();
     await expect(detail.locator(".km-state")).toContainText("Quiet since " + day(90));
     await page.setViewportSize({ width: 360, height: 810 });

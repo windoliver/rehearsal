@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { walkTo } from "./walk";
 
 const root = join(import.meta.dirname, "../..");
 const binary = join(root, "target/debug/rehearsal");
@@ -91,6 +92,7 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     await capture(page, "policy", '[data-panel="world.methods"]');
 
     await link("Back to World").click();
+    await walkTo(page, "person", "Maya");
     await page.getByRole("link", { name: /Open Maya/ }).click();
     const beliefs = page.locator('[data-panel="entity.beliefs"]');
     await expect(beliefs).not.toContainText("Short review requests");

@@ -1,7 +1,7 @@
 // Links on the map (#168): what each one is and how it is known, the records behind it,
 // the filters that say which are drawn, and the legend. The server decides what a filter
 // keeps, by the rule `rehearsal map links` uses. The filters live in the page's address.
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { navigate, useLocation } from "../app/router";
 import type { Graph, GraphLink, Known } from "../view";
 import { howKnown, inRecords, sharedRecords, shortLabel } from "./Connections";
@@ -174,6 +174,15 @@ const LEGEND = [
   ["assumed", "Assumed link"],
 ] as const;
 export type Drawn = (typeof LEGEND)[number][0];
+
+/** Tell the legend what a drawing holds, for as long as it is on screen. */
+export function useLegend(onDraw: (drawn: Drawn[]) => void, kinds: Drawn[]) {
+  const held = [...new Set(kinds)].sort().join(" ");
+  useEffect(() => {
+    onDraw(held.split(" ") as Drawn[]);
+    return () => onDraw([]);
+  }, [held, onDraw]);
+}
 
 /** The kinds of node and link on screen, and no other. */
 export function Legend({ drawn }: { drawn: Iterable<Drawn> }) {

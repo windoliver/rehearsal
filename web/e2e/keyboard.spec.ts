@@ -14,7 +14,9 @@ for (const p of PAGES) {
     expect(total).toBeGreaterThan(5);
     const seen = new Set<string>();
     const unmarked: string[] = [];
-    for (let i = 0; i < total + 3; i++) {
+    // The search of the map lists what it finds while it has the focus, so there can be
+    // more stops than controls.
+    for (let i = 0; i < 2 * total && seen.size < total; i++) {
       await page.keyboard.press("Tab");
       const f = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
@@ -24,7 +26,7 @@ for (const p of PAGES) {
         return { k: el.dataset.k ?? "?", marked, visible: el.matches(":focus-visible"), name: (el.textContent || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 40) };
       });
       if (!f) continue;
-      seen.add(f.k);
+      if (f.k !== "?") seen.add(f.k);
       if (!f.marked || !f.visible) unmarked.push(f.name);
     }
     const missed = await page.locator(CONTROLS).evaluateAll(

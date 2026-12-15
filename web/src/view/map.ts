@@ -23,6 +23,10 @@ export interface MapCaps {
   page: Count;
   records: Count;
   topics: Count;
+  /** Entities drawn in a group before "show all". */
+  group: Count;
+  /** Entities of other groups drawn at its edge. */
+  outside: Count;
   /** Of each type of what is attached to an expanded entity. */
   attached: Count;
   /** The most entities on one record, or with one thing in common, that links each pair of them. */
@@ -42,6 +46,13 @@ export interface GraphGroup {
   entities: Count;
   active: Count;
   quiet: Count;
+  /**
+   * Its entities by place. The first `caps.group` are the active ones that matter most. A
+   * new one takes the next place, or that of the one it replaces there, so no other moves.
+   */
+  inside: Text[];
+  /** The entities of other groups with a link into this one, placed the same way. */
+  outside: Text[];
 }
 
 export interface Totals {
@@ -74,10 +85,6 @@ export interface GraphNode {
   kind: Text;
   /** The id of its group. */
   group: Text;
-  /** Grid column, from 0. */
-  col: Count;
-  /** Grid row, from 0. */
-  row: Count;
   /** Scored or exact (solid), or assumed and not scored yet (dashed). */
   scored: boolean;
   /** It stays on this machine, by the rule the card applies before an agent reads it. */
@@ -161,13 +168,14 @@ export interface Importance {
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 6;
-  /** The graph in words, for a screen reader. */
+  version: 7;
+  /** The groups in words, for a screen reader. */
   description: Text;
   /** Prefer active entities, then the last exchange, then the newest record. */
   start: Text | null;
   caps: MapCaps;
   importance: Importance;
+  /** The one that had an entity first comes first, so a new group takes the next place. */
   groups: GraphGroup[];
   nodes: GraphNode[];
   /** Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common. */
@@ -253,6 +261,15 @@ export interface Named {
   kind: Text;
 }
 
+/** The topics a search of the map finds, and how many there are. */
+export interface FoundTopics {
+  /** The words asked for. */
+  words: string;
+  total: Count;
+  /** Each at the entity with most of its records, and how many those are. */
+  items: { name: Text; records: Count; entity: Named }[];
+}
+
 /** An entity as a row of an answer. */
 export interface FoundEntity extends Named, Pick<GraphNode, "group" | "state" | "last" | "score" | "totals"> {
   /** Its place among every entity, from 1. */
@@ -315,7 +332,7 @@ export interface Passage {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 6;
+  version: 7;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;

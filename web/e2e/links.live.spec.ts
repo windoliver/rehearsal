@@ -172,7 +172,7 @@ test("a link says what it is and how it is known, and the filters in the address
   }
 });
 
-test("on the plain map a link opens by keyboard, a draft is dashed and a filter moves nothing", async ({ page }) => {
+test("in a group a draft is dashed and a filter moves nothing, and a link opens by keyboard", async ({ page }) => {
   const { data, cli, end } = folder();
   const thing = (name: string) => ({ mode: "thing", kind: "relay", name, sentence: name + " in the invented survey.",
     event: "Reports", dependencies: "Weather", prediction: "Will it report?", source: "Site log" });
@@ -185,35 +185,30 @@ test("on the plain map a link opens by keyboard, a draft is dashed and a filter 
     cli(["intake", "import", file, "--apply"]);
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     await draft(page, { name: "Backs up", from: "north-relay", to: "south-relay", answers: ["up", "strong"] });
-    await page.goto(new URL("/world", page.url()).href);
+    await page.goto(new URL("/world?group=yours%2Frelay", page.url()).href);
 
     const graph = page.locator('[data-panel="world.graph"]');
     const filters = graph.getByRole("group", { name: "Links drawn" });
     const legend = graph.getByRole("group", { name: "Legend" });
-    const link = (name: string) => graph.locator("svg").getByRole("button", { name });
-    const places = () => graph.locator("svg [data-node]").evaluateAll((all) =>
-      all.map((n) => [n.getAttribute("data-node"), n.querySelector("rect")!.getAttribute("x"), n.querySelector("rect")!.getAttribute("y")]));
-    const dashes = (name: string) => link(name).locator(".we").evaluate((el) => getComputedStyle(el).strokeDasharray);
+    const board = graph.getByRole("region", { name: "relay", exact: true });
+    const line = (known: string) => board.locator(`svg path[data-known="${known}"]`);
+    const dashes = (known: string) => line(known).evaluate((el) => getComputedStyle(el).strokeDasharray);
+    const places = () => board.locator("[data-node]").evaluateAll((all) => all.map((n) => [n.getAttribute("data-node"), n.getAttribute("style")]));
 
-    expect(await dashes("West Relay → North Relay")).toBe("none");
-    expect(await dashes("North Relay → South Relay")).not.toBe("none");
+    expect(await dashes("confirmed")).toBe("none");
+    expect(await dashes("assumed")).not.toBe("none");
     await expect(legend).toHaveText(/Assumed, not scored yet.*Confirmed link.*Assumed link/);
     await expect(legend).not.toContainText(/Seen in records|Scored or exact|Decision/);
-    await link("North Relay → South Relay").focus();
-    await page.keyboard.press("Enter");
-    const open = graph.locator("[data-link-details]");
-    await expect(open).toContainText("Backs up · Pushes South Relay up. Strength: strong.");
-    await expect(open).toContainText("Assumed, not confirmed · drafted " + day(new Date()));
-    await expect(open).toContainText("No record names both.");
-    await link("West Relay → North Relay").press(" ");
-    await expect(open).toContainText("Confirmed by you · since ");
-    await shoot(page, "grid");
+    await expect(graph.locator(".relation-list")).toContainText(/North Relay → South Relay · Backs up.* · assumed, not confirmed/);
+    await shoot(page, "group");
 
     const before = await places();
+    expect(before).toHaveLength(3);
     await filters.getByText("Filter links").click();
     await filters.getByLabel("Assumed").uncheck();
     await expect(filters.getByRole("status")).toHaveText("1 link hidden");
-    await expect(link("North Relay → South Relay")).toHaveCount(0);
+    await expect(line("assumed")).toHaveCount(0);
+    await expect(line("confirmed")).toHaveCount(1);
     await expect(legend).not.toContainText("Assumed link");
     await expect(page.locator("main")).toContainText("1 modelled link");
     expect(await places()).toEqual(before);
@@ -222,6 +217,29 @@ test("on the plain map a link opens by keyboard, a draft is dashed and a filter 
     // The last one stays on: an empty choice in the address would mean every link.
     await expect(filters.getByLabel("Seen in records")).toBeDisabled();
     expect(await places()).toEqual(before);
+
+    // Every level keeps the filters, and a step up or down changes none.
+    await board.getByRole("link", { name: "North Relay", exact: true }).press("Enter");
+    await expect(page).toHaveURL(/focus=north-relay&open=1&known=observed$/);
+    await expect(filters.getByRole("status")).toHaveText("2 links hidden");
+    const row = graph.getByRole("group", { name: "Attached to North Relay" }).locator(".km-row", { hasText: "South Relay" });
+    await expect(row).toHaveCount(0);
+    await graph.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Map" }).click();
+    await expect(page).toHaveURL(/\/world\?known=observed$/);
+    await expect(filters.getByRole("status")).toHaveText("2 links hidden");
+    await filters.getByRole("button", { name: "Reset" }).click();
+    await expect(page).toHaveURL(/\/world$/);
+
+    // A link of an entity opens by keyboard.
+    await graph.getByRole("link", { name: "relay, 3 entities" }).press("Enter");
+    await board.getByRole("link", { name: "North Relay", exact: true }).press("Enter");
+    const open = graph.getByRole("region", { name: "Selected context" });
+    await row.press("Enter");
+    await expect(open).toContainText("Backs up · Pushes South Relay up. Strength: strong.");
+    await expect(open).toContainText("Assumed, not confirmed · drafted " + day(new Date()));
+    await expect(open).toContainText("No record names both.");
+    await graph.getByRole("group", { name: "Attached to North Relay" }).locator(".km-row", { hasText: "West Relay" }).press(" ");
+    await expect(open).toContainText("Confirmed by you · since ");
   } finally {
     end();
   }

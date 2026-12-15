@@ -180,12 +180,12 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 6,
+          "const": 7,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
           "$ref": "#/definitions/Text",
-          "description": "The graph in words, for a screen reader."
+          "description": "The groups in words, for a screen reader."
         },
         "start": {
           "anyOf": [
@@ -208,7 +208,8 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/GraphGroup"
-          }
+          },
+          "description": "The one that had an entity first comes first, so a new group takes the next place."
         },
         "nodes": {
           "type": "array",
@@ -306,6 +307,16 @@
           "type": "number",
           "minimum": 0
         },
+        "group": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Entities drawn in a group before \"show all\"."
+        },
+        "outside": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Entities of other groups drawn at its edge."
+        },
         "attached": {
           "type": "number",
           "minimum": 0,
@@ -332,6 +343,8 @@
         "page",
         "records",
         "topics",
+        "group",
+        "outside",
         "attached",
         "crowd",
         "pairs"
@@ -417,6 +430,20 @@
         "quiet": {
           "type": "number",
           "minimum": 0
+        },
+        "inside": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "Its entities by place. The first `caps.group` are the active ones that matter most. A new one takes the next place, or that of the one it replaces there, so no other moves."
+        },
+        "outside": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The entities of other groups with a link into this one, placed the same way."
         }
       },
       "required": [
@@ -426,7 +453,9 @@
         "kinds",
         "entities",
         "active",
-        "quiet"
+        "quiet",
+        "inside",
+        "outside"
       ],
       "additionalProperties": false,
       "description": "The entities of one kind, or of the kinds a pack puts in one group."
@@ -454,16 +483,6 @@
         "group": {
           "$ref": "#/definitions/Text",
           "description": "The id of its group."
-        },
-        "col": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid column, from 0."
-        },
-        "row": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid row, from 0."
         },
         "scored": {
           "type": "boolean",
@@ -519,8 +538,6 @@
         "name",
         "kind",
         "group",
-        "col",
-        "row",
         "scored",
         "local",
         "state",

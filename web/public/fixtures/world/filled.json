@@ -12,8 +12,8 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 6,
-        "description": "Ten entities of six kinds. You report to Maya, own the Atlas project and are tenant of a lease. Priya is product manager of Atlas. Atlas depends on the Storage team, which Daniel leads. The vendor Northwind supplies Atlas and is paid from the Ops budget account. The Checking account pays the lease.",
+        "version": 7,
+        "description": "6 groups. person, 4 entities. account, 2 entities. contract, 1 entity. project, 1 entity. vendor, 1 entity. team, 1 entity.",
         "start": "maya",
         "caps": {
           "results": 25,
@@ -25,6 +25,8 @@
           "page": 20,
           "records": 4,
           "topics": 4,
+          "group": 24,
+          "outside": 8,
           "attached": 3,
           "crowd": 12,
           "pairs": 500
@@ -63,6 +65,24 @@
         },
         "groups": [
           {
+            "id": "person",
+            "name": "person",
+            "about": "",
+            "kinds": [
+              "person"
+            ],
+            "entities": 4,
+            "active": 4,
+            "quiet": 0,
+            "inside": [
+              "maya",
+              "priya",
+              "you",
+              "daniel"
+            ],
+            "outside": []
+          },
+          {
             "id": "account",
             "name": "account",
             "about": "",
@@ -71,7 +91,12 @@
             ],
             "entities": 2,
             "active": 2,
-            "quiet": 0
+            "quiet": 0,
+            "inside": [
+              "ops",
+              "checking"
+            ],
+            "outside": []
           },
           {
             "id": "contract",
@@ -82,18 +107,14 @@
             ],
             "entities": 1,
             "active": 1,
-            "quiet": 0
-          },
-          {
-            "id": "person",
-            "name": "person",
-            "about": "",
-            "kinds": [
-              "person"
+            "quiet": 0,
+            "inside": [
+              "lease"
             ],
-            "entities": 4,
-            "active": 4,
-            "quiet": 0
+            "outside": [
+              "you",
+              "checking"
+            ]
           },
           {
             "id": "project",
@@ -104,18 +125,15 @@
             ],
             "entities": 1,
             "active": 1,
-            "quiet": 0
-          },
-          {
-            "id": "team",
-            "name": "team",
-            "about": "",
-            "kinds": [
-              "team"
+            "quiet": 0,
+            "inside": [
+              "atlas"
             ],
-            "entities": 1,
-            "active": 1,
-            "quiet": 0
+            "outside": [
+              "priya",
+              "you",
+              "northwind"
+            ]
           },
           {
             "id": "vendor",
@@ -126,7 +144,31 @@
             ],
             "entities": 1,
             "active": 1,
-            "quiet": 0
+            "quiet": 0,
+            "inside": [
+              "northwind"
+            ],
+            "outside": [
+              "ops"
+            ]
+          },
+          {
+            "id": "team",
+            "name": "team",
+            "about": "",
+            "kinds": [
+              "team"
+            ],
+            "entities": 1,
+            "active": 1,
+            "quiet": 0,
+            "inside": [
+              "storage"
+            ],
+            "outside": [
+              "atlas",
+              "daniel"
+            ]
           }
         ],
         "nodes": [
@@ -135,8 +177,6 @@
             "name": "Maya Okafor",
             "kind": "person",
             "group": "person",
-            "col": 1,
-            "row": 0,
             "scored": true,
             "local": false,
             "state": "active",
@@ -163,8 +203,6 @@
             "name": "Priya Nair",
             "kind": "person",
             "group": "person",
-            "col": 2,
-            "row": 0,
             "scored": true,
             "local": false,
             "state": "active",
@@ -191,8 +229,6 @@
             "name": "Ops budget",
             "kind": "account",
             "group": "account",
-            "col": 3,
-            "row": 0,
             "scored": true,
             "local": false,
             "state": "active",
@@ -219,8 +255,6 @@
             "name": "Lease, Elm St",
             "kind": "contract",
             "group": "contract",
-            "col": 0,
-            "row": 1,
             "scored": true,
             "local": false,
             "state": "active",
@@ -247,8 +281,6 @@
             "name": "You",
             "kind": "person",
             "group": "person",
-            "col": 1,
-            "row": 1,
             "scored": true,
             "local": false,
             "state": "active",
@@ -276,8 +308,6 @@
             "name": "Atlas",
             "kind": "project",
             "group": "project",
-            "col": 2,
-            "row": 1,
             "scored": true,
             "local": false,
             "state": "active",
@@ -304,8 +334,6 @@
             "name": "Northwind",
             "kind": "vendor",
             "group": "vendor",
-            "col": 3,
-            "row": 1,
             "scored": false,
             "local": false,
             "state": "active",
@@ -332,8 +360,6 @@
             "name": "Checking",
             "kind": "account",
             "group": "account",
-            "col": 0,
-            "row": 2,
             "scored": true,
             "local": false,
             "state": "active",
@@ -360,8 +386,6 @@
             "name": "Storage",
             "kind": "team",
             "group": "team",
-            "col": 2,
-            "row": 2,
             "scored": true,
             "local": false,
             "state": "active",
@@ -388,8 +412,6 @@
             "name": "Daniel Reyes",
             "kind": "person",
             "group": "person",
-            "col": 3,
-            "row": 2,
             "scored": true,
             "local": false,
             "state": "active",

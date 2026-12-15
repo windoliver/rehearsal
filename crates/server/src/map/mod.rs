@@ -14,6 +14,7 @@ mod detail;
 pub(crate) mod filter;
 mod join;
 mod leads;
+mod levels;
 pub mod rank;
 mod records;
 
@@ -38,18 +39,19 @@ use common::Both;
 pub use common::Common;
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
 use join::{Join, Part, Parties};
+pub use levels::{Subject, Subjects};
 pub use records::{Page, Place, PlaceList, Places};
 
 use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
     pub version: u32,
-    /// The entities and their confirmed links in words, for a screen reader.
+    /// The groups in words, for a screen reader.
     pub description: String,
     /// Prefer an active entity, then the last exchange, then the newest record.
     /// If all are quiet this gives the starting point when they are shown.
@@ -57,7 +59,8 @@ pub struct Map {
     pub caps: Caps,
     /// How the score works, in words.
     pub importance: rank::Importance,
-    /// Each kind with an entity, or the group a pack puts it in, by its id.
+    /// Each kind with an entity, or the group a pack puts it in. The one that had an entity
+    /// first comes first, so a new group takes the next place.
     pub groups: Vec<Group>,
     /// Every entity, by its id.
     pub nodes: Vec<Node>,
@@ -96,6 +99,10 @@ pub struct Caps {
     pub records: usize,
     /// Its most used subjects.
     pub topics: usize,
+    /// Entities drawn in a group before "show all".
+    pub group: usize,
+    /// Entities of other groups drawn at its edge.
+    pub outside: usize,
     /// What is drawn around an expanded entity, of each type.
     pub attached: usize,
     /// The most entities on one record, or with one thing in common, that links each pair
@@ -116,6 +123,8 @@ pub const CAPS: Caps = Caps {
     page: 20,
     records: 4,
     topics: 4,
+    group: 24,
+    outside: 8,
     attached: 3,
     crowd: 12,
     pairs: 500,
@@ -132,6 +141,11 @@ pub struct Group {
     pub entities: usize,
     pub active: usize,
     pub quiet: usize,
+    /// Its entities by place. The first `caps.group` places are for the active ones that
+    /// matter most. A new entity takes the next place, or that of the one it replaces there.
+    pub inside: Vec<String>,
+    /// The entities of other groups with a link into this one, placed the same way.
+    pub outside: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,9 +167,6 @@ pub struct Node {
     pub kind: String,
     /// The id of its group.
     pub group: String,
-    /// Its cell on the grid.
-    pub col: usize,
-    pub row: usize,
     /// A forecast about it has a score, or a rule gives its values exactly.
     pub scored: bool,
     /// It stays on this machine: the rule the card applies before an agent reads it.
@@ -418,11 +429,24 @@ fn plain(id: &str) -> String {
     kind_name(id).replace('_', " ")
 }
 
-/// When you added each entity, or last changed its keys or what you stated of it.
-fn added(s: &Shared) -> Result<HashMap<String, Time>> {
+/// When you added an entity.
+struct Added {
+    /// Its place among them all. Nothing you do later changes it.
+    place: i64,
+    /// When you added it, or last changed its keys or what you stated of it.
+    changed: Time,
+}
+
+fn added(s: &Shared) -> Result<HashMap<String, Added>> {
     Ok(s.db().read_sql(|c| {
-        c.prepare("SELECT id, recorded_at FROM entities WHERE erased=0")?
-            .query_map([], |r| Ok((r.get(0)?, Time(r.get(1)?))))?
+        c.prepare("SELECT id, seq, recorded_at FROM entities WHERE erased=0")?
+            .query_map([], |r| {
+                let added = Added {
+                    place: r.get(1)?,
+                    changed: Time(r.get(2)?),
+                };
+                Ok((r.get(0)?, added))
+            })?
             .collect()
     })?)
 }
@@ -744,7 +768,7 @@ impl<'a> Model<'a> {
         &mut self,
         i: &Intake,
         mut tallies: BTreeMap<&str, Tally>,
-        added: &HashMap<String, Time>,
+        added: &HashMap<String, Added>,
         local: &BTreeSet<String>,
         now: Time,
     ) {
@@ -757,7 +781,6 @@ impl<'a> Model<'a> {
             s.records = t.recent;
         }
         let mut pointers = vec![];
-        let mut words = vec![];
         let confirmed = |l: &&Link| l.known == Known::Confirmed;
         for l in self.map.links.iter().filter(confirmed) {
             let weight = rank::weight(l.strength.as_deref());
@@ -785,8 +808,6 @@ impl<'a> Model<'a> {
                 }
                 Credit::None => {}
             }
-            let name = |id: &str| i.profiles[id].name.as_str();
-            words.push(format!("{} → {} ({})", name(&l.from), name(&l.to), l.label));
         }
         rank::pass_on(&mut signals, &pointers);
         let cutoff = quiet_before(now, rank::QUIET_AFTER);
@@ -798,7 +819,7 @@ impl<'a> Model<'a> {
             .profiles
             .iter()
             .filter(|(id, _)| !i.merged.contains_key(*id));
-        for (n, (id, p)) in entities.enumerate() {
+        for (id, p) in entities {
             let t = tallies.remove(id.as_str()).unwrap_or_default();
             let id_of_kind = p.entity.kind.as_str();
             let kind = kind_name(id_of_kind).to_owned();
@@ -808,7 +829,8 @@ impl<'a> Model<'a> {
             // With no record yet, count from the day you added it, so what you just added
             // is on the map.
             let since = if t.last.is_empty() {
-                added.get(id).map(Time::to_string).unwrap_or_default()
+                let changed = added.get(id).map(|a| a.changed.to_string());
+                changed.unwrap_or_default()
             } else {
                 t.last.clone()
             };
@@ -825,6 +847,8 @@ impl<'a> Model<'a> {
                 entities: 0,
                 active: 0,
                 quiet: 0,
+                inside: vec![],
+                outside: vec![],
             });
             if g.kinds.insert(kind.clone())
                 && let Some(def) = i.schema.kinds.get(&p.entity.kind)
@@ -859,8 +883,6 @@ impl<'a> Model<'a> {
                     .collect(),
                 kind,
                 group,
-                col: n % 4,
-                row: n / 4,
                 scored: self.scored.contains(id)
                     || i.schema
                         .behaviours_of(&p.entity.kind)
@@ -888,26 +910,17 @@ impl<'a> Model<'a> {
             }
         }
         self.standing = standing;
-        let named = nodes.iter().map(|n| {
-            let how = if n.scored {
-                "scored or exact"
-            } else {
-                "assumed"
-            };
-            format!("{} ({}, {how})", n.name, n.kind)
-        });
-        let words: Vec<String> = named.chain(words).collect();
-        self.map.description = if words.is_empty() {
-            "No entities".into()
-        } else {
-            words.join(". ")
-        };
         self.map.start = start.map(|(_, id)| id);
         let messages = |n: &&Node| n.totals.sent + n.totals.received;
         let mut contacts: Vec<&Node> = nodes.iter().filter(|n| messages(n) > 0).collect();
         contacts.sort_by_key(|n| std::cmp::Reverse(messages(n)));
         self.map.contacts = contacts.iter().map(|n| n.id.clone()).collect();
-        self.map.groups = groups.into_values().collect();
+        let mut by_age: Vec<&Node> = nodes.iter().collect();
+        by_age.sort_by_key(|n| added.get(&n.id).map(|a| a.place));
+        let mut groups: Vec<Group> = groups.into_values().collect();
+        self.place(&mut groups, &by_age);
+        self.map.description = levels::words(&groups);
+        self.map.groups = groups;
         self.map.nodes = nodes;
     }
 }
