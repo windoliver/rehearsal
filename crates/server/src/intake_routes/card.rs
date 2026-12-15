@@ -58,10 +58,15 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
     Ok(Access::LocalOnly(url.parse()?))
 }
 
-/// One page of the records behind an entity, newest first. `query` is `page=N`, from 1.
-pub(super) fn records(s: &Shared, i: &Intake, of: &str, query: Option<&str>) -> Result<Value> {
+/// The page a list of records is asked for, such as `page=2`, or the first.
+pub(crate) fn page(query: Option<&str>) -> Result<usize> {
     let page = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("page=")));
-    let page = page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))?;
+    page.map_or(Ok(1), |n| n.parse().context("page takes a whole number"))
+}
+
+/// One page of the records behind an entity, newest first.
+pub(super) fn records(s: &Shared, i: &Intake, of: &str, query: Option<&str>) -> Result<Value> {
+    let page = page(query)?;
     let id = resolve(i, of)?.entity.id.as_str();
     let records = i.records()?;
     Ok(json!(crate::map::read(s, i, &records)?.page(i, id, page)?))

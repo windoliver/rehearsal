@@ -50,7 +50,7 @@ Each is `map <question>` in the CLI, with `--json` for the whole answer, and a `
 | `map path <a> <b>` | The shortest chains of confirmed links between two entities. No path is an answer. |
 | `map top` | The most important entities now, and why. Filter with `--kind`, `--group`, `--state` and `--since`. |
 | `map quiet` | Entities with nothing open and no record in `--days`, 60 unless you say. |
-| `map leads` | Links and entities that may be missing, and entities much rests on. Worth a look, never a fact. |
+| `map leads` | Links and entities that may be missing, and entities much rests on. Worth a look, never a fact. World lists the same ones under **Found in your records**. What you ignored or drafted there is left out. |
 
 If the answer has candidates, ask which one is meant. Never pick one. Report withheld matches as a count with the address, and never guess who they are.
 

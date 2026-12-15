@@ -46,7 +46,24 @@
       "data": {
         "items": [],
         "merges": [],
-        "unclassified": []
+        "unclassified": [],
+        "leads": {
+          "missing_link": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "not_in_world": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "much_depends": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          }
+        }
       }
     },
     "packs": {

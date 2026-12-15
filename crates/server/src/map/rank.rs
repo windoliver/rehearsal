@@ -57,13 +57,17 @@ pub fn score(s: &Signals) -> u8 {
     }
 }
 
-/// Why it ranks where it does, in counts. A signal with nothing in it is left out.
-pub fn why(s: &Signals, place: usize, of: usize) -> String {
-    let some = |n: usize, one: &str, many: &str| match n {
+/// A signal in words. One with nothing in it has none.
+fn some(n: usize, one: &str, many: &str) -> Option<String> {
+    match n {
         0 => None,
         1 => Some(format!("1 {one}.")),
         n => Some(format!("{n} {many}.")),
-    };
+    }
+}
+
+/// What rests on it, in counts: what is open about it, and the links that point to it.
+pub fn resting(s: &Signals) -> Vec<String> {
     let signals = [
         some(
             s.decisions,
@@ -81,13 +85,18 @@ pub fn why(s: &Signals, place: usize, of: usize) -> String {
             "open forecast about it",
             "open forecasts about it",
         ),
-        some(
-            s.records,
-            &format!("record in {RECENT} days"),
-            &format!("records in {RECENT} days"),
-        ),
     ];
-    let counted: Vec<String> = signals.into_iter().flatten().collect();
+    signals.into_iter().flatten().collect()
+}
+
+/// Why it ranks where it does, in counts. A signal with nothing in it is left out.
+pub fn why(s: &Signals, place: usize, of: usize) -> String {
+    let lately = some(
+        s.records,
+        &format!("record in {RECENT} days"),
+        &format!("records in {RECENT} days"),
+    );
+    let counted: Vec<String> = resting(s).into_iter().chain(lately).collect();
     let counted = if counted.is_empty() {
         "Nothing open, no link points to it and no recent record.".to_owned()
     } else {

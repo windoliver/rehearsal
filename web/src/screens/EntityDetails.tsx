@@ -4,13 +4,22 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { useView, variant } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
-import type { Details, EntityView, Linked, MapCaps, Places, RecordPage, Statement } from "../view";
+import type { Details, EntityView, Linked, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
 import { date, linkLabel, recordName, shortLabel } from "./Connections";
 import { sentence } from "./decision/shared";
 
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+/** What is attached to an entity, in counts. */
+export const attached = (t: Totals) =>
+  line(
+    count(t.records, "record"),
+    count(t.statements, "statement"),
+    count(t.links, "link"),
+    count(t.decisions, "open question"),
+    count(t.promises, "open request or promise", "open requests and promises"),
+  );
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
 const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
 
@@ -127,10 +136,11 @@ function Pages<T>({ what, rows, per, children }: { what: string; rows: T[]; per:
   );
 }
 
-function Records({ id }: { id: string }) {
+/** The records of an entity or a lead, by its part of the address: `entity/maya`. */
+export function Records({ of }: { of: string }) {
   const [page, go] = useState(1);
   const query = useCallback(() => "?page=" + page, [page]);
-  const state = useView<RecordPage>("entity/" + encodeURIComponent(id) + "/records", undefined, variant(), query);
+  const state = useView<RecordPage>(of + "/records", undefined, variant(), query);
   if (state.status === "loading") return <p role="status">Loading records…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const { total, pages, items } = state.view;
@@ -155,7 +165,6 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
   const name = shortLabel(view.name);
   if (!view.overview) return <h3>{name}</h3>;
   const { node, why, details, links, places, statements } = view.overview;
-  const t = node.totals;
   const facts = declared(details, false);
   return (
     <>
@@ -166,15 +175,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
         {node.state === "quiet" && node.last && <StateBadge badge={{ text: "Quiet since " + date(node.last), tone: "neutral" }} />}
         <small>{node.last ? "Last record " + date(node.last) : "No record yet"}</small>
       </div>
-      <p>
-        {line(
-          count(t.records, "record"),
-          count(t.statements, "statement"),
-          count(t.links, "link"),
-          count(t.decisions, "open question"),
-          count(t.promises, "open request or promise", "open requests and promises"),
-        )}
-      </p>
+      <p>{attached(node.totals)}</p>
       <p>Ranks {why}</p>
       {statements.length > 0 && (
         <>
@@ -208,7 +209,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
                 />
               )}
             </Pages>
-            <Records id={node.id} />
+            <Records of={"entity/" + encodeURIComponent(node.id)} />
             <h4>Kind · {words(view.kind)}</h4>
             {details.about && <p>{sentence(details.about).replace(/\.?$/, ".")}</p>}
             <Rows rows={declared(details, true)} />
