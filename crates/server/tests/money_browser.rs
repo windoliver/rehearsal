@@ -50,11 +50,7 @@ fn money_server() {
     );
     clock.set(t("2026-02-04T11:00:00Z"));
     let job = server::situations::jobs().jobs.remove(0);
-    (job.run)(&schedule::JobContext {
-        db: &db,
-        now: clock.now(),
-    })
-    .unwrap();
+    (job.run)(&schedule::JobContext::new(&db, clock.now())).unwrap();
     let world = server::wire::world(&db).unwrap();
     let raised = advisor::situations::Advisor::new(&db, &world, Vec::new())
         .unwrap()

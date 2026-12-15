@@ -16,7 +16,9 @@ pub struct Signals {
     pub promises: usize,
     /// Confirmed links that point to it and mean it is depended on.
     pub pointing: usize,
-    /// The same links by strength: a strong one counts 1, a weak one a third.
+    /// Confirmed links from it to supporting or challenging evidence.
+    pub evidence: usize,
+    /// Both kinds of link by strength: a strong one counts 1, a weak one a third.
     pub links: f64,
     /// Open forecasts about it.
     pub forecasts: usize,
@@ -76,6 +78,7 @@ pub fn why(s: &Signals, place: usize, of: usize) -> String {
             "open requests and promises with it",
         ),
         some(s.pointing, "link points to it", "links point to it"),
+        some(s.evidence, "link to evidence", "links to evidence"),
         some(
             s.forecasts,
             "open forecast about it",
@@ -89,7 +92,7 @@ pub fn why(s: &Signals, place: usize, of: usize) -> String {
     ];
     let counted: Vec<String> = signals.into_iter().flatten().collect();
     let counted = if counted.is_empty() {
-        "Nothing open, no link points to it and no recent record.".to_owned()
+        "No open items, counted links or recent records.".to_owned()
     } else {
         counted.join(" ")
     };
@@ -105,6 +108,7 @@ mod tests {
             decisions: open,
             promises: 0,
             pointing: 0,
+            evidence: 0,
             links,
             forecasts,
             records,
