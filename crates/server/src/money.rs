@@ -269,7 +269,11 @@ pub fn money_view(db: &Db, id: &str, now: Time) -> Result<Json_, Refusal> {
         "months": MONTHS,
         "paths": PATHS,
         "as_of": now,
-        "balance": { "amount": balance.to_string(), "at": balance_at, "stale": balance_stale },
+        "balance": {
+            "amount": balance.to_string(),
+            "at": balance_at.map(|t| t.to_string()[..10].to_owned()),
+            "stale": balance_stale,
+        },
         "floor": floor.map(|f| f.to_string()),
         "flow": flow,
         "cut": cut,

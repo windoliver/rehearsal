@@ -8,20 +8,40 @@
  */
 export type Text = string;
 
-/** Text with quoted evidence inline: plain runs and quotes from a record. */
-export type Rich = Array<Text | Quote>;
+/**
+ * When something happened, in UTC, or the day alone if that is all that is known. The
+ * server sends this and never words for it: the screen writes it in the reader's zone.
+ * @pattern ^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$
+ */
+export type At = string;
+
+/** Text with quoted evidence and times inline: plain runs, quotes from a record and times. */
+export type Rich = Array<Text | Quote | Moment | Day>;
 
 export interface Quote {
   /** The words as they appear in the record, without quotation marks. */
   quote: Text;
 }
 
+/** A time inside a text, written with its time of day. */
+export interface Moment {
+  at: At;
+}
+
+/** A time inside a text, of which only the day is written. */
+export interface Day {
+  on: At;
+}
+
+/** Text that may have a time or a quote inside it. */
+export type Line = Text | Rich;
+
 /** The tone of a state badge. The badge always carries its words as well. */
 export type Tone = "neutral" | "good" | "warn" | "serious" | "crit";
 
 /** A state badge: a word or two, with a tone. */
 export interface StateBadge {
-  text: Text;
+  text: Line;
   tone: Tone;
 }
 
@@ -100,7 +120,7 @@ export interface Action {
 
 /** One entry of a plain list: a bold line and the detail under it. */
 export interface Item {
-  title: Text;
+  title: Line;
   detail?: Rich;
   /** Marked as late or ranked down. The detail says which, in words. */
   late?: boolean;
@@ -109,7 +129,7 @@ export interface Item {
 /** A measured or stated figure: a label and its value. */
 export interface Figure {
   label: Text;
-  value: Text;
+  value: Line;
 }
 
 /** A person's fidelity: the share of held-out replies whose stance was predicted. */

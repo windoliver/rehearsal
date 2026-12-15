@@ -1,15 +1,18 @@
 // One neighbourhood at a time. The entity view is the same local, access-checked
 // projection as the card. No graph database, external layout service or shadow copy.
 // Choosing an entity expands it in place (#165): Attached.tsx draws what is attached.
-import { useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
+import { date, day } from "../time";
 import { pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
+import { Rich } from "../parts/Rich";
 import type { Attached, EntityView, Graph, GraphNode, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
-import { attachment, Ring, stamp, visibleGroup, type Expanded } from "./Attached";
-import { linkLabel, recordName, sharedRecords, shortLabel } from "./Connections";
+import { attachment, Ring, visibleGroup, type Expanded } from "./Attached";
+import { linkLabel, recordName, sharedRecords, shortLabel, since } from "./Connections";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
+import { leadWhy } from "./Leads";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import "../styles/knowledge.css";
@@ -216,7 +219,7 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
     ...a.entities.map((n) => <>{named(n)} · {n.why}</>),
     ...a.links.map(tie),
     ...a.paths.map((chain) => chain.map((l, i) => <span key={i}>{i > 0 && " · "}{tie(l)}</span>)),
-    ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {l.why}</>),
+    ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {leadWhy(l)}</>),
     ...a.candidates.map((n) => <>{named(n)} · {n.kind} · {n.id}</>),
   ];
   const shown = a.entities.length + a.links.length + a.paths.length + a.leads.length + a.both_ways.length + a.passes_through.length;
@@ -237,7 +240,7 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
               <tr key={r.entity.id}>
                 <th scope="row">{to(r.entity)}{r.one_way && <strong>One way</strong>}</th>
                 <td>{r.you_owe}</td><td>{r.owed_to_you}</td>
-                <td>{r.last_exchange || "None recorded"}</td>
+                <td>{r.last_exchange ? day(r.last_exchange) : "None recorded"}</td>
               </tr>
             ))}
           </tbody>
@@ -257,7 +260,7 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
                     {r.via.name} with {side.entity.name} · {sharedRecords(side.count)}
                     {side.count > side.records.length && <> · newest {side.records.length} shown</>}
                     <ul>{side.records.map((e) => (
-                      <li key={e.id}>{e.at} · {e.kind} {e.source && `· ${e.source}`} · {e.id}</li>
+                      <li key={e.id}>{day(e.at)} · {e.kind} {e.source && `· ${e.source}`} · {e.id}</li>
                     ))}</ul>
                   </div>
                 ))}
@@ -456,7 +459,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           <h3>{r.title || label}</h3>
           <small>
             {r.direction === "Transcript" && "Imported "}
-            {stamp(r.at)}
+            {date(r.at)}
           </small>
           <blockquote>{r.body || "No text in this record."}</blockquote>
           <p>
@@ -467,7 +470,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
               <summary>Earlier excerpts</summary>
               {records.slice(0, -2).map((row, n) => (
                 <p key={n}>
-                  {stamp(row.at)} · {row.source}
+                  {date(row.at)} · {row.source}
                   <br />
                   {row.body || row.title}
                 </p>
@@ -495,7 +498,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           <p>Two recent excerpts for {name} came from this source.</p>
           {pinsForRecords.map((r, i) => (
             <p key={i}>
-              {stamp(r.at)} · {recordTitle(r)}
+              {date(r.at)} · {recordTitle(r)}
             </p>
           ))}
           <Link href="/sources">Open source scope</Link>
@@ -533,7 +536,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           <blockquote>
             {o.recent[0].body}
             <small>
-              {o.recent[0].source} · {stamp(o.recent[0].at)}
+              {o.recent[0].source} · {date(o.recent[0].at)}
             </small>
           </blockquote>
         )}
@@ -566,15 +569,15 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
           {beliefs.map((row, i) => (
             <div className="km-claim" key={row.id ?? i}>
               <small>
-                {row.lastSeen} · {row.evidence}
+                {day(row.lastSeen)} · {row.evidence}
               </small>
               <p>
                 {row.when} → <b>{row.then}</b>
               </p>
               <span>
-                {row.state.text} · {Math.round(100 * row.confidence)}% confidence
+                <Rich value={row.state.text} /> · {Math.round(100 * row.confidence)}% confidence
               </span>
-              {row.citations?.map((text, n) => <blockquote key={n}>{text}</blockquote>)}
+              {row.citations?.map((text, n) => <blockquote key={n}><Rich value={text} /></blockquote>)}
             </div>
           ))}
           {v.panels.changes.status === "ready" && v.panels.changes.data.items.length > 0 && (
@@ -582,9 +585,9 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
               <summary>Change history</summary>
               {v.panels.changes.data.items.map((change, i) => (
                 <p key={i}>
-                  {change.title}
+                  <Rich value={change.title} />
                   <br />
-                  {change.detail?.map((t) => (typeof t === "string" ? t : t.quote)).join(" ")}
+                  {change.detail?.map((part, n) => <Fragment key={n}>{n > 0 && " "}<Rich value={[part]} /></Fragment>)}
                 </p>
               ))}
             </details>
@@ -599,7 +602,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
         {l.incoming ? shortLabel(l.name) : from} {l.known === "observed" ? "↔" : "→"} {l.incoming ? from : shortLabel(l.name)}
       </h3>
       <p>{linkLabel(l)}</p>
-      {l.known === "confirmed" && <small>Modelled since {stamp(l.since)}</small>}
+      {l.known === "confirmed" && <small>Modelled since {date(since(l))}</small>}
       <p>
         {l.known === "observed"
           ? "Both appear in the same evidence. No influence is implied."
@@ -617,7 +620,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
       id: linkKey(l),
       provenance: l.known === "observed"
         ? "Observed together · " + l.label + ". No influence is implied."
-        : "Model assumption · " + l.label + (l.since ? " · since " + stamp(l.since) : ""),
+        : "Model assumption · " + l.label + (l.since ? " · since " + date(since(l)) : ""),
       tone: l.known === "observed" ? "fact" : "model",
       title: l.known === "observed" ? l.label : l.relation,
       label: shortLabel(l.name),
@@ -706,7 +709,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, focusPin, model
       body: (
         <>
           <h3>{entry.text}</h3>
-          <small>{stamp(entry.at)}</small>
+          <small>{date(entry.at)}</small>
           <p>Recorded choice · {entry.choice}</p>
           <p>Check the Ledger for the outcome and any corrections.</p>
           <Link href="/ledger">Open Ledger</Link>
@@ -837,7 +840,7 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
   return (
     <>
       <h3>{results ? "Simulation uncertainty" : decision.text}</h3>
-      <small>{stamp(decision.at)}</small>
+      <small>{date(decision.at)}</small>
       {vs.status === "failed" && <p role="alert">{vs.error}</p>}
       {v?.withheld && <p>{v.withheld}</p>}
       {shown && (

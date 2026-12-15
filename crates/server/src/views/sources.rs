@@ -20,7 +20,7 @@ use store::Db;
 use store::rusqlite::{OptionalExtension, params};
 
 use super::format;
-use super::{Figure, Panel, SettingLine, StateBadge, setting_lines};
+use super::{Figure, Panel, Part, SettingLine, StateBadge, Words, setting_lines};
 
 /// The period after which a source with nothing new is marked stale. Every source has
 /// this one period until connectors (package 6.1) bring their own.
@@ -59,7 +59,7 @@ pub struct SourceRow {
     pub last_sync: String,
     pub state: StateBadge,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub state_note: Option<String>,
+    pub state_note: Option<Words>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -310,14 +310,14 @@ fn row(db: &Db, scope: &SourceScope, now: Time) -> Result<SourceRow, String> {
     let (state, state_note) = if !scope.enabled {
         (
             badge("Off", "neutral"),
-            Some(if scope.marks.work {
+            Some(Words::from(if scope.marks.work {
                 format!(
                     "work source · on with rehearsal scope enable {}",
                     scope.source
                 )
             } else {
                 format!("on with rehearsal scope enable {}", scope.source)
-            }),
+            })),
         )
     } else if s.last_failed {
         (
@@ -333,10 +333,11 @@ fn row(db: &Db, scope: &SourceScope, now: Time) -> Result<SourceRow, String> {
             None => (badge("Not read yet", "neutral"), None),
             Some(w) if now.since(w) > STALE_AFTER => (
                 badge("Stale", "warn"),
-                Some(format!(
-                    "nothing new since {} · re-export to refresh",
-                    format::moment(w, now)
-                )),
+                Some(Words::Parts(vec![
+                    "nothing new since ".into(),
+                    Part::At { at: w },
+                    " · re-export to refresh".into(),
+                ])),
             ),
             Some(_) => (badge("Synced", "good"), None),
         }
@@ -464,7 +465,7 @@ fn home(db: &Db, root: &Path, sources: usize) -> Result<DataHome, String> {
         figures: vec![
             Figure {
                 label: "Database".into(),
-                value: shown(&database),
+                value: shown(&database).into(),
             },
             Figure {
                 label: "Size".into(),
@@ -477,7 +478,8 @@ fn home(db: &Db, root: &Path, sources: usize) -> Result<DataHome, String> {
                     } else {
                         "not encrypted"
                     }
-                ),
+                )
+                .into(),
             },
             Figure {
                 label: "Raw files kept".into(),
@@ -485,11 +487,12 @@ fn home(db: &Db, root: &Path, sources: usize) -> Result<DataHome, String> {
                     "{} in blobs/, {}",
                     format::count(kept),
                     format::bytes(size_of(&blobs))
-                ),
+                )
+                .into(),
             },
             Figure {
                 label: "Model endpoint".into(),
-                value: endpoint,
+                value: endpoint.into(),
             },
             Figure {
                 label: "Telemetry".into(),
@@ -503,18 +506,21 @@ fn home(db: &Db, root: &Path, sources: usize) -> Result<DataHome, String> {
         .into_iter()
         .chain(mine.phrase_waiting.then(|| Figure {
             label: "Recovery phrase".into(),
-            value: recovery_command(root),
+            value: recovery_command(root).into(),
         }))
-        .chain((!mine.exports.is_empty()).then(|| Figure {
-            label: "Exports made".into(),
-            value: format!(
-                "{} · yours to delete",
-                mine.exports
-                    .iter()
-                    .map(|p| shown(Path::new(p)))
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            ),
+        .chain((!mine.exports.is_empty()).then(|| {
+            Figure {
+                label: "Exports made".into(),
+                value: format!(
+                    "{} · yours to delete",
+                    mine.exports
+                        .iter()
+                        .map(|p| shown(Path::new(p)))
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                )
+                .into(),
+            }
         }))
         .collect(),
         deletes: vec![

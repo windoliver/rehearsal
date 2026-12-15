@@ -2,6 +2,7 @@
 /// <reference lib="es2023.intl" />
 import type { Comparison } from "../screens/decision/Compare";
 import type { LedgerRow, Said } from "../view";
+import { date, plain } from "../time";
 import { isTime, missingVerdict, percent, pretty, range, sentence, verdictReason } from "../screens/decision/shared";
 
 export const names = {
@@ -177,14 +178,14 @@ export function ledgerStory(row: LedgerRow): Story | null {
     {
       kind: "record",
       title: row.text,
-      caption: "Due · " + row.due + (row.context ? " · " + row.context : ""),
+      caption: "Due · " + date(row.due) + (row.context ? " · " + row.context : ""),
       simulated: false,
     },
     { kind: "rehearsal", title: "Forecast · " + forecast, caption: row.text, simulated: true, prop: "clock" },
     {
       kind: "real",
       title: row.correction ? "Corrected outcome" : "What happened",
-      caption: result + (row.outcomeNote ? " · " + row.outcomeNote : ""),
+      caption: result + (row.outcomeNote ? " · " + plain(row.outcomeNote) : ""),
       left: forecast,
       right: result,
       simulated: false,

@@ -42,7 +42,7 @@
             "then": "wants to hear the same day, in writing, with a proposed fix",
             "confidence": 0.82,
             "evidence": "14 for, 1 against",
-            "lastSeen": "28 Nov",
+            "lastSeen": "2026-11-28",
             "state": {
               "text": "Active",
               "tone": "good"
@@ -53,7 +53,7 @@
             "then": "asks whether the PM has seen it before approving",
             "confidence": 0.74,
             "evidence": "6 of 9 slips",
-            "lastSeen": "14 Nov",
+            "lastSeen": "2026-11-14",
             "state": {
               "text": "Active",
               "tone": "good"
@@ -64,7 +64,7 @@
             "then": "replies about three times slower",
             "confidence": 0.7,
             "evidence": "11 observations",
-            "lastSeen": "5 Dec",
+            "lastSeen": "2026-12-05",
             "state": {
               "text": "Active",
               "tone": "good"
@@ -75,7 +75,7 @@
             "then": "checks with Tomás before she answers",
             "confidence": 0.55,
             "evidence": "4 messages",
-            "lastSeen": "20 Nov",
+            "lastSeen": "2026-11-20",
             "state": {
               "text": "Expires 31 Dec",
               "tone": "neutral"
@@ -86,7 +86,7 @@
             "then": "raises it with you in private afterwards",
             "confidence": 0.5,
             "evidence": "2 episodes",
-            "lastSeen": "9 Oct",
+            "lastSeen": "2026-10-09",
             "state": {
               "text": "Candidate, needs 3",
               "tone": "warn"
@@ -97,7 +97,7 @@
             "then": "approves anyway",
             "confidence": 0.44,
             "evidence": "3 for, 4 against",
-            "lastSeen": "3 Dec",
+            "lastSeen": "2026-12-03",
             "state": {
               "text": "Lowered from 0.60",
               "tone": "serious"

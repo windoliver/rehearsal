@@ -479,7 +479,7 @@ fn every_kind_of_an_installed_pack_is_on_the_map() {
         let n = node(&map, id);
         assert_eq!(n["group"], kind);
         assert_eq!(n["state"], "active", "{n}");
-        assert_eq!(n["last"], "2026-11-28", "{n}");
+        assert_eq!(n["last"], LATELY, "{n}");
         assert_eq!(n["totals"]["records"], records, "{n}");
         assert!(n["score"].as_u64().unwrap() > 0, "{n}");
         let card = w.card(id);
@@ -505,7 +505,7 @@ fn every_kind_of_an_installed_pack_is_on_the_map() {
     );
     assert_eq!(
         tank["details"]["events"][0],
-        json!({"kind":"_toy/level","name":"level","about":"a reading of the water in one tank","count":2,"last":"2026-11-28"})
+        json!({"kind":"_toy/level","name":"level","about":"a reading of the water in one tank","count":2,"last":LATELY})
     );
     assert_eq!(tank["recent"][0]["title"], "Level");
     assert_eq!(tank["recent"][0]["body"], "66 litres");
@@ -666,11 +666,88 @@ fn a_receipt_a_balance_and_a_message_count_alike() {
         &[("amount", "6000.10"), ("currency", "USD")],
     );
     let map = w.map();
-    assert_eq!(node(&map, "everyday")["last"], "2026-11-30");
+    assert_eq!(node(&map, "everyday")["last"], "2026-11-30T10:00:00Z");
     assert_eq!(
         map["start"], "maya",
         "the last exchange decides where the map opens, not the bank's daily line"
     );
+    w.running.stop();
+}
+
+/// #201: a screen writes a time in its reader's zone. A record that gives only its day is
+/// sent as that day, which no zone moves, and every other record with its time.
+#[test]
+fn a_record_that_gives_only_its_day_is_sent_as_that_day() {
+    let w = World::new(
+        "map-days",
+        &["money", "people"],
+        &[],
+        &[
+            (
+                "maya",
+                "people/person",
+                &[("email", "maya@example.invalid")],
+                &[],
+            ),
+            ("everyday", "money/account", &[("account", "00004217")], &[]),
+        ],
+    );
+    let last = |id: &str| {
+        let card = w.card(id);
+        assert_eq!(card["recent"][0]["at"], card["node"]["last"], "{id}");
+        card["node"]["last"].clone()
+    };
+    // Midnight in UTC is the evening before in New York: a message keeps its time.
+    let midnight = "2026-11-24T00:00:00Z";
+    w.message(
+        midnight,
+        "maya@example.invalid",
+        &["sam@example.invalid"],
+        "Draft",
+    );
+    assert_eq!(last("maya"), midnight);
+    let meeting = |at: &str, all_day: &str| {
+        w.saw(
+            "event",
+            at,
+            &[],
+            &[
+                ("sender_id", "maya@example.invalid"),
+                ("title", "Harbour day"),
+                ("all_day", all_day),
+            ],
+        );
+        last("maya")
+    };
+    assert_eq!(meeting("2026-11-25T00:00:00Z", "true"), "2026-11-25");
+    let timed = "2026-11-26T00:00:00Z";
+    assert_eq!(meeting(timed, "false"), timed);
+
+    w.saw(
+        "money/balance",
+        "2026-11-24T00:00:00Z",
+        &["everyday"],
+        &[("amount", "6535.15"), ("currency", "USD")],
+    );
+    let card = w.card("everyday");
+    assert_eq!(card["node"]["last"], "2026-11-24");
+    let events = card["details"]["events"].as_array().unwrap();
+    let balance = events.iter().find(|e| e["kind"] == "money/balance");
+    assert_eq!(balance.unwrap()["last"], "2026-11-24");
+    // The bank's date, read as midnight in New York.
+    w.saw(
+        "transaction",
+        "2026-11-25T05:00:00Z",
+        &[],
+        &[
+            ("account", "00004217"),
+            ("date", "2026-11-25"),
+            ("amount", "-52.85 USD"),
+            ("counterparty", "Invented Power Co"),
+            ("source", "bank"),
+        ],
+    );
+    assert_eq!(last("everyday"), "2026-11-25");
     w.running.stop();
 }
 
@@ -859,12 +936,15 @@ fn an_entity_with_no_record_counts_from_the_day_you_added_it() {
     let office = node(&map, "south-office");
     assert_eq!(
         (&office["last"], &office["since"]),
-        (&json!(""), &json!("2026-11-01"))
+        (&json!(""), &json!("2026-11-01T09:00:00Z"))
     );
     let berth = node(&map, "berth-4");
     assert_eq!(
         (&berth["last"], &berth["since"]),
-        (&json!("2026-11-28"), &json!("2026-11-28"))
+        (
+            &json!("2026-11-28T10:00:00Z"),
+            &json!("2026-11-28T10:00:00Z")
+        )
     );
     w.clock.set(t("2026-12-30T23:00:00Z"));
     assert_eq!(quiet(&w), BTreeSet::new());
@@ -1035,7 +1115,7 @@ fn the_records_and_places_of_an_entity_of_any_kind_are_listed() {
     let places = &w.card("everyday")["places"];
     assert_eq!(
         places["links"]["items"],
-        json!([{"name": "https://press.example.org/17", "at": LATELY, "source": "bank", "records": 1}])
+        json!([{"name": "https://press.example.org/17", "at": "2026-11-28", "source": "bank", "records": 1}])
     );
     assert_eq!(places["files"]["total"], 0);
     assert_eq!(
@@ -1783,7 +1863,7 @@ fn fields(v: &Value) -> Vec<&str> {
 
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_three_of_the_model_has_this_shape() {
+fn version_four_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -1821,7 +1901,7 @@ fn version_three_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        3,
+        4,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -2240,7 +2320,7 @@ fn map_answers_include_confirmed_identifier_statements_until_removed() {
         .find(|s| s["text"] == "channel_id · C-unique")
         .unwrap();
     assert_eq!(stated["known"], "stated");
-    assert_eq!(stated["last"], "2026-12-01");
+    assert_eq!(stated["last"], "2026-12-01T09:00:00Z");
     let previous = &w.card("pier")["identifiers"][0];
     w.post(json!({"action":"untie","entity":"pier","previous":previous}));
     assert_eq!(find(), 0);

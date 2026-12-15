@@ -1627,7 +1627,7 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     const map = page.getByRole("region",{name:"Knowledge map"});
     const detail = map.getByRole("region",{name:"Selected context"});
     await expect(detail).toContainText("Last record", {timeout:15000});
-    await expect(detail.locator(".km-state")).toContainText("Last record Dec 7, 2026");
+    await expect(detail.locator(".km-state")).toContainText(/Last record [78] Dec/);
     await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
     await expect(map.getByRole("button",{name:/Reviews.*Cedar/}).last()).toHaveAccessibleDescription(/assumption/i);
     await detail.getByText("2 more model parts").click();

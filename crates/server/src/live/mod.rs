@@ -112,7 +112,7 @@ pub fn describe(
         .error
         .or_else(|| (state == "Sign-in expired").then(|| "Sign in again from Add a source.".into()))
     {
-        row.state_note = Some(why);
+        row.state_note = Some(why.into());
         if scope.enabled {
             row.state = crate::views::StateBadge {
                 text: "Needs attention".into(),

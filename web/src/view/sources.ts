@@ -1,4 +1,4 @@
-import type { Figure, Panel, ScreenBase, StateBadge, Text } from "./common";
+import type { Figure, Line, Panel, ScreenBase, StateBadge, Text } from "./common";
 
 export interface SourceRow {
   name: Text;
@@ -13,7 +13,7 @@ export interface SourceRow {
   lastSync: Text;
   /** Synced, stale, needs sign-in. A stale or signed-out source says so in words. */
   state: StateBadge;
-  stateNote?: Text;
+  stateNote?: Line;
 }
 
 export interface SourceList {

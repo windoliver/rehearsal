@@ -1,11 +1,11 @@
-import type { Figure, Grounding, Item, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
+import type { At, Figure, Grounding, Item, Line, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
 import type { GraphEntity, Linked } from "./map";
 import type { Identifier } from "./world";
 
 /** A belief, written as situation and behaviour. No type labels and no trait scores. */
 export interface Belief {
   id?: Text;
-  citations?: Text[];
+  citations?: Line[];
   when: Text;
   then: Text;
   /**
@@ -14,7 +14,7 @@ export interface Belief {
    */
   confidence: number;
   evidence: Text;
-  lastSeen: Text;
+  lastSeen: At;
   /** Observed when a record supports it, else assumed. */
   grounding?: Grounding;
   /** Active, candidate, expiring, lowered. */
@@ -40,7 +40,7 @@ export interface Beliefs {
 export interface Goal {
   title: Text;
   quote: Text;
-  source: Text;
+  source: Line;
 }
 
 export interface Goals {
@@ -75,9 +75,9 @@ export interface Statement {
   when?: Text;
   then: Text;
   grounding: Grounding;
-  basis: Text;
-  /** The day it was last seen or stated. Null if its kind models it. */
-  at: Text | null;
+  basis: Line;
+  /** When it was last seen or stated. Null if its kind models it. */
+  at: At | null;
 }
 
 /** A question you have not answered yet. */
@@ -140,7 +140,7 @@ export type Attached =
 
 export interface Overview extends GraphEntity {
   identifierFields?: Text[];
-  identifiers?: { key: Identifier; since: Text }[];
+  identifiers?: { key: Identifier; since: At }[];
   /** Every one its total counts: the most confident first, then what its kind models. */
   statements: Statement[];
   /** Every type, also those with nothing attached. */

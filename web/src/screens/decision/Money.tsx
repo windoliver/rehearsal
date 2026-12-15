@@ -1,6 +1,7 @@
 // Compare · the money view on live data (package 5.2): the mock-up's paths panels, drawn
 // from `/view/compare/{situation}/money`. The server sends every amount as an exact decimal
 // string; they become numbers here only to be drawn and printed.
+import { day } from "../../time";
 import type { ComparePathsView, Item } from "../../view";
 import { currencyFormat } from "../../parts/money";
 import { Reasoning } from "../../parts/Reasoning";
@@ -37,9 +38,6 @@ function amounts(unit: string | null | undefined) {
   const write = unit ? currencyFormat(unit, true) : (s: string | number) => plain.format(Number(s));
   return (s: string | number | null | undefined) => (s == null ? "" : write(s));
 }
-
-const day = (at: string) =>
-  new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 /** The money view as the mock-up's view model. */
 export function toPaths(m: Money): ComparePathsView {

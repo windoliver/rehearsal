@@ -1,7 +1,7 @@
 // The map: one model of every entity, what links them and the groups they fall in,
 // whatever pack they come from (issue 172). The server works it out; crates/server/src/map
 // says how. The screens draw it and work out no count, cap, order, state or score.
-import type { Panel, Text } from "./common";
+import type { At, Panel, Text } from "./common";
 
 /**
  * @minimum 0
@@ -90,11 +90,11 @@ export interface GraphNode {
    */
   score: number;
   totals: Totals;
-  /** The day of its last record as of the app's clock. Empty if it has none yet. */
+  /** When its last record is dated (`At`), as of the app's clock. Empty if it has none yet. */
   last: string;
   /**
-   * The day its quiet counts from: its last record or, with none yet, the day you added it
-   * or last changed it. A quiet entity is quiet since this day.
+   * When its quiet counts from (`At`): its last record or, with none yet, when you added it
+   * or last changed it. A quiet entity is quiet since then.
    */
   since: string;
   sources: string[];
@@ -117,7 +117,7 @@ export interface GraphLink {
   known: Known;
   direction: "up" | "down" | null;
   strength: "weak" | "medium" | "strong" | null;
-  /** When it began: the date you gave, or the first record with both. */
+  /** When it began: the time you gave, or the first record with both. */
   since: Text;
   /** Records that name both ends. */
   records: Count;
@@ -125,7 +125,7 @@ export interface GraphLink {
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 3;
+  version: 4;
   /** The graph in words, for a screen reader. */
   description: Text;
   /** Prefer active entities, then the last exchange, then the newest record. */
@@ -170,7 +170,7 @@ export interface Linked extends Omit<GraphLink, "from" | "to" | "kind"> {
 /** The newest few, and how many there are. Text from a record: the app opens none. */
 export interface PlaceList {
   total: Count;
-  items: { name: Text; at: Text; source: string; records: Count }[];
+  items: { name: Text; at: At; source: string; records: Count }[];
 }
 
 /** Where to read more about an entity. */
@@ -188,11 +188,12 @@ export interface GraphEntity {
   details: Details;
   /** Seen together first, then the links you confirmed. */
   links: Linked[];
-  recent: { at: string; direction: string; source: string; title: string; body: string }[];
+  recent: { at: At; direction: string; source: string; title: string; body: string }[];
   topics: { name: string; count: number }[];
   /** The threads, files and links its records name. */
   places: Places;
-  observation?: { when: string; then: string };
+  /** A reply in the same thread as a message you sent at `sent`. */
+  observation?: { sent: At; then: string };
 }
 
 /** One page of an entity's records, newest first. */
@@ -237,11 +238,13 @@ export interface Lead {
   name: Text | null;
   count: Count;
   why: Text;
+  /** The newest statement about what much depends on. Null for another lead, or with none. */
+  said: At | null;
   /** The newest records behind it. */
-  records: { id: Text; at: Text; kind: Text; source: string }[];
+  records: { id: Text; at: At; kind: Text; source: string }[];
 }
 
-/** Open asks in either direction, with the day of the last exchange if known. */
+/** Open asks in either direction, with the time of the last exchange if known. */
 export interface BothWays {
   entity: Named;
   you_owe: Count;
@@ -271,7 +274,7 @@ export interface Passage {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 3;
+  version: 4;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;

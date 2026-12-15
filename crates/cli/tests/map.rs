@@ -448,7 +448,7 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
         (&maya["id"], &maya["state"]),
         (&json!("maya"), &json!("active"))
     );
-    assert_eq!(maya["last"], "2026-11-25");
+    assert_eq!(maya["last"], "2026-11-25T10:00:00Z");
     assert_eq!(maya["totals"]["received"], 1);
     assert_eq!(maya["totals"]["links"], 4);
     let said = &a["about"]["statements"][0];
@@ -608,7 +608,14 @@ fn leads_are_counts_with_the_records_behind_them() {
     assert_eq!(found[0]["count"], 3);
     let behind = found[0]["records"].as_array().unwrap();
     let days: Vec<_> = behind.iter().map(|r| r["at"].as_str().unwrap()).collect();
-    assert_eq!(days, ["2026-11-22", "2026-11-21", "2026-11-20"]);
+    assert_eq!(
+        days,
+        [
+            "2026-11-22T10:00:00Z",
+            "2026-11-21T10:00:00Z",
+            "2026-11-20T10:00:00Z"
+        ]
+    );
     let a = leads("not_in_world");
     let names: Vec<_> = a["leads"]
         .as_array()
@@ -677,8 +684,8 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
     let rows = &a["both_ways"];
     assert_eq!(rows.as_array().unwrap().len(), 2);
     for (n, id, mine, theirs, day, one_way) in [
-        (0, "maya", 2, 0, "2026-11-27", false),
-        (1, "dan", 0, 1, "2026-11-26", true),
+        (0, "maya", 2, 0, "2026-11-27T10:00:00Z", false),
+        (1, "dan", 0, 1, "2026-11-26T10:00:00Z", true),
     ] {
         assert_eq!(rows[n]["entity"]["id"], id);
         assert_eq!(rows[n]["you_owe"], mine);
@@ -694,6 +701,7 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
         words.contains("You owe 2") && words.contains("They owe 1") && words.contains("One way"),
         "{words}"
     );
+    assert!(words.contains("Last exchange 2026-11-27\n"), "{words}");
 
     ask("dan", "sam", "send the price list", 1.);
     assert!(
