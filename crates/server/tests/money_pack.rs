@@ -1064,7 +1064,7 @@ fn a_money_situation_opens_compare_in_the_money_view_and_its_number_question_set
     let now = t("2026-02-04T11:00:00Z");
     clock.set(now);
     let job = server::situations::jobs().jobs.remove(0);
-    (job.run)(&schedule::JobContext { db: &db, now }).unwrap();
+    (job.run)(&schedule::JobContext::new(&db, now)).unwrap();
     let world = wire::world(&db).unwrap();
     let all = advisor::situations::Advisor::new(&db, &world, Vec::new())
         .unwrap()
