@@ -263,10 +263,11 @@ pub(crate) fn simulation<V: Wire>(
         };
         let reply: Reply = serde_json::from_str(&text)?;
         if !reply.says.is_empty() {
+            let cites = citation::messages(s.db(), &line.cites, s.now(), false)?;
             steps.push((
                 line.at,
                 json!({"speaker":line.entity,"speech":reply.says,"at":line.at,
-                "trigger":line.trigger,"cites":line.cites}),
+                "trigger":line.trigger,"cites":cites}),
             ));
         }
     }

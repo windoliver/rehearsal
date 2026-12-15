@@ -6,8 +6,12 @@
 //!   unless set), grouped by project, each line citing its record; the rule that orders
 //!   them; how many lines were left out; and the text you edit and copy.
 //!
+//! The screen requests `citations=numbered` for a copyable note, a list of its sources
+//! and, in the same order, the record key behind each.
 //! It reads only, under the situations' lock, since it reads the decisions they write.
 //! Nothing here stores or sends anything.
+
+use std::collections::BTreeMap;
 
 use advisor::situations::Error;
 use advisor::status_note::{self, LINES, MAX_LINES};
@@ -97,6 +101,11 @@ pub(crate) fn named<'a>(
 
 /// `GET /status-note`.
 async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Response {
+    let numbered = query
+        .as_deref()
+        .unwrap_or_default()
+        .split('&')
+        .any(|p| p == "citations=numbered");
     let lines = match lines(query.as_deref()) {
         Ok(n) => n,
         Err(r) => return r,
@@ -109,16 +118,34 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = shared.now();
         let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
-        let note = status_note::draft_with_bindings(
+        let mut numbers = BTreeMap::new();
+        let (mut sources, mut keys) = (Vec::new(), Vec::new());
+        let note = status_note::draft_with_citations(
             db,
             &world,
             &TimeZone::system(),
             lines,
             now,
             named(&world, &confirmed),
+            |id, record| {
+                if !numbered {
+                    return id.to_string();
+                }
+                let n = numbers.entry(id.clone()).or_insert_with(|| {
+                    sources.push(record.map(crate::decision::citation::observed));
+                    keys.push(id.to_string());
+                    sources.len()
+                });
+                format!("Source {n}")
+            },
         )
         .map_err(|e: Error| internal(e.to_string()))?;
-        Ok(Json(note).into_response())
+        let mut body = serde_json::json!(note);
+        if numbered {
+            body["sources"] = serde_json::json!(sources);
+            body["keys"] = serde_json::json!(keys);
+        }
+        Ok(Json(body).into_response())
     };
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(r) | Err(r)) => r,

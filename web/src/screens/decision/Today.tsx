@@ -1,5 +1,6 @@
 import { ForYou, type Personal } from "./ForYou";
 import { StatusNote } from "./StatusNote";
+import { Citation, type Source } from "./Citation";
 import { Thinking } from "./Thinking";
 import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
@@ -38,7 +39,7 @@ type Situation = {
   text: string;
   subject: string;
   trigger: string;
-  record?: string;
+  citation?: Source;
   quote?: string;
   deadline: string;
   verdict?: Verdict;
@@ -328,6 +329,7 @@ export function LiveToday() {
       <p className="sit-why" data-why="">
         {v?.starters.subjects[s.subject]?.name ?? sentence(s.subject)} · {s.trigger === "advisor/described" ? "Described by you" : "Surfaced by " + pretty(s.trigger)}
         {s.quote && s.quote !== s.text && <> · <q className="ev">{s.quote}</q></>}
+        {s.citation && <> · <Citation source={s.citation} /></>}
       </p>
       <div className="choices">
         {s.choices.map((c, i) => (

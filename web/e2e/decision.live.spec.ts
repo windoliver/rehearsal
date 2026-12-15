@@ -163,7 +163,8 @@ test("299 replies, failure, pass and rollback on saved turns, Runs, history and 
   await button(page, "Ask about Ann").click();
   await page.getByLabel("Question about past records").fill("Which week?");
   await button(page, "Ask").click();
-  await expect(page.locator("main")).toContainText("ann-1");
+  await expect(page.locator("main")).toContainText("Which week, at the latest?");
+  await expect(page.locator("main")).not.toContainText("ann-1");
   await button(page, "Talk to Ann").click();
   await button(page, "Edit draft").click();
   await expect(page.getByLabel("Your draft")).toHaveValue(draft);
@@ -258,7 +259,8 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page.locator("main")).toContainText("Where the runs went");
   expect(new URL(page.url()).searchParams.get("job")).toBeTruthy();
   const run = new URL(page.url());
-  await expect(page.locator("[data-grounded]")).toContainText("ann-1");
+  await expect(page.locator("[data-grounded]")).toContainText("Ann · mail");
+  await expect(page.locator("[data-grounded]")).not.toContainText("ann-1");
   await expect(page.locator("main")).toContainText("The later date works.");
   const scene = page.locator('[data-panel="runs.run"] .story-scene');
   await page.getByLabel("Through step").selectOption("2");
@@ -280,7 +282,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page.locator("[data-state-line]")).toHaveCount(1);
   await expect(page.locator('[data-panel="runs.run"] .story-scene')).toHaveAttribute("data-phase", "outbound");
   await page.getByLabel("Through step").selectOption("2");
-  await expect(page.locator("[data-grounded]")).toContainText("ann-1");
+  await expect(page.locator("[data-grounded]")).toContainText("Ann · mail");
   await expect(page.locator('[data-panel="runs.run"] .story-scene')).toHaveAttribute("data-phase", "reply");
   await expect(page.locator('[data-panel="runs.tree"]')).toContainText(/send them the message now/i);
   await capture(page, "runs");
@@ -288,7 +290,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page).toHaveURL(/chat\/ann/);
   const fork = page.url();
   await expect(page.locator("[data-state-line]")).toHaveCount(1);
-  await expect(page.locator("[data-grounded]")).toContainText("ann-1");
+  await expect(page.locator("[data-grounded]")).toContainText("Ann · mail");
   await expect(page.locator("main")).toContainText("The later date works.");
   await page.goBack();
   await page.goBack();
@@ -432,11 +434,10 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await expect(history).toContainText("wants the new time in writing");
   await expect(history).toContainText("Other messages");
   await expect(history).toContainText("Put the review time in writing, please.");
-  await expect(history).toContainText("ann-1");
-  await expect(history).toContainText("mail");
+  await expect(history).not.toContainText(/ann-\d/);
   // One day in the reader's zone, in the row and on the quote behind it.
-  const quoted = history.locator("li").filter({ hasText: "ann-1" });
-  const on = (await quoted.locator(".src").innerText()).match(/\d+ Nov(?: 2026)?/)![0];
+  const quoted = history.locator("li").filter({ hasText: "Which week, at the latest?" });
+  const on = (await quoted.locator(".src").innerText()).match(/Ann · mail · (\d+ Nov(?: 2026)?)/)![1];
   await expect(history).toContainText("from " + on + " to ");
   await expect(history).not.toContainText("escalates to her manager");
   await capture(page, "evidence");
@@ -448,7 +449,8 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await expect(history).toBeHidden();
   const reference = page.locator("summary").filter({ hasText: query });
   await reference.press("Enter");
-  await expect(history).toContainText("ann-3");
+  await expect(history).toContainText("Send me the range of dates before we talk.");
+  await expect(history).not.toContainText(/ann-\d/);
   await expect(page.locator(".conversation-turn")).toHaveCount(0);
   await expect(editor).toHaveValue(draft);
   await capture(page, "draft-reference");
@@ -458,7 +460,7 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await question.fill("What about the budget?");
   await button(page, "Ask").click();
   await expect(page.locator("main")).toContainText(/nothing on ann.s card/i);
-  await expect(page.locator("main")).not.toContainText("ann-1");
+  await expect(page.locator("main")).not.toContainText("Which week, at the latest?");
   await button(page, "Talk to Ann").click();
   await expect(reference).toHaveCount(0);
   await expect(editor).toHaveValue(draft);

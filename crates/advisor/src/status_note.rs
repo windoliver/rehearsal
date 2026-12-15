@@ -154,6 +154,22 @@ pub fn draft_with_bindings(
     now: Time,
     bindings: impl Fn(&Event) -> Vec<EntityId>,
 ) -> Result<StatusNote> {
+    draft_with_citations(db, world, zone, lines, now, bindings, |id, _| {
+        id.to_string()
+    })
+}
+
+/// Format citations only after ordering and truncation, using the same visible
+/// records as the draft. The structured lines always retain their record IDs.
+pub fn draft_with_citations(
+    db: &Db,
+    world: &World,
+    zone: &TimeZone,
+    lines: usize,
+    now: Time,
+    bindings: impl Fn(&Event) -> Vec<EntityId>,
+    mut cite: impl FnMut(&EventId, Option<&Event>) -> String,
+) -> Result<StatusNote> {
     let limit = lines.clamp(1, MAX_LINES);
     let from = Time(now.0 - WEEK.0);
     let in_week = |t: Time| t > from && t <= now;
@@ -271,7 +287,9 @@ pub fn draft_with_bindings(
 
     let mut groups = group(db, world, found)?;
     let left_out = keep(&mut groups, limit);
-    let text = text(&groups, &day(from), &date_with_year(zone, now));
+    let text = text(&groups, &day(from), &date_with_year(zone, now), |id| {
+        cite(id, by_id.get(id.as_str()).copied())
+    });
     Ok(StatusNote {
         from,
         to: now,
@@ -465,7 +483,12 @@ fn keep(groups: &mut Vec<Group>, limit: usize) -> usize {
 }
 
 /// The note as you edit and copy it.
-fn text(groups: &[Group], from: &str, to: &str) -> String {
+fn text(
+    groups: &[Group],
+    from: &str,
+    to: &str,
+    mut cite: impl FnMut(&EventId) -> String,
+) -> String {
     let mut out = format!("Status, {from} to {to}\n");
     if groups.is_empty() {
         out.push_str(
@@ -477,7 +500,7 @@ fn text(groups: &[Group], from: &str, to: &str) -> String {
         out.push_str(&g.name);
         out.push('\n');
         for l in &g.lines {
-            let cites: Vec<&str> = l.cites.iter().map(EventId::as_str).collect();
+            let cites: Vec<String> = l.cites.iter().map(&mut cite).collect();
             out.push_str(&format!("- {} [{}]\n", l.text, cites.join(", ")));
         }
     }

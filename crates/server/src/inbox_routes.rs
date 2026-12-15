@@ -206,10 +206,17 @@ async fn blocking(
 /// meeting its speakers and the names its invite suggests.
 fn shown(inbox: &Inbox<'_>, item: &Item) -> Value {
     let mut v = json!(item);
-    v["receipt"] = json!(if let Some(message) = filed_message(item) {
-        format!("{} · {message}", item.name)
-    } else {
-        item.to_string()
+    v["receipt"] = json!(item.to_string());
+    v["screen_receipt"] = json!(match filed(item) {
+        Some(detail) => {
+            let name = if item.name == "pasted text" {
+                "Pasted text"
+            } else {
+                &item.name
+            };
+            format!("{name}, {detail}")
+        }
+        None => item.to_string(),
     });
     if item.meeting.is_some() {
         v["speakers"] = json!(inbox.speakers(&item.id).unwrap_or_default());
@@ -544,30 +551,49 @@ fn sentence(text: &str) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
-// File hashes remain available to clients on the structured item.
-fn filed_message(item: &Item) -> Option<String> {
+/// The confirmation and the saved row describe the same outcome. Keep counts
+/// and next steps, but leave the document's storage key to the CLI receipt.
+fn filed(item: &Item) -> Option<String> {
     if item.state != ItemState::Filed {
         return None;
     }
-    if item.route == Some(Route::Method) {
-        let count = item
+    let what = match item.route? {
+        Route::Record => "a record",
+        Route::Method => "a method",
+        Route::Reference => "reference data",
+        Route::Definition => "a definition",
+        Route::Unclassified => return None,
+    };
+    if item.route == Some(Route::Method)
+        && let Some(count) = item
             .stored
             .split_whitespace()
-            .next()?
-            .parse::<usize>()
-            .ok()?;
+            .next()
+            .and_then(|n| n.parse::<usize>().ok())
+    {
         let noun = if count == 1 {
             "statement"
         } else {
             "statements"
         };
         return Some(format!(
-            "{count} draft method {noun} ready for review. Only accepted statements are used"
+            "filed as {what} · {count} draft method {noun} ready for review. \
+             Only accepted statements are used"
         ));
     }
-    (item.source.as_deref() == Some("documents")
-        && item.stored.starts_with("a document under its hash,"))
-    .then(|| "Saved as a document".into())
+    // This includes receipts already saved in older folders. Preserve the
+    // explanation when an image was stored but could not be read.
+    if item.stored.contains("sha256:") {
+        let mut out = format!("filed as {what}");
+        if item.source.as_deref() == Some("documents") {
+            out.push_str(" · Saved as a document");
+        }
+        if let Some((_, note)) = item.stored.split_once("; ") {
+            out.push_str(&format!(" · {note}"));
+        }
+        return Some(out);
+    }
+    Some(format!("filed as {what} · {}", item.stored))
 }
 
 /// One item as the Sources screen lists it: its receipt and what it waits for.
@@ -575,9 +601,7 @@ fn row(inbox: &Inbox<'_>, item: &Item) -> Value {
     use ingest::inbox::Audio;
     let route = item.route.map(Route::name).unwrap_or_default();
     let detail = match item.state {
-        ItemState::Filed => {
-            filed_message(item).unwrap_or_else(|| format!("Routed: {route} · {}", item.stored))
-        }
+        ItemState::Filed => sentence(&filed(item).unwrap_or_else(|| "filed".into())),
         ItemState::Proposed => format!("Proposed: {route} · it waits for your yes"),
         _ => sentence(&item.stored),
     };
@@ -758,6 +782,19 @@ mod tests {
             place: &Hold,
         };
         inbox.take(arrival("work.ics", INVITE), &deps, now).unwrap();
+        let image = inbox
+            .take(arrival("map.png", b"\x89PNG\r\n\x1a\n"), &deps, now)
+            .unwrap();
+        let message = shown(&inbox, &image);
+        assert!(message["receipt"].as_str().unwrap().contains("sha256:"));
+        for text in [
+            message["screen_receipt"].clone(),
+            row(&inbox, &image)["detail"].clone(),
+        ] {
+            let text = text.as_str().unwrap();
+            assert!(text.contains("content was not read"), "{text}");
+            assert!(!text.contains("sha256:"), "{text}");
+        }
         ingest::Identities::open(&db)
             .unwrap()
             .link(
@@ -814,7 +851,7 @@ mod tests {
             invite["detail"]
                 .as_str()
                 .unwrap()
-                .starts_with("Routed: record · 1 records in calendar"),
+                .starts_with("Filed as a record · 1 records in calendar"),
             "{invite}"
         );
         assert!(

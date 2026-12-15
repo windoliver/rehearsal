@@ -6,6 +6,7 @@ import { ShareBar } from "../../parts/ShareBar";
 import { RunTimeline } from "../../parts/RunTimeline";
 import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, request, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
+import { Citation, type Source } from "./Citation";
 import { StoryScene } from "./StoryScene";
 
 type Rehearsal = { person: string; rehearsal: string };
@@ -27,7 +28,7 @@ type Turn = {
 };
 type Step =
   | { at: string; engine: string; who: string[]; names?: string[]; fields: Record<string, unknown> }
-  | { at: string; speaker: string; speech: string; trigger: string; cites: string[] };
+  | { at: string; speaker: string; speech: string; trigger: string; cites: (Source | null)[] };
 type Chat = Base & {
   person: string;
   why: string;
@@ -64,7 +65,7 @@ type Simulation = Base & {
 };
 /** A first draft: a suggestion for the draft box, never a forecast. */
 type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string };
-type Citation = { record: string; text?: string | null; at: string; source?: string | null; from?: string | null };
+type EvidenceLine = Source & { record: string; text?: string | null };
 type Answer = {
   question: string;
   as_of: string;
@@ -78,9 +79,9 @@ type Answer = {
     against: number;
     first: string;
     last: string;
-    records: Citation[];
+    records: EvidenceLine[];
   }[];
-  words: Citation[];
+  words: EvidenceLine[];
 };
 /** A card row in the app's words. The server's `line` says the same with UTC days, for a
  * reader with no screen. */
@@ -90,7 +91,7 @@ function summary(r: Answer["rows"][number]) {
   const counted = `${r.count} ${r.count === 1 ? "record" : "records"} for, ${r.against} against, from ${day(r.first)} to ${day(r.last)}.`;
   return `${r.origin === "stated" ? "You stated: when" : "When"} ${said}. ${counted}`;
 }
-function Evidence({ lines }: { lines: Citation[] }) {
+function Evidence({ lines }: { lines: EvidenceLine[] }) {
   if (!lines.length) return null;
   return (
     <ul className="learn">
@@ -98,7 +99,7 @@ function Evidence({ lines }: { lines: Citation[] }) {
         <li key={c.record}>
           {c.text && <q className="ev">{c.text}</q>}
           <span className="src">
-            {[c.from, c.source, day(c.at), !/^(?:app-)?[a-f0-9]{64}$/i.test(c.record) && c.record].filter(Boolean).join(" · ")}
+            <Citation source={c} />
           </span>
         </li>
       ))}
@@ -162,7 +163,9 @@ function Timeline({ steps, run }: { steps: Step[]; run?: Simulation }) {
               <b>{sentence(e.speaker)} · simulated</b>
               <p>{e.speech}</p>
               <span className="src" data-grounded="">
-                Grounded in {pretty(e.trigger)} · {e.cites.join(", ") || "simulation rules only"}
+                Grounded in {pretty(e.trigger)} · {e.cites.length ? e.cites.map((c, n) => (
+                  <span key={n}>{n > 0 && ", "}<Citation source={c} /></span>
+                )) : "simulation rules only"}
               </span>
             </div>
           )}

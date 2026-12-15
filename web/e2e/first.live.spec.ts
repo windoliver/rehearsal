@@ -323,6 +323,95 @@ test("the calibration demo compares three months of scored forecasts and exposes
   });
 });
 
+// Screen text includes the receipt as well as the saved inbox row. A textarea's
+// current value (and the text on the clipboard) isn't part of innerText.
+const internalKey = /[a-f0-9]{64}|(?:sit|people)-[a-f0-9]+|sha256:/i;
+
+test("Today cites the message behind the demo's unanswered ask", async ({ page }) => {
+  await withLauncher(page, "updates", async (folder) => {
+    // The example messages have no cursor. Mark the inbox read past the
+    // two-day reply window so the actual unanswered-ask trigger can fire.
+    const cli = ["--data", folder];
+    execFileSync(BINARY, [...cli, "ingest", "--stdin"], {
+      input: JSON.stringify({ source: "demo-mail", records: [], cursor: { position: "end", watermark: "2026-12-10T00:00:00Z" } }),
+    });
+    await run(BINARY, [...cli, "recommend", "--wait", "0"]);
+    await page.reload();
+    const card = page.getByRole("article").filter({ hasText: /unanswered ask/i });
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    expect.soft(await page.locator("body").innerText()).not.toMatch(internalKey);
+    const message = card.getByRole("link", { name: /maya.* · demo-mail · \d{1,2} [a-z]{3}/i });
+    await expect(message).toBeVisible();
+    await message.click();
+    await expect(page.getByRole("region", { name: "Cited record" })).toContainText("I left notes on section one");
+  });
+});
+
+test("demo sources are readable on Today, in Ask, in the copied status note and in Sources", async ({ page, context, seen }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await withLauncher(page, "demo", async () => {
+    const checkScreen = async (screen: string) =>
+      expect.soft(await page.locator("body").innerText(), screen).not.toMatch(internalKey);
+
+    const decision = page.getByRole("article").filter({ hasText: "review section two" });
+    await expect(decision).toBeVisible();
+    await checkScreen("Today");
+    await decision.getByRole("link", { name: "Compare choices" }).click();
+    const send = page.getByRole("form", { name: /send them the message now/i });
+    await send.getByRole("link", { name: "Rehearse" }).click();
+    await page.getByRole("button", { name: "Ask about Maya" }).click();
+    const question = page.getByLabel("Question about past records");
+    await question.fill("What did Maya say about the river survey?");
+    await question.press("Enter");
+    const evidence = page.getByRole("region", { name: "Past evidence" });
+    await expect(evidence).toContainText("I left notes on section one");
+    await expect(evidence).toContainText(/maya.* · demo-mail · \d{1,2} [a-z]{3}/i);
+    await checkScreen("Ask");
+    const message = await evidence.getByRole("link").evaluateAll(links => links[0]?.getAttribute("href") ?? "");
+    expect.soft(message).toMatch(/^\/sources\?record=/);
+
+    await page.getByRole("button", { name: "Back to draft" }).click();
+    await page.getByRole("link", { name: "Compare choices" }).click();
+    await send.getByRole("button", { name: "I’m taking this" }).click({ timeout: 120_000 });
+    await expect(page).toHaveURL(/ledger/);
+    await nav(page).filter({ hasText: "Today" }).click();
+    const note = panel(page, "today", "note");
+    const draft = note.getByLabel("Draft for someone else");
+    await expect(draft).toHaveValue(/- Decided: .*review section two/);
+    await expect(draft).toHaveValue(/- Next: .*river survey/);
+    await checkScreen("Status note");
+    const text = await draft.inputValue();
+    expect.soft(text).not.toMatch(internalKey);
+    for (const line of text.split("\n").filter(l => l.startsWith("- "))) {
+      expect.soft(line).toMatch(/\[Source \d+\]$/);
+    }
+    expect.soft(text).toMatch(/- Decided: .*\[Source 1\]/);
+    expect.soft(text).toMatch(/- Next: .*\[Source 2\]/);
+    expect.soft(await note.getByRole("link").evaluateAll(links => links.map(a => a.getAttribute("href"))))
+      .toEqual([expect.stringMatching(/^\/s\//), message]);
+    await note.getByRole("button", { name: "Copy" }).click();
+    await expect(note.getByRole("status")).toHaveText("Copied");
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect.soft(copied).toBe(text);
+    expect.soft(copied).not.toMatch(internalKey);
+
+    await nav(page).filter({ hasText: "Sources" }).click();
+    const inbox = panel(page, "sources", "inbox");
+    await expect(inbox).toBeVisible();
+    await page.evaluate(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "The survey is ready for review.");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+    });
+    await inbox.getByLabel(/Place pasted text as/).selectOption("record");
+    await expect(inbox.locator(".pill")).toHaveText("Filed");
+    await checkScreen("Sources");
+    await expect(page.locator("[data-note]")).toContainText("Pasted text, filed as a record");
+    await expect(inbox).toContainText("Filed as a record");
+    expect(seen.failed).toEqual([]);
+  });
+});
+
 test("the agent demo opens a private, isolated decision, practises a draft and records a choice", async ({ page, seen }) => {
   await withLauncher(page, "demo", async () => {
     const capture = async (name: string, selector: string) => {

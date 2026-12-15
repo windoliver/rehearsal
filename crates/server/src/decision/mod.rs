@@ -1,6 +1,7 @@
 //! Package 4.5. Page reads use the same advisor, delivery board and fidelity
 //! decision as the commands. Only the fields used by these screens leave here.
 pub(crate) mod attention;
+pub(crate) mod citation;
 pub(crate) mod feedback;
 mod guides;
 mod methods;
@@ -40,6 +41,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
         name: "decision",
         routes: vec![
             Route::get("/view/today", today::<V>),
+            Route::get("/view/sources/record/{id}", citation::record),
             Route::get("/view/compare/{id}", compare::<V>),
             Route::get("/view/runs/{id}/{seed}", runs::read::<V>),
             Route::post("/runs/{id}/{seed}/fork", runs::fork::<V>),
@@ -197,24 +199,24 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             if sit.deadline < now || sit.state == situations::State::Dismissed {
                 continue;
             }
-            let quote = if sit.trigger == triggers::DESCRIBED {
-                Some(sit.text.clone())
+            let (quote, citation) = if sit.trigger == triggers::DESCRIBED {
+                (Some(sit.text.clone()), None)
             } else if let Some(id) = &sit.raised_by {
                 if let Some(line) = memory.record_text(id)? {
-                    Some(line.text)
+                    let source = citation::remembered(&line);
+                    (Some(line.text), Some(source))
                 } else {
                     if observed.is_none() {
                         observed = Some(triggers::observed(db, now)?.0);
                     }
-                    observed
-                        .iter()
-                        .flatten()
-                        .find(|e| &e.id == id)
+                    let record = citation::raised_by(observed.as_deref().unwrap_or_default(), id);
+                    let quote = record
                         .and_then(|e| ["body_text", "sentence", "title"].iter().find_map(|field| e.fields.get(*field)?.as_text()))
-                        .map(str::to_owned)
+                        .map(str::to_owned);
+                    (quote, record.map(citation::observed))
                 }
             } else {
-                None
+                (None, None)
             };
             let mut verdict = sit.verdict.clone();
             if let Some(job) = &sit.job {
@@ -225,7 +227,7 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             }
             cards.push(json!({"id":sit.id,"text":sit.text,"subject":sit.subject,
                 "canRehearse":is_person(&w,&sit.subject),
-                "deadline":sit.deadline,"trigger":sit.trigger,"quote":quote,"record":sit.raised_by,
+                "deadline":sit.deadline,"trigger":sit.trigger,"quote":quote,"citation":citation,"record":sit.raised_by,
                 "choices":sit.choices,"verdict":verdict,"note":sit.note,"asked":sit.asked}));
         }
         let titles = all.iter().map(|s| (s.id.as_str(), s.text.as_str())).collect::<std::collections::BTreeMap<_, _>>();
