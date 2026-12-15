@@ -1282,20 +1282,29 @@ fn a_filter_marks_what_is_drawn_and_changes_nothing_else() {
         json!(["Reviews", "Seen together", "Supports", "Trusts"])
     );
 
+    // Every list of links carries the flag: the map's, an entity's and what is attached to it.
+    fn undrawn(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                if let Some(drawn) = o.get_mut("drawn") {
+                    *drawn = Value::Null;
+                }
+                o.values_mut().for_each(undrawn);
+            }
+            Value::Array(a) => a.iter_mut().for_each(undrawn),
+            _ => {}
+        }
+    }
     let plain = |mut v: Value| {
         let graph = &mut v["panels"]["graph"]["data"];
         if graph.is_object() {
             graph["hidden"] = Value::Null;
         }
-        let lists = [
-            v.pointer("/panels/graph/data/links"),
-            v.pointer("/overview/links"),
-        ];
-        let at = lists.iter().position(Option::is_some).unwrap();
-        let at = ["/panels/graph/data/links", "/overview/links"][at];
-        for l in v.pointer_mut(at).unwrap().as_array_mut().unwrap() {
-            l["drawn"] = Value::Null;
-        }
+        assert!(
+            v.pointer("/panels/graph/data/links").is_some()
+                || v.pointer("/overview/links").is_some()
+        );
+        undrawn(&mut v);
         v
     };
     for path in ["/view/world", "/view/entity/maya"] {
