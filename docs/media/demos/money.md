@@ -21,4 +21,4 @@ The January 31 balance is out of date when this replay opens on February 10. Che
 
 </details>
 
-**Up next** · [Compare four ways to handle a delivery](order.md)
+**Up next** · [Open the whole map and narrow to one entity](levels.md)

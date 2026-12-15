@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-test("the offline demo player follows all 16 transcripts and keeps captions outside the video controls", async ({ page }) => {
+test("the offline demo player follows all 24 transcripts and keeps captions outside the video controls", async ({ page }) => {
   const folder = join(import.meta.dirname, "../../docs/media/demos");
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -23,7 +23,7 @@ test("the offline demo player follows all 16 transcripts and keeps captions outs
     await expect.soft(video).toHaveCSS("object-position", "50% 0%", {timeout:700});
   }
   const links = page.getByRole("navigation").getByRole("link");
-  await expect(links).toHaveCount(16);
+  await expect(links).toHaveCount(24);
   for (const link of await links.all()) {
     const name = (await link.getAttribute("href"))!.slice(1);
     const content = readFileSync(join(folder, name + ".md"), "utf8");

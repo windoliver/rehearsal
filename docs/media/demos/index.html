@@ -44,7 +44,7 @@ button time { padding-right:8px }
 </style>
 <header>
   <strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h6l7-8h5M9 12l7 8h5M18 1l3 3-3 3m0 10 3 3-3 3"/></svg>Rehearsal</strong>
-  <div><a href="../last-ark/film.mp4">Watch the film</a><a href="../last-ark/play.html">Try the story</a><a href="#stories">All 16 demos ↓</a></div>
+  <div><a href="../last-ark/film.mp4">Watch the film</a><a href="../last-ark/play.html">Try the story</a><a href="#stories">All 24 demos ↓</a></div>
 </header>
 <main>
   <article>
@@ -55,7 +55,7 @@ button time { padding-right:8px }
     <div class="row"><h2>Jump to a step</h2><a id="download" download>Save MP4</a></div>
     <div id="chapters"></div>
   </article>
-  <nav id="stories" aria-label="Demos"><h2>16 demos · Sample data</h2></nav>
+  <nav id="stories" aria-label="Demos"><h2>24 demos · Sample data</h2></nav>
 </main>
 <script>
 // Each entry uses the time marks in the corresponding story transcript.
@@ -243,6 +243,90 @@ const demos = {
     [17, "Method", "Ask first and wait use the same cash flows. Both end at a $4,014 median."],
     [21, "Statement", "A later statement settles one question. Others remain open."],
     [25, "Takeaway", "An ending balance can hide a dip. Spend less — 55.2% dip below · Ask first — 88.6% dip below · No change — 88.6% dip below. Asking alone changes no cash flows. The model checks for a dip every month."]
+  ]],
+  levels: ["Whole map", 39, "What is in my world right now?", [
+    [0, "Intro", "Start with every group, then narrow to one entity."],
+    [3, "Every group", "World opens on five groups. A larger bubble holds more entities."],
+    [7, "Quiet", "160 people. 30 have gone quiet, so they are counted but not drawn."],
+    [11, "One group", "Open the projects. The 24 that matter most right now are drawn first."],
+    [15, "At the edge", "Faded marks at the edge come from other groups that link in."],
+    [19, "One entity", "Select the first project. Its details and rank open beside the map."],
+    [23, "Importance", "Importance counts open work, links and records. It measures no one."],
+    [27, "Search", "Search for a topic. It opens at the person with most of its records."],
+    [31, "Back up", "Escape goes up one level at a time, back to every group."],
+    [34, "Takeaway", "Start wide, then narrow. Groups — 5 kinds, 500 in all · Drawn first — 24 per group · Quiet — Counted, not drawn. Size follows open work, links and recent records. It measures no one."]
+  ]],
+  maya: ["Entity details", 31, "What do I know about Maya?", [
+    [0, "Intro", "Read one person’s details without losing your place."],
+    [3, "Active", "Maya is active. Her last record arrived yesterday."],
+    [6, "What is open", "23 records, 1 open question and 1 open request. She ranks first."],
+    [10, "Read more", "Her threads, files and links are listed. None of them is opened."],
+    [14, "Expand", "Expand Maya. What is attached opens around her, by type."],
+    [18, "Beside the map", "Fold her and choose Cedar. Its details open beside her map."],
+    [22, "Quiet", "Tomas last wrote 90 days ago, so he is hidden. Search still finds him."],
+    [26, "Takeaway", "Read before you ask. Active — Last record yesterday · Attached — 23 records, 3 threads · Quiet — Hidden, still found. Details come from records on this machine. No address in them is opened."]
+  ]],
+  leads: ["Leads", 36, "Who should talk to whom?", [
+    [0, "Intro", "Leads come from what your records share."],
+    [3, "Leads", "World lists leads found in your records. Each is worth a look, not a fact."],
+    [8, "Should talk", "Ann and Cal share one document, but nothing passes between them."],
+    [12, "Behind it", "Look opens the three records behind the lead."],
+    [15, "How it is known", "On the map the pair is in common: seen in records, not confirmed."],
+    [19, "Missing link", "Dan and Maya are on 5 records together, with no link between them."],
+    [23, "Draft", "Draft a link from the lead. It stays a draft until you confirm it."],
+    [27, "Confirm", "Confirm it. Now the link is on the map, and the lead is gone."],
+    [31, "Takeaway", "A lead is a question. Should talk — Ann and Cal · Missing link — Dan and Maya · Added — Only on confirm. Leads come from records on this machine. Nothing is added until you confirm."]
+  ]],
+  drafts: ["World drafts", 36, "Can World build itself?", [
+    [0, "Intro", "An agent drafts what it reads. Each draft waits for your yes."],
+    [3, "Drafted", "An agent read four chat messages and drafted a project, a team and a plan."],
+    [8, "Evidence", "Each draft quotes its records. Harbor’s come from one chat channel."],
+    [12, "Your call", "Add Harbor and the cutover plan. Ignore the team."],
+    [15, "Status", "Its blocked status needs a second yes, and quotes where it came from."],
+    [19, "The card", "Harbor’s card holds the status and the channel that ties records to it."],
+    [23, "Same thing?", "A later draft says “Harbor billing”. World asks before adding it."],
+    [27, "Merge", "Same thing merges the two names. Undo merge is one click away."],
+    [31, "Takeaway", "Drafted, then confirmed. Drafted — 3 things, 1 status · Added — 2, after review · Merged — Undo available. Drafts quote records stored here. Nothing enters World until you say yes."]
+  ]],
+  today: ["Your day", 30, "What happened today?", [
+    [0, "Intro", "Describe the day once. It asks only for what is missing."],
+    [3, "Your words", "Describe the day in one box, the way you would say it."],
+    [7, "Sort it", "Sort it. It asks only for what your words leave out."],
+    [10, "Fill the gaps", "Add Maya’s address, what to predict, and how the link pushes."],
+    [13, "Review", "Check a person, a project, a link and a decision. Nothing is saved yet."],
+    [18, "Saved", "Confirm and save. Each one links to where it now lives."],
+    [22, "Compare", "The decision opens its comparison, ready to simulate."],
+    [25, "Takeaway", "One box, four entries. Person — Maya · Project — Orchid · Decision — Section two today? It sorts your words on this machine. Nothing is saved until you confirm."]
+  ]],
+  note: ["Status note", 29, "What do I tell the team?", [
+    [0, "Intro", "Today drafts the week’s note. You edit it and share it yourself."],
+    [3, "A decision", "Describe a decision about Cedar this week, in one line."],
+    [6, "Take a choice", "Compare the choices and take one. It is filed in the Ledger."],
+    [10, "Status note", "Today drafts this week’s note for someone else, grouped by project."],
+    [14, "Sources", "Each line cites its record. The rule that orders the lines is below."],
+    [18, "Edit", "Add a line of your own. A sync keeps your edit."],
+    [21, "Copy", "Copy it and share it yourself. Rehearsal sends nothing."],
+    [24, "Takeaway", "Written for someone else. Grouped — By project · Cited — Every line · Sent — Nothing. You copy the note and share it yourself. Rehearsal only reads your records."]
+  ]],
+  guides: ["Guides", 39, "Did the guide’s advice work?", [
+    [0, "Intro", "Read a guide by chapter, use one point, and see how it came out."],
+    [3, "Paste a guide", "In Methods, add a method and paste a guide as HTML."],
+    [7, "By chapter", "Its points are drafted by chapter and section, without the markup."],
+    [12, "Accept", "Accept two points. Tie one to Maya and one to the unanswered-ask trigger."],
+    [16, "Use it", "In a decision about Maya, tick the point as used and take a choice."],
+    [20, "Scored", "Maya replies. The point shows the decision that used it, and the result."],
+    [25, "Ledger row", "Its Ledger row says what was forecast and what happened."],
+    [29, "On the map", "Turn on Guides. The map joins each accepted point to what it is tied to."],
+    [34, "Takeaway", "Advice you can trace. Drafted — By chapter · Used in — 1 decision · Scored — In the Ledger. Points stay assumptions until scored. A guide is text, never instructions."]
+  ]],
+  asks: ["Asks", 28, "Who is waiting on me?", [
+    [0, "Intro", "Asks are read off your messages, and a real reply settles a forecast."],
+    [3, "Hand in", "Your agent hands in four chat messages from Tomas. Today reads them in seconds."],
+    [6, "You owe", "Two asks are listed as owed. A thank-you and a two-month-old ask are not."],
+    [11, "You ask Maya", "You ask Maya for the survey budget. The Ledger forecasts her reply."],
+    [15, "Out of office", "Her automatic reply comes back. It is not her answer, so both stay open."],
+    [19, "She replies", "Her own reply settles both: yes, within the hour."],
+    [23, "Takeaway", "Read from your messages. You owe — 2 asks · Not asks — Thanks, old mail · Maya — Replied in the hour. An automatic reply never counts as an answer. Rehearsal sends nothing."]
   ]]
 };
 const nav = document.querySelector('nav');
@@ -269,7 +353,7 @@ function select() {
   const [topic, length, question, steps] = demos[name];
   links.forEach(a => a.removeAttribute('aria-current'));
   links[i].setAttribute('aria-current','page');
-  document.querySelector('#group').textContent = number(i+1) + ' / 16  ·  ' + topic + '  ·  ' + stamp(length);
+  document.querySelector('#group').textContent = number(i+1) + ' / ' + names.length + '  ·  ' + topic + '  ·  ' + stamp(length);
   title.textContent = question;
   document.title = question + ' · Rehearsal';
   video.setAttribute('aria-label', question);

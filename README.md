@@ -4,7 +4,7 @@
 
 [![The Last Ark. The queen has ten minutes to try three ways of asking her captain for help. Watch the full film with sound.](docs/media/last-ark/film.webp)](docs/media/last-ark/film.mp4?raw=1)
 
-[The Last Ark with sound · 64s](docs/media/last-ark/film.mp4?raw=1) · [Try the 30 plans](docs/media/last-ark/README.md) · [Watch 16 app demos](docs/media/demos/README.md)
+[The Last Ark with sound · 64s](docs/media/last-ark/film.mp4?raw=1) · [Try the 30 plans](docs/media/last-ark/README.md) · [Watch 24 app demos](docs/media/demos/README.md)
 
 ## Quickstart
 
