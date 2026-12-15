@@ -257,6 +257,35 @@ fn sentence_1_5_and_6_an_ask_is_owed_at_once_and_raises_a_situation_when_its_win
     assert_eq!(a.situations().unwrap().len(), 1);
 }
 
+/// Issue #200, acceptance 1 to 3: the title is kept as long as the decision is open, so
+/// it states no age, and it starts with a capital letter.
+#[test]
+fn an_ask_from_seven_days_ago_is_not_titled_two_days_ago() {
+    let db = empty("ask-week-old");
+    let world = world();
+    let a = advisor(&db, &world);
+    message(
+        &db,
+        "m-ask",
+        start(),
+        MAYA,
+        &[YOU],
+        "budget",
+        "Sam, can you send me the survey budget by Thursday? I need it for the review.",
+    );
+    let now = start().plus(Span(7 * 86_400));
+    read_to(&db, now, now);
+
+    a.pass(now).unwrap();
+    let all = a.situations().unwrap();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].trigger, UNANSWERED);
+    assert_eq!(all[0].raised_by_at, Some(start()));
+    let title = &all[0].text;
+    assert!(!title.contains("two days"), "{title}");
+    assert!(title.starts_with(char::is_uppercase), "{title}");
+}
+
 #[test]
 fn sentence_2_your_message_in_the_conversation_answers_the_ask_and_nothing_is_raised() {
     let db = empty("ask-answered");
