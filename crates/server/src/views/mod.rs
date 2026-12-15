@@ -11,6 +11,7 @@
 //! Text from a source is data: no record's content appears in either view, only names,
 //! counts and times.
 
+use kernel::nouns::Time;
 use serde::Serialize;
 
 pub mod format;
@@ -47,6 +48,53 @@ pub struct Caveat {
     pub text: String,
 }
 
+/// Words with times in them: `Line` in `web/src/view/common.ts`. A screen writes each time
+/// in its reader's zone, so it is sent the time and not words for it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Words {
+    Plain(String),
+    Parts(Vec<Part>),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Part {
+    Text(String),
+    /// A date and time.
+    At {
+        at: Time,
+    },
+    /// The day alone.
+    On {
+        on: Time,
+    },
+}
+
+impl From<&str> for Words {
+    fn from(text: &str) -> Words {
+        Words::Plain(text.into())
+    }
+}
+
+impl From<String> for Words {
+    fn from(text: String) -> Words {
+        Words::Plain(text)
+    }
+}
+
+impl From<&str> for Part {
+    fn from(text: &str) -> Part {
+        Part::Text(text.into())
+    }
+}
+
+impl From<String> for Part {
+    fn from(text: String) -> Part {
+        Part::Text(text)
+    }
+}
+
 /// A badge: a word or two, with a tone.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StateBadge {
@@ -58,7 +106,7 @@ pub struct StateBadge {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Figure {
     pub label: String,
-    pub value: String,
+    pub value: Words,
 }
 
 /// One line of `settings.toml` that governs a screen.

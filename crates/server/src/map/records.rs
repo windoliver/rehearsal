@@ -119,7 +119,7 @@ impl Found {
             let at = *self.index.entry((source.clone(), key)).or_insert_with(|| {
                 self.places.push(Place {
                     name: String::new(),
-                    at: e.at.to_string(),
+                    at: super::when(e),
                     source: source.clone(),
                     records: 0,
                 });

@@ -24,8 +24,9 @@ use intake::Intake;
 use intake::packs::map::Tuning;
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::Forecast;
-use kernel::nouns::{Belief, BeliefState, Event, Span, Time};
+use kernel::nouns::{Belief, BeliefState, Event, Span, Time, Value};
 use kernel::schema::Grounding;
+use kernel::schema::records::{EVENT, TRANSACTION, is_record_type};
 use scoring::ledger::{Ledger, is_live};
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +39,7 @@ use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -147,10 +148,10 @@ pub struct Node {
     /// From 0 to 100, by [`rank::score`].
     pub score: u8,
     pub totals: Totals,
-    /// The day of its last record as of the app's clock. Empty if it has none yet.
+    /// When its last record as of the app's clock happened ([`when`]). Empty if it has none yet.
     pub last: String,
     pub sources: BTreeSet<String>,
-    /// The part of the open total you owe, and the day you last exchanged something.
+    /// The part of the open total you owe, and when you last exchanged something.
     /// Both ways reads these without adding fields to every map response.
     #[serde(skip)]
     you_owe: usize,
@@ -220,7 +221,7 @@ struct Tally {
     you_owe: usize,
     recent: usize,
     last: String,
-    /// The day of the last record in which it and you, or others, speak or meet.
+    /// When the last record in which it and you, or others, speak or meet happened.
     exchanged: String,
     sources: BTreeSet<String>,
 }
@@ -268,6 +269,27 @@ fn day(t: Time) -> String {
     t.to_string()[..10].to_owned()
 }
 
+/// When a record happened, for a reader to write in their own zone. One that says only its
+/// day gives that day, which no zone moves: an all-day meeting, a payment, and an event of a
+/// pack's own kind dated at midnight UTC, as a file with no time of day is read.
+fn when(e: &Event) -> String {
+    match e.kind.as_str() {
+        EVENT if e.fields.get("all_day") == Some(&Value::Bool(true)) => day(e.at),
+        TRANSACTION => {
+            let date = detail::text(e, "date");
+            let dated = Time::parse(&format!("{date}T00:00:00Z")).is_ok();
+            if dated { date.to_owned() } else { day(e.at) }
+        }
+        _ if !is_record_type(&e.kind) && e.at.0.rem_euclid(86_400) == 0 => day(e.at),
+        _ => e.at.to_string(),
+    }
+}
+
+/// The day of a time [`when`] wrote, in UTC.
+fn on(at: &str) -> &str {
+    at.get(..10).unwrap_or(at)
+}
+
 /// An entity whose last record is on this day or before it has had nothing for `days`.
 fn quiet_before(now: Time, days: i64) -> String {
     day(now.plus(Span(-days * 86_400)))
@@ -275,13 +297,14 @@ fn quiet_before(now: Time, days: i64) -> String {
 
 /// Nothing open, and no record since the cutoff.
 fn is_quiet(t: &Totals, last: &str, cutoff: &str) -> bool {
-    t.decisions + t.promises + t.forecasts == 0 && last <= cutoff
+    t.decisions + t.promises + t.forecasts == 0 && on(last) <= cutoff
 }
 
-/// The order of every list of entities: by score, then the newest record, then the id.
+/// The order of every list of entities: by score, then the day of the newest record, then
+/// the id.
 fn most_important(a: &Node, b: &Node) -> std::cmp::Ordering {
-    (b.score, &b.last)
-        .cmp(&(a.score, &a.last))
+    (b.score, on(&b.last))
+        .cmp(&(a.score, on(&a.last)))
         .then_with(|| a.id.cmp(&b.id))
 }
 
@@ -384,7 +407,7 @@ impl<'a> Model<'a> {
             if parties.is_empty() || self.source_of(e).is_some() {
                 continue;
             }
-            let (on, sources) = (day(e.at), intake::sources(e));
+            let (at, sources) = (when(e), intake::sources(e));
             for (id, part) in parties {
                 let t = tallies.entry(id).or_default();
                 t.totals.records += 1;
@@ -397,11 +420,11 @@ impl<'a> Model<'a> {
                 }
                 t.recent += usize::from(e.at > lately && e.at <= now);
                 // A future event stays on file but does not count as past activity.
-                if e.at <= now && on > t.last {
-                    t.last.clone_from(&on);
+                if e.at <= now && at > t.last {
+                    t.last.clone_from(&at);
                 }
-                if e.at <= now && *part != Part::Named && on > t.exchanged {
-                    t.exchanged.clone_from(&on);
+                if e.at <= now && *part != Part::Named && at > t.exchanged {
+                    t.exchanged.clone_from(&at);
                 }
                 t.sources.extend(sources.iter().cloned());
             }
@@ -590,7 +613,11 @@ impl<'a> Model<'a> {
                 State::Quiet => g.quiet += 1,
             }
             // The first by id among those with the newest day.
-            let newest = (state == State::Active, t.exchanged.clone(), t.last.clone());
+            let newest = (
+                state == State::Active,
+                on(&t.exchanged).to_owned(),
+                on(&t.last).to_owned(),
+            );
             if start.as_ref().is_none_or(|(day, _)| newest > *day) {
                 start = Some((newest, id.clone()));
             }

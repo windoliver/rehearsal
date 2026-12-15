@@ -341,8 +341,10 @@ test("past evidence stays separate from a rehearsal and available while drafting
   await expect(history).toContainText("Put the review time in writing, please.");
   await expect(history).toContainText("ann-1");
   await expect(history).toContainText("mail");
-  // Use the same UTC day as the card even for readers west of Greenwich.
-  await expect(history.locator("li").filter({ hasText: "ann-1" })).toContainText(/Apr 22, 2027|22 Apr 2027/);
+  // One day in the reader's zone, in the row and on the quote behind it.
+  const quoted = history.locator("li").filter({ hasText: "ann-1" });
+  const on = (await quoted.locator(".src").innerText()).match(/Apr 2\d, 2027/)![0];
+  await expect(history).toContainText("from " + on + " to ");
   await expect(history).not.toContainText("escalates to her manager");
   await capture(page, "evidence");
 

@@ -52,7 +52,7 @@ test("a two-way exchange becomes a reviewable contact, a relationship and a comp
     await expect(profile).toContainText("demo-mail");
     await capture("source-profile", ".relationship");
     await button("Add an observation").click();
-    await expect(page.getByLabel("When", { exact: true })).toHaveValue(/2026-12-07/);
+    await expect(page.getByLabel("When", { exact: true })).toHaveValue(/^I sent a message on Dec \d, 2026$/);
     await expect(page.getByLabel("Then", { exact: true })).toHaveValue(/5 hours later/);
     await page.getByLabel("When", { exact: true }).fill("I ask for a draft review");
     await page.getByLabel("Then", { exact: true }).fill("Requests one section");

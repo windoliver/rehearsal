@@ -3,6 +3,7 @@
 // totals, never the length of a list that was cut.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "../app/Link";
+import { date, day } from "../app/time";
 import { served, useView, variant, type ViewState } from "../data/source";
 import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
@@ -22,8 +23,6 @@ const NAMES: Record<Kind, { title: string; one: string }> = {
   forecasts: { title: "Open forecasts", one: "Open forecast" },
 };
 const count = (n: number) => n.toLocaleString("en");
-const day = (at: string) => at.slice(0, 10);
-export const stamp = (at: string) => day(at) + " · " + at.slice(11, 16) + " UTC";
 
 /** The bodies that need the map around them: one leads to a neighbour, one to a comparison. */
 export interface Bodies {
@@ -62,7 +61,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
         body: (
           <>
             <h3>{r.title || recordName(r)}</h3>
-            <small>{stamp(r.at)}</small>
+            <small>{date(r.at)}</small>
             <blockquote>{r.body || "No text in this record."}</blockquote>
             <p>{[r.source, r.direction].filter(Boolean).join(" · ")}</p>
           </>
@@ -74,7 +73,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
         tone: "model",
         symbol: "?",
         label: partName(st.then),
-        note: st.at ?? st.grounding,
+        note: st.at ? day(st.at) : st.grounding,
         body: <Statements rows={[st]} />,
       }));
     case "links":
@@ -126,7 +125,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
               {p.way === "you_owe" ? "You owe" : "Owed to you"} · {p.due ? "due " + day(p.due) : "no date given"}
             </p>
             <blockquote>{p.sentence}</blockquote>
-            <small>{[p.source, stamp(p.at)].filter(Boolean).join(" · ")}</small>
+            <small>{[p.source, date(p.at)].filter(Boolean).join(" · ")}</small>
           </>
         ),
       }));
@@ -146,7 +145,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
                 <b>{said}</b>
               </p>
               <small>
-                Made {stamp(f.at)} · due {stamp(f.due)}
+                Made {date(f.at)} · due {date(f.due)}
               </small>
               <p>
                 <Link href="/ledger">Open Ledger</Link>
@@ -294,7 +293,7 @@ function All({ entity, group, per, bodies }: { entity: string; group: Attached; 
     question: (q) => (
       <>
         <h3>{q.text}</h3>
-        <small>{stamp(q.at)}</small>
+        <small>{date(q.at)}</small>
         {served("compare") && (
           <p>
             <Link href={"/s/" + encodeURIComponent(q.id)}>Compare choices</Link>

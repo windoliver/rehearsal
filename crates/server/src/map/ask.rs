@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::leads::{self, Lead};
 use super::{
-    CAPS, Details, Known, Link, Linked, Model, Node, State, Totals, VERSION, day, is_quiet,
+    CAPS, Details, Known, Link, Linked, Model, Node, State, Totals, VERSION, is_quiet,
     most_important, plain, quiet_before, rank,
 };
 use crate::Shared;
@@ -317,7 +317,7 @@ pub struct Statement {
     pub candidate: bool,
     /// Records behind it, for and against.
     pub records: usize,
-    /// The day of the last of them, or the day you stated it. Empty if neither is known.
+    /// When the last of them happened, or you stated it. Empty if neither is known.
     pub last: String,
 }
 
@@ -852,6 +852,7 @@ impl<'m> Asked<'m, '_> {
             name: l.name,
             count: l.count,
             why: l.why,
+            said: l.said,
             records: l.records,
         };
         out.leads = found.into_iter().map(lead).collect();
@@ -879,7 +880,7 @@ impl<'m> Asked<'m, '_> {
     fn statements(&self, id: &str) -> Result<Vec<Statement>> {
         let p = &self.i.profiles[id];
         let memory = Memory::open(self.s.db())?;
-        let seen = |b: &BeliefView| day(b.last_seen.unwrap_or(b.belief.valid_from));
+        let seen = |b: &BeliefView| b.last_seen.unwrap_or(b.belief.valid_from);
         let mut held = memory.beliefs(&p.entity.id, self.s.now())?;
         held.retain(|b| b.belief.state != BeliefState::Closed);
         held.sort_by(|a, b| {
@@ -896,7 +897,7 @@ impl<'m> Asked<'m, '_> {
                 },
                 candidate: b.belief.state == BeliefState::Candidate,
                 records: b.support + b.against,
-                last: seen(&b),
+                last: seen(&b).to_string(),
             })
             .collect();
         let plainly = |text: String, known| Statement {

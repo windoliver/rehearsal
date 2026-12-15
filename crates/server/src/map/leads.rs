@@ -10,7 +10,7 @@ use kernel::nouns::{Event, Time, Value};
 use serde::{Deserialize, Serialize};
 
 use super::ask::Named;
-use super::{CAPS, Known, Model, day, quiet_before};
+use super::{CAPS, Known, Model, day, quiet_before, when};
 use crate::Shared;
 use crate::intake_routes::access;
 
@@ -41,6 +41,8 @@ pub struct Lead {
     pub name: Option<String>,
     pub count: usize,
     pub why: String,
+    /// When the newest statement about it was made, if what it needs is a newer one.
+    pub said: Option<Time>,
     /// The newest records behind it.
     pub records: Vec<Behind>,
 }
@@ -61,6 +63,7 @@ pub(super) struct Found {
     pub name: Option<String>,
     pub count: usize,
     pub why: String,
+    pub said: Option<Time>,
     pub records: Vec<Behind>,
     /// A record behind it may not leave this machine.
     pub local: bool,
@@ -70,7 +73,7 @@ pub(super) fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
     records.sort_by_key(|e| std::cmp::Reverse(e.at));
     let row = |e: &Event| Behind {
         id: e.id.to_string(),
-        at: day(e.at),
+        at: when(e),
         kind: e.kind.to_string(),
         source: intake::sources(e).into_iter().next().unwrap_or_default(),
     };
@@ -139,6 +142,7 @@ impl Model<'_> {
                 name: None,
                 count: shared.len(),
                 why: format!("On {} records together, with no link.", shared.len()),
+                said: None,
                 records: behind(shared),
                 local: false,
             })
@@ -155,6 +159,7 @@ impl Model<'_> {
                 name: Some(name),
                 count,
                 why,
+                said: None,
                 local: records.is_empty() || stay.here(&records),
                 records: behind(records),
             });
@@ -204,19 +209,22 @@ impl Model<'_> {
         for (id, (signals, _)) in &self.standing {
             let open = signals.decisions + signals.promises + signals.forecasts;
             let count = signals.pointing + open;
-            let last = said.get(id).map(|t| day(*t));
-            if count < RESTS || last.as_ref().is_some_and(|last| *last > cutoff) {
+            let said = said.get(id).copied();
+            if count < RESTS || said.is_some_and(|t| day(t) > cutoff) {
                 continue;
             }
-            let last = last.map_or("It has no statement.".to_owned(), |last| {
-                format!("Its last statement is from {last}.")
-            });
+            let none = if said.is_none() {
+                " It has no statement."
+            } else {
+                ""
+            };
             out.push(Found {
                 kind: Kind::MuchDepends,
                 ends: vec![id.clone()],
                 name: None,
                 count,
-                why: format!("{count} links and open items rest on it. {last}"),
+                why: format!("{count} links and open items rest on it.{none}"),
+                said,
                 records: vec![],
                 local: false,
             });

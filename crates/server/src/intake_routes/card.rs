@@ -5,7 +5,7 @@ use crate::{
     Shared,
     context_items::{Access, ContextItems},
     map::Wanted,
-    views::{Figure, Panel},
+    views::{Figure, Panel, Part, Words},
 };
 use anyhow::{Context, Result, ensure};
 use intake::{Intake, Profile};
@@ -85,13 +85,28 @@ pub(super) fn context(s: &Shared, i: &Intake, query: &str, items: ContextItems) 
     Ok(json!(text))
 }
 
+/// Words as text for an agent: a day as `YYYY-MM-DD` and a moment as UTC, as the card
+/// is written in Markdown.
+fn words(v: &Value) -> Option<String> {
+    let part = |p: &Value| match (p.as_str(), p["on"].as_str(), p["at"].as_str()) {
+        (Some(text), ..) => text.to_owned(),
+        (None, Some(on), _) => on.get(..10).unwrap_or(on).to_owned(),
+        (None, None, at) => at.unwrap_or_default().to_owned(),
+    };
+    match v {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(parts) => Some(parts.iter().map(part).collect()),
+        _ => None,
+    }
+}
+
 // Explicit allow-list of display fields. No ids, private interview notes,
 // hidden history, raw source data or other view metadata are serialised.
 fn render(v: &Value) -> String {
     let mut lines = vec![];
     let mut add = |v: &Value| {
-        if let Some(text) = v.as_str() {
-            lines.push(text.to_owned())
+        if let Some(text) = words(v) {
+            lines.push(text)
         }
     };
     for key in ["name", "kind", "summary"] {
@@ -107,9 +122,10 @@ fn render(v: &Value) -> String {
         .into_iter()
         .flatten()
     {
-        for key in ["when", "then", "evidence", "lastSeen"] {
+        for key in ["when", "then", "evidence"] {
             add(&row[key]);
         }
+        add(&json!([{"on": row["lastSeen"]}]));
         add(&json!(format!(
             "{:.2}",
             row["confidence"].as_f64().unwrap_or_default()
@@ -211,7 +227,7 @@ pub(super) fn view(s: &Shared, i: &Intake, query: &str, items: ContextItems) -> 
                     } else {
                         "Connection revised"
                     };
-                    changes.push(json!({"title":format!("{} · {title}",day(Time(pair[0].0))),"detail":[detail]}));
+                    changes.push(json!({"title":[{"on":Time(pair[0].0)},format!(" · {title}")],"detail":[detail]}));
                 }
             }
         }
@@ -244,10 +260,10 @@ pub(super) fn attached(
     Ok(json!(found.remove(0)))
 }
 
-/// The day you stated each part you did: that of the oldest version since which it has
+/// When you stated each part you did: that of the oldest version since which it has
 /// stood unchanged. The first version is from when the app first read the entity, which
 /// can be after it was added.
-fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
+fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, Time>> {
     let parts = |p: &Profile| -> BTreeSet<String> {
         let stated = stated(p).into_iter();
         stated
@@ -275,7 +291,7 @@ fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
         let at = if n == first { at.min(added) } else { at };
         let then = parts(&version);
         open.retain(|part| then.contains(part));
-        on.extend(open.iter().map(|part| (part.clone(), day(Time(at)))));
+        on.extend(open.iter().map(|part| (part.clone(), Time(at))));
         if open.is_empty() {
             break;
         }
@@ -286,7 +302,7 @@ fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, String>> {
 /// Every statement the map counts for an entity: what memory holds about it, most
 /// confident first, then what you stated and what its kind models. A part its kind
 /// models is not from a day, so it has none.
-fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> {
+fn statements(card: &Value, stated_on: &BTreeMap<String, Time>) -> Vec<Value> {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let mut rows = list(&card["panels"]["beliefs"]["data"]["rows"]);
     rows.sort_by(|a, b| {
@@ -296,11 +312,22 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> 
             .then_with(|| b["lastSeen"].as_str().cmp(&a["lastSeen"].as_str()))
     });
     let held = rows.iter().map(|r| {
+        // The state is words, or words with the day it expires.
+        let state = &r["state"]["text"];
+        let mut basis = vec![json!(format!(
+            "{} · ",
+            r["evidence"].as_str().unwrap_or_default()
+        ))];
+        basis.extend(
+            state
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| vec![state.clone()]),
+        );
+        let confidence = 100. * r["confidence"].as_f64().unwrap_or_default();
+        basis.push(json!(format!(" · {confidence:.0}% confidence")));
         json!({"when":r["when"],"then":r["then"],"grounding":r["grounding"],"at":r["lastSeen"],
-            "basis":format!("{} · {} · {:.0}% confidence",
-                r["evidence"].as_str().unwrap_or_default(),
-                r["state"]["text"].as_str().unwrap_or_default(),
-                100. * r["confidence"].as_f64().unwrap_or_default())})
+            "basis":basis})
     });
     let parts = list(&card["modelled"]);
     let modelled = parts
@@ -318,14 +345,11 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, String>) -> Vec<Value> 
     held.chain(modelled).collect()
 }
 
-fn figure(label: impl Into<String>, value: impl Into<String>) -> Figure {
+fn figure(label: impl Into<String>, value: impl Into<Words>) -> Figure {
     Figure {
         label: label.into(),
         value: value.into(),
     }
-}
-fn day(t: Time) -> String {
-    t.to_string()[..10].into()
 }
 
 fn base(
@@ -361,11 +385,11 @@ fn base(
             )
         }));
         changes.push(
-            json!({"title":format!("{} · Card v{}",day(c.recorded_at),c.version),"detail":detail}),
+            json!({"title":[{"on":c.recorded_at},format!(" · Card v{}",c.version)],"detail":detail}),
         );
     }
     for flag in memory.flags(id)? {
-        changes.push(json!({"title":format!("{} · Rebuild flagged",day(flag.recorded_at)),"detail":flag.differences}));
+        changes.push(json!({"title":[{"on":flag.recorded_at}," · Rebuild flagged"],"detail":flag.differences}));
     }
     for b in memory.beliefs(id, now)? {
         let belief = &b.belief;
@@ -375,30 +399,29 @@ fn base(
             .zip(memory.changes(&belief.id)?)
             .rev()
         {
-            changes.push(json!({"title":format!("{} · {} · {:.2}",day(v.recorded_at),b.claim.behaviour,v.confidence),"detail":[why]}));
+            changes.push(json!({"title":[{"on":v.recorded_at},format!(" · {} · {:.2}",b.claim.behaviour,v.confidence)],"detail":[why]}));
         }
         if belief.state == BeliefState::Closed {
             continue;
         }
         let (state, tone) = if let Some(t) = b.expires {
-            (format!("Candidate · expires {}", day(t)), "warn")
+            (json!(["Candidate · expires ", {"on": t}]), "warn")
         } else if b.origin == BeliefOrigin::Stated {
-            ("Stated · active".into(), "neutral")
+            (json!("Stated · active"), "neutral")
         } else if belief.state == BeliefState::Candidate {
-            ("Candidate".into(), "warn")
+            (json!("Candidate"), "warn")
         } else {
-            ("Active".into(), "good")
+            (json!("Active"), "good")
         };
-        let citations: Vec<String> = db.read_sql(|c| {
+        let citations: Vec<Value> = db.read_sql(|c| {
             c.prepare(
                 "SELECT DISTINCT l.source,l.at,l.text,x.against FROM memory_links x
              JOIN memory_lines l ON l.record=x.record AND l.episode=x.episode
              WHERE x.belief=? AND x.recorded_at<=? ORDER BY l.at DESC",
             )?
             .query_map(params![belief.id.as_str(), now.0], |r| {
-                Ok(format!(
-                    "{} · {} · {} · {}",
-                    day(Time(r.get(1)?)),
+                let said = format!(
+                    " · {} · {} · {}",
                     r.get::<_, String>(0)?,
                     if r.get::<_, bool>(3)? {
                         "against"
@@ -406,7 +429,8 @@ fn base(
                         "for"
                     },
                     r.get::<_, String>(2)?
-                ))
+                );
+                Ok(json!([{"on": Time(r.get(1)?)}, said]))
             })?
             .collect()
         })?;
@@ -420,9 +444,9 @@ fn base(
         }
         let grounding = if b.support > 0 { "observed" } else { "assumed" };
         rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,"grounding":grounding,
-            "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":day(b.last_seen.unwrap_or(belief.valid_from))}));
+            "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":b.last_seen.unwrap_or(belief.valid_from)}));
     }
-    let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":format!("{} · {}",day(g.said_at),g.record)})).collect();
+    let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":[{"on":g.said_at},format!(" · {}",g.record)]})).collect();
     let mut figures = vec![];
     let mut modelled = stated(p);
     behaviours(s, i, p, &mut figures, &mut modelled)?;
@@ -588,14 +612,14 @@ fn behaviours(
         let beside = learn.beside(&i.schema, entity, kind, target, s.now())?;
         for q in i.schema.questions.values().filter(|q| q.about == *kind) {
             if let Some(fit) = learn.fit_in_force(&id, &q.question, entity, s.now())? {
-                let mut text = format!("{:.3} fitted · {} observations", fit.rate, fit.n);
-                if let Some(r) = &beside {
-                    text.push_str(&format!(
-                        " · {} stated until {}",
-                        r.stated.best,
-                        day(r.until)
-                    ));
-                }
+                let fitted = format!("{:.3} fitted · {} observations", fit.rate, fit.n);
+                let text = match &beside {
+                    Some(r) => Words::Parts(vec![
+                        format!("{fitted} · {} stated until ", r.stated.best).into(),
+                        Part::On { on: r.until },
+                    ]),
+                    None => fitted.into(),
+                };
                 figures.push(figure(format!("{name} · {}", q.question), text));
             }
         }
@@ -644,7 +668,10 @@ fn fidelity(s: &Shared, p: &Profile) -> Result<(String, Vec<Figure>)> {
         ));
     }
     if let Some(next) = gate.status.next {
-        figures.push(figure("Next eligible", day(next)));
+        figures.push(figure(
+            "Next eligible",
+            Words::Parts(vec![Part::On { on: next }]),
+        ));
     }
     Ok((gate.why(), figures))
 }

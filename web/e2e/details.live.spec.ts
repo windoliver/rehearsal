@@ -62,8 +62,11 @@ test("an entity's details say if it is active, what is attached and where to rea
     await page.goto(new URL("/world?focus=maya", page.url()).href);
     const map = page.getByRole("region", { name: "Knowledge map" });
     const detail = map.getByRole("region", { name: "Selected context" });
-    const day = (days: number) =>
-      new Date(at(days)).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    const day = (days: number) => {
+      const d = new Date(at(days));
+      const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+      return d.toLocaleDateString("en-US", { day: "numeric", month: "short", year });
+    };
 
     await expect(detail).toContainText("person");
     await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();

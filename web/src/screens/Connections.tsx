@@ -2,6 +2,7 @@ import { Pixel } from "../parts/Pixel";
 import { useState } from "react";
 import type { Linked, Overview, Totals } from "../view";
 import { Link } from "../app/Link";
+import { date, datedDay, day } from "../app/time";
 import { navigate } from "../app/router";
 import { served } from "../data/source";
 import { post } from "./erase";
@@ -25,16 +26,9 @@ export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : 
 export const linkLabel = (l: Linked) =>
   l.known === "confirmed" && l.records ? `${l.label} · ${sharedRecords(l.records)}` : l.label;
 
-export function date(at: string) {
-  return at
-    ? new Date(at.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        timeZone: "UTC",
-      })
-    : "";
-}
+/** When a link began. A date you gave one in a file is midnight UTC: it is that day. */
+export const since = (l: Pick<Linked, "known" | "since">) =>
+  l.known === "confirmed" && l.since.endsWith("T00:00:00Z") ? l.since.slice(0, 10) : l.since;
 
 function Exchange({ data: a, name }: { data: Totals; name: string }) {
   const total = a.sent + a.received;
@@ -205,7 +199,7 @@ export function Relationship({
               <>
                 <Exchange data={a.node.totals} name={short} />
                 <p className="src">
-                  {a.node.totals.turns ? "Imported" : "Last activity"} {date(a.node.last)} · {a.node.sources.join(" · ")}
+                  {a.node.totals.turns ? "Imported" : "Last activity"} {day(a.node.last)} · {a.node.sources.join(" · ")}
                 </p>
                 {a.topics.length > 0 && (
                   <div className="subject-tags">
@@ -252,8 +246,7 @@ export function Relationship({
           {a.recent.slice(0, 2).map((event, n) => (
             <div className="source-line" key={n}>
               <small>
-                {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {date(event.at)}{" "}
-                {event.direction !== "Transcript" && event.at.slice(11, 16) + " UTC"} · {event.source}
+                {event.direction === "Transcript" ? "Transcript · imported " + day(event.at) : recordName(event) + " " + date(event.at)} · {event.source}
               </small>
               <p>{event.body || event.title}</p>
             </div>
@@ -264,7 +257,7 @@ export function Relationship({
               {a.recent.slice(2).map((event, n) => (
                 <div className="source-line" key={n}>
                   <small>
-                    {recordName(event)} · {date(event.at)} · {event.source}
+                    {recordName(event)} · {day(event.at)} · {event.source}
                   </small>
                   <p>{event.body || event.title}</p>
                 </div>
@@ -295,7 +288,7 @@ export function Relationship({
                 <input
                   autoFocus
                   name="when"
-                  defaultValue={a.observation?.when}
+                  defaultValue={a.observation && "I sent a message on " + datedDay(a.observation.sent)}
                   required
                   placeholder={person ? "I send a review request" : "A shipment arrives after noon"}
                 />

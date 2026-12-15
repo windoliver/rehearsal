@@ -101,7 +101,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 3,
+          "const": 4,
           "description": "The version of the model it was read from."
         },
         "ask": {
@@ -309,7 +309,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
+          "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
         },
         "score": {
           "type": "number",
@@ -564,7 +564,7 @@
         },
         "since": {
           "$ref": "#/definitions/Text",
-          "description": "When it began: the date you gave, or the first record with both."
+          "description": "When it began: the time you gave, or the first record with both."
         },
         "records": {
           "type": "number",
@@ -659,6 +659,17 @@
         "why": {
           "$ref": "#/definitions/Text"
         },
+        "said": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/At"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The newest statement about what much depends on. Null for another lead, or with none."
+        },
         "records": {
           "type": "array",
           "items": {
@@ -668,7 +679,7 @@
                 "$ref": "#/definitions/Text"
               },
               "at": {
-                "$ref": "#/definitions/Text"
+                "$ref": "#/definitions/At"
               },
               "kind": {
                 "$ref": "#/definitions/Text"
@@ -694,10 +705,16 @@
         "name",
         "count",
         "why",
+        "said",
         "records"
       ],
       "additionalProperties": false,
       "description": "Worth a look, and not a fact."
+    },
+    "At": {
+      "type": "string",
+      "description": "When something happened, in UTC, or the day alone if that is all that is known. The server sends this and never words for it: the screen writes it in the reader's zone.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}Z)?$"
     },
     "BothWays": {
       "type": "object",
@@ -729,7 +746,7 @@
         "one_way"
       ],
       "additionalProperties": false,
-      "description": "Open asks in either direction, with the day of the last exchange if known."
+      "description": "Open asks in either direction, with the time of the last exchange if known."
     },
     "Passage": {
       "type": "object",
@@ -780,7 +797,7 @@
                 "$ref": "#/definitions/Text"
               },
               "at": {
-                "$ref": "#/definitions/Text"
+                "$ref": "#/definitions/At"
               },
               "kind": {
                 "$ref": "#/definitions/Text"

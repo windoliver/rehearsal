@@ -2,23 +2,25 @@
 // read more. Read-only, from the same view as the card, for an entity of any kind. A
 // thread, file or link is text from a record, so it is never made into something to open.
 import { useCallback, useState, type ReactNode } from "react";
+import { day } from "../app/time";
 import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
+import { Rich } from "../parts/Rich";
 import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement } from "../view";
-import { date, linkLabel, recordName, shortLabel } from "./Connections";
+import { linkLabel, recordName, shortLabel, since } from "./Connections";
 import { sentence } from "./decision/shared";
 
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 export const quietLabel = (n: Pick<GraphNode, "state" | "last">) =>
-  n.state === "quiet" ? (n.last ? "Quiet since " + date(n.last) : "Quiet") : undefined;
+  n.state === "quiet" ? (n.last ? "Quiet since " + day(n.last) : "Quiet") : undefined;
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
 export const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
 
 /** How a link is known. A link only seen in records is never worded as a relation. */
 const known = (l: Linked) =>
-  line(l.known === "confirmed" ? "Confirmed by you" : "Seen in records, not confirmed as a relation", l.since && "since " + date(l.since));
+  line(l.known === "confirmed" ? "Confirmed by you" : "Seen in records, not confirmed as a relation", l.since && "since " + day(since(l)));
 
 export function Statements({ rows }: { rows: Statement[] }) {
   return rows.map((s, i) => (
@@ -28,7 +30,7 @@ export function Statements({ rows }: { rows: Statement[] }) {
         <b>{partName(s.then)}</b>
       </p>
       <small>
-        <GroundingBadge grounding={s.grounding} /> {line(s.basis, s.at ? date(s.at) : "no date")}
+        <GroundingBadge grounding={s.grounding} /> <Rich value={s.basis} /> · {s.at ? day(s.at) : "no date"}
       </small>
     </div>
   ));
@@ -63,7 +65,7 @@ function declared({ attributes, events }: Details, all: boolean): Row[] {
       })),
     ...events
       .filter((e) => all || e.count > 0)
-      .map((e) => ({ text: line(words(e.name), e.count.toLocaleString("en")), about: line(e.last && "last " + date(e.last), all && e.about) })),
+      .map((e) => ({ text: line(words(e.name), e.count.toLocaleString("en")), about: line(e.last && "last " + day(e.last), all && e.about) })),
   ];
 }
 
@@ -88,7 +90,7 @@ function ReadMore({ places }: { places: Places }) {
         return (
           <div key={group} role="group" aria-label={label}>
             <b>{label}</b> <small>{items.length < total ? items.length + " of " + total.toLocaleString("en") : total}</small>
-            <Rows rows={items.map((p) => ({ text: p.name, about: line(p.source, date(p.at), p.records > 1 && count(p.records, "record")) }))} />
+            <Rows rows={items.map((p) => ({ text: p.name, about: line(p.source, day(p.at), p.records > 1 && count(p.records, "record")) }))} />
           </div>
         );
       })}
@@ -143,7 +145,7 @@ function Records({ id }: { id: string }) {
       <Rows
         rows={items.map((r) => ({
           text: r.direction === "Event" ? line(r.title, r.body) : r.title || r.body || "No text in this record.",
-          about: line(recordName(r), r.source, date(r.at)),
+          about: line(recordName(r), r.source, day(r.at)),
         }))}
       />
       <Pager what="records" page={page} pages={pages} go={go} />
@@ -165,7 +167,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
       {name !== view.name && <small>{view.name}</small>}
       <div className="km-state">
         <StateBadge badge={{ text: quietLabel(node) ?? "Active", tone: node.state === "quiet" ? "neutral" : "good" }} />
-        <small>{node.last ? "Last record " + date(node.last) : t.records ? "No past record yet" : "No record yet"}</small>
+        <small>{node.last ? "Last record " + day(node.last) : t.records ? "No past record yet" : "No record yet"}</small>
       </div>
       <p>
         {line(

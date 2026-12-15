@@ -67,7 +67,8 @@ test("a money situation opens Compare in the money view, and its balance questio
   await expect(main).toContainText("the bank warned a day ago that its balance is running low");
   const paths = page.locator('[data-panel="compare.paths"]');
   await expect(paths).toContainText("Balance over the next 12 months, 500 paths per choice");
-  const jan31 = "(31 Jan 2026|Jan 31, 2026)";
+  // The bank gives a day with no time: it is the same day in every zone.
+  const jan31 = "Jan 31";
   await expect(paths).toContainText(new RegExp("from the balance on " + jan31));
   await expect(paths).toContainText("your floor, $6,000");
   const fans = paths.locator("svg.viz");

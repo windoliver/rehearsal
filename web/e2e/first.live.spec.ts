@@ -603,7 +603,8 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await select(/Received message/);
     await expect(detail).toContainText("one section at a time");
     await expect(detail).toContainText("demo-mail");
-    await expect(detail).toContainText("14:00");
+    // Sent at 14:00 UTC, shown in this browser's zone.
+    await expect(detail).toContainText(new Date("2026-12-07T14:00:00Z").toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
     await select(/Statement.*Replied/);
     await expect(detail).toContainText("When the draft was ready");
     await expect(detail).toContainText("Your statement");

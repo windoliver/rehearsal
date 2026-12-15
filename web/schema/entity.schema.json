@@ -235,7 +235,7 @@
             "type": "object",
             "properties": {
               "at": {
-                "type": "string"
+                "$ref": "#/definitions/At"
               },
               "direction": {
                 "type": "string"
@@ -286,18 +286,19 @@
         "observation": {
           "type": "object",
           "properties": {
-            "when": {
-              "type": "string"
+            "sent": {
+              "$ref": "#/definitions/At"
             },
             "then": {
               "type": "string"
             }
           },
           "required": [
-            "when",
+            "sent",
             "then"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "A reply in the same thread as a message you sent at `sent`."
         },
         "statements": {
           "type": "array",
@@ -551,7 +552,7 @@
         },
         "last": {
           "type": "string",
-          "description": "The day of its last record as of the app's clock. Empty if it has none yet."
+          "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
         },
         "sources": {
           "type": "array",
@@ -777,7 +778,7 @@
         },
         "since": {
           "$ref": "#/definitions/Text",
-          "description": "When it began: the date you gave, or the first record with both."
+          "description": "When it began: the time you gave, or the first record with both."
         },
         "records": {
           "type": "number",
@@ -825,6 +826,11 @@
       ],
       "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
     },
+    "At": {
+      "type": "string",
+      "description": "When something happened, in UTC, or the day alone if that is all that is known. The server sends this and never words for it: the screen writes it in the reader's zone.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}Z)?$"
+    },
     "Places": {
       "type": "object",
       "properties": {
@@ -862,7 +868,7 @@
                 "$ref": "#/definitions/Text"
               },
               "at": {
-                "$ref": "#/definitions/Text"
+                "$ref": "#/definitions/At"
               },
               "source": {
                 "type": "string"
@@ -902,18 +908,18 @@
           "$ref": "#/definitions/Grounding"
         },
         "basis": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "at": {
           "anyOf": [
             {
-              "$ref": "#/definitions/Text"
+              "$ref": "#/definitions/At"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The day it was last seen or stated. Null if its kind models it."
+          "description": "When it was last seen or stated. Null if its kind models it."
         }
       },
       "required": [
@@ -936,6 +942,76 @@
       ],
       "description": "The closed list of groundings (design section 03)."
     },
+    "Line": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Text"
+        },
+        {
+          "$ref": "#/definitions/Rich"
+        }
+      ],
+      "description": "Text that may have a time or a quote inside it."
+    },
+    "Rich": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/Text"
+          },
+          {
+            "$ref": "#/definitions/Quote"
+          },
+          {
+            "$ref": "#/definitions/Moment"
+          },
+          {
+            "$ref": "#/definitions/Day"
+          }
+        ]
+      },
+      "description": "Text with quoted evidence and times inline: plain runs, quotes from a record and times."
+    },
+    "Quote": {
+      "type": "object",
+      "properties": {
+        "quote": {
+          "$ref": "#/definitions/Text",
+          "description": "The words as they appear in the record, without quotation marks."
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "Moment": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, written with its time of day."
+    },
+    "Day": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, of which only the day is written."
+    },
     "Attached": {
       "anyOf": [
         {
@@ -952,7 +1028,7 @@
                 "type": "object",
                 "properties": {
                   "at": {
-                    "type": "string"
+                    "$ref": "#/definitions/At"
                   },
                   "direction": {
                     "type": "string"
@@ -1545,7 +1621,7 @@
         "citations": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/Text"
+            "$ref": "#/definitions/Line"
           }
         },
         "when": {
@@ -1563,7 +1639,7 @@
           "$ref": "#/definitions/Text"
         },
         "lastSeen": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/At"
         },
         "grounding": {
           "$ref": "#/definitions/Grounding",
@@ -1589,7 +1665,7 @@
       "type": "object",
       "properties": {
         "text": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "tone": {
           "$ref": "#/definitions/Tone"
@@ -1673,7 +1749,7 @@
           "$ref": "#/definitions/Text"
         },
         "source": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [
@@ -1737,7 +1813,7 @@
       "type": "object",
       "properties": {
         "title": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "detail": {
           "$ref": "#/definitions/Rich"
@@ -1752,33 +1828,6 @@
       ],
       "additionalProperties": false,
       "description": "One entry of a plain list: a bold line and the detail under it."
-    },
-    "Rich": {
-      "type": "array",
-      "items": {
-        "anyOf": [
-          {
-            "$ref": "#/definitions/Text"
-          },
-          {
-            "$ref": "#/definitions/Quote"
-          }
-        ]
-      },
-      "description": "Text with quoted evidence inline: plain runs and quotes from a record."
-    },
-    "Quote": {
-      "type": "object",
-      "properties": {
-        "quote": {
-          "$ref": "#/definitions/Text",
-          "description": "The words as they appear in the record, without quotation marks."
-        }
-      },
-      "required": [
-        "quote"
-      ],
-      "additionalProperties": false
     },
     "Panel<Communicates>": {
       "anyOf": [
@@ -1847,7 +1896,7 @@
           "$ref": "#/definitions/Text"
         },
         "value": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [
