@@ -382,6 +382,19 @@ fn a_status_waits_for_its_thing_and_for_you_and_is_kept_as_what_a_record_said() 
 }
 
 #[test]
+fn what_a_notice_names_is_drafted_from_its_notices_alone() {
+    let f = Folder::new();
+    let first = f.hand_in(json!({"things": [harbor()]})).unwrap();
+    assert_eq!((first.drafted.len(), f.waiting().0.len()), (1, 1));
+    // An event read out of a code host's notice keeps the name the notice gave (#233).
+    let named = [("named", "HARBOR billing migration")];
+    f.record("notice", "work/review_asked", 12 * DAY, &named);
+    assert_eq!(f.waiting().0.len(), 0, "World lists it already");
+    let again = f.hand_in(json!({"things": [harbor()]})).unwrap();
+    assert_eq!((again.drafted.len(), again.skipped.len()), (0, 1));
+}
+
+#[test]
 fn a_draft_goes_when_its_record_is_rewritten_or_erased() {
     let f = Folder::new();
     let team = json!({"name": "Quay platform", "entity": {"id": "quay", "kind": "people/team"}});

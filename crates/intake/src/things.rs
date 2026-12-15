@@ -271,6 +271,8 @@ pub fn holds(text: &str, name: &str) -> bool {
 struct Desk<'a> {
     records: BTreeMap<&'a str, &'a Event>,
     index: Index<'a>,
+    /// What notices name. World drafts those from the notices, under an id they share.
+    noticed: BTreeSet<String>,
 }
 
 impl<'a> Desk<'a> {
@@ -283,6 +285,11 @@ impl<'a> Desk<'a> {
                 .map(|e| (e.id.as_str(), e))
                 .collect(),
             index: i.record_index(),
+            noticed: records
+                .iter()
+                .filter_map(|e| e.fields.get(crate::named::NAMED)?.as_text())
+                .map(privacy::handle)
+                .collect(),
         })
     }
 
@@ -408,7 +415,8 @@ impl Intake<'_> {
                 let show = t.records.len() >= BEHIND
                     && t.records.iter().any(|r| desk.says(r, &t.summary))
                     && self.draftable()?.iter().any(|k| k.kind == t.kind)
-                    && !self.in_world(&t);
+                    && !self.in_world(&t)
+                    && !desk.noticed.contains(&privacy::handle(&t.name));
                 show.then_some(Entry::Thing(t))
             }
             Entry::Status(s) => {
@@ -545,12 +553,16 @@ impl Intake<'_> {
                 found => found?,
             };
             let key = t.key();
-            if past.contains(&key) || self.in_world(&t) {
-                let why = if past.contains(&key) {
-                    "you decided on it before"
-                } else {
-                    "already in World"
-                };
+            let why = if past.contains(&key) {
+                Some("you decided on it before")
+            } else if self.in_world(&t) {
+                Some("already in World")
+            } else if desk.noticed.contains(&privacy::handle(&t.name)) {
+                Some("World drafts it from its notices")
+            } else {
+                None
+            };
+            if let Some(why) = why {
                 out.skipped.push(format!("{} · {why}", t.name));
                 continue;
             }
