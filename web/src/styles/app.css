@@ -11,6 +11,7 @@ b, strong { font-weight: 600; }
 p { margin: 0 0 var(--sp-7); }
 q.ev, .ev { background: var(--mark); color: var(--ink); padding: 0 3px; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 q { quotes: "\201C" "\201D" "\2018" "\2019"; }
+.whole { white-space: nowrap; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 h1, h2, h3 { margin: 0; }
 

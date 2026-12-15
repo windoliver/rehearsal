@@ -10,8 +10,8 @@ import { date, day } from "../time";
 import { isLive, pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import { Rich } from "../parts/Rich";
-import type { Attached, EntityView, Graph, GraphLink, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
-import { allId, attachment, itemId, Ring, visibleGroup, type Expanded } from "./Attached";
+import type { EntityView, Graph, GraphLink, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
+import { allId, attachment, itemId, Ring, visibleGroup, type Expanded, type Shown } from "./Attached";
 import { linkLabel, recordName, sharedRecords, shortLabel, since } from "./Connections";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
 import { GuideMap } from "./GuideMap";
@@ -849,7 +849,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
     question: (q) => (served("compare") ? <Decision decision={q} /> : <h3>{q.text}</h3>),
   };
   const attached = its?.attached.map((group) => visibleGroup(group, showQuiet));
-  const groups: ViewState<Attached[]> = attached
+  const groups: ViewState<Shown[]> = attached
     ? { status: "ready", view: attached }
     : linked.status === "failed"
       ? linked
