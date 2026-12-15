@@ -367,3 +367,115 @@ fn forecasts_are_tagged_only_while_merged_and_survive_undo() {
         3
     );
 }
+
+#[test]
+fn a_later_account_or_self_mark_retracts_earlier_senders_before_naming() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    for (id, who) in [("a", "Sam"), ("b", "Alias"), ("c", "Second")] {
+        for n in 0..2 {
+            record(
+                &db,
+                &format!("{id}{n}"),
+                &[("sender_id", who), ("source", "chat")],
+            );
+        }
+    }
+    let mut i = open(&db);
+    let old = i.discover().unwrap();
+    assert_eq!(old.len(), 3);
+    let mut e = Event::draft(
+        "message",
+        Time(20),
+        vec![],
+        [
+            ("sender_id".into(), Value::Text(" ALIAS ".into())),
+            ("is_from_self".into(), Value::Bool(true)),
+            (
+                "seen_via".into(),
+                Value::Text(
+                    json!([
+                        {"source":"work","account_id":"other"},
+                        {"source":"mail","account_id":" SAM "}
+                    ])
+                    .to_string(),
+                ),
+            ),
+        ]
+        .into(),
+    );
+    e.id = "later".into();
+    e.recorded_at = Time(20);
+    db.append(LogId::Observed, Time(20), &[Row::Event(e)], None)
+        .unwrap();
+    // A second delivery of the same record leaves the first envelope intact.
+    db.write_sql(|tx| {
+        tx.execute(
+            "INSERT INTO ingest_lines(record,source,account,native) VALUES('later','copy','SECOND','42')",
+            [],
+        )
+    }).unwrap();
+    assert!(
+        i.discover_with(|_| panic!("asked to name the owner"))
+            .unwrap()
+            .is_empty()
+    );
+    for d in old {
+        assert!(
+            i.confirm(&d.id)
+                .unwrap_err()
+                .to_string()
+                .contains("records changed")
+        );
+    }
+}
+
+#[test]
+fn a_reply_releases_a_held_address_and_invalidates_the_old_team_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    for kind in ["person", "team"] {
+        fs::write(dir.path().join(format!("kinds/{kind}.yaml")),
+            format!("kind: yours/{kind}\nversion: 1\nabout: A contact, such as a reviewer\nkeys: [email]\n")).unwrap();
+    }
+    for id in ["one", "two"] {
+        let mut e = Event::draft(
+            "message",
+            Time(10),
+            vec![],
+            [
+                ("sender_id".into(), Value::Text("me".into())),
+                ("is_from_self".into(), Value::Bool(true)),
+                (
+                    "recipients".into(),
+                    Value::Text(json!({"to":["Rae@example.org"]}).to_string()),
+                ),
+                ("source".into(), Value::Text("mail".into())),
+            ]
+            .into(),
+        );
+        e.id = id.into();
+        e.recorded_at = Time(10);
+        e.content_key = Some(id.into());
+        db.append(LogId::Observed, Time(10), &[Row::Event(e)], None)
+            .unwrap();
+    }
+    let mut i = open(&db);
+    let held = i.discover().unwrap().pop().unwrap();
+    assert_eq!(held.input.kind, "yours/team");
+    assert_eq!(
+        held.input.sentence,
+        "Only receives your messages. A list or a group?"
+    );
+    record(
+        &db,
+        "reply",
+        &[("sender_id", "rae@example.org"), ("source", "chat")],
+    );
+    let person = i.discover().unwrap().pop().unwrap();
+    assert_eq!(person.input.kind, "yours/person");
+    assert_eq!(person.count, 3);
+    assert!(i.confirm(&held.id).is_err());
+    i.confirm(&person.id).unwrap();
+    assert_eq!(i.profiles["rae-example-org"].sources, ["chat", "mail"]);
+}

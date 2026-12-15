@@ -1,9 +1,9 @@
 # A team decides together. Its members are people; how their replies become a decision
 # is stated as an assumption until a team has a settled record of its own.
 kind: people/team
-version: 1
+version: 2
 about: a group that decides together, such as the storage team
-keys: [name]
+keys: [name, email, handle]
 attributes:
   decisions:
     type: number
