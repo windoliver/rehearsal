@@ -65,7 +65,7 @@ pub use mask::Masked;
 pub use migrate::SCHEMA_VERSION;
 pub use project::{Projections, kind_table};
 pub use runs::RunRecord;
-pub use snapshot::{Checked, SNAPSHOTS_KEPT};
+pub use snapshot::{Checked, SNAPSHOTS_KEPT, SnapshotsHeld};
 
 /// One data folder, open.
 pub struct Db {
@@ -73,6 +73,8 @@ pub struct Db {
     conn: Mutex<Connection>,
     /// The folder's key, when it is encrypted.
     key: Option<key::Key>,
+    /// Keeps snapshots out of a running erasure.
+    gate: snapshot::Gate,
 }
 
 /// Why a data folder did not open. Nothing was written to it.
@@ -213,6 +215,7 @@ impl Db {
             root: root.to_path_buf(),
             conn: Mutex::new(conn),
             key,
+            gate: snapshot::Gate::default(),
         })
     }
 
@@ -277,6 +280,7 @@ impl Db {
             root: root.to_path_buf(),
             conn: Mutex::new(conn),
             key,
+            gate: snapshot::Gate::default(),
         })
     }
 

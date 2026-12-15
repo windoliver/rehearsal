@@ -17,6 +17,9 @@
 //! 6. The whole folder is read back, decrypted, for the erased text and ids. What is
 //!    left is reported, never hidden.
 //!
+//! No snapshot is taken from the first step to the last: one asked for meanwhile, by the
+//! daily job or by you, waits ([`store::Db::hold_snapshots`]).
+//!
 //! Exports are yours: the app lists the ones it made, and says they still hold it. Files
 //! in `inbox/` are yours too, until they are imported.
 //!
@@ -777,6 +780,7 @@ pub fn erase_as_first_worded(
 }
 
 fn erase_with(db: &Db, subject: &Subject, now: Time, w: Wording) -> Result<Done> {
+    let _held = db.hold_snapshots();
     let needles = needles(db, subject)?;
     let cards = db.read_sql(|c| {
         if has_table(c, "memory_cards")? {

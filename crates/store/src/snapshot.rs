@@ -1,9 +1,11 @@
 //! Snapshots: local copies of the database in `snapshots/`, seven kept (design §04, §15
 //! "Losing the one file"). Each is a clean copy made with `VACUUM INTO`, named by the
-//! time it was taken; erasure rewrites each without the erased content.
+//! time it was taken; erasure rewrites each without the erased content. No snapshot is
+//! taken while an erasure runs ([`Db::hold_snapshots`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 use kernel::api::StoreError;
 use kernel::nouns::Time;
@@ -22,10 +24,74 @@ pub struct Checked {
     pub unusable: Vec<(PathBuf, String)>,
 }
 
+/// Keeps snapshots and erasures apart. A snapshot is taken with the counts locked, and
+/// only when no hold is out.
+#[derive(Default)]
+pub(crate) struct Gate {
+    counts: Mutex<Counts>,
+    released: Condvar,
+}
+
+#[derive(Default)]
+struct Counts {
+    holds: usize,
+    /// Snapshots asked for that wait for the holds to end.
+    waiting: usize,
+}
+
+impl Gate {
+    fn counts(&self) -> MutexGuard<'_, Counts> {
+        self.counts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// While this lives, no snapshot is taken: [`Db::hold_snapshots`].
+#[must_use = "snapshots are held back only while this lives"]
+pub struct SnapshotsHeld<'a>(&'a Gate);
+
+impl Drop for SnapshotsHeld<'_> {
+    fn drop(&mut self) {
+        self.0.counts().holds -= 1;
+        self.0.released.notify_all();
+    }
+}
+
 impl Db {
+    /// Hold snapshots back until what this returns is dropped. One being taken is
+    /// finished first; one asked for meanwhile waits, then copies the database as it is
+    /// by then. An erasure holds them from before it lists the snapshots until the
+    /// database holds none of what goes: one taken in between would keep it.
+    ///
+    /// Holds nest. A thread with a hold must not take a snapshot: it would wait for
+    /// itself.
+    pub fn hold_snapshots(&self) -> SnapshotsHeld<'_> {
+        self.gate.counts().holds += 1;
+        SnapshotsHeld(&self.gate)
+    }
+
+    /// Whether a snapshot was asked for and waits for a hold to end.
+    pub fn snapshot_waits(&self) -> bool {
+        let counts = self.gate.counts();
+        counts.holds > 0 && counts.waiting > 0
+    }
+
     /// Copy the database to `snapshots/`, named by `at`, and remove the oldest beyond
-    /// seven. A second snapshot at the same time is refused.
+    /// seven. Waits for an erasure that is running to end. A second snapshot at the same
+    /// time is refused.
     pub fn snapshot(&self, at: Time) -> Result<PathBuf, StoreError> {
+        // Kept locked to the end, so no hold starts on a snapshot half written.
+        let mut counts = self.gate.counts();
+        while counts.holds > 0 {
+            counts.waiting += 1;
+            counts = self
+                .gate
+                .released
+                .wait(counts)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            counts.waiting -= 1;
+        }
         let dir = self.root().join(folder::SNAPSHOTS);
         fs::create_dir_all(&dir).map_err(|e| StoreError(e.to_string()))?;
         let path = dir.join(format!("{}.db", at.to_string().replace(':', "-")));

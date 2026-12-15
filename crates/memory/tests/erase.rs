@@ -2,6 +2,8 @@
 //! versions and vectors, from the database and from every snapshot, and leaves what is
 //! held about someone else.
 
+#[path = "../../store/tests/support/overlap.rs"]
+mod overlap;
 mod support;
 
 use std::sync::Arc;
@@ -160,4 +162,36 @@ fn erasing_a_person_removes_their_episodes_beliefs_card_versions_and_vectors() {
             .iter()
             .any(|i| matches!(i, Item::Episode { id, .. } if id == "ep-o1"))
     );
+}
+
+#[test]
+fn a_snapshot_asked_for_while_a_person_is_erased_holds_nothing_of_theirs() {
+    let db = Arc::new(folder("erase-overlap"));
+    let memory = Memory::open(&db).unwrap();
+    let at = t("2026-11-03T09:00:00Z");
+    for (id, thread, who, words) in [
+        ("ep-w1", "t1", MAYA, HER_WORDS),
+        ("ep-o1", "t9", ODILE, HIS_WORDS),
+    ] {
+        memory
+            .store_episode(&note(id, thread, who, at, words), at)
+            .unwrap();
+    }
+    db.snapshot(at.plus(hours(1))).unwrap();
+
+    let (erased, _) =
+        overlap::asking_for_snapshots(&db, at.plus(hours(2)), || memory.erase(&e(MAYA)));
+    assert_eq!(erased.unwrap().episodes, 1);
+    for (path, bytes) in bytes_on_disk(&db) {
+        assert!(
+            !contains(&bytes, HER_WORDS.as_bytes()),
+            "her words are left in {}",
+            path.display()
+        );
+        assert!(
+            contains(&bytes, HIS_WORDS.as_bytes()),
+            "his words went from {}",
+            path.display()
+        );
+    }
 }

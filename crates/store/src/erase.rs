@@ -83,7 +83,7 @@ struct Wording {
 impl Db {
     /// Erase everything about the target, from the database, its blobs and every
     /// snapshot. Snapshots are rewritten first, so an erasure that stops part way can be
-    /// asked for again and finish.
+    /// asked for again and finish. None is taken until it ends.
     pub fn erase(&self, target: &Target) -> Result<Erased, StoreError> {
         self.erase_with(target, Wording::default())
     }
@@ -107,6 +107,7 @@ impl Db {
     }
 
     fn erase_with(&self, target: &Target, w: Wording) -> Result<Erased, StoreError> {
+        let _held = self.hold_snapshots();
         let mut done = Erased::default();
         if !w.copies_remain {
             for snapshot in self.snapshots()? {
