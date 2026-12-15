@@ -58,7 +58,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
     // The first look at World reads the files above into it.
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
     await page.goto(new URL("/world", page.url()).href);
-    await expect(page.locator(".km-open")).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator(".ml-group").first()).toBeVisible({ timeout: 60_000 });
     for (const ask of ["Should I ask Maya to review section two today?", "Should I send Maya the gauge readings now?"])
       cli(["recommend", ask, "--about", "maya", "--wait", "0"]);
     await page.goto(new URL("/world?focus=maya", page.url()).href);

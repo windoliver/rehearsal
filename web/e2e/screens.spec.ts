@@ -153,10 +153,12 @@ test.describe("the design choice worth keeping, screen by screen", () => {
 
   test("World: assumed entities are drawn dashed and named so; intake shows a draft before saving", async ({ page }) => {
     await open(page, "/world");
+    await panel(page, "world", "graph").getByRole("link", { name: "vendor, 1 entity" }).click();
     const node = panel(page, "world", "graph").locator("[data-node='northwind']");
     await expect(node).toHaveAttribute("data-scored", "false");
-    expect(await node.locator("rect").evaluate((r) => getComputedStyle(r).strokeDasharray)).not.toBe("none");
-    await expect(panel(page, "world", "graph")).toContainText("dashed box: assumed, not scored yet");
+    await expect(node.locator(".ml-dot")).toHaveCSS("border-style", "dashed");
+    await expect(node).toHaveAccessibleDescription("Assumed, not scored yet");
+    await expect(panel(page, "world", "graph").getByRole("group", { name: "Legend" })).toContainText("Assumed, not scored yet");
     await expect(panel(page, "world", "intake")).toContainText("nothing is saved until you confirm");
     await expect(panel(page, "world", "intake").getByRole("button", { name: "Confirm" })).toBeVisible();
   });

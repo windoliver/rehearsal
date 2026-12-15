@@ -1,24 +1,26 @@
-// One neighbourhood at a time. The entity view is the same local, access-checked
-// projection as the card. No graph database, external layout service or shadow copy.
-// Choosing an entity expands it in place (#165): Attached.tsx draws what is attached.
-import { Fragment, useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+// The map in three levels (#164): every group, one group, and one entity with its
+// neighbourhood. MapLevels.tsx draws the first two. The entity view is the same local,
+// access-checked projection as the card. No graph database, external layout service or
+// shadow copy. Choosing an entity expands it in place (#165): Attached.tsx draws what is
+// attached.
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { navigate, useLocation } from "../app/router";
 import { date, day } from "../time";
-import { pick, served, useView, type ViewState } from "../data/source";
+import { isLive, pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import { Rich } from "../parts/Rich";
-import type { Attached, EntityView, Graph, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
-import { attachment, Ring, visibleGroup, type Expanded } from "./Attached";
-import { recordName, sharedRecords, shortLabel, since } from "./Connections";
+import type { Attached, EntityView, Graph, GraphLink, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
+import { allId, attachment, itemId, Ring, visibleGroup, type Expanded } from "./Attached";
+import { linkLabel, recordName, sharedRecords, shortLabel, since } from "./Connections";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
 import { leadWhy } from "./Leads";
+import { AllGroups, Crumbs, OneGroup, SPOT, useEscape, useMapUrl, useTopics, type Came } from "./MapLevels";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
-import { AboutLink, arrow, FILTERS, Legend, LinkFilters, mapUrl, useDrawn, type Drawn } from "./links";
+import { AboutLink, arrow, FILTERS, Legend, LinkFilters, mapUrl, useDrawn, useLegend, type Drawn } from "./links";
 import "../styles/knowledge.css";
 
-const focused = (id: string, quiet = false) => "focus=" + encodeURIComponent(id) + (quiet ? "&quiet=1" : "");
 const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
 
 /**
@@ -30,8 +32,7 @@ function useAnswer(search: string) {
   const read = useCallback(() => {
     const fields = new URLSearchParams(search);
     const focus = fields.get("focus");
-    fields.delete("focus");
-    fields.delete("quiet");
+    for (const name of SPOT) if (name !== "group") fields.delete(name);
     if (focus) fields.set("entity", focus);
     // The other filters are the question's own only when it asks for links.
     const own = fields.get("ask") === "links";
@@ -48,8 +49,9 @@ const listed = (a: MapAnswer): Named[] => [
   ...a.both_ways.map((r) => r.entity), ...a.passes_through.map((r) => r.via),
 ];
 
-export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentType<{ g: Graph }> }) {
+export function KnowledgeMap({ graph }: { graph: Graph }) {
   const { search: address } = useLocation();
+  const to = useMapUrl();
   const params = new URLSearchParams(address);
   const mine = params.has("me");
   const requested = params.get("focus");
@@ -59,19 +61,34 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
   const [query, search] = useState(params.get("words") ?? "");
   const [browsing, browse] = useState(false);
   const [drawn, setDrawn] = useState<Drawn[]>([]);
+  const words = query.trim().toLowerCase();
+  const topics = useTopics(browsing ? words : "");
+  // An answer is about entities, so it opens on the first one it lists.
+  const depth = mine ? "you" : requested !== null || answer ? "entity" : params.has("group") ? "group" : "map";
   const first = answer?.status === "ready" ? listed(answer.data)[0]?.id : undefined;
-  const start = requested === null || mine ? first ?? graph.start : requested;
-  const focus = graph.nodes.find((n) => n.id === start);
-  if (requested !== null && !focus) return <p role="status">This card is unavailable. <Link href="/world">Open map</Link></p>;
+  const start = requested ?? first ?? graph.start;
+  const focus = depth === "entity" ? graph.nodes.find((n) => n.id === start) : undefined;
+  const group = graph.groups.find((g) => g.id === (focus ? focus.group : depth === "group" ? params.get("group") : undefined));
+  const came: Came = useRef(null);
+  useEffect(() => {
+    came.current = { group: group?.id, entity: focus?.id };
+  });
+  if ((requested !== null && !mine && !focus) || (depth === "group" && !group))
+    return <p role="status">This {depth === "group" ? "group" : "card"} is unavailable. <Link href="/world">Open map</Link></p>;
 
   // Search and explicit answers see the whole model. Only the drawing changes.
-  const showQuiet = params.get("quiet") === "1" || !!answer || (!mine && requested !== null && focus?.state === "quiet");
+  const showQuiet = params.get("quiet") === "1" || !!answer || (requested !== null && focus?.state === "quiet");
+  // An answer shows quiet entities without being asked to. The rest of the map does not.
+  const keepQuiet = showQuiet && !answer;
   const contactIds = mine ? new Set(graph.contacts) : null;
   const quiet = graph.nodes.filter((n) => n.state === "quiet" && (!contactIds || contactIds.has(n.id)));
   const nodes = showQuiet ? graph.nodes : graph.nodes.filter((n) => n.state === "active");
   const visible = new Map(nodes.map((n) => [n.id, n]));
-  // Drafts too. The grid keeps a hidden link's place, so it gets every one.
-  const stated = graph.links.filter((l) => l.known !== "observed" && visible.has(l.from) && visible.has(l.to));
+  const within = (id: string) => depth !== "group" || visible.get(id)?.group === group?.id;
+  // Drafts too.
+  const stated = graph.links.filter(
+    (l) => l.known !== "observed" && visible.has(l.from) && visible.has(l.to) && (within(l.from) || within(l.to)),
+  );
   // "Model links" is the filter by how a link is known, with one press.
   const models = params.get("known") !== "observed";
   function toggleModels() {
@@ -79,34 +96,59 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
     else params.delete("known");
     navigate(params.size ? "/world?" + params : "/world");
   }
-  const words = query.trim().toLowerCase();
+  const groups = words ? graph.groups.filter((g) => g.name.toLowerCase().includes(words)) : [];
   const matches = graph.nodes.filter((n) => (n.name + " " + n.kind).toLowerCase().includes(words));
   function toggleQuiet() {
     if (showQuiet) {
       params.delete("quiet");
-      if (focus?.state === "quiet") params.delete("focus");
+      if (focus?.state === "quiet") return navigate(to({ group: focus.group }));
     } else {
       params.set("quiet", "1");
     }
     navigate(params.size ? "/world?" + params : "/world");
   }
-  function visit(id: string) {
+  /** Go to what a search found, or to a neighbour. */
+  function go(href: string) {
     search("");
     browse(false);
-    navigate(mapUrl(address, focused(id, showQuiet && !answer)));
+    // The field has done its work. The level that opens takes the keyboard focus.
+    (document.activeElement as HTMLElement | null)?.blur();
+    navigate(href);
+  }
+  // With no server behind it, the page has the card of an entity and not its neighbourhood.
+  const cards = !isLive() || !served("entity");
+  const visit = (id: string) => go(cards ? cardUrl(graph.nodes.find((n) => n.id === id)!) : to({ focus: id, quiet: keepQuiet }));
+  const visitGroup = (id: string) => go(to({ group: id, quiet: keepQuiet }));
+  const visitTopic = (t: { name: string; entity: Named }) => go(to({ focus: t.entity.id, open: true, topic: t.name, quiet: keepQuiet }));
+  function only() {
+    if (groups.length + matches.length > 1) return;
+    if (matches.length) visit(matches[0].id);
+    else if (groups.length) visitGroup(groups[0].id);
+    else if (topics?.total === 1) visitTopic(topics.items[0]);
   }
   const otherView = mapUrl(address, [mine ? "" : "me", showQuiet ? "quiet=1" : ""].filter(Boolean).join("&"));
   let drawing: ReactNode;
   if (mine) {
     const contacts = graph.contacts.flatMap((id) => visible.get(id) ?? []);
     drawing = <MyConnections contacts={contacts} caps={graph.caps} hidden={!showQuiet && quiet.length > 0} onDraw={setDrawn} />;
+  } else if (depth === "map") {
+    drawing = <AllGroups graph={graph} quiet={keepQuiet} came={came} />;
+  } else if (depth === "group") {
+    const at = params.get("at") ?? undefined;
+    drawing = (
+      <OneGroup key={group!.id + "|" + at} graph={graph} group={group!} visible={visible} all={params.has("all")} at={at}
+        quiet={keepQuiet} came={came} address={(n) => (cards ? cardUrl(n) : to({ focus: n.id, open: true, quiet: keepQuiet }))}
+        up={() => navigate(to({ quiet: keepQuiet }))} onDraw={setDrawn} />
+    );
   } else if (!focus || !visible.has(focus.id)) {
     drawing = <p role="status">No active entities. Search or show quiet entities to explore the map.</p>;
-  } else if (Grid) {
-    const description = nodes.length === graph.nodes.length ? graph.description : nodes.map((n) => n.name).join(", ");
-    drawing = <Grid g={{ ...graph, nodes, links: stated, description }} />;
   } else {
-    drawing = <Neighbourhood key={focus.id} focus={focus} visible={visible} showQuiet={showQuiet} caps={graph.caps} visit={visit} onDraw={setDrawn} focusPin={requested !== null && !browsing} />;
+    const opened = params.has("open"), topic = params.get("topic") ?? undefined;
+    drawing = (
+      <Neighbourhood key={[focus.id, opened, topic].join("|")} focus={focus} visible={visible} showQuiet={showQuiet} caps={graph.caps}
+        visit={visit} onDraw={setDrawn} focusPin={requested !== null && !browsing} opened={opened} topic={topic} above={group!.name}
+        up={requested === null ? undefined : () => navigate(to({ group: focus.group, quiet: keepQuiet }))} />
+    );
   }
   return (
     <div className="km">
@@ -115,11 +157,18 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) browse(false);
         }}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !browsing) return;
+          // Close the results and stay on this level.
+          e.preventDefault();
+          search("");
+          browse(false);
+        }}
       >
         <input
           type="search"
-          aria-label="Find an entity"
-          placeholder="Find by name or type…"
+          aria-label="Find an entity, a group or a topic"
+          placeholder="Find by name, type or topic…"
           value={query}
           onFocus={() => browse(true)}
           onClick={() => browse(true)}
@@ -129,14 +178,10 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
             browse(true);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              search("");
-              browse(false);
-            }
-            if (e.key === "Enter" && matches.length === 1) visit(matches[0].id);
+            if (e.key === "Enter") only();
           }}
         />
-        {!Grid && (
+        {isLive() && (
           <>
             <div className="km-questions">
               <Link href={otherView}>{mine ? "Show entities" : "My connections"}</Link>
@@ -152,12 +197,17 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
                 Model links
               </button>
             )}
-            <Legend drawn={drawn} />
           </>
         )}
+        {depth !== "map" && <Legend drawn={drawn} />}
         {browsing && (
           <div className="km-results">
-            {!matches.length && <span>No matches in World</span>}
+            {!matches.length && !groups.length && (!words || !isLive() || topics?.total === 0) && <span>No matches in World</span>}
+            {groups.map((g) => (
+              <button key={g.id} aria-label={"Show the group " + g.name} onMouseDown={(e) => e.preventDefault()} onClick={() => visitGroup(g.id)}>
+                {g.name} <small>group · {g.entities.toLocaleString("en")} inside</small>
+              </button>
+            ))}
             {matches.slice(0, graph.caps.results).map((n) => (
               <button key={n.id} aria-label={"Show " + n.name} aria-description={quietLabel(n)}
                 onMouseDown={(e) => e.preventDefault()} onClick={() => visit(n.id)}>
@@ -165,6 +215,13 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
               </button>
             ))}
             {matches.length > graph.caps.results && <small>Showing {graph.caps.results} of {matches.length}. Narrow your search.</small>}
+            {topics?.items.map((t) => (
+              <button key={"topic " + t.name} aria-label={`Show the topic ${t.name} at ${t.entity.name}`}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => visitTopic(t)}>
+                {t.name} <small>topic · {t.records} {t.records === 1 ? "record" : "records"} with {t.entity.name}</small>
+              </button>
+            ))}
+            {topics && topics.total > topics.items.length && <small>Showing {topics.items.length} of {topics.total} topics. Narrow your search.</small>}
           </div>
         )}
       </div>
@@ -181,28 +238,14 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
         </div>
       )}
       {asks && answer?.status === "ready" && answer.data.ask === question && <Answer a={answer.data} byId={visible} />}
+      {!mine && <Crumbs group={group} entity={focus} quiet={keepQuiet} />}
       {drawing}
       {answer && answer.status !== "ready" && (
         <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
       )}
       {!asks && answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
-      {!answer && !mine && !Grid && stated.some((l) => l.drawn) && (
-        <div className="relation-list km-links">
-          {stated.filter((l) => l.drawn).map((e, i) => {
-            const a = visible.get(e.from), b = visible.get(e.to);
-            return (
-              a &&
-              b && (
-                <span key={i}>
-                  <Link href={cardUrl(a)} title={quietLabel(a)}>{a.name}</Link> → <Link href={cardUrl(b)} title={quietLabel(b)}>{b.name}</Link> · {e.label}
-                  {e.known === "assumed" && " · assumed, not confirmed"}
-                </span>
-              )
-            );
-          })}
-        </div>
-      )}
-      {showQuiet && !answer && !Grid && !mine && quiet.length > 0 && (
+      {!answer && !mine && <Stated key={depth + group?.id} links={stated.filter((l) => l.drawn)} byId={visible} most={graph.caps.results} />}
+      {keepQuiet && depth === "entity" && quiet.length > 0 && (
         <div className="km-links km-quiet-list" role="group" aria-label="Quiet entities">
           {quiet.map((n) => (
             <button key={n.id} type="button" onClick={() => visit(n.id)}>
@@ -215,10 +258,35 @@ export function KnowledgeMap({ graph, Grid }: { graph: Graph; Grid?: ComponentTy
   );
 }
 
+/** The links you stated, in words. The first few, until you ask for the rest. */
+function Stated({ links, byId, most }: { links: GraphLink[]; byId: Map<string, GraphNode>; most: number }) {
+  const [all, show] = useState(false);
+  const end = (id: string) => {
+    const n = byId.get(id)!;
+    return <Link href={cardUrl(n)} title={quietLabel(n)}>{n.name}</Link>;
+  };
+  if (!links.length) return null;
+  return (
+    <div className="relation-list km-links">
+      {links.slice(0, all ? undefined : most).map((l, i) => (
+        <span key={i}>
+          {end(l.from)} → {end(l.to)} · {l.label}
+          {l.known === "assumed" && " · assumed, not confirmed"}
+        </span>
+      ))}
+      {links.length > most && (
+        <button type="button" className="btn btn-s" onClick={() => show(!all)}>
+          {all ? "Show the first " + most : `Show all ${links.length.toLocaleString("en")} links`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The rows of an answer, where the map lists its links. They are the ones the CLI and an agent get. */
 function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
-  const { search } = useLocation();
-  const to = (n: Named) => <Link href={mapUrl(search, focused(n.id))}>{n.name}</Link>;
+  const at = useMapUrl();
+  const to = (n: Named) => <Link href={at({ focus: n.id })}>{n.name}</Link>;
   const named = (n: Named) => {
     const node = byId.get(n.id);
     return <>{to(n)}{node?.state === "quiet" && " · " + quietLabel(node)}</>;
@@ -410,7 +478,7 @@ const linkKey = (link: Connection) => JSON.stringify([link.id, link.label, link.
 const standing = (l: Connection) =>
   l.known === "observed" ? "Shared evidence" : l.known === "assumed" ? "Assumed, not confirmed" : "Model assumption";
 
-function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPin }: {
+function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPin, opened, topic, above, up }: {
   focus: GraphNode;
   visible: Map<string, GraphNode>;
   showQuiet: boolean;
@@ -418,15 +486,24 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   visit: (id: string) => void;
   onDraw: (drawn: Drawn[]) => void;
   focusPin: boolean;
+  /** It came from its group, so what is attached to it is shown, with this topic chosen. */
+  opened: boolean;
+  topic?: string;
+  /** The name of its group, and how to go back there. */
+  above: string;
+  up?: () => void;
 }) {
   const drawn = useDrawn();
   const board = useRef<HTMLDivElement>(null);
   const state = useView<EntityView>("entity/" + encodeURIComponent(focus.id), undefined, undefined, drawn);
-  const [selection, select] = useState("focus");
+  const topicId = topic && itemId("topics", topic);
+  const [selection, select] = useState(topicId ?? "focus");
   const [walking, walk] = useState(false);
   // The expanded entity. One at a time: expanding another folds it.
-  const [open, expand] = useState<{ pin: string; id: string } | null>(null);
+  const [open, expand] = useState<{ pin: string; id: string } | null>(opened ? { pin: "focus", id: focus.id } : null);
   const linked = useView<EntityView>("entity/" + encodeURIComponent(open?.id ?? ""), undefined, undefined, drawn, open !== null && open.id !== focus.id);
+  // With the map drawn, MapDiagram goes up.
+  useEscape(state.status === "ready" && state.view.overview ? undefined : up);
   if (state.status === "loading") return <p role="status">Loading context…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
   const v = state.view,
@@ -751,7 +828,11 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
     : linked.status === "failed"
       ? linked
       : { status: "loading" };
-  const shown = (around && its && attached && attachment(attached, selection, its.node.id, caps.page, bodies)) || selected;
+  const chosen = (id: string) => around && its && attached && attachment(attached, id, its.node.id, caps.page, bodies);
+  // A topic that a search found may not be one of the first few. Show it with them all.
+  const rest = selection === topicId && !chosen(selection) && around?.id === "focus" ? chosen(allId("topics")) : undefined;
+  const found = rest && { ...rest, title: "Topic", body: <><h3>{topic}</h3><p>A message subject or event title in the records of {name}.</p>{rest.body}</> };
+  const shown = chosen(selection) || found || selected;
   const choose = (id: string) => {
     select(id);
     walk(false);
@@ -760,6 +841,8 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
     if (around) select(around.id);
     expand(null);
   }
+  // Opened from its group, it goes back there. Expanded here, it folds first.
+  const leave = opened && around?.id === "focus" && up ? up : fold;
   function chooseEntity(pin: Pin) {
     if (around === pin && shown === pin) return fold();
     choose(pin.id);
@@ -776,7 +859,13 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
             choose={choose}
             chooseEntity={chooseEntity}
             onDraw={onDraw}
-            expanded={around ? { name: around.label, x: around.x, y: around.y, groups, bodies, selected: selection, choose, fold } : undefined}
+            expanded={around ? { name: around.label, x: around.x, y: around.y, groups, bodies, selected: selection, choose, fold: leave } : undefined}
+            up={up}
+            words={[
+              `${name}, ${focus.kind}. ${quietLabel(focus) ?? "Active"}`,
+              links.length ? `${links.length} ${links.length === 1 ? "connection" : "connections"}: ${visibleLinks.map((l) => `${shortLabel(l.name)}, ${l.known === "assumed" ? "assumed, " : ""}${linkLabel(l)}`).join("; ")}${links.length > visibleLinks.length ? "; and more" : ""}` : "No connections",
+              around && around.label + " is expanded",
+            ].filter(Boolean).join(". ") + "."}
           />
           <div className="km-guide">
             {walking ? (
@@ -806,7 +895,9 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
             ) : (
               <>
                 <span>
-                  {around ? `${around.label} is expanded. Escape or a click on the background folds it.` : `${pins.length} nodes · ${name}`}
+                  {around
+                    ? `${around.label} is expanded. Escape or a click on the background ${leave === fold ? "folds it" : "goes back to " + above}.`
+                    : `${pins.length} nodes · ${name}`}
                   {links.length > caps.links && " · " + visibleLinks.length + " of " + links.length + " connections"}
                   {visibleConnections.length > links.length && " · " + (visibleConnections.length - links.length) + " hidden"}
                 </span>
@@ -902,7 +993,7 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
   );
 }
 
-function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focusPin = false }: {
+function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, up, words, focusPin = false }: {
   pins: Pin[];
   /** None while the panel shows something attached to the expanded entity. */
   active?: Pin;
@@ -911,13 +1002,13 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focu
   /** Says what is on screen, for the legend. */
   onDraw: (drawn: Drawn[]) => void;
   expanded?: Expanded;
+  /** Go up one level. An expanded entity has its own way to fold. */
+  up?: () => void;
+  /** What is drawn, for a screen reader. */
+  words?: string;
   focusPin?: boolean;
 }) {
-  const legend = [...new Set(pins.flatMap((p) => [p.tone === "entity" ? [] : p.tone, p.known ?? []].flat()))].sort().join(" ");
-  useEffect(() => {
-    onDraw(legend.split(" ") as Drawn[]);
-    return () => onDraw([]);
-  }, [legend, onDraw]);
+  useLegend(onDraw, pins.flatMap((p) => [p.tone === "entity" ? [] : p.tone, p.known ?? []].flat()));
   const plane = useRef<HTMLDivElement>(null);
   // What is attached takes the place of the few items drawn here. The entities stay put.
   const drawn = expanded ? pins.filter((p) => p.entity) : pins;
@@ -933,14 +1024,19 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, focu
     plane.current?.querySelector<HTMLElement>(".km-pin[aria-expanded=true]")?.focus({ preventScroll: true });
     expanded?.fold();
   }
+  const leave = expanded ? fold : up;
+  const described = useId();
+  useEscape(expanded ? undefined : up);
   return (
     <div
       className="km-plane"
       role="group"
       aria-label="Evidence and connections"
+      aria-describedby={words && described}
       ref={plane}
-      onClick={expanded && ((e) => !(e.target as Element).closest("button, .km-group") && fold())}
+      onClick={leave && ((e) => !(e.target as Element).closest("button, .km-group") && leave())}
     >
+      {words && <p className="sr-only" id={described}>{words}</p>}
       <div className="km-stage">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {edges.map(({ child: c, parent: p }) => (

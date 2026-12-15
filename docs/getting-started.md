@@ -25,9 +25,9 @@ The [project skill](../integrations/skills/rehearsal/SKILL.md) needs no separate
 
 ### Explore the knowledge map
 
-Ask **“Open the Rehearsal knowledge map with sample data”** or run `./start map`. Select **Walk through** to follow the original exchange, the model’s assumptions, and the simulated results. Choose **Open a run** to see one possible path.
+Ask **“Open the Rehearsal knowledge map with sample data”** or run `./start map`. It opens on Maya. Select **Walk through** to follow the original exchange, the model’s assumptions, and the simulated results. Choose **Open a run** to see one possible path.
 
-Choose a person, project or other entity on the map to see everything attached to it, by type, with the total of each. **Show all** lists the rest. Press Escape or click the background to fold it.
+**World** opens on the whole map, with one circle for each kind of thing you track. A circle with more inside is larger. Choose one to see its entities. Those faded at the edge belong to other groups and link into this one. Choose an entity to see everything attached to it, by type, with the total of each. **Show all** lists the rest. Press Escape or click the background to go up one level, or use the path above the map, such as **Map › person › Maya**. The search finds groups, entities and topics.
 
 [![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 

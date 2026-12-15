@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { searchFor } from "./walk";
 
 const root = join(import.meta.dirname, "../..");
 const bin = process.env.REHEARSAL_BIN || join(root, "target/debug/rehearsal");
@@ -88,6 +89,7 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await page.getByRole("link", { name: "World", exact: true }).click();
     const map = page.getByRole("region", { name: "Knowledge map" });
     const detail = map.getByRole("region", { name: "Selected context" });
+    await searchFor(page, "Cedar Ridge");
     await expect(map).toContainText("North Relay");
     const delay = map.getByRole("button", { name: /^Show Adds delay.*North Relay/ });
     await delay.click();
@@ -95,6 +97,7 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await expect(map.locator(".km-group")).toHaveCount(0);
     await expect(detail).toContainText("medium");
     await expect(detail).toContainText(/assumption/i);
+    await expect(detail.getByRole("region", { name: "About North Relay" })).toBeVisible();
     await show(map, "context");
 
     await page.getByRole("link", { name: "Methods", exact: true }).click();

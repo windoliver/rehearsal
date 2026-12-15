@@ -43,7 +43,7 @@
 }
 .km-quiet-list button:hover { border-color: var(--accent); color: var(--accent); }
 .km-quiet-list small { display: block; }
-.km-pin[data-quiet] .km-dot, .wg [data-quiet] .wn { opacity: .5; }
+.km-pin[data-quiet] .km-dot { opacity: .5; }
 .km-pin[data-quiet] { background: var(--paper); border-radius: 50%; }
 .km-pin[data-quiet] .km-label { color: var(--ink-2); border-style: dashed; }
 .km-label small { display: block; font: 400 var(--t-xs)/1.3 var(--f-body); }

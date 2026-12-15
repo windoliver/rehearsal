@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { shotTheme } from "./shotTheme";
 import { checkAgentLinks } from "./agentLinks";
+import { searchFor } from "./walk";
 
 const run = promisify(execFile);
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -397,6 +398,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(graph.locator(".relation-list")).toContainText("Maya → Cedar · Reviews");
     await expect(graph).toContainText("Cedar Mill");
     await expect(graph).toContainText("Adds delay");
+    await searchFor(page, "Maya");
     await graph.getByRole("button", { name: /Recorded choice/ }).click({timeout: 4000});
     await expect(graph.getByRole("region",{name:"Selected context"})).toContainText(/send them the message now/i);
     await expect(graph.getByRole("link",{name:"Open Ledger"})).toHaveAttribute("href","/ledger");
@@ -610,7 +612,7 @@ const finishJobs = (page: Page) => page.evaluate(() => window.dispatchEvent(new 
 test("the knowledge map walks from a dated message to a statement, model link and live decision", async ({ page, seen }) => {
   await hearJobs(page);
   await withLauncher(page, "map", async () => {
-    await expect(page).toHaveURL(/\/world$/);
+    await expect(page).toHaveURL(/\/world\?focus=maya$/);
     // #169. The demo was all added today, so nothing in it is quiet yet. Show the two with no
     // record as they will be after 60 days, to see that hiding them changes no run.
     await page.route((url) => url.pathname === "/view/world", async (route) => {
@@ -1278,8 +1280,10 @@ test("a missing subject in a populated World never falls back to Maya", async ({
     await page.goto(new URL("/world?focus=missing-card",page.url()).href);
     await expect(page.getByText("This card is unavailable.",{exact:false})).toBeVisible();
     await expect(page.locator(".km-open")).toHaveCount(0);
+    // The map opens on its groups (#164).
     await page.getByRole("link",{name:"Open map",exact:true}).click();
-    await expect(page.locator(".km-open")).toContainText("Maya");
+    await expect(page.getByRole("region",{name:"Map",exact:true}).getByRole("link",{name:/^person, /})).toBeVisible();
+    await expect(page.locator(".km-open")).toHaveCount(0);
   });
 });
 

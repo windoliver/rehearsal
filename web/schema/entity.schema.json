@@ -548,16 +548,6 @@
           "$ref": "#/definitions/Text",
           "description": "The id of its group."
         },
-        "col": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid column, from 0."
-        },
-        "row": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Grid row, from 0."
-        },
         "scored": {
           "type": "boolean",
           "description": "Scored or exact (solid), or assumed and not scored yet (dashed)."
@@ -607,8 +597,6 @@
         "name",
         "kind",
         "group",
-        "col",
-        "row",
         "scored",
         "local",
         "state",

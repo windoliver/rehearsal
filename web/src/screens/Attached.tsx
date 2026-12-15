@@ -8,6 +8,7 @@ import { served, useView, variant, type ViewState } from "../data/source";
 import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
 import { Pager, partName, Statements } from "./EntityDetails";
+import { useEscape } from "./MapLevels";
 import { isTime, range, sentence } from "./decision/shared";
 import { useDrawn } from "./links";
 import { moneyRange } from "../parts/money";
@@ -47,8 +48,8 @@ interface Row {
   body: ReactNode;
 }
 
-const itemId = (kind: Kind, ...key: unknown[]) => ["item", kind, ...key].join("|");
-const allId = (kind: Kind) => "all|" + kind;
+export const itemId = (kind: Kind, ...key: unknown[]) => ["item", kind, ...key].join("|");
+export const allId = (kind: Kind) => "all|" + kind;
 
 /** Each item in one line for its card, and in full for the panel beside the map. */
 function rows(g: Attached, bodies: Bodies): Row[] {
@@ -212,15 +213,7 @@ export interface Expanded {
 }
 
 export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear = EDGE }: Expanded & { clear?: number }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      // A field or a dialog has its own use for Escape.
-      const own = e.target instanceof Element && e.target.closest("input, textarea, select, dialog, [role=dialog]");
-      if (e.key === "Escape" && !e.defaultPrevented && !own) fold();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [fold]);
+  useEscape(fold);
   if (groups.status === "loading") return <p className="km-ring-note" role="status">Loading what is attached…</p>;
   if (groups.status === "failed") return <p className="km-ring-note" role="alert">{groups.error}</p>;
   const layout = place(groups.view, clear);

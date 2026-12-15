@@ -147,6 +147,7 @@ if [[ $screen == Ledger || $screen == World ]]; then
   if [[ $screen == World ]]; then page=world; fi
   link="${host%/}/$page?${link#*\?}"
   if [[ ${1:-} == case ]]; then link="$link&focus=one-device"; fi
+  if [[ ${1:-} == map ]]; then link="$link&focus=maya"; fi
 fi
 trap - EXIT
 printf 'Data folder: %s\nStop with: %q --data %q down\n' "$data" "$bin" "$data"

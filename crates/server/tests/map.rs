@@ -370,7 +370,7 @@ fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
         (names.collect::<Vec<_>>(), groups, scores, first)
     };
     let (names, _, [north, south, pump], first) = read("map-untuned", &plain);
-    assert_eq!(names, ["pump", "tank", "berth", "office"]);
+    assert_eq!(names, ["berth", "office", "tank", "pump"]);
     assert!(
         north > 0 && north == south && south == pump,
         "every link counts"
@@ -379,7 +379,7 @@ fn a_pack_says_its_groups_its_dependencies_and_which_attributes_lead() {
 
     let tuned = [&plain[..], &[TUNED]].concat();
     let (names, groups, [north, south, pump], first) = read("map-tuned", &tuned);
-    assert_eq!(names, ["The waterfront", "pump", "tank"]);
+    assert_eq!(names, ["The waterfront", "tank", "pump"]);
     assert_eq!(groups[0]["kinds"], json!(["berth", "office"]));
     assert_eq!(groups[0]["entities"], 3);
     assert!(
@@ -1477,7 +1477,6 @@ fn a_drafted_link_is_assumed_until_you_confirm_or_ignore_it() {
     let one = links(&map, "maya", "dan");
     assert_eq!(one.len(), 1, "{one:?}");
     assert_eq!(one[0]["known"], "confirmed");
-    assert_ne!(before["description"], map["description"]);
 
     let id = w.draft("pat", "eli", "Trusts", "weak");
     assert_eq!(links(&w.map(), "pat", "eli")[0]["known"], "assumed");
@@ -2114,6 +2113,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
     let mut files = vec![
         repo("web/src/screens/EntityDetails.tsx"),
         repo("web/src/screens/KnowledgeMap.tsx"),
+        repo("web/src/screens/MapLevels.tsx"),
         repo("web/src/screens/Attached.tsx"),
         repo("web/src/screens/links.tsx"),
         repo("web/src/view/map.ts"),
@@ -2136,6 +2136,233 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         }
     }
     assert!(named.is_empty(), "a pack's words: {named:#?}");
+}
+
+// ---------------------------------------------------------------------------
+// Issue 164: the whole map in levels. Each entity has a place in its group, and each
+// group one on the map
+
+fn group<'m>(map: &'m Value, id: &str) -> &'m Value {
+    let mut groups = map["groups"].as_array().unwrap().iter();
+    groups.find(|g| g["id"] == id).unwrap()
+}
+
+/// The ids in a list of places.
+fn placed(list: &Value) -> Vec<String> {
+    let ids = list.as_array().unwrap().iter();
+    ids.map(|id| id.as_str().unwrap().to_owned()).collect()
+}
+
+impl World {
+    /// Add one entity the way the app stores it, now.
+    fn add(&self, id: &str, kind: &str, keys: &[(&str, &str)]) {
+        let text = |(k, v): &(&str, &str)| ((*k).to_owned(), (*v).to_owned());
+        let entity = Entity {
+            id: id.into(),
+            kind: kind.into(),
+            keys: keys.iter().map(text).collect(),
+            stated: BTreeMap::new(),
+        };
+        let now = self.running.shared().now();
+        self.running.shared().db().put_entity(&entity, now).unwrap();
+    }
+}
+
+/// Sentence 6. Every new id here sorts before the ones already there.
+#[test]
+fn adding_an_entity_moves_no_group_and_no_other_entity() {
+    let ids = people(30);
+    let w = world_of("map-places", &ids);
+    let me = "sam@example.invalid";
+    // Everyone but the first six has a recent message.
+    for (_, address) in &ids[6..] {
+        w.message(LATELY, address, &[me], "Plan");
+    }
+    let first = 24;
+    let before = w.map();
+    assert_eq!(before["caps"]["group"], first);
+    assert_eq!(w.map(), before, "the same world is the same picture");
+    let people = placed(&group(&before, "people/person")["inside"]);
+    assert_eq!(people.len(), 30);
+    let most: BTreeSet<&str> = ids[6..].iter().map(|(id, _)| id.as_str()).collect();
+    let drawn = |all: &[String]| all[..first].iter().cloned().collect::<BTreeSet<_>>();
+    assert!(
+        drawn(&people).iter().all(|id| most.contains(id.as_str())),
+        "the first places are for those that matter most: {people:?}"
+    );
+
+    // One that matters less than those drawn takes the next place.
+    w.add("a-quiet-one", "people/person", &[]);
+    let added = placed(&group(&w.map(), "people/person")["inside"]);
+    assert_eq!(added[..30], people[..]);
+    assert_eq!(added[30], "a-quiet-one");
+
+    // One that matters more takes the place of the one that now matters least.
+    w.add(
+        "a-busy-one",
+        "people/person",
+        &[("email", "busy@example.invalid")],
+    );
+    for _ in 0..3 {
+        w.message(LATELY, "busy@example.invalid", &[me], "Plan");
+    }
+    let busy = placed(&group(&w.map(), "people/person")["inside"]);
+    assert_eq!(busy.len(), 32);
+    let moved: Vec<usize> = (0..31).filter(|n| busy[*n] != added[*n]).collect();
+    assert_eq!(moved.len(), 1, "{busy:?}");
+    assert_eq!(busy[moved[0]], "a-busy-one");
+    assert_eq!(busy[31], added[moved[0]], "only the one it replaced moved");
+    assert!(moved[0] < first);
+    w.running.stop();
+}
+
+#[test]
+fn a_new_group_stands_after_the_others() {
+    let w = World::new(
+        "map-new-group",
+        &["_toy", "people"],
+        &[],
+        &[
+            ("tank-a", "_toy/tank", &[], &[]),
+            ("maya", "people/person", &[], &[]),
+        ],
+    );
+    let names = |map: &Value| {
+        let groups = map["groups"].as_array().unwrap().iter();
+        groups
+            .map(|g| g["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&w.map()), ["_toy/tank", "people/person"]);
+    w.add("a-pump", "_toy/pump", &[]);
+    let map = w.map();
+    assert_eq!(names(&map), ["_toy/tank", "people/person", "_toy/pump"]);
+    assert_eq!(
+        map["description"],
+        "3 groups. tank, 1 entity. person, 1 entity. pump, 1 entity."
+    );
+    w.running.stop();
+}
+
+/// A quiet entity gives its place to an active one, and hiding it moves nobody.
+#[test]
+fn active_entities_take_the_first_places() {
+    let ids = people(26);
+    let w = world_of("map-active-first", &ids);
+    let me = "sam@example.invalid";
+    // Old records for the first 25. Only the last two are active.
+    for (_, address) in &ids[..24] {
+        w.message("2026-09-01T10:00:00Z", address, &[me], "Plan");
+    }
+    let map = w.map();
+    assert_eq!(group(&map, "people/person")["quiet"], 24);
+    let places = placed(&group(&map, "people/person")["inside"]);
+    for id in ["p024", "p025"] {
+        let at = places.iter().position(|p| p == id).unwrap();
+        assert!(at < 24, "{id} is at {at}");
+    }
+    w.running.stop();
+}
+
+/// Sentence 2. A confirmed link has a direction. One seen in records has none, so each end
+/// is at the edge of the other's group, also when the record names a crowd.
+#[test]
+fn a_group_lists_the_entities_of_other_groups_that_link_into_it() {
+    let mut ids = people(13);
+    ids.push(("maya".into(), "maya@example.invalid".into()));
+    let keys: Vec<[(&str, &str); 1]> = ids.iter().map(|(_, a)| [("email", a.as_str())]).collect();
+    let mut things: Vec<Thing> = ids
+        .iter()
+        .zip(&keys)
+        .map(|((id, _), k)| (id.as_str(), "people/person", &k[..], &[][..]))
+        .collect();
+    things.push(("tank-a", "_toy/tank", &[], &[]));
+    things.push(("pump-1", "_toy/pump", &[], &[]));
+    things.push(("pump-2", "_toy/pump", &[], &[]));
+    things.push((
+        "kestrel",
+        "delivery/supplier",
+        &[("supplier_id", "orders@kestrel.invalid")],
+        &[],
+    ));
+    let w = World::new("map-edges", &["_toy", "people", "delivery"], &[], &things);
+    let r = Relation {
+        kind: "_toy/fed_by".into(),
+        from: "tank-a".into(),
+        to: "pump-1".into(),
+        since: t("2026-10-01T00:00:00Z"),
+        until: None,
+    };
+    w.running.shared().db().put_relation(&r, t(ADDED)).unwrap();
+    let me = "sam@example.invalid";
+    let all: Vec<&str> = ids[..13].iter().map(|(_, a)| a.as_str()).collect();
+    w.message(
+        LATELY,
+        "orders@kestrel.invalid",
+        &[&all[..], &[me]].concat(),
+        "All",
+    );
+    let map = w.map();
+    let outside = |id: &str| placed(&group(&map, id)["outside"]);
+    assert_eq!(outside("_toy/pump"), ["tank-a"], "the tank links to a pump");
+    assert_eq!(outside("_toy/tank"), [""; 0], "no pump links to the tank");
+    assert_eq!(outside("people/person"), ["kestrel"]);
+    assert_eq!(map["links"].as_array().unwrap().len(), 1, "a crowd");
+    let seen = outside("delivery/supplier");
+    assert_eq!(seen.len(), 13, "nobody is left out: {seen:?}");
+    assert!(!seen.contains(&"maya".to_owned()), "she is on no record");
+    assert_eq!(map["caps"]["outside"], 8);
+    // The map draws a link you have not confirmed yet, so its other end is there too.
+    w.draft("pump-2", "tank-a", "Fills", "weak");
+    assert_eq!(placed(&group(&w.map(), "_toy/tank")["outside"]), ["pump-2"]);
+    w.running.stop();
+}
+
+/// Sentence 7. A topic leads to the entity with most of its records.
+#[test]
+fn a_topic_is_found_by_its_words_with_the_entity_it_is_most_about() {
+    let ids = people(2);
+    let w = world_of("map-topics", &ids);
+    let me = "sam@example.invalid";
+    let (first, second) = (ids[0].1.as_str(), ids[1].1.as_str());
+    w.message(LATELY, first, &[me], "Harbour lights");
+    for _ in 0..2 {
+        w.message(LATELY, second, &[me], "Harbour lights");
+    }
+    w.message(LATELY, first, &[me], "Lights");
+    let find = |words: &str| {
+        let path = format!("/view/world/topics?words={words}");
+        let (code, v) = send_json(w.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{path} {v}");
+        v["data"].clone()
+    };
+    let found = find("lights%20HARBOUR");
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["words"], "lights HARBOUR");
+    let entity = json!({"id":"p001","name":"p001","kind":"person"});
+    assert_eq!(
+        found["items"],
+        json!([{"name":"Harbour lights","records":2,"entity":entity}])
+    );
+    let topics = w.card("p001")["topics"].clone();
+    assert_eq!(topics, json!([{"name":"Harbour lights","count":2}]));
+    let both = find("lights");
+    let names: Vec<&Value> = both["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| &t["name"])
+        .collect();
+    assert_eq!(names, ["Lights", "Harbour lights"], "the exact name first");
+    assert_eq!(find("boat")["total"], 0);
+    let none = send_json(
+        w.running.info(),
+        "GET",
+        "/view/world/topics?words=%20",
+        &Value::Null,
+    );
+    assert_eq!(none.0, 400, "{}", none.1);
+    w.running.stop();
 }
 
 // ---------------------------------------------------------------------------
@@ -2196,7 +2423,7 @@ fn what_is_attached_to_an_entity_lists_the_links_a_filter_draws() {
 
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_five_of_the_model_has_this_shape() {
+fn version_six_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -2234,7 +2461,7 @@ fn version_five_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        5,
+        6,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -2278,7 +2505,9 @@ fn version_five_of_the_model_has_this_shape() {
                 "attached",
                 "contacts",
                 "crowd",
+                "group",
                 "links",
+                "outside",
                 "page",
                 "pairs",
                 "places",
@@ -2292,14 +2521,14 @@ fn version_five_of_the_model_has_this_shape() {
         (
             "group",
             vec![
-                "about", "active", "entities", "id", "kinds", "name", "quiet",
+                "about", "active", "entities", "id", "inside", "kinds", "name", "outside", "quiet",
             ],
         ),
         (
             "node",
             vec![
-                "col", "group", "id", "kind", "last", "local", "name", "row", "score", "scored",
-                "since", "sources", "state", "totals",
+                "group", "id", "kind", "last", "local", "name", "score", "scored", "since",
+                "sources", "state", "totals",
             ],
         ),
         (

@@ -97,7 +97,6 @@ h1, h2, h3 { margin: 0; }
   .state-loading i { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .55; } }
 }
-.wg-scroll { overflow-x: auto; }
 
 /* Keep the cue in reach even partway down a long Ledger page. */
 .tbl-tools { display: flex; align-items: center; gap: var(--sp-3); position: sticky; top: 0; z-index: 2; background: var(--surface); border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 1px solid var(--rule); padding: var(--sp-3) var(--sp-5); }
@@ -335,21 +334,6 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .chips { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; }
 
 /* ---------- world ---------- */
-.wg { display: block; width: 100%; min-width: 640px; height: auto; }
-.wg .wn { fill: var(--surface); stroke: var(--rule-2); stroke-width: 1; }
-.wg .wn-a { fill: var(--accent-wash); stroke: var(--accent); stroke-width: 1.25; }
-.wg .wn-d { stroke: var(--ink-2); stroke-dasharray: 4 3; }
-.wg .wt { font: 600 12.5px var(--f-body); fill: var(--ink); }
-.wg .wk { font: 400 10px var(--f-mono); fill: var(--ink-2); }
-.wg .wl { font: 400 11px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3; }
-.wg .we { stroke: var(--ink-2); stroke-width: 1.1; fill: none; }
-.wg [data-known="assumed"] .we { stroke-dasharray: 4 3; }
-.wg .we-hit { stroke: transparent; stroke-width: 16; fill: none; }
-.wg g[role="button"] { cursor: pointer; }
-.wg g[role="button"]:is(:hover,:focus-visible,[aria-pressed="true"]) .we { stroke: var(--accent); }
-.wg g[role="button"]:focus-visible { outline: none; }
-.wg g[role="button"]:focus-visible .we-hit { stroke: color-mix(in srgb, var(--accent) 30%, transparent); }
-.wg .wa { fill: var(--ink-2); }
 .draft { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 9px var(--sp-7); margin: var(--sp-7) 0 0; padding-top: var(--sp-6); border-top: 1px solid var(--rule); font-size: var(--t-sm); }
 .draft dt { font: 500 var(--t-xs)/1.7 var(--f-mono); color: var(--ink-2); }
 .draft dd { margin: 0; }
@@ -494,8 +478,6 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .review { margin: 0; font-size: var(--t-sm); }
 .review dt { color: var(--ink-2); margin-top: var(--sp-4); }
 .review dd { margin: 0; font-weight: 500; }
-.wg a[href] { cursor: pointer; }
-.wg a[href]:is(:hover,:focus) rect { stroke: var(--accent); fill: var(--accent-wash); }
 .klist .hygiene { color: var(--accent); }
 .kind-attributes { grid-column: 1 / -1; font-size: var(--t-sm); }
 .kind-attributes summary, .beliefs summary { cursor: pointer; color: var(--accent); }
