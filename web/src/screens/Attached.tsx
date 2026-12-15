@@ -1,7 +1,7 @@
 // What is attached to one entity, drawn around it by type (#165). The server counts and
 // orders every type and sends the first few. A number on this screen is always one of its
 // totals, never the length of a list that was cut.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import { date, day, plain } from "../time";
 import { served, useView, variant, type ViewState } from "../data/source";
@@ -9,6 +9,7 @@ import type { Attached, Linked, OpenQuestion } from "../view";
 import { linkLabel, recordName, shortLabel } from "./Connections";
 import { Pager, partName, Statements } from "./EntityDetails";
 import { isTime, range, sentence } from "./decision/shared";
+import { useDrawn } from "./links";
 import { moneyRange } from "../parts/money";
 
 export type Kind = Attached["type"];
@@ -83,7 +84,7 @@ function rows(g: Attached, bodies: Bodies): Row[] {
         tone: l.known === "observed" ? "fact" : "model",
         symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
         label: shortLabel(l.name),
-        note: linkLabel(l),
+        note: (l.known === "assumed" ? "Draft · " : "") + linkLabel(l),
         body: bodies.link(l),
       }));
     case "topics":
@@ -290,7 +291,8 @@ export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear
 /** Everything of one type, a page at a time, from the same view as the card. */
 function All({ entity, group, per, bodies }: { entity: string; group: Attached; per: number; bodies: Bodies }) {
   const [page, go] = useState(1);
-  const query = useCallback(() => "?page=" + page, [page]);
+  // The links are those the map's filters draw.
+  const query = useDrawn("page=" + page);
   const state = useView<Attached>(`entity/${encodeURIComponent(entity)}/attached/${group.type}`, undefined, variant(), query);
   const current = state.status === "ready" && visibleGroup(state.view, bodies.showQuiet);
   const heading = useRef<HTMLHeadingElement>(null);

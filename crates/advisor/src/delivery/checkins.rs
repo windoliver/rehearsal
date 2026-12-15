@@ -12,8 +12,9 @@
 //! - a pack's trigger that raises a check-in, one open check-in per trigger and subject;
 //! - before a meeting on your calendar, in the batch before it starts: what is open with
 //!   each person in it ([`super::meetings`], #136).
-//! - a coding-agent session whose last turn asks you to decide or approve, and has waited
-//!   past [`SESSION_WAITS`] (issue 135): one check-in per question, which quotes it and
+//! - a coding-agent session whose last turn asks you to decide or approve, in its closing
+//!   message or through its question tool (#236), and has waited past [`SESSION_WAITS`]
+//!   (issue 135): one check-in per question, which quotes it and
 //!   names the session. You answer in the session; that closes it.
 //!
 //! When no record can show a result, a check-in asks one question with fixed answers.
@@ -984,7 +985,8 @@ impl Delivery<'_> {
 // ---------------------------------------------------------------------------
 // Coding-agent sessions. Their records come from the session importer of `sources`,
 // which marks each with the `agent` it was with and, on a closing message that asks you
-// to decide or approve, the question in `asks`.
+// to decide or approve or a question asked through the agent's question tool (#236), the
+// question in `asks`.
 
 fn text<'e>(e: &'e Event, name: &str) -> Option<&'e str> {
     e.fields

@@ -1,20 +1,21 @@
 import { StoryButton } from "../stage/Stage";
-import { ledgerStory, ledgerValue } from "../stage/story";
+import { ledgerStory } from "../stage/story";
 import { Calibration } from "./Calibration";
 import { SpotCheck } from "./decision/Library";
-import { Component, useCallback, useState, type ReactNode } from "react";
-import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said, ScoredRow } from "../view";
+import { Component, useCallback, useRef, useState, type ReactNode } from "react";
+import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
+import { useLocation } from "../app/router";
 import { Btn, Buttons, Head } from "../app/common";
 import { date } from "../time";
 import { Card, Panel } from "../parts/Panel";
-import { StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
 import { Rich } from "../parts/Rich";
-import { currencyFormat, moneyRange } from "../parts/money";
+import { moneyRange } from "../parts/money";
 import { isTime, range } from "./decision/shared";
+import { Result, settled } from "./Outcome";
 
 /** What a forecast said, in its answer shape: a probability, or a range. A time is in words. */
 function said(s: Said) {
@@ -22,23 +23,6 @@ function said(s: Said) {
   if (s.shape === "decimal") return moneyRange(s.lo, s.hi, s.unit);
   if (isTime(s.unit)) return range(s.lo, s.hi, s.unit);
   return s.lo === s.hi ? `${s.lo} ${s.unit}` : `${s.lo} to ${s.hi} ${s.unit}`;
-}
-
-/** A scored row's words, with a forecast of money written in its currency's format. */
-function settled(r: ScoredRow) {
-  const { money, outcome, score, baseline } = r;
-  if (!money) return {
-    outcome: ledgerValue(r.said, outcome),
-    score: ledgerValue(r.said, score),
-    baseline: baseline && ledgerValue(r.said, baseline),
-  };
-  const write = currencyFormat(money.unit);
-  return {
-    outcome: write(money.outcome),
-    score: money.score ? write(money.score) : score,
-    measures: money.score && "weighted miss, lower is better",
-    baseline: money.best && `best baseline ${write(money.best.score)} (${money.best.name})`,
-  };
 }
 
 function emptyForecasts(guide?: ForecastGuidance): string {
@@ -63,30 +47,6 @@ function emptyForecasts(guide?: ForecastGuidance): string {
   }
   const known = setup === "available" ? "A recipient matches the current setup." : "Sent messages recognized.";
   return `${known} The stored records don’t show why no live forecast opened. Review your sources and their scope.`;
-}
-
-function Result({ r }: { r: LedgerRow }) {
-  if (r.result === "open") return <StateBadge badge={{ text: "Open", tone: "neutral" }} />;
-  if (r.result === "void") return <span className="src">{r.reason}</span>;
-  const mark =
-    r.result === "yes" ? (
-      <svg viewBox="0 0 14 14" aria-hidden="true">
-        <path className="yes" d="M2.5 7.5l3 3 6-7" />
-      </svg>
-    ) : r.result === "no" ? (
-      <svg viewBox="0 0 14 14" aria-hidden="true">
-        <path className="no" d="M3 3l8 8M11 3l-8 8" />
-      </svg>
-    ) : null;
-  return (
-    <>
-      <span className="res">
-        {mark}
-        {settled(r).outcome}
-      </span>
-      {r.outcomeNote && <small><Rich value={r.outcomeNote} /></small>}
-    </>
-  );
 }
 
 type Go = (through?: number) => void;
@@ -159,8 +119,18 @@ class KeepPosition extends Component<{ through?: number; children: ReactNode }> 
   }
 }
 
-export function ForecastTable({ data, through, go }: { data: Forecasts; through?: number; go: Go }) {
+/** `row` is the forecast an address asks for, by its place in the Ledger. A row's key starts with it. */
+export function ForecastTable({ data, through, row, go }: { data: Forecasts; through?: number; row?: string | null; go: Go }) {
   const { rows, page } = data.page ? data : fixturePage(data.rows, through);
+  const asked = row ? rows.findIndex((r) => r.rowKey?.startsWith(row + ".")) : -1;
+  // Go to it once. After that the reader moves the page.
+  const found = useRef(false);
+  const find = useCallback((tr: HTMLTableRowElement | null) => {
+    if (!tr || found.current) return;
+    found.current = true;
+    tr.scrollIntoView({ block: "center" });
+    tr.focus({ preventScroll: true });
+  }, []);
   const pages = page && (page.total > page.size || page.through < page.total) ? page : null;
   return (
     <KeepPosition through={page?.through}>
@@ -171,7 +141,8 @@ export function ForecastTable({ data, through, go }: { data: Forecasts; through?
           const scored = r.result !== "open" && r.result !== "void";
           const words = scored ? settled(r) : undefined;
           return (
-            <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}>
+            <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}
+              {...(i === asked && { ref: find, tabIndex: -1, "aria-current": true })}>
               <td>
                 {r.text}
                 {r.context && <span className="src"> {r.context}</span>}
@@ -203,7 +174,11 @@ export function ForecastTable({ data, through, go }: { data: Forecasts; through?
 }
 
 export function Ledger({ which }: { which: string }) {
-  const [request, setRequest] = useState<{ through?: number }>({});
+  const asked = new URLSearchParams(useLocation().search);
+  const [request, setRequest] = useState<{ through?: number }>(() => {
+    const through = Number(asked.get("through"));
+    return Number.isSafeInteger(through) && through > 0 ? { through } : {};
+  });
   const go: Go = (through) => setRequest({ through });
   const query = useCallback((last?: LedgerView) => {
     const panel = last?.panels.forecasts;
@@ -271,7 +246,7 @@ export function Ledger({ which }: { which: string }) {
         >
           {(d) => (
             <>
-              <ForecastTable data={d} through={request.through} go={go} />
+              <ForecastTable data={d} through={request.through} row={asked.get("row")} go={go} />
               {guide?.state === "awaitingReply" && (
                 <p className="panel-f src" style={{ margin: 0 }}>
                   Waiting for a reply. When you have newer mail, add it in Sources to check for a response.

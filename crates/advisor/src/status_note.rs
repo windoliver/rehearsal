@@ -86,13 +86,13 @@ pub struct Line {
 }
 
 impl Line {
-    /// Within a part: what is next by its date, undated last; the rest oldest first.
-    fn key(&self) -> (Part, Time, &str) {
+    /// Within a part: what is next by its date, undated last; otherwise oldest first.
+    fn key(&self) -> (Part, Time, Time, &str) {
         let when = match self.part {
             Part::Next => self.due.unwrap_or(Time::LATEST),
             _ => self.at,
         };
-        (self.part, when, &self.text)
+        (self.part, when, self.at, &self.text)
     }
 }
 
@@ -126,7 +126,8 @@ pub fn order(limit: usize) -> String {
     format!(
         "Grouped by the project each line's record names, the project with the latest \
          record first; lines that name no one project come last, under \u{201c}{OTHER}\u{201d}. \
-         In each: landed, waiting, decided, next; next by its date, the rest oldest first. \
+         In each: landed, waiting, decided, next; next by its date, then those with no date, \
+         oldest first; the rest oldest first. \
          At most {limit} lines; past that, the last in this order are left out."
     )
 }

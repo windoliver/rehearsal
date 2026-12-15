@@ -114,6 +114,12 @@ impl Drafted {
     }
 }
 
+/// Whether a choice puts a message to them: it injects a pack's `message` or `question`.
+pub fn writes_to_them(c: &ChoiceTemplate) -> bool {
+    matches!(&c.change, Change::Inject(events)
+        if events.iter().any(|e| matches!(e.event.as_str().rsplit('/').next(), Some("message" | "question"))))
+}
+
 /// Whether a choice template asks the subject first: it injects an event of a pack's
 /// `question` type.
 pub fn asks_first(c: &ChoiceTemplate) -> bool {

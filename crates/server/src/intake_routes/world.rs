@@ -1,6 +1,6 @@
 //! The World graph, the kind list, record counts and the intake panel.
 use crate::remember::Door;
-use crate::{Shared, views::Panel};
+use crate::{Shared, map::filter::Filter, views::Panel};
 use anyhow::Result;
 use intake::{Intake, Mode, questions};
 use kernel::nouns::Time;
@@ -20,10 +20,11 @@ pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::D
     }
 }
 
-pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>) -> Result<Value> {
+pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> Result<Value> {
     let db = s.db();
     let records = i.records()?;
-    let model = crate::map::read(s, i, &records)?;
+    let mut model = crate::map::read(s, i, &records)?;
+    model.draw(i, filter);
     let leads = model.discover(s, i)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();

@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 4,
+        "version": 6,
         "description": "Ten entities of six kinds. You report to Maya, own the Atlas project and are tenant of a lease. Priya is product manager of Atlas. Atlas depends on the Storage team, which Daniel leads. The vendor Northwind supplies Atlas and is paid from the Ops budget account. The Checking account pays the lease.",
         "start": "maya",
         "caps": {
@@ -376,101 +376,139 @@
             "to": "maya",
             "kind": "reports to",
             "label": "reports to",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "priya",
             "to": "atlas",
             "kind": "PM of",
             "label": "PM of",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "ops",
             "to": "northwind",
             "kind": "pays",
             "label": "pays",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "you",
             "to": "lease",
             "kind": "tenant of",
             "label": "tenant of",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "you",
             "to": "atlas",
             "kind": "owns",
             "label": "owns",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "northwind",
             "to": "atlas",
             "kind": "supplies",
             "label": "supplies",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "checking",
             "to": "lease",
             "kind": "pays",
             "label": "pays",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "atlas",
             "to": "storage",
             "kind": "depends on",
             "label": "depends on",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           },
           {
             "from": "daniel",
             "to": "storage",
             "kind": "leads",
             "label": "leads",
+            "about": "",
             "known": "confirmed",
             "direction": null,
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
-            "records": 0
+            "records": 0,
+            "common": null,
+            "drawn": true
           }
         ],
+        "relations": [
+          "PM of",
+          "depends on",
+          "leads",
+          "owns",
+          "pays",
+          "reports to",
+          "supplies",
+          "tenant of"
+        ],
+        "hidden": 0,
         "unlisted": 0,
         "contacts": []
       }
@@ -649,6 +687,11 @@
             "items": []
           },
           "much_depends": {
+            "total": 0,
+            "first": 3,
+            "items": []
+          },
+          "should_talk": {
             "total": 0,
             "first": 3,
             "items": []

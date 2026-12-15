@@ -16,13 +16,18 @@
 //!   `people/team_replied`, whether or not you model who sent it. It names the asks it
 //!   answers.
 //!
-//! A message a machine sent is not read for an ask (issue #128), until you say its sender
-//! is a person, and is never a team's reply.
+//! A message a machine sent is not read for an ask (issue #128) and is none of these
+//! events: an automatic reply is no reply and no answer (issue #234). Either changes once
+//! you say its sender is a person. A list marks every message it carries as automatic, a
+//! person's too, so for the two events about a team that mark alone says nothing.
 //!
 //! A conversation is a thread and every thread above it, as the reply observer follows
 //! them. When either message names no thread, any message to the person, or from them, is
 //! taken instead, and for a team the next one in its channel or to its address. You are
 //! the account each record was read for, and the sender of each message you wrote.
+//!
+//! A message older than an item's review date when it is first read is not read for an ask
+//! either (issue #235): a first import of old mail lists and raises nothing.
 //!
 //! An ask is found by the rule in [`rule`], or, in a message the rule found none in, by a
 //! model through the gateway ([`Recognise`]). The pass never calls a model: the server's
@@ -418,6 +423,11 @@ impl Advisor<'_> {
             if automated.is(e) || self.person_sending(e, &handles).is_none() {
                 continue;
             }
+            // Its ask would be past its review date, which ends an item with no date: old
+            // mail read for the first time asks nothing of you now (issue #235).
+            if now >= e.at.plus(commitments::REVIEW_AFTER) {
+                continue;
+            }
             let before = known.get(e.id.as_str());
             let waits_for_model =
                 before.is_some_and(|r| r.how == "rule" && !r.found && r.tries < TRIES);
@@ -544,6 +554,8 @@ impl Advisor<'_> {
             mine: bool,
             from: Option<EntityId>,
             to: Vec<EntityId>,
+            /// A list's mark calls it automatic.
+            listed: bool,
             /// It is in a team's channel: said to the team, and to no one it mentions.
             in_channel: bool,
             /// The teams it reaches, by channel or address.
@@ -562,6 +574,7 @@ impl Advisor<'_> {
         let you = You::of(messages.iter().copied());
         let ms: Vec<M> = messages
             .into_iter()
+            .filter(|e| !by_machine(e, automated))
             .map(|e| {
                 let mut reached = if teams {
                     self.teams_of_channel(e)
@@ -573,15 +586,18 @@ impl Advisor<'_> {
                     let to = recipients(e);
                     reached.extend(to.iter().filter_map(|h| addresses.get(h)).cloned());
                 }
+                // Marked by its list alone: an ask to a team or its reply, and no more.
+                let listed = automated.is(e);
                 M {
                     e,
                     mine: is_from_self(e),
-                    from: self.person_sending(e, &handles),
-                    to: if is_from_self(e) {
+                    from: self.person_sending(e, &handles).filter(|_| !listed),
+                    to: if is_from_self(e) && !listed {
                         self.people_to(e, &handles)
                     } else {
                         Vec::new()
                     },
+                    listed,
                     in_channel,
                     teams: reached,
                     conversation: conversation(e, &lines).into_iter().collect(),
@@ -637,7 +653,7 @@ impl Advisor<'_> {
                 let mut answers = Vec::new();
                 for (p, asks) in &mut open {
                     let before = asks.len();
-                    asks.retain(|&x| !together(&ms[x], m, m.to.contains(p)));
+                    asks.retain(|&x| m.listed || !together(&ms[x], m, m.to.contains(p)));
                     if asks.len() < before {
                         answers.push(p.clone());
                     }
@@ -662,7 +678,6 @@ impl Advisor<'_> {
             }
             // Only a message to a team, or in a thread you asked one in, can be its reply.
             if (!m.teams.is_empty() || m.conversation.iter().any(|c| threads.contains(c)))
-                && !by_machine(m.e, automated)
                 && !text(m.e, "sender_id").is_some_and(|s| you.is(s))
             {
                 let mut replied = Vec::new();

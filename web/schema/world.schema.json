@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 4,
+          "const": 6,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -218,12 +218,24 @@
           "items": {
             "$ref": "#/definitions/GraphLink"
           },
-          "description": "Every confirmed link, then the pairs with the most records together."
+          "description": "Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common."
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Text"
+          },
+          "description": "The kinds of link there are, for a filter to name."
+        },
+        "hidden": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Links the filters in the address leave undrawn, in `links` or not."
         },
         "unlisted": {
           "type": "number",
           "minimum": 0,
-          "description": "The other pairs seen together. The card of each end still lists them."
+          "description": "The other pairs seen in records. The card of each end still lists them."
         },
         "contacts": {
           "type": "array",
@@ -241,6 +253,8 @@
         "groups",
         "nodes",
         "links",
+        "relations",
+        "hidden",
         "unlisted",
         "contacts"
       ],
@@ -296,12 +310,12 @@
         "crowd": {
           "type": "number",
           "minimum": 0,
-          "description": "The most entities on one record that links each pair of them."
+          "description": "The most entities on one record, or with one thing in common, that links each pair of them."
         },
         "pairs": {
           "type": "number",
           "minimum": 0,
-          "description": "Pairs seen together in `links`."
+          "description": "Pairs seen in records in `links`."
         }
       },
       "required": [
@@ -537,6 +551,10 @@
           "$ref": "#/definitions/Text",
           "description": "The link in words."
         },
+        "about": {
+          "type": "string",
+          "description": "What a link of this kind means."
+        },
         "known": {
           "$ref": "#/definitions/Known"
         },
@@ -552,25 +570,38 @@
           ]
         },
         "strength": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "weak",
-            "medium",
-            "strong",
-            null
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Strength"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "since": {
           "$ref": "#/definitions/Text",
-          "description": "When it began: the time you gave, or the first record with both."
+          "description": "When it began: the time you gave, the first record with both, when both were first on what they have in common, or when you drafted it."
         },
         "records": {
           "type": "number",
           "minimum": 0,
           "description": "Records that name both ends."
+        },
+        "common": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Common"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With no record that names both, this is what links them."
+        },
+        "drawn": {
+          "type": "boolean",
+          "description": "The filters in the address keep it. Without any, every link is drawn."
         }
       },
       "required": [
@@ -578,11 +609,14 @@
         "to",
         "kind",
         "label",
+        "about",
         "known",
         "direction",
         "strength",
         "since",
-        "records"
+        "records",
+        "common",
+        "drawn"
       ],
       "additionalProperties": false
     },
@@ -590,9 +624,39 @@
       "type": "string",
       "enum": [
         "confirmed",
-        "observed"
+        "observed",
+        "assumed"
       ],
-      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed. Only confirmed links reach a simulation."
+      "description": "How a link is known. You confirmed it, or both ends are on the same records or their records hold the same thing, and nothing more is claimed, or it is a draft you have neither confirmed nor ignored. Only confirmed links reach a simulation."
+    },
+    "Strength": {
+      "type": "string",
+      "enum": [
+        "weak",
+        "medium",
+        "strong"
+      ],
+      "description": "How strong you said a link is."
+    },
+    "Common": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "In words: \"same channel in 3 records\"."
+        },
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The records that hold it, without those that name both."
+        }
+      },
+      "required": [
+        "label",
+        "records"
+      ],
+      "additionalProperties": false,
+      "description": "What other records of two entities both hold: a file, a link address, a channel or a meeting series."
     },
     "Panel<Kinds>": {
       "anyOf": [
@@ -931,12 +995,16 @@
             },
             "much_depends": {
               "$ref": "#/definitions/LeadList"
+            },
+            "should_talk": {
+              "$ref": "#/definitions/LeadList"
             }
           },
           "required": [
             "missing_link",
             "not_in_world",
-            "much_depends"
+            "much_depends",
+            "should_talk"
           ],
           "additionalProperties": false,
           "description": "Recurring names are in `items`, so `not_in_world` has the subjects and files."
@@ -1060,7 +1128,8 @@
           "enum": [
             "missing_link",
             "not_in_world",
-            "much_depends"
+            "much_depends",
+            "should_talk"
           ]
         },
         "entities": {

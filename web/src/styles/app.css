@@ -260,6 +260,7 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .ask { font-size: var(--t-sm); }
 .ask p { margin: 0 0 var(--sp-4); }
 .ask .actions { gap: var(--sp-3); }
+.confirmed-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- compare ---------- */
 .cmp { width: 100%; min-width: 640px; border-collapse: collapse; font-size: var(--t-sm); table-layout: fixed; }
@@ -343,6 +344,12 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .wg .wk { font: 400 10px var(--f-mono); fill: var(--ink-2); }
 .wg .wl { font: 400 11px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3; }
 .wg .we { stroke: var(--ink-2); stroke-width: 1.1; fill: none; }
+.wg [data-known="assumed"] .we { stroke-dasharray: 4 3; }
+.wg .we-hit { stroke: transparent; stroke-width: 16; fill: none; }
+.wg g[role="button"] { cursor: pointer; }
+.wg g[role="button"]:is(:hover,:focus-visible,[aria-pressed="true"]) .we { stroke: var(--accent); }
+.wg g[role="button"]:focus-visible { outline: none; }
+.wg g[role="button"]:focus-visible .we-hit { stroke: color-mix(in srgb, var(--accent) 30%, transparent); }
 .wg .wa { fill: var(--ink-2); }
 .draft { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 9px var(--sp-7); margin: var(--sp-7) 0 0; padding-top: var(--sp-6); border-top: 1px solid var(--rule); font-size: var(--t-sm); }
 .draft dt { font: 500 var(--t-xs)/1.7 var(--f-mono); color: var(--ink-2); }
@@ -433,6 +440,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 }
 .led th.num, .led td.p { text-align: right; font-variant-numeric: tabular-nums; }
 .led tr.was td { color: var(--ink-2); }
+.led tr[aria-current] td { background: var(--accent-wash); }
+.led tr[aria-current] td:first-child { box-shadow: inset 3px 0 var(--accent); }
 .led td small { display: block; font-weight: 400; color: var(--ink-2); font-size: var(--t-s); margin-top: 3px; }
 .res { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
 .res svg { width: 13px; height: 13px; }

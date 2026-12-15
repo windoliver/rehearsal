@@ -1,0 +1,228 @@
+// Links on the map (#168): the production binary on a fresh folder of invented records.
+// A link says what it is, how it is known and what is behind it. Filters change what is
+// drawn and nothing else, and the address keeps them.
+import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { shotTheme } from "./shotTheme";
+
+const ROOT = join(import.meta.dirname, "..", "..");
+const day = (at: string | Date) => {
+  const d = new Date(at);
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear();
+  return d.getDate() + " " + d.toLocaleDateString("en", { month: "short" }) + year;
+};
+
+function folder() {
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-links-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  return { data, cli, end: () => (cli(["down"]), rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })) };
+}
+
+/** A link you drafted and have not confirmed. */
+const draft = (page: Page, input: { name: string; from: string; to: string; answers: [string, string] }) =>
+  page.evaluate(async (input) => {
+    const body = JSON.stringify({ action: "draft", input: { mode: "link", sentence: "An invented tie.", ...input } });
+    const reply = await fetch("/intake", { method: "POST", headers: { "content-type": "application/json" }, body });
+    if (!reply.ok) throw new Error(await reply.text());
+  }, input);
+
+async function shoot(page: Page, name: string) {
+  if (!process.env.AGENT_SHOTS) return;
+  await page.evaluate(() => document.fonts.ready);
+  for (const theme of ["dark", "light"] as const) {
+    await shotTheme(page, theme);
+    await page.locator('[data-panel="world.graph"]').screenshot({ path: join(ROOT, `web/shots/live/links-${name}-${theme}.png`) });
+  }
+}
+
+test("a link says what it is and how it is known, and the filters in the address say which are drawn", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { cli, end } = folder();
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 19) + "Z";
+  const [maya, tomas, eli] = ["maya", "tomas", "eli"].map((who) => who + "@example.org");
+  const message = (to: string, days: number, subject: string) => ({
+    type: "message", native_id: subject + days, source_ts: at(days), thread_id: subject, sender_id: maya, subject,
+    body_text: "An invented note about the river.", recipients: { to: ["sam@example.com", to], cc: [] }, is_from_self: false,
+  });
+  const person = (name: string, email: string) =>
+    cli(["intake"], [name + " works on the river survey.", "person", name, "I asked " + name + " for a date.", "When a date was asked for",
+      "Replied that afternoon", email, "demo-mail", "yes", ""].join("\n"));
+  const matched = (...filters: string[]) => JSON.parse(cli(["map", "links", "maya", ...filters, "--json"])).matched as number;
+  try {
+    cli(["scope", "add", "demo-mail"]);
+    for (const who of [maya, tomas, eli]) cli(["scope", "allow", "demo-mail", "person", who]);
+    cli(["ingest", "--stdin"], JSON.stringify({
+      source: "demo-mail", account_id: "sam@example.com",
+      records: [message(tomas, 3, "Boats"), message(tomas, 5, "Oars"), ...[2, 4, 6].map((n) => message(eli, n, "Gauges"))],
+    }));
+    person("Maya", maya);
+    person("Tomas", tomas);
+    person("Eli", eli);
+    cli(["intake"], ["Cedar is the survey project.", "thing", "Cedar", "work/project", "A milestone slips", "Maya reviews the draft",
+      "Will it land on time?", "demo-mail", "yes", ""].join("\n"));
+    cli(["intake"], ["Maya reviews what Tomas writes.", "link", "Reviews", "maya", "tomas", "up", "medium", "yes", ""].join("\n"));
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    cli(["set", "endpoints.default", "hosted"]);
+    await draft(page, { name: "Plans", from: "maya", to: "cedar", answers: ["down", "strong"] });
+    // The address keeps the quiet switch (#169) beside the filters.
+    await page.goto(new URL("/world?focus=maya&quiet=1", page.url()).href);
+
+    const map = page.getByRole("region", { name: "Knowledge map" });
+    const detail = map.getByRole("region", { name: "Selected context" });
+    // The link that was chosen, without the others listed under it.
+    const chosen = detail.locator(".km-claim[data-known]").first();
+    const filters = map.getByRole("group", { name: "Links drawn" });
+    const legend = map.getByRole("group", { name: "Legend" });
+    const dashes = (known: string) =>
+      map.locator(`.km-plane line[data-known="${known}"]`).evaluate((el) => getComputedStyle(el).strokeDasharray);
+    const pin = (name: string) => map.locator(".km-pin").and(page.getByRole("button", { name, exact: true }));
+    // An expanded entity lists the links around it that are drawn.
+    const expand = (name: string) => map.locator(".km-pin[aria-expanded]").filter({ hasText: name }).click();
+    const around = (name: string) => map.getByRole("group", { name: "Attached to " + name }).locator('section[aria-label="Links"]');
+
+    // The draft is dashed, and worded as a draft. No record names both its ends.
+    await pin("Assumed · Plans · Cedar").focus();
+    await page.keyboard.press("Enter");
+    await expect(chosen.getByRole("heading", { name: "Maya → Cedar" })).toBeVisible();
+    await expect(chosen).toContainText("Plans · Pushes Cedar down. Strength: strong.");
+    await expect(chosen).toContainText("Assumed, not confirmed · drafted " + day(new Date()));
+    await expect(chosen).toContainText("No record names both.");
+    await expect(chosen).not.toContainText("Confirmed by you");
+    expect(await dashes("assumed")).not.toBe("none");
+    await shoot(page, "draft");
+    await expand("Maya");
+    await expect(around("Maya").locator(".km-row")).toHaveCount(3);
+    await expect(around("Maya").locator(".km-row", { hasText: "Cedar" })).toContainText("Draft · Plans");
+    await page.keyboard.press("Escape");
+
+    // A link seen only in records is never worded as a relation.
+    await page.getByRole("button", { name: "Show shared · Eli" }).or(pin("3 shared records · Eli")).first().click();
+    await expect(chosen.getByRole("heading", { name: "Maya ↔ Eli" })).toBeVisible();
+    await expect(chosen).toContainText("Both are named on the same records. Nothing more is claimed.");
+    await expect(chosen).toContainText("Seen in records, not confirmed as a relation · since " + day(at(6)));
+    await expect(chosen).toContainText("Records that name both · 3");
+    for (const n of [2, 4, 6]) await expect(chosen).toContainText("Received · demo-mail · " + day(at(n)));
+    await expect(chosen).not.toContainText("demo-mail · " + day(at(3)));
+    await expect(chosen).not.toContainText("Confirmed by you");
+    expect(await dashes("observed")).toBe("none");
+    await expect(legend).toHaveText(/Seen in records.*Assumed link/);
+    await expect(legend).not.toContainText("Confirmed link");
+    await expect(filters).not.toContainText("hidden");
+
+    // Hide what was only seen. The confirmed link takes its place, solid.
+    await filters.getByText("Filter links").click();
+    await filters.getByLabel("Seen in records").uncheck();
+    await expect(page).toHaveURL(/focus=maya&quiet=1&known=confirmed%2Cassumed$/);
+    await expect(filters.getByRole("status")).toHaveText("1 link hidden");
+    await expect(legend).toHaveText(/Confirmed link.*Assumed link/);
+    await expect(legend).not.toContainText("Seen in records");
+    await expect(map.locator('.km-plane line[data-known="observed"]')).toHaveCount(0);
+    await expect(map.getByRole("group", { name: "Shared evidence" })).not.toContainText("Eli");
+    await expand("Maya");
+    await expect(around("Maya").locator("header span")).toHaveText("2");
+    await expect(around("Maya").locator(".km-row")).toHaveCount(2);
+    await expect(around("Maya")).not.toContainText("Eli");
+    await page.keyboard.press("Escape");
+    expect(await dashes("confirmed")).toBe("none");
+    await pin("Reviews · Tomas").click();
+    await expect(chosen).toContainText("Reviews · Pushes Tomas up. Strength: medium.");
+    await expect(chosen).toContainText("Confirmed by you · since " + day(new Date()));
+    await expect(chosen).toContainText("Records that name both · 2");
+    for (const n of [3, 5]) await expect(chosen).toContainText("Received · demo-mail · " + day(at(n)));
+    await shoot(page, "filtered");
+
+    // The address keeps the filters through a reload and a walk to the other end.
+    await page.reload();
+    await expect(filters.getByRole("status")).toHaveText("1 link hidden");
+    await pin("Reviews · Tomas").click();
+    await detail.getByRole("button", { name: "Show Tomas" }).click();
+    await expect(page).toHaveURL(/focus=tomas&quiet=1&known=confirmed%2Cassumed$/);
+    await expect(filters.getByRole("status")).toHaveText("1 link hidden");
+    await expect(map.locator('.km-plane line[data-known="confirmed"]')).toHaveCount(1);
+    // Maya, expanded from Tomas's map, is read with the same filters.
+    await expand("Maya");
+    await expect(around("Maya").locator(".km-row")).toHaveCount(2);
+    await expect(around("Maya")).not.toContainText("Eli");
+    await page.keyboard.press("Escape");
+
+    // The other filters, each with the count the terminal gives.
+    const total = matched();
+    expect(total).toBe(3);
+    await filters.getByText("Filter links").click();
+    await filters.getByRole("button", { name: "Reset" }).click();
+    await expect(page).toHaveURL(/focus=tomas&quiet=1$/);
+    await filters.getByLabel("Least strength").selectOption({ label: "Strong" });
+    await expect(filters.getByRole("status")).toHaveText(`${total - matched("--strength", "strong")} links hidden`);
+    await filters.getByRole("button", { name: "Reset" }).click();
+    await filters.getByLabel("Kind of link").selectOption({ label: "Reviews" });
+    await expect(filters.getByRole("status")).toHaveText(`${total - matched("--relation", "Reviews")} links hidden`);
+    await filters.getByRole("button", { name: "Reset" }).click();
+    await filters.getByLabel("Only what touches").selectOption({ label: "Eli" });
+    await expect(page).toHaveURL(/touches=eli$/);
+    await expect(filters.getByRole("status")).toHaveText("2 links hidden");
+    await expect(map.locator(".km-plane line[data-known]")).toHaveCount(0);
+    await page.setViewportSize({ width: 360, height: 810 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  } finally {
+    end();
+  }
+});
+
+test("on the plain map a link opens by keyboard, a draft is dashed and a filter moves nothing", async ({ page }) => {
+  const { data, cli, end } = folder();
+  const thing = (name: string) => ({ mode: "thing", kind: "relay", name, sentence: name + " in the invented survey.",
+    event: "Reports", dependencies: "Weather", prediction: "Will it report?", source: "Site log" });
+  try {
+    const file = join(data, "world.json");
+    writeFileSync(file, JSON.stringify({
+      entities: ["North Relay", "South Relay", "West Relay"].map(thing),
+      links: [{ from: "west-relay", to: "north-relay", label: "Relays to", direction: "up", strength: "weak", sentence: "It passes the signal on." }],
+    }));
+    cli(["intake", "import", file, "--apply"]);
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await draft(page, { name: "Backs up", from: "north-relay", to: "south-relay", answers: ["up", "strong"] });
+    await page.goto(new URL("/world", page.url()).href);
+
+    const graph = page.locator('[data-panel="world.graph"]');
+    const filters = graph.getByRole("group", { name: "Links drawn" });
+    const legend = graph.getByRole("group", { name: "Legend" });
+    const link = (name: string) => graph.locator("svg").getByRole("button", { name });
+    const places = () => graph.locator("svg [data-node]").evaluateAll((all) =>
+      all.map((n) => [n.getAttribute("data-node"), n.querySelector("rect")!.getAttribute("x"), n.querySelector("rect")!.getAttribute("y")]));
+    const dashes = (name: string) => link(name).locator(".we").evaluate((el) => getComputedStyle(el).strokeDasharray);
+
+    expect(await dashes("West Relay → North Relay")).toBe("none");
+    expect(await dashes("North Relay → South Relay")).not.toBe("none");
+    await expect(legend).toHaveText(/Assumed, not scored yet.*Confirmed link.*Assumed link/);
+    await expect(legend).not.toContainText(/Seen in records|Scored or exact|Decision/);
+    await link("North Relay → South Relay").focus();
+    await page.keyboard.press("Enter");
+    const open = graph.locator("[data-link-details]");
+    await expect(open).toContainText("Backs up · Pushes South Relay up. Strength: strong.");
+    await expect(open).toContainText("Assumed, not confirmed · drafted " + day(new Date()));
+    await expect(open).toContainText("No record names both.");
+    await link("West Relay → North Relay").press(" ");
+    await expect(open).toContainText("Confirmed by you · since ");
+    await shoot(page, "grid");
+
+    const before = await places();
+    await filters.getByText("Filter links").click();
+    await filters.getByLabel("Assumed").uncheck();
+    await expect(filters.getByRole("status")).toHaveText("1 link hidden");
+    await expect(link("North Relay → South Relay")).toHaveCount(0);
+    await expect(legend).not.toContainText("Assumed link");
+    await expect(page.locator("main")).toContainText("1 modelled link");
+    expect(await places()).toEqual(before);
+    await filters.getByLabel("Confirmed by you").uncheck();
+    await expect(filters.getByRole("status")).toHaveText("2 links hidden");
+    // The last one stays on: an empty choice in the address would mean every link.
+    await expect(filters.getByLabel("Seen in records")).toBeDisabled();
+    expect(await places()).toEqual(before);
+  } finally {
+    end();
+  }
+});

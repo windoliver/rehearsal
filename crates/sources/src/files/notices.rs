@@ -3,9 +3,10 @@
 //! the work pack's `work/review_asked`.
 //!
 //! A layout with `mail:` names a pattern for some of a message's columns (`From`, `To`,
-//! `Cc`, `Subject`, `Body`); a message that matches every one becomes the layout's event,
-//! at the time it was sent, and the groups the patterns name are columns the layout's
-//! entities, fields and key read. A message that does not match is left as it is. The
+//! `Cc`, `Subject`, `Body`, `Automated`); a message that matches every one becomes the
+//! layout's event, at the time it was sent, and the groups the patterns name are columns
+//! the layout's entities, fields and key read, as are the columns it joins from them. A
+//! message that does not match is left as it is. The
 //! same message read by two routes, a mailbox and an agent's hand-off, reads the same
 //! way, since only the message's own columns are read.
 //!
@@ -18,7 +19,7 @@ use kernel::nouns::{Event, Value};
 use regex::Regex;
 
 use super::envelope::{Body, Mapped, Recipients};
-use super::table::{Mapping, row};
+use super::table::{Mapping, parts, row};
 use super::{Context, Options};
 
 /// The mail layouts of some packs, with their patterns ready to read.
@@ -106,7 +107,7 @@ impl Notices {
                 }
                 true
             });
-            if !matched {
+            if !matched || !join(&layout.mapping, &mut row_cells) {
                 continue;
             }
             let name = &layout.mapping.source;
@@ -122,8 +123,25 @@ impl Notices {
     }
 }
 
+/// Add the columns a layout joins from others, such as `storage/atlas!42` from a project
+/// and a number. False when one of those is empty.
+fn join(mapping: &Mapping, cells: &mut BTreeMap<String, String>) -> bool {
+    for (name, form) in &mapping.join {
+        let mut made = form.clone();
+        for part in parts(form) {
+            match cells.get(part).filter(|v| !v.is_empty()) {
+                Some(value) => made = made.replace(&format!("{{{part}}}"), value),
+                None => return false,
+            }
+        }
+        cells.insert(name.clone(), made);
+    }
+    true
+}
+
 /// A message record's columns as a mail layout reads them; `None` for any other record.
-/// `To` and `Cc` are the addresses, joined by `, `; `Date` is when it was sent.
+/// `To` and `Cc` are the addresses, joined by `, `; `Date` is when it was sent;
+/// `Automated` is why it is marked as a machine's, and empty for a person's.
 pub fn columns(record: &Event) -> Option<BTreeMap<String, String>> {
     if record.kind.as_str() != "message" || record.deleted || record.erased {
         return None;
@@ -149,5 +167,12 @@ pub fn columns(record: &Event) -> Option<BTreeMap<String, String>> {
         ("Subject".to_owned(), text("subject")),
         ("Body".to_owned(), text("body_text")),
         ("Date".to_owned(), record.at.to_string()),
+        (
+            "Automated".to_owned(),
+            match record.fields.get("automated") {
+                Some(Value::Bool(true)) => text("automated_by"),
+                _ => String::new(),
+            },
+        ),
     ]))
 }

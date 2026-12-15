@@ -22,9 +22,24 @@ export const recordName = (r: Overview["recent"][number]) => r.direction === "Ev
 
 export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
 
-/** A link in words. A confirmed one also says how many records name both ends. */
-export const linkLabel = (l: Linked) =>
-  l.known === "confirmed" && l.records ? `${l.label} · ${sharedRecords(l.records)}` : l.label;
+/** A link in words. One you stated also says what the records of both ends show. */
+export const linkLabel = (l: Linked) => (l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · "));
+
+/** What is behind a link: the records that name both ends, then what others of them both hold. */
+export const inRecords = (l: Pick<Linked, "records" | "common">) => [
+  ...(l.records ? [sharedRecords(l.records)] : []),
+  ...(l.common ? [l.common.label] : []),
+];
+
+const KNOWN = {
+  confirmed: "Confirmed by you · since ",
+  observed: "Seen in records, not confirmed as a relation · since ",
+  assumed: "Assumed, not confirmed · drafted ",
+};
+
+/** How a link is known. One only seen in records, or only drafted, is never worded as a
+ * relation you confirmed. */
+export const howKnown = (l: Pick<Linked, "known" | "since">) => KNOWN[l.known] + day(since(l));
 
 /** When a link began. A date you gave one in a file is midnight UTC: it is that day. */
 export const since = (l: Pick<Linked, "known" | "since">) =>
@@ -223,7 +238,7 @@ export function Relationship({
                 <span aria-hidden="true">{l.known === "observed" ? "↔" : l.incoming ? "←" : "→"}</span>
                 <Link href={`/world/${l.kind}/${l.id}`}>{shortLabel(l.name)}</Link>
                 <small>
-                  {l.known === "observed" ? "Observed" : l.incoming ? "Incoming link" : "Outgoing link"} · {linkLabel(l)}
+                  {l.known === "observed" ? "Observed" : l.known === "assumed" ? "Assumed, not confirmed" : l.incoming ? "Incoming link" : "Outgoing link"} · {linkLabel(l)}
                 </small>
               </div>
             ))}
@@ -236,6 +251,7 @@ export function Relationship({
             {a.links.map((l, index) => (
               <p key={index}>
                 <Link href={`/world/${l.kind}/${l.id}`}>{l.name}</Link> {l.known === "observed" ? "↔" : l.incoming ? "→" : "←"} {name} · {linkLabel(l)}
+                {l.known === "assumed" && " · assumed, not confirmed"}
               </p>
             ))}
             <LinkEditor data={a} intake={intake} />

@@ -643,19 +643,25 @@ fn a_message_to_the_list_address_asks_the_team_and_a_person_answering_on_it_repl
     post(&db, p("away", 1, MAYA_MAIL, &[YOU], &away));
     post(&db, p("desk", 2, "noreply@desk.invalid", &[LIST], &listed));
     post(&db, p("answer", 3, NOOR, &[LIST], &listed));
+    // Maya owes you a reply too. A message marked automatic is none of hers (#234), even
+    // where only the list marked it.
+    post(&db, p("ask-maya", 0, YOU, &[MAYA_MAIL], &[]));
+    post(&db, p("listed", 4, MAYA_MAIL, &[LIST], &listed));
     let now = start().plus(Span(3 * 86_400));
     read_to(&db, now, now);
     a.pass(now).unwrap();
     assert_eq!(read_off(&db, ASKED), of("ask", "storage"));
     assert_eq!(read_off(&db, REPLIED), of("answer", "storage"));
+    assert_eq!(read_off(&db, "people/message"), of("ask-maya", "maya"));
+    assert_eq!(read_off(&db, "people/replied"), none());
 
-    // Until you say that sender is a machine.
+    // Until you say that sender is a machine. Then Maya's is the first.
     ingest::Senders::open(&db)
         .unwrap()
         .overrule(NOOR, Some(true), now)
         .unwrap();
     a.pass(now.plus(HOUR)).unwrap();
-    assert_eq!(read_off(&db, REPLIED), none());
+    assert_eq!(read_off(&db, REPLIED), of("listed", "storage"));
 }
 
 #[test]

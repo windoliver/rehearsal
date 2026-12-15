@@ -162,7 +162,7 @@ impl World {
     fn get(&self, path: &str) -> Value {
         let (code, v) = send_json(self.running.info(), "GET", path, &Value::Null);
         assert_eq!(code, 200, "{path} {v}");
-        let screen = path.split('/').nth(2).unwrap();
+        let screen = path.split(['/', '?']).nth(2).unwrap();
         validate(screen, &v);
         v
     }
@@ -195,10 +195,23 @@ impl World {
     }
 
     fn page(&self, id: &str, page: usize) -> Value {
-        let path = format!("/view/entity/{id}/records?page={page}");
+        self.records(id, &format!("page={page}"))
+    }
+
+    fn records(&self, id: &str, query: &str) -> Value {
+        let path = format!("/view/entity/{id}/records?{query}");
         let (code, v) = send_json(self.running.info(), "GET", &path, &Value::Null);
         assert_eq!(code, 200, "{path} {v}");
         v
+    }
+
+    /// Draft a link, as World and the CLI do.
+    fn draft(&self, from: &str, to: &str, name: &str, strength: &str) -> Value {
+        self.post(
+            json!({"action":"draft","input":{"mode":"link","name":name,"from":from,"to":to,
+            "sentence":"An invented tie.","answers":["up",strength]}}),
+        )["id"]
+            .clone()
     }
 }
 
@@ -209,6 +222,12 @@ fn validate(name: &str, view: &Value) {
     if let Some(e) = validator.iter_errors(view).next() {
         panic!("{e} at {} in {view}", e.instance_path())
     }
+}
+
+/// One field of each row of a page.
+fn column<'m>(page: &'m Value, field: &str) -> Vec<&'m str> {
+    let rows = page["items"].as_array().unwrap().iter();
+    rows.map(|r| r[field].as_str().unwrap()).collect()
 }
 
 fn node<'m>(map: &'m Value, id: &str) -> &'m Value {
@@ -1395,6 +1414,276 @@ fn a_link_says_how_it_is_known_and_what_is_behind_it() {
     w.running.stop();
 }
 
+// ---------------------------------------------------------------------------
+// Issue 168: how a link is known, what is behind it, and which ones are drawn
+
+/// Maya and Dan on two records, one of them with Eli, and Pat on none.
+fn linked(name: &str) -> World {
+    let mut ids = people(0);
+    for who in ["maya", "dan", "eli", "pat"] {
+        ids.push((who.to_owned(), format!("{who}@example.invalid")));
+    }
+    let w = world_of(name, &ids);
+    let me = "sam@example.invalid";
+    let (maya, dan, eli) = (&*ids[0].1, &*ids[1].1, &*ids[2].1);
+    w.message("2026-11-10T10:00:00Z", me, &[maya, dan], "First plan");
+    w.message(LATELY, me, &[maya, dan, eli], "Second plan");
+    w
+}
+
+/// Points 1 and 6: a draft is an assumed link. It is told apart from what the records
+/// show and from what you confirmed, and counts for nothing until you confirm it.
+#[test]
+fn a_drafted_link_is_assumed_until_you_confirm_or_ignore_it() {
+    let w = linked("links-assumed");
+    let before = w.map();
+    let id = w.draft("maya", "dan", "Supports", "strong");
+    let map = w.map();
+    let both = links(&map, "maya", "dan");
+    assert_eq!(
+        both.len(),
+        2,
+        "the draft, and what the records show: {both:?}"
+    );
+    let draft = both.iter().find(|l| l["known"] == "assumed").unwrap();
+    assert_eq!(
+        **draft,
+        json!({"from":"maya","to":"dan","kind":"Supports","label":"Supports · up strong",
+            "about":"Pushes dan up. Strength: strong.","known":"assumed","direction":"up",
+            "strength":"strong","since":"2026-12-01T09:00:00Z","records":2,"common":null,"drawn":true})
+    );
+    let seen = both.iter().find(|l| l["known"] == "observed").unwrap();
+    assert_eq!(seen["kind"], "Seen together");
+    assert_eq!(
+        seen["about"],
+        "Both are named on the same records. Nothing more is claimed."
+    );
+    // No score, place, reason or word of the map rests on a draft.
+    for id in ["maya", "dan", "eli", "pat"] {
+        let (a, b) = (node(&before, id), node(&map, id));
+        assert_eq!(
+            (&a["score"], &a["state"]),
+            (&b["score"], &b["state"]),
+            "{id}"
+        );
+    }
+    assert_eq!(before["description"], map["description"]);
+    assert_eq!(node(&map, "dan")["totals"]["links"], 3);
+    let card = w.card("dan");
+    let rows = card["links"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "the total is the length of the list");
+    assert_eq!(
+        (&rows[0]["known"], &rows[0]["incoming"], &rows[0]["id"]),
+        (&json!("assumed"), &json!(true), &json!("maya")),
+        "what waits for you comes first"
+    );
+
+    w.post(json!({"action":"confirm","id":id}));
+    let map = w.map();
+    let one = links(&map, "maya", "dan");
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert_eq!(one[0]["known"], "confirmed");
+    assert_ne!(before["description"], map["description"]);
+
+    let id = w.draft("pat", "eli", "Trusts", "weak");
+    assert_eq!(links(&w.map(), "pat", "eli")[0]["known"], "assumed");
+    w.post(json!({"action":"ignore","id":id}));
+    assert!(links(&w.map(), "pat", "eli").is_empty());
+    w.running.stop();
+}
+
+/// Points 4 and 5: a filter marks what is drawn. Nothing else of the map or of a card
+/// changes with it, and what it hides is counted.
+#[test]
+fn a_filter_marks_what_is_drawn_and_changes_nothing_else() {
+    let w = linked("links-filter");
+    let id = w.draft("maya", "dan", "Supports", "strong");
+    w.post(json!({"action":"confirm","id":id}));
+    let id = w.draft("pat", "maya", "Reviews", "weak");
+    w.post(json!({"action":"confirm","id":id}));
+    w.draft("dan", "pat", "Trusts", "medium");
+    // Confirmed: maya>dan strong and pat>maya weak. Assumed: dan>pat medium. Observed:
+    // dan-eli and eli-maya.
+    let drawn = |query: &str| {
+        let map = w.get(&format!("/view/world?{query}"))["panels"]["graph"]["data"].clone();
+        let name = |l: &Value| {
+            let end = |k: &str| l[k].as_str().unwrap().to_owned();
+            format!("{}>{}", end("from"), end("to"))
+        };
+        let links = map["links"].as_array().unwrap();
+        let kept = links.iter().filter(|l| l["drawn"] == true).map(name);
+        let kept: Vec<String> = kept.collect();
+        assert_eq!(map["hidden"], links.len() - kept.len(), "{query}");
+        kept
+    };
+    for (query, expected) in [
+        (
+            "",
+            vec!["maya>dan", "pat>maya", "dan>pat", "dan>eli", "eli>maya"],
+        ),
+        ("known=confirmed", vec!["maya>dan", "pat>maya"]),
+        (
+            "known=confirmed,assumed",
+            vec!["maya>dan", "pat>maya", "dan>pat"],
+        ),
+        ("known=observed", vec!["dan>eli", "eli>maya"]),
+        ("strength=medium", vec!["maya>dan", "dan>pat"]),
+        ("strength=weak", vec!["maya>dan", "pat>maya", "dan>pat"]),
+        ("relation=reviews", vec!["pat>maya"]),
+        ("relation=Seen%20together", vec!["dan>eli", "eli>maya"]),
+        ("touches=maya", vec!["maya>dan", "pat>maya", "eli>maya"]),
+        (
+            "touches=maya&known=confirmed&strength=strong",
+            vec!["maya>dan"],
+        ),
+        ("touches=nobody", vec![]),
+    ] {
+        assert_eq!(drawn(query), expected, "{query}");
+    }
+    let map = w.map();
+    assert_eq!(
+        map["relations"],
+        json!(["Reviews", "Seen together", "Supports", "Trusts"])
+    );
+
+    // Every list of links carries the flag: the map's, an entity's and what is attached to it.
+    fn undrawn(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                if let Some(drawn) = o.get_mut("drawn") {
+                    *drawn = Value::Null;
+                }
+                o.values_mut().for_each(undrawn);
+            }
+            Value::Array(a) => a.iter_mut().for_each(undrawn),
+            _ => {}
+        }
+    }
+    let plain = |mut v: Value| {
+        let graph = &mut v["panels"]["graph"]["data"];
+        if graph.is_object() {
+            graph["hidden"] = Value::Null;
+        }
+        assert!(
+            v.pointer("/panels/graph/data/links").is_some()
+                || v.pointer("/overview/links").is_some()
+        );
+        undrawn(&mut v);
+        // What is attached is read in pages, so it lists only the links drawn. The next test
+        // holds that.
+        if let Some(groups) = v.pointer_mut("/overview/attached") {
+            for g in groups.as_array_mut().unwrap() {
+                if g["type"] == "links" {
+                    *g = Value::Null;
+                }
+            }
+        }
+        v
+    };
+    for path in ["/view/world", "/view/entity/maya"] {
+        let all = plain(w.get(path));
+        for query in [
+            "known=confirmed",
+            "strength=strong",
+            "relation=Trusts",
+            "touches=pat",
+        ] {
+            assert_eq!(
+                plain(w.get(&format!("{path}?{query}"))),
+                all,
+                "{path} {query}"
+            );
+        }
+    }
+    let of_maya = w.get("/view/entity/maya?known=observed")["overview"]["links"].clone();
+    for l in of_maya.as_array().unwrap() {
+        assert_eq!(l["drawn"] == true, l["known"] == "observed", "{l}");
+    }
+    for (query, says) in [
+        ("known=sure", "confirmed, observed or assumed"),
+        ("strength=huge", "weak"),
+        ("strong=weak", "strength"),
+        ("known=", "Give `known` a value"),
+        ("known=observed&known=confirmed", "Give `known` once"),
+    ] {
+        let path = format!("/view/world?{query}");
+        let (code, v) = send_json(w.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 400, "{query}");
+        assert!(v["error"].as_str().unwrap().contains(says), "{query}: {v}");
+    }
+    w.running.stop();
+}
+
+/// A pair the map only counts is hidden by a filter too, and the count says so.
+#[test]
+fn the_hidden_count_includes_the_pairs_the_map_does_not_list() {
+    let ids = people(13);
+    let w = world_of("links-hidden", &ids);
+    let all: Vec<&str> = ids.iter().map(|(_, a)| a.as_str()).collect();
+    w.message(LATELY, "sam@example.invalid", &all, "All hands");
+    for (query, hidden) in [
+        ("", 0),
+        ("known=observed", 0),
+        ("known=confirmed,assumed", 78),
+        ("strength=weak", 78),
+        ("touches=p000", 78 - 12),
+    ] {
+        let v = w.get(&format!("/view/world?{query}"));
+        let map = &v["panels"]["graph"]["data"];
+        assert_eq!(
+            (&map["hidden"], &map["unlisted"]),
+            (&json!(hidden), &json!(78)),
+            "{query}"
+        );
+        assert_eq!(map["relations"], json!(["Seen together"]));
+    }
+    let card = w.get("/view/entity/p001?touches=p000")["overview"].clone();
+    let drawn = card["links"].as_array().unwrap().iter();
+    let drawn: Vec<&Value> = drawn
+        .filter(|l| l["drawn"] == true)
+        .map(|l| &l["id"])
+        .collect();
+    assert_eq!(drawn, ["p000"]);
+    w.running.stop();
+}
+
+/// Point 3: the records behind a link are those that name both ends, newest first, with
+/// their dates and sources. Their number is the one on the link.
+#[test]
+fn the_records_behind_a_link_name_both_its_ends() {
+    let w = linked("links-records");
+    let behind = w.records("maya", "with=dan");
+    assert_eq!(
+        behind["total"],
+        links(&w.map(), "maya", "dan")[0]["records"]
+    );
+    let rows = behind["items"].as_array().unwrap().iter();
+    let rows: Vec<[&Value; 3]> = rows
+        .map(|r| [&r["title"], &r["at"], &r["source"]])
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            [&json!("Second plan"), &json!(LATELY), &json!("mail")],
+            [
+                &json!("First plan"),
+                &json!("2026-11-10T10:00:00Z"),
+                &json!("mail")
+            ],
+        ]
+    );
+    assert_eq!(w.records("dan", "with=maya&page=1")["total"], 2);
+    assert_eq!(w.records("eli", "with=maya")["total"], 1);
+    assert_eq!(w.records("eli", "with=pat")["total"], 0);
+    assert_eq!(w.records("maya", "page=1")["total"], 2);
+    let path = "/view/entity/maya/records?with=nobody";
+    assert_eq!(
+        send_json(w.running.info(), "GET", path, &Value::Null).0,
+        400
+    );
+    w.running.stop();
+}
+
 /// `n` invented people: each one's id and address.
 fn people(n: usize) -> Vec<(String, String)> {
     (0..n)
@@ -1832,6 +2121,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         repo("web/src/screens/EntityDetails.tsx"),
         repo("web/src/screens/KnowledgeMap.tsx"),
         repo("web/src/screens/Attached.tsx"),
+        repo("web/src/screens/links.tsx"),
         repo("web/src/view/map.ts"),
     ];
     files.extend(
@@ -1861,9 +2151,58 @@ fn fields(v: &Value) -> Vec<&str> {
     v.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
+/// The links around an expanded entity, and every page of them, are the ones the filter
+/// draws. Their count is of those too.
+#[test]
+fn what_is_attached_to_an_entity_lists_the_links_a_filter_draws() {
+    let w = linked("links-attached-filter");
+    let id = w.draft("maya", "dan", "Supports", "strong");
+    w.post(json!({"action":"confirm","id":id}));
+    w.draft("dan", "pat", "Trusts", "medium");
+    // Dan has one link of each kind: maya>dan confirmed, dan>pat assumed, dan-eli observed.
+    let ends = |items: &Value| {
+        let mut ids: Vec<String> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    for (query, expected) in [
+        ("", vec!["eli", "maya", "pat"]),
+        ("known=confirmed", vec!["maya"]),
+        ("known=assumed", vec!["pat"]),
+        ("known=observed", vec!["eli"]),
+        ("strength=strong", vec!["maya"]),
+        ("touches=pat", vec!["pat"]),
+    ] {
+        let entity = w.get(&format!("/view/entity/dan?{query}"))["overview"].clone();
+        let drawn: Vec<Value> = entity["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["drawn"] == true)
+            .cloned()
+            .collect();
+        assert_eq!(ends(&json!(drawn)), expected, "{query}");
+        let groups = entity["attached"].as_array().unwrap();
+        let card = groups.iter().find(|g| g["type"] == "links").unwrap();
+        assert_eq!(ends(&card["items"]), expected, "{query}");
+        assert_eq!(card["total"], expected.len(), "{query}");
+        let path = format!("/view/entity/dan/attached/links?page=1&{query}");
+        let (code, page) = send_json(w.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{path} {page}");
+        assert_eq!(ends(&page["items"]), expected, "{query}");
+        assert_eq!(page["total"], expected.len(), "{query}");
+    }
+    w.running.stop();
+}
+
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_four_of_the_model_has_this_shape() {
+fn version_six_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -1901,7 +2240,7 @@ fn version_four_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        4,
+        6,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
@@ -1930,8 +2269,10 @@ fn version_four_of_the_model_has_this_shape() {
                 "contacts",
                 "description",
                 "groups",
+                "hidden",
                 "links",
                 "nodes",
+                "relations",
                 "start",
                 "unlisted",
                 "version",
@@ -1985,7 +2326,10 @@ fn version_four_of_the_model_has_this_shape() {
         (
             "link",
             vec![
+                "about",
+                "common",
                 "direction",
+                "drawn",
                 "from",
                 "kind",
                 "known",
@@ -2324,5 +2668,274 @@ fn map_answers_include_confirmed_identifier_statements_until_removed() {
     let previous = &w.card("pier")["identifiers"][0];
     w.post(json!({"action":"untie","entity":"pier","previous":previous}));
     assert_eq!(find(), 0);
+    w.running.stop();
+}
+
+/// #187, points 1 and 2: two entities with no record between them whose records hold the
+/// same channel, series, file or address are linked by that. The link is only observed,
+/// and says what it is, how many records are behind it and which.
+#[test]
+fn what_the_records_of_two_entities_both_hold_links_them() {
+    const DOC: &str = "https://docs.example.invalid/d/harbour-plan";
+    let names = [
+        "maya", "dan", "eli", "pia", "noor", "rowan", "tomas", "wren",
+    ];
+    let mut things: Vec<(String, String)> = names
+        .iter()
+        .map(|n| ((*n).to_owned(), format!("{n}@example.invalid")))
+        .collect();
+    things.sort();
+    let keys: Vec<[(&str, &str); 1]> = things
+        .iter()
+        .map(|(_, a)| [("email", a.as_str())])
+        .collect();
+    let mut all: Vec<Thing> = things
+        .iter()
+        .zip(&keys)
+        .map(|((id, _), k)| (id.as_str(), "people/person", &k[..], &[][..]))
+        .collect();
+    all.push(("berth-4", "harbour/berth", &[], &[]));
+    let w = World::new("map-common", &["people"], HARBOUR, &all);
+    let chat = |at: &str, from: &str, source: &str, body: &str| {
+        w.saw(
+            "message",
+            at,
+            &[],
+            &[
+                ("sender_id", &format!("{from}@example.invalid")),
+                ("is_from_self", "false"),
+                ("channel_id", "C-tide"),
+                ("thread_id", &format!("{from}-{at}")),
+                ("body_text", body),
+                ("source", source),
+            ],
+        );
+    };
+    chat(
+        "2026-11-10T10:00:00Z",
+        "maya",
+        "chat",
+        "High water at noon.",
+    );
+    chat("2026-11-11T10:00:00Z", "maya", "chat", "And at midnight.");
+    chat("2026-11-12T10:00:00Z", "dan", "chat", "The buoy is back.");
+    // The same name in another chat tool is another channel.
+    chat(LATELY, "tomas", "other-chat", "An invented line.");
+    // One document, named by a message and by an event of a pack.
+    let dates = format!("The dates are in {DOC}.");
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("sender_id", "wren@example.invalid"),
+            ("recipients", r#"["sam@example.invalid"]"#),
+            ("is_from_self", "false"),
+            ("body_text", &dates),
+            ("source", "mail"),
+        ],
+    );
+    w.saw("harbour/moored", LATELY, &["berth-4"], &[("url", DOC)]);
+    // What a machine sent shows no tie.
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("sender_id", "robot@example.invalid"),
+            ("recipients", r#"["tomas@example.invalid"]"#),
+            ("is_from_self", "false"),
+            ("automated", "true"),
+            ("body_text", &dates),
+            ("source", "mail"),
+        ],
+    );
+    // Two sittings of one series, with one of them at each.
+    for who in ["eli", "pia"] {
+        let there = json!([format!("{who}@example.invalid")]).to_string();
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[
+                ("title", "Harbour sync"),
+                ("attendees", &there),
+                ("source", "calendar"),
+            ],
+        );
+    }
+    for who in ["noor", "rowan"] {
+        w.saw(
+            "message",
+            LATELY,
+            &[],
+            &[
+                ("sender_id", &format!("{who}@example.invalid")),
+                ("recipients", r#"["sam@example.invalid"]"#),
+                ("is_from_self", "false"),
+                ("subject", who),
+                (
+                    "attachments",
+                    r#"[{"name":"depths.csv","media_type":"text/csv","raw_ref":"blob://1"},{"name":"logo.png","media_type":"image/png","raw_ref":"blob://2"}]"#,
+                ),
+                ("source", "mail"),
+            ],
+        );
+    }
+
+    let behind = |a: &str, b: &str| w.records(a, &format!("with={b}"));
+    let map = w.map();
+    assert_eq!(
+        map["links"].as_array().unwrap().len(),
+        4,
+        "{}",
+        map["links"]
+    );
+    for (a, b, records, label) in [
+        ("maya", "dan", 3, "Same channel in 3 records"),
+        ("wren", "berth-4", 2, "Same link in 2 records"),
+        ("eli", "pia", 2, "Same meeting series in 2 records"),
+        ("noor", "rowan", 2, "Same file in 2 records"),
+    ] {
+        let found = links(&map, a, b);
+        assert_eq!(found.len(), 1, "{a} {b}");
+        let l = found[0];
+        assert_eq!(l["label"], label);
+        assert_eq!(
+            (&l["known"], &l["kind"], &l["strength"], &l["records"]),
+            (
+                &json!("observed"),
+                &json!("In common"),
+                &Value::Null,
+                &json!(0)
+            )
+        );
+        assert_eq!(l["common"]["records"], records);
+        assert_eq!(behind(a, b)["total"], records);
+        assert_eq!(behind(b, a)["total"], records);
+        for id in [a, b] {
+            let card = w.card(id);
+            assert_eq!(card["links"].as_array().unwrap().len(), 1);
+            assert_eq!(card["links"][0]["label"], label);
+        }
+    }
+    // It began when the second of them was there too.
+    assert_eq!(
+        links(&map, "maya", "dan")[0]["since"],
+        "2026-11-12T10:00:00Z"
+    );
+    assert_eq!(
+        column(&behind("maya", "dan"), "at"),
+        [
+            "2026-11-12T10:00:00Z",
+            "2026-11-11T10:00:00Z",
+            "2026-11-10T10:00:00Z"
+        ]
+    );
+    assert_eq!(node(&map, "tomas")["totals"]["links"], 0);
+    let summary = w.get("/view/world")["summary"].clone();
+    assert!(
+        summary.as_str().unwrap().contains("0 relations"),
+        "{summary}"
+    );
+
+    // Once a record names both, they are linked by it, and the one link says the rest.
+    w.message(
+        LATELY,
+        "sam@example.invalid",
+        &["maya@example.invalid", "dan@example.invalid"],
+        "Plan",
+    );
+    let map = w.map();
+    let found = links(&map, "maya", "dan");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (&found[0]["kind"], &found[0]["label"], &found[0]["records"]),
+        (
+            &json!("Seen together"),
+            &json!("1 shared record · same channel in 3 more"),
+            &json!(1)
+        )
+    );
+    assert_eq!(behind("maya", "dan")["total"], 4);
+
+    // A link you confirm stays the only one, in your words.
+    let draft = w.draft("maya", "dan", "Supports", "strong");
+    let map = w.map();
+    let found = links(&map, "maya", "dan");
+    let known: Vec<_> = found.iter().map(|l| &l["known"]).collect();
+    assert_eq!(known, ["assumed", "observed"]);
+    w.post(json!({"action":"confirm","id":draft}));
+    let map = w.map();
+    let found = links(&map, "maya", "dan");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (&found[0]["known"], &found[0]["label"], &found[0]["common"]),
+        (
+            &json!("confirmed"),
+            &json!("Supports · up strong"),
+            &json!({"records":3,"label":"same channel in 3 more"})
+        )
+    );
+    let draft = w.draft("noor", "rowan", "Supports", "strong");
+    w.post(json!({"action":"confirm","id":draft}));
+    let map = w.map();
+    let found = links(&map, "noor", "rowan");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0]["common"],
+        json!({"records":2,"label":"same file in 2 records"})
+    );
+    w.running.stop();
+}
+
+/// #187: what a crowd has in common ties no two of them, as with a record that names one.
+#[test]
+fn a_series_a_crowd_is_in_links_no_pair() {
+    let ids = people(13);
+    let w = world_of("map-common-crowd", &ids);
+    let sitting = |who: &str| {
+        let there = json!([who]).to_string();
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[("title", "All hands"), ("attendees", &there)],
+        );
+    };
+    for (_, address) in &ids[..12] {
+        sitting(address);
+    }
+    assert_eq!(w.map()["links"].as_array().unwrap().len(), 66);
+    sitting(&ids[12].1);
+    assert_eq!(w.map()["links"], json!([]));
+    w.running.stop();
+}
+
+/// #187 with #168: a pair the map has no room for is still counted by what links it.
+#[test]
+fn pairs_with_only_something_in_common_are_filtered_and_counted_as_that() {
+    let ids = people(96);
+    let w = world_of("map-common-many", &ids);
+    for (n, (_, address)) in ids.iter().enumerate() {
+        let there = json!([address]).to_string();
+        let title = format!("Sitting {}", n / 12);
+        w.saw(
+            "event",
+            LATELY,
+            &[],
+            &[("title", &title), ("attendees", &there)],
+        );
+    }
+    let hidden = |filter: &str| {
+        let map = w.get(&format!("/view/world{filter}"))["panels"]["graph"]["data"].clone();
+        assert_eq!(map["links"].as_array().unwrap().len(), 500);
+        assert_eq!(map["unlisted"], 28);
+        assert_eq!(map["relations"], json!(["In common"]));
+        map["hidden"].clone()
+    };
+    assert_eq!(hidden(""), 0);
+    assert_eq!(hidden("?relation=In%20common"), 0);
+    assert_eq!(hidden("?relation=Seen%20together"), 528);
     w.running.stop();
 }

@@ -9,7 +9,9 @@
 
 pub mod ask;
 mod attached;
+mod common;
 mod detail;
+pub(crate) mod filter;
 mod join;
 mod leads;
 pub mod rank;
@@ -20,8 +22,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use advisor::situations::Situation;
 use anyhow::Result;
 use commitments::{Commitments, Item, Party};
-use intake::Intake;
+use filter::Filter;
 use intake::packs::map::Tuning;
+use intake::{Intake, Mode};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::Forecast;
 use kernel::nouns::{Belief, BeliefState, Event, EventId, Span, Time, Value};
@@ -31,6 +34,8 @@ use scoring::ledger::{Ledger, is_live};
 use serde::{Deserialize, Serialize};
 
 pub use attached::{Attached, Wanted};
+use common::Both;
+pub use common::Common;
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
 use join::{Join, Part, Parties};
 pub use records::{Page, Place, PlaceList, Places};
@@ -39,7 +44,7 @@ use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -54,10 +59,15 @@ pub struct Map {
     pub groups: Vec<Group>,
     /// Every entity, by its id.
     pub nodes: Vec<Node>,
-    /// Every confirmed link, then the `caps.pairs` pairs with the most records together.
+    /// Every confirmed link, then every assumed one, then `caps.pairs` pairs seen in
+    /// records: those with the most records together, then those with the most in common.
     pub links: Vec<Link>,
-    /// The other pairs seen together: those with fewer records, and those only on records
-    /// that name more than `caps.crowd` entities. Each entity still lists its own.
+    /// The kinds of link there are, for a filter to name.
+    pub relations: BTreeSet<String>,
+    /// Links the filters in the address leave undrawn, in `links` or not.
+    pub hidden: usize,
+    /// The other pairs seen in records: those with fewer, and those only on records that
+    /// name more than `caps.crowd` entities. Each entity still lists its own.
     pub unlisted: usize,
     /// Those you exchange messages with, most messages first.
     pub contacts: Vec<String>,
@@ -86,9 +96,10 @@ pub struct Caps {
     pub topics: usize,
     /// What is drawn around an expanded entity, of each type.
     pub attached: usize,
-    /// The most entities on one record that links each pair of them.
+    /// The most entities on one record, or with one thing in common, that links each pair
+    /// of them.
     pub crowd: usize,
-    /// Pairs seen together in `links`. A busy world has tens of thousands, and each read
+    /// Pairs seen in records in `links`. A busy world has tens of thousands, and each read
     /// of the map would carry them all.
     pub pairs: usize,
 }
@@ -193,10 +204,13 @@ pub struct Totals {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Known {
-    /// You confirmed it. Only these reach a simulation.
+    /// You confirmed it. Only these reach a simulation, a score or a path.
     Confirmed,
-    /// Both ends are on the same records, and nothing more is claimed.
+    /// Both ends are on the same records, or their records hold the same thing. Nothing
+    /// more is claimed.
     Observed,
+    /// A draft you have neither confirmed nor ignored.
+    Assumed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -206,15 +220,23 @@ pub struct Link {
     pub kind: String,
     /// The link in words.
     pub label: String,
+    /// What a link of this kind means.
+    pub about: String,
     pub known: Known,
     /// `up` or `down`, where you said which.
     pub direction: Option<String>,
     /// `weak`, `medium` or `strong`, where you said which.
     pub strength: Option<String>,
-    /// When it began: the date you gave, or the first record with both.
+    /// When it began: the time you gave, the first record with both, the day both were first
+    /// on what they have in common, or when you drafted it.
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
+    /// What other records of the two both hold. With no record that names both, this is
+    /// what links them.
+    pub common: Option<Common>,
+    /// The filters in the address keep it. Without any, every link is drawn.
+    pub drawn: bool,
     /// Which end counts toward rank. The stored arrow stays the same.
     #[serde(skip)]
     credit: Credit,
@@ -275,10 +297,14 @@ pub struct Model<'a> {
     /// Where each record is in `records`.
     ids: HashMap<&'a str, usize>,
     pairs: BTreeMap<(&'a str, &'a str), Pair>,
-    /// The pairs seen together that the map counts and does not list.
+    /// What else the records of two entities both hold.
+    common: BTreeMap<(&'a str, &'a str), Both>,
+    /// The pairs seen in records that the map counts and does not list.
     unlisted: Vec<(&'a str, &'a str)>,
     /// What the packs say about the map.
     tuning: Tuning,
+    /// Which links are drawn.
+    filter: Filter,
     /// What each score counts, and its place among them all, from 1.
     standing: BTreeMap<String, (rank::Signals, usize)>,
 }
@@ -288,12 +314,53 @@ pub(crate) fn waiting(s: &Situation, now: Time) -> bool {
     s.state.pending() && s.state != advisor::situations::State::Dismissed && s.deadline >= now
 }
 
-/// The kind of a link seen only in records.
+/// The kinds of link seen only in records: some name both ends, or none does and the
+/// records of each hold the same thing.
 const SEEN: &str = "Seen together";
+const IN_COMMON: &str = "In common";
+const SEEN_ABOUT: &str = "Both are named on the same records. Nothing more is claimed.";
+const IN_COMMON_ABOUT: &str =
+    "Records of each hold the same thing, and none names both. Nothing more is claimed.";
 
 pub(crate) fn seen_together(records: usize) -> String {
     let s = if records == 1 { "" } else { "s" };
     format!("{records} shared record{s}")
+}
+
+impl Link {
+    /// A link known this way, with the rest to fill in.
+    fn blank(known: Known) -> Link {
+        Link {
+            from: String::new(),
+            to: String::new(),
+            kind: String::new(),
+            label: String::new(),
+            about: String::new(),
+            known,
+            direction: None,
+            strength: None,
+            since: String::new(),
+            records: 0,
+            common: None,
+            drawn: true,
+            credit: Credit::None,
+        }
+    }
+}
+
+/// A link with the direction and the strength you gave it.
+fn pushes(i: &Intake, known: Known, l: &intake::Link) -> Link {
+    let to = i.profiles.get(&l.to).map_or(&*l.to, |p| &*p.name);
+    Link {
+        kind: l.label.clone(),
+        label: format!("{} · {} {}", l.label, l.direction, l.strength),
+        about: format!("Pushes {to} {}. Strength: {}.", l.direction, l.strength),
+        direction: Some(l.direction.clone()),
+        strength: Some(l.strength.clone()),
+        since: l.since.to_string(),
+        credit: Credit::for_label(&l.label),
+        ..Link::blank(known)
+    }
 }
 
 fn day(t: Time) -> String {
@@ -365,6 +432,8 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
             groups: vec![],
             nodes: vec![],
             links: vec![],
+            relations: BTreeSet::new(),
+            hidden: 0,
             unlisted: 0,
             contacts: vec![],
         },
@@ -377,13 +446,17 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
             .map(|(n, e)| (e.id.as_str(), n))
             .collect(),
         pairs: BTreeMap::new(),
+        common: BTreeMap::new(),
         unlisted: vec![],
         tuning: Tuning::read(s.root(), &i.schema)?,
+        filter: Filter::default(),
         standing: BTreeMap::new(),
     };
     model.fold_readings();
     let mut tallies = model.tally(now);
+    model.common = model.in_common(i, &model.lead_records(s)?);
     model.confirmed(s, i, &join, now)?;
+    model.assumed(i, &join)?;
     model.observed();
     for l in &model.map.links {
         for end in [&l.from, &l.to] {
@@ -393,6 +466,10 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         }
     }
     model.map.unlisted = model.unlisted.len();
+    model.map.relations = model.map.links.iter().map(|l| l.kind.clone()).collect();
+    for (a, b) in &model.unlisted {
+        model.map.relations.insert(model.shown(a, b).0.into());
+    }
     for (a, b) in &model.unlisted {
         for id in [a, b] {
             tallies.entry(id).or_default().totals.links += 1;
@@ -501,46 +578,36 @@ impl<'a> Model<'a> {
         self.pairs.get(&ends).copied()
     }
 
-    /// The links you confirmed, with the ends the simulator plays: a merged entity's
-    /// links are those of the one it was merged into.
+    fn both<'s>(&'s self, a: &'s str, b: &'s str) -> Option<&'s Both> {
+        self.common.get(&if a < b { (a, b) } else { (b, a) })
+    }
+
+    /// What two entities have in common, for a link between them.
+    fn common(&self, a: &str, b: &str) -> Option<Common> {
+        let together = self.together(a, b).is_some();
+        Some(self.both(a, b)?.common(together))
+    }
+
+    /// A link you stated: what it says, between the entities its ends are now. A merged
+    /// entity's links are those of the one it was merged into, as the simulator plays them.
+    fn stated(&self, join: &Join, from: &str, to: &str, link: Link) -> Option<Link> {
+        let (from, to) = (join.entity(from)?, join.entity(to)?);
+        (from != to).then(|| Link {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            records: self.together(from, to).map_or(0, |p| p.records),
+            common: self.common(from, to),
+            ..link
+        })
+    }
+
+    /// The links you confirmed.
     fn confirmed(&mut self, s: &Shared, i: &Intake, join: &Join, now: Time) -> Result<()> {
         let mut links = vec![];
-        let mut add = |from: &str, to: &str, link: Link| {
-            if let (Some(from), Some(to)) = (join.entity(from), join.entity(to))
-                && from != to
-            {
-                links.push(Link {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    records: self.together(from, to).map_or(0, |p| p.records),
-                    ..link
-                });
-            }
-        };
-        let blank = Link {
-            from: String::new(),
-            to: String::new(),
-            kind: String::new(),
-            label: String::new(),
-            known: Known::Confirmed,
-            direction: None,
-            strength: None,
-            since: String::new(),
-            records: 0,
-            credit: Credit::None,
-        };
         for (from, p) in &i.profiles {
             for l in &p.links {
-                let link = Link {
-                    credit: Credit::for_label(&l.label),
-                    kind: l.label.clone(),
-                    label: format!("{} · {} {}", l.label, l.direction, l.strength),
-                    direction: Some(l.direction.clone()),
-                    strength: Some(l.strength.clone()),
-                    since: l.since.to_string(),
-                    ..blank.clone()
-                };
-                add(from, &l.to, link);
+                let link = pushes(i, Known::Confirmed, l);
+                links.extend(self.stated(join, from, &l.to, link));
             }
         }
         for r in s.db().relations()?.iter().filter(|r| r.holds_at(now)) {
@@ -555,27 +622,88 @@ impl<'a> Model<'a> {
                     def.about.clone()
                 },
                 kind,
+                about: def.about.clone(),
                 since: r.since.to_string(),
                 credit: if self.tuning.depends(&r.kind) {
                     Credit::Dependency
                 } else {
                     Credit::None
                 },
-                ..blank.clone()
+                ..Link::blank(Known::Confirmed)
             };
-            add(r.from.as_str(), r.to.as_str(), link);
+            links.extend(self.stated(join, r.from.as_str(), r.to.as_str(), link));
         }
         self.map.links = links;
         Ok(())
     }
 
-    /// The pairs on the same records. A confirmed link between the two counts those
-    /// records itself, so the pair is there once.
+    /// The links you, or an agent for you, drafted and you have not decided on. Confirming
+    /// one makes it a confirmed link, and ignoring it takes it off the map.
+    fn assumed(&mut self, i: &Intake, join: &Join) -> Result<()> {
+        let mut links = vec![];
+        for (draft, at) in i.drafted()? {
+            let input = draft.input;
+            let (Mode::Link, [direction, strength]) = (input.mode, &input.answers[..]) else {
+                continue;
+            };
+            let l = intake::Link {
+                to: input.to,
+                label: input.name,
+                direction: direction.clone(),
+                strength: strength.clone(),
+                since: at,
+            };
+            let link = pushes(i, Known::Assumed, &l);
+            links.extend(self.stated(join, &input.from, &l.to, link));
+        }
+        self.map.links.extend(links);
+        Ok(())
+    }
+
+    /// What kind of link the records show between two entities, and what it means.
+    fn shown(&self, a: &str, b: &str) -> (&'static str, &'static str) {
+        match self.together(a, b) {
+            Some(_) => (SEEN, SEEN_ABOUT),
+            None => (IN_COMMON, IN_COMMON_ABOUT),
+        }
+    }
+
+    /// The link between two entities that the records show and you did not confirm.
+    fn seen(&self, a: &str, b: &str) -> Link {
+        let (kind, about) = self.shown(a, b);
+        let (together, common) = (self.together(a, b), self.common(a, b));
+        let words = common.as_ref().map(|c| c.label.clone());
+        let since = together
+            .map(|p| p.since)
+            .or(self.both(a, b).map(|b| b.since));
+        Link {
+            from: a.to_owned(),
+            to: b.to_owned(),
+            kind: kind.into(),
+            label: match (together, words) {
+                (Some(p), Some(words)) => format!("{} · {words}", seen_together(p.records)),
+                (Some(p), None) => seen_together(p.records),
+                (None, words) => detail::sentence(&words.unwrap_or_default()),
+            },
+            about: about.into(),
+            since: since.map(|t| t.to_string()).unwrap_or_default(),
+            records: together.map_or(0, |p| p.records),
+            common,
+            drawn: self.filter.keeps([a, b], Known::Observed, kind, None),
+            ..Link::blank(Known::Observed)
+        }
+    }
+
+    /// The pairs on the same records, then those whose records hold the same thing. A
+    /// confirmed link between the two counts those records itself, and a pair on the same
+    /// records says what else it has in common, so the pair is there once. A draft does not:
+    /// what the records show stays there without it.
     fn observed(&mut self) {
         let joined: HashSet<(&str, &str)> = self
             .map
             .links
             .iter()
+            .filter(|l| l.known == Known::Confirmed)
             .flat_map(|l| {
                 let (a, b) = (l.from.as_str(), l.to.as_str());
                 [(a, b), (b, a)]
@@ -585,25 +713,22 @@ impl<'a> Model<'a> {
             .pairs
             .iter()
             .filter(|(ends, _)| !joined.contains(*ends));
-        let (mut listed, mut rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.listed);
+        let (mut listed, rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.listed);
         listed.sort_by_key(|(_, p)| std::cmp::Reverse(p.records));
-        rest.extend(listed.split_off(listed.len().min(CAPS.pairs)));
-        let seen: Vec<Link> = listed
-            .into_iter()
-            .map(|((a, b), p)| Link {
-                from: (*a).to_owned(),
-                to: (*b).to_owned(),
-                kind: SEEN.into(),
-                label: seen_together(p.records),
-                known: Known::Observed,
-                direction: None,
-                strength: None,
-                since: p.since.to_string(),
-                records: p.records,
-                credit: Credit::None,
-            })
+        let mut common: Vec<_> = self
+            .common
+            .iter()
+            .filter(|(ends, _)| !joined.contains(*ends) && !self.pairs.contains_key(*ends))
             .collect();
-        self.unlisted = rest.into_iter().map(|(ends, _)| *ends).collect();
+        common.sort_by_key(|(_, both)| std::cmp::Reverse(both.records.len()));
+        let listed = listed.into_iter().map(|(ends, _)| *ends);
+        let mut listed: Vec<_> = listed
+            .chain(common.iter().map(|(ends, _)| **ends))
+            .collect();
+        let mut unlisted: Vec<_> = rest.into_iter().map(|(ends, _)| *ends).collect();
+        unlisted.extend(listed.split_off(listed.len().min(CAPS.pairs)));
+        let seen: Vec<Link> = listed.iter().map(|(a, b)| self.seen(a, b)).collect();
+        self.unlisted = unlisted;
         self.map.links.extend(seen);
     }
 

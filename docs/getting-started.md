@@ -31,7 +31,7 @@ Choose a person, project or other entity on the map to see everything attached t
 
 [![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 
-Blue nodes show records and topics. Model links show assumptions. Green nodes show the decision and results. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
+Blue nodes show records and topics. Orange nodes and links come from the model. A link you confirmed is solid, and a draft is dashed until you confirm it. Green nodes show the decision and results. Choose a link to see what it means, how it is known and the records behind it. **Filter links** sets which links are drawn, **Model links** hides or shows yours with one press, and neither changes a simulation. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
 
 **Keep a decision with its project.** Tell your agent “Compare how to ask Maya about section two and file the decision under Cedar.” For a project and person already in your folder, the command is `rehearsal recommend "Should I ask Maya to review section two?" --about maya --project cedar`. Maya is the person in the comparison. Cedar is the heading in your weekly status note after you choose. Rehearsal sends nothing.
 
@@ -43,10 +43,10 @@ Search for **Packing time** to explore the supplier’s effect on an estimate. F
 
 > Show me what we know about Cedar Mill, what changed and what matters for the next delivery. Cite the sources, flag assumptions and suggest one next step. Skip simulation.
 
-- **World → Found in your records.** Besides recurring names, it lists two people or things on three or more records with no link, subjects and files that recur, and whatever much rests on with nothing said lately. Each is worth a look and is not a fact. **Look** opens the records behind it. Drafting adds nothing until you confirm.
+- **World → Found in your records.** Besides recurring names, it lists two people or things on three or more records with no link, subjects and files that recur, whatever much rests on with nothing said lately, and two people who each write about the same subject, channel or document with no record between them in 60 days. Each is worth a look and is not a fact. **Look** opens the records behind it. Drafting adds nothing until you confirm.
 - **World → open a card.** Set **My goal** to change the advice. Open **How this is modeled** for the active method, inputs and limits. Correct a statement, estimate or outgoing connection from the card.
 - **Today → What changed.** In the sample folder, paste `Packing time: 25 minutes per crate` as a record in **Sources**. Review the proposed change from 20. Try a new record with 39 to see an alert outside the range. Acknowledging the alert leaves the estimate alone.
-- **World → Methods.** Give your agent an article or policy. Check the extracted points against their passages and edit the suggested mapping before accepting. In an eligible comparison, use **Change goal** to rerun the choices against a different outcome.
+- **World → Methods.** Give your agent an article or policy. Check the extracted points against their passages and edit the suggested mapping before accepting. Points are grouped by source, chapter and section. An accepted point lists the decisions where you ticked it, with each outcome and its Ledger row. On the map, **Guides** draws a guide’s accepted points and what each is tied to. In an eligible comparison, use **Change goal** to rerun the choices against a different outcome.
 
 [Which models are active, what is missing and how feedback works](model-coverage.md)
 

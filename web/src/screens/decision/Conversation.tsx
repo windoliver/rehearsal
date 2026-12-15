@@ -4,7 +4,7 @@ import { navigate } from "../../app/router";
 import { day } from "../../time";
 import { ShareBar } from "../../parts/ShareBar";
 import { RunTimeline } from "../../parts/RunTimeline";
-import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, Screen, Section, useRemote } from "./shared";
+import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, request, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
 import { StoryScene } from "./StoryScene";
 
@@ -257,6 +257,54 @@ function RunScene({ run, step }: { run: Simulation; step: number }) {
     return <StoryScene field phase="outbound" title="Upload started" />;
   return <StoryScene field phase="idle" title="No upload yet" />;
 }
+/** The draft you confirmed for a situation, and where one for this choice would go (#232). */
+type Sending = {
+  goes: { recipient: string; about?: string } | null;
+  why: string | null;
+  draft: { choice: string; text: string; recipient: string; confirmed_at: string; deadline: string } | null;
+  by_hand: boolean;
+};
+const send = <T,>(path: string, body: object) => request<T>("/rehearse/" + path, { method: "POST", body: JSON.stringify(body) });
+
+/** Confirm the words in the draft box, for your own agent to send. The app sends nothing. */
+function ForYourAgent({ sending, choice, draft, busy, error, confirm, withdraw }: {
+  sending: Sending; choice: string; draft: string; busy: boolean; error: string; confirm: () => void; withdraw: () => void;
+}) {
+  const { goes, why, draft: confirmed, by_hand } = sending;
+  const same = confirmed?.choice === choice && confirmed.text === draft;
+  return (
+    <section className="ask" aria-label="Send with your agent">
+      <div className="hr" />
+      <h3 className="ai-h">Send with your agent</h3>
+      {confirmed && (
+        <>
+          <p role="status">
+            <b>Confirmed</b> for {confirmed.recipient}, {date(confirmed.confirmed_at)}.{" "}
+            {by_hand ? "Copy it and send it yourself." : "Your agent can send these words once you tell it to."}
+          </p>
+          {!same && <p className="confirmed-words"><q>{confirmed.text}</q></p>}
+          <p className="src">
+            {same ? "Editing these words withdraws them. " : "Confirming another draft replaces these words. "}
+            They lapse {date(confirmed.deadline)}.
+          </p>
+        </>
+      )}
+      {!same && (goes ? (
+        <p>
+          Confirm the exact words in the box for {goes.recipient}, as a reply in {goes.about ? <>“{goes.about}”</> : "the same thread"}.{" "}
+          {by_hand
+            ? "This folder is limited to a local model, so your agent gets only a link. Copy the draft and send it yourself."
+            : "Your agent can then send them once you tell it to. Rehearsal sends nothing."}
+        </p>
+      ) : !confirmed && <p>This draft can’t be confirmed: {why}. You can still copy it.</p>)}
+      {error && <p role="alert">{sentence(error)}.</p>}
+      <div className="actions">
+        {!same && goes && <button type="button" className="btn" disabled={busy || !draft.trim()} onClick={confirm}>Confirm draft</button>}
+        {confirmed && <button type="button" className="btn" disabled={busy} onClick={withdraw}>Withdraw</button>}
+      </div>
+    </section>
+  );
+}
 function go(result?: Rehearsal) {
   if (result) navigate(rehearsal(result.person, result.rehearsal));
 }
@@ -314,19 +362,57 @@ export function LiveRehearse({ person }: { person: string }) {
   const [copied, copy] = useState("");
   const [first, setFirst] = useState<First>();
   const askedFirst = useRef(false);
+  // Undefined until the server says; null when it could not.
+  const [sending, setSending] = useState<Sending | null>();
+  const [settling, settle] = useState<"confirm" | "withdraw">();
+  const [sendError, setSendError] = useState("");
   const editor = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLDivElement>(null);
-  // Opened from a situation's choice before any turn: ask once for a first draft and put
-  // it in the empty draft box. Words already typed are kept. Nothing is sent.
+  // What is confirmed for this decision, read again when the decision moves on.
+  const about = v?.situation ?? sit, chosen = v?.choice ?? choice;
+  async function readSending() {
+    if (about && chosen) setSending(await send<Sending>("goes", { situation: about, choice: chosen }).catch(() => null));
+  }
   useEffect(() => {
-    if (askedFirst.current || id || !sit || !choice || !v) return;
+    if (v) void readSending();
+  }, [!!v, about, chosen, v?.take?.open, v?.forecasts?.state]);
+  async function settled(path: "confirm" | "withdraw", body: object) {
+    settle(path);
+    setSendError("");
+    try {
+      await send(path, body);
+    } catch (e) {
+      setSendError(e instanceof Error ? e.message.replace(/\.$/, "") : "Could not reach Rehearsal");
+    }
+    await readSending();
+    settle(undefined);
+  }
+  const confirmed = sending?.draft;
+  const withdraw = () => settled("withdraw", { situation: about });
+  /** New words for the draft box. Changing the words you confirmed withdraws them. */
+  function write(text: string) {
+    if (confirmed && draft === confirmed.text && text !== draft) void withdraw();
+    edit(text);
+    copy("");
+    setSendError("");
+  }
+  // Opened from a situation's choice before any turn: put the words you confirmed in the
+  // empty draft box, or ask once for a first draft. Words already typed are kept. Nothing
+  // is sent.
+  useEffect(() => {
+    if (askedFirst.current || id || !sit || !choice || !v || sending === undefined) return;
     askedFirst.current = true;
+    if (sending?.draft?.choice === choice) {
+      const { text } = sending.draft;
+      edit((typed) => typed || text);
+      return;
+    }
     void post<First>("/rehearse/draft", { situation: sit, choice, channel }, false).then((result) => {
       if (!result) return;
       setFirst(result);
       if (result.draft) edit((text) => text || result.draft!);
     });
-  }, [v, id, sit, choice]);
+  }, [v, id, sit, choice, sending]);
   useEffect(() => {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
     if (pending) editor.current?.form?.scrollIntoView({ block: "nearest" });
@@ -388,9 +474,8 @@ export function LiveRehearse({ person }: { person: string }) {
     }
   }
   function revise(text: string, channel: string) {
-    edit(text);
+    write(text);
     via(channel);
-    copy("");
     editor.current?.focus();
   }
   const situation = v?.situation ?? sit;
@@ -574,7 +659,7 @@ export function LiveRehearse({ person }: { person: string }) {
                       ref={editor}
                       rows={3}
                       required
-                      readOnly={posting && !!pending}
+                      readOnly={settling === "confirm" || (posting && !!pending)}
                       placeholder={pending ? "Type your next message while this turn finishes…" : last ? "Write your next message…" : "What would you like to say?"}
                       value={draft}
                       onKeyDown={(e) => {
@@ -583,10 +668,7 @@ export function LiveRehearse({ person }: { person: string }) {
                           if (!busy && !e.repeat) e.currentTarget.form?.requestSubmit();
                         }
                       }}
-                      onChange={(e) => {
-                        edit(e.target.value);
-                        copy("");
-                      }}
+                      onChange={(e) => write(e.target.value)}
                     />
                   </label>
                   <select disabled={busy} aria-label="Channel" value={channel} onChange={(e) => via(e.target.value)}>
@@ -598,6 +680,11 @@ export function LiveRehearse({ person }: { person: string }) {
                     Practise draft
                   </button>
                 </form>
+                {sending && chosen && (sending.goes || sending.draft || v.take?.open !== false) && (
+                  <ForYourAgent sending={sending} choice={chosen} draft={draft} busy={busy || !!settling} error={sendError}
+                    confirm={() => void settled("confirm", { situation: about, choice: chosen, text: draft })}
+                    withdraw={() => void withdraw()} />
+                )}
                 {last && v.take && (
                   <div className="ask">
                     <div className="hr" />
