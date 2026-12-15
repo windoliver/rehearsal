@@ -159,6 +159,8 @@ pub(super) fn prepare(
                 tie: None,
                 helped: 0,
                 harmed: 0,
+                forecasts: Default::default(),
+                decisions: Default::default(),
             });
             drafted += 1;
         }

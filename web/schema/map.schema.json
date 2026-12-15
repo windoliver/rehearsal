@@ -101,7 +101,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 5,
+          "const": 6,
           "description": "The version of the model it was read from."
         },
         "ask": {
@@ -566,11 +566,22 @@
         },
         "since": {
           "$ref": "#/definitions/Text",
-          "description": "When it began: the time you gave, the first record with both, or when you drafted it."
+          "description": "When it began: the time you gave, the first record with both, when both were first on what they have in common, or when you drafted it."
         },
         "records": {
           "type": "number",
           "description": "Records that name both ends."
+        },
+        "common": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Common"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With no record that names both, this is what links them."
         },
         "from": {
           "$ref": "#/definitions/Named"
@@ -585,6 +596,7 @@
       },
       "required": [
         "about",
+        "common",
         "direction",
         "from",
         "known",
@@ -605,7 +617,7 @@
         "observed",
         "assumed"
       ],
-      "description": "How a link is known. You confirmed it, or both ends are on the same records and nothing more is claimed, or it is a draft you have neither confirmed nor ignored. Only confirmed links reach a simulation."
+      "description": "How a link is known. You confirmed it, or both ends are on the same records or their records hold the same thing, and nothing more is claimed, or it is a draft you have neither confirmed nor ignored. Only confirmed links reach a simulation."
     },
     "Strength": {
       "type": "string",
@@ -615,6 +627,26 @@
         "strong"
       ],
       "description": "How strong you said a link is."
+    },
+    "Common": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "In words: \"same channel in 3 records\"."
+        },
+        "records": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The records that hold it, without those that name both."
+        }
+      },
+      "required": [
+        "label",
+        "records"
+      ],
+      "additionalProperties": false,
+      "description": "What other records of two entities both hold: a file, a link address, a channel or a meeting series."
     },
     "Named": {
       "type": "object",
@@ -645,7 +677,8 @@
           "enum": [
             "missing_link",
             "not_in_world",
-            "much_depends"
+            "much_depends",
+            "should_talk"
           ]
         },
         "entities": {

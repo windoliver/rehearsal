@@ -531,6 +531,13 @@ fn a_reviewed_move_needs_an_installed_pack_and_an_effect_to_earn_credit() {
             .clone()
     };
     assert_eq!(take(&first), json!([]));
+    // #193. Nothing was forecast, so there is no Ledger row, but the point was used.
+    let used = point()["decisions"].clone();
+    assert_eq!(used.as_array().unwrap().len(), 1, "{used}");
+    assert_eq!(used[0]["id"], first["id"]);
+    assert_eq!(used[0]["text"], "Is the review clear?");
+    assert_eq!(used[0]["choice"], text);
+    assert_eq!(used[0]["results"], json!([]));
 
     // The author supplies a real event and a shared question, then upgrades
     // the same pack. Only a checked use on a scored forecast counts.
@@ -839,4 +846,195 @@ fn comparison_orders_guidance_by_net_help_including_negative_records() {
         .map(|m| m["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, [&rows[2].id, &rows[1].id, &rows[0].id]);
+}
+
+// #193. An invented guide with two chapters: three points in use, a note, a draft and a
+// rejected point. One is used in a decision, whose Ledger row is on a later page.
+#[test]
+fn methods_count_a_guide_by_chapter_and_lead_to_the_decisions_that_used_a_point() {
+    #[path = "../../learn/tests/support/mod.rs"]
+    mod history;
+    use advisor::situations::Advisor;
+    use intake::methods::{Library, Origin, Source};
+    use scoring::ledger::PAST_FREQUENCY;
+
+    let clock = clock();
+    let now = clock.now();
+    let root = people_folder("method-used", now);
+    synced_at(&root, now);
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor = Advisor::new(&db, &world, vec![]).unwrap();
+    let server = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::screens::routes::<ingest::Unwired>(),
+        server::situations::routes::<ingest::Unwired>(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
+    let file = server.info();
+    // Its choices have played, so taking one commits their forecasts.
+    let raise = |body: Value, id: fn(&Value) -> &Value| {
+        let (code, reply) = post(file, "/recommend", &body);
+        assert_eq!(code, 200, "{reply}");
+        let id = id(&reply).as_str().unwrap().to_owned();
+        shown(file, &id);
+        id
+    };
+    let ask = raise(json!({"wait_ms":0}), |r| &r["raised"][0]);
+    let maya = raise(
+        json!({"text":"Ask Maya?","about":"maya","wait_ms":0}),
+        |r| &r["described"],
+    );
+    let lib = Library::new(&db, now);
+    let rows = lib
+        .draft(Source {
+            origin: Origin::Given,
+            name: "Asking well".into(),
+            text: "# Asking\n## Timing\nClaim: A quick reply helps.\nMove: Send it now.\n\
+                   ## Wording\nClaim: Dates help.\n\
+                   # Closing\n## Thanks\nClaim: Thanks help.\nMove: Ask once more.\nMove: Wait a week."
+                .into(),
+        })
+        .unwrap();
+    let review = |n: usize, body: Value| {
+        let (code, reply) = post(file, &format!("/methods/{}", rows[n].id), &body);
+        assert_eq!(code, 200, "{reply}");
+    };
+    let trigger = json!({"type":"trigger","id":"people/unanswered_ask-v1"});
+    let kind = json!({"type":"kind","id":"people/person"});
+    review(0, json!({"accept":true,"tie":trigger}));
+    review(1, json!({"accept":true,"target":"people/person_send_now"}));
+    review(2, json!({"accept":true}));
+    review(3, json!({"accept":true,"tie":kind}));
+    review(4, json!({"accept":false}));
+    let methods = || {
+        let (code, view) = read(file, "/methods");
+        assert_eq!(code, 200, "{view}");
+        view
+    };
+    let point = |n: usize| {
+        let all = methods()["statements"].take();
+        let all = all.as_array().unwrap();
+        all.iter().find(|s| s["id"] == *rows[n].id).unwrap().clone()
+    };
+    let counts = |drafts, accepted, notes, rejected, used| {
+        json!({"drafts":drafts,"accepted":accepted,"notes":notes,"rejected":rejected,
+               "retired":0,"used":used})
+    };
+    let guides = methods()["guides"].take();
+    assert_eq!(guides.as_array().unwrap().len(), 1);
+    let guide = &guides[0];
+    assert_eq!(
+        (&guide["name"], &guide["origin"]),
+        (&json!("Asking well"), &json!("given"))
+    );
+    assert_eq!(guide["counts"], counts(1, 3, 1, 1, 0));
+    let chapters = guide["chapters"].as_array().unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[0]["chapter"], "Asking");
+    assert_eq!(chapters[0]["counts"], counts(0, 2, 1, 0, 0));
+    assert_eq!(chapters[1]["chapter"], "Closing");
+    assert_eq!(chapters[1]["counts"], counts(1, 1, 0, 1, 0));
+    // The rejected point counts, and is not listed.
+    assert_eq!(
+        chapters[1]["points"],
+        json!([rows[3].id, rows[5].id]),
+        "{guide}"
+    );
+    assert_eq!(point(0)["target"], trigger);
+    assert_eq!(
+        point(1)["target"],
+        json!({"type":"choice","id":"people/person_send_now"})
+    );
+    assert_eq!(point(3)["target"], kind);
+    for n in [2, 5] {
+        assert_eq!(point(n)["target"], Value::Null);
+    }
+
+    let (code, reply) = post(
+        file,
+        &format!("/decision/{ask}/take"),
+        &json!({"choice":"people/person_send_now","methods":[rows[0].id]}),
+    );
+    assert_eq!(code, 200, "{reply}");
+    let used = point(0)["decisions"].clone();
+    assert_eq!(used.as_array().unwrap().len(), 1, "{used}");
+    assert_eq!(used[0]["id"], *ask);
+    assert_eq!(used[0]["text"], "A request is waiting for your reply.");
+    assert_eq!(used[0]["choice"], "send them the message now");
+    let results = used[0]["results"].as_array().unwrap();
+    let committed = advisor.situation(&ask).unwrap().committed;
+    assert!(!committed.is_empty());
+    assert_eq!(results.len(), committed.len());
+    assert!(results.iter().all(|r| r["row"]["result"] == "open"));
+    // It applied to the choice, and you did not tick it.
+    assert_eq!(point(1)["decisions"], json!([]));
+    assert_eq!(methods()["guides"][0]["counts"], counts(1, 3, 1, 1, 1));
+
+    // A use recorded before decisions were kept with it still finds its decision.
+    let taken = advisor.take(&maya, "people/person_send_now", now).unwrap();
+    lib.used(&rows[1].id, &taken.committed[0]).unwrap();
+    let earlier = point(1)["decisions"].clone();
+    assert_eq!(earlier.as_array().unwrap().len(), 1, "{earlier}");
+    assert_eq!(earlier[0]["id"], *maya);
+    assert_eq!(earlier[0]["results"].as_array().unwrap().len(), 1);
+
+    // The answer comes, and 70 later forecasts push the row off the first page.
+    clock.advance(Span(1));
+    let at = clock.now();
+    let ledger = history::ledger(&db, at);
+    let f = ledger
+        .forecasts()
+        .iter()
+        .find(|f| f.id == committed[0])
+        .unwrap();
+    let r = history::resolution(f, history::yes(), at);
+    let score = history::score(f, &r, 0.1, &[(PAST_FREQUENCY, 0.4)]);
+    let later = (1..=70).map(|n| {
+        let opened = at.plus(history::days(-n));
+        Row::Forecast(history::forecast(
+            history::REPLY,
+            "tomas",
+            opened,
+            at,
+            history::yes_no(0.5),
+            vec![],
+        ))
+    });
+    let answered = [Row::Resolution(r), Row::Score(score)];
+    history::append(&db, at, answered.into_iter().chain(later).collect());
+    let results = point(0)["decisions"][0]["results"].clone();
+    let settled = results
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["row"]["result"] == "yes")
+        .unwrap_or_else(|| panic!("{results}"));
+    let address = settled["address"].as_str().unwrap();
+    let (through, row) = address
+        .strip_prefix("/ledger?through=")
+        .and_then(|rest| rest.split_once("&row="))
+        .unwrap_or_else(|| panic!("{address}"));
+    let page = |query: &str| {
+        let (code, view) = read(file, &format!("/view/ledger{query}"));
+        assert_eq!(code, 200, "{view}");
+        view["panels"]["forecasts"]["data"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| {
+                r["rowKey"]
+                    .as_str()
+                    .is_some_and(|k| k.split('.').next() == Some(row))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(page("").is_empty(), "the newest page has only later ones");
+    let mut at_address = page(&format!("?through={through}"));
+    for row in &mut at_address {
+        row.as_object_mut().unwrap().remove("context");
+    }
+    assert_eq!(at_address, [settled["row"].clone()]);
+    server.stop();
 }

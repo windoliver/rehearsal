@@ -37,4 +37,6 @@ spec = { path = "../../spec" }
 proptest = "1.12.0"
 # A decision in a coding-agent session is read through the real importer (issue 135).
 sources = { path = "../sources" }
+# Your word on a sender stands over the mark of an automatic reply (issue 234).
+ingest = { path = "../ingest" }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }

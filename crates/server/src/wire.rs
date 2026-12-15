@@ -179,17 +179,42 @@ impl Loop {
 
     /// The events the packs' mail layouts read out of a record, each with the entities
     /// it names as the world knows them: a name that is a key or handle of an entity is
-    /// that entity, and any other name stands as written.
+    /// that entity. What the event is about, the first it names, gets the id it will have
+    /// if you add it (#233), and the event keeps its name. Any other name stands as
+    /// written. A sender you said is a machine, or a person, is read as one.
     pub fn derive(&self, record: &Event) -> Vec<(String, Mapped)> {
-        self.notices
-            .read(record)
-            .into_iter()
+        if self.notices.is_empty() {
+            return Vec::new();
+        }
+        let machine = self.automated.is(record);
+        let marked = record.fields.get("automated") == Some(&Value::Bool(true));
+        let read = if machine == marked {
+            self.notices.read(record)
+        } else {
+            let mut record = record.clone();
+            record
+                .fields
+                .insert("automated".into(), Value::Bool(machine));
+            record
+                .fields
+                .entry("automated_by".into())
+                .or_insert_with(|| Value::Text("you said so".into()));
+            self.notices.read(&record)
+        };
+        read.into_iter()
             .map(|(layout, mut mapped)| {
-                for e in &mut mapped.entities {
-                    if !self.world.entities.contains_key(e)
-                        && let Some(owner) = self.handles.owner(e.as_str())
-                    {
+                let kind = EventType::new(mapped.event_type.as_str());
+                let one_key = intake::named::kind_of(&self.world.schema, &kind).is_some();
+                for (n, e) in mapped.entities.iter_mut().enumerate() {
+                    if self.world.entities.contains_key(e) {
+                        continue;
+                    }
+                    if let Some(owner) = self.handles.owner(e.as_str()) {
                         *e = owner.clone();
+                    } else if n == 0 && one_key {
+                        let name = Value::Text(e.as_str().to_owned());
+                        mapped.fields.insert(intake::named::NAMED.into(), name);
+                        *e = EntityId::new(intake::named::id(e.as_str()));
                     }
                 }
                 (layout, mapped)

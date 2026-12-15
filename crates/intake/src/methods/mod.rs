@@ -145,6 +145,13 @@ pub struct Statement {
     pub helped: usize,
     #[serde(skip)]
     pub harmed: usize,
+    /// The forecasts its use counts on, and the decisions in which you ticked it. A choice
+    /// that was not forecast is a decision with no forecast. A use from before #193 names
+    /// only its forecasts.
+    #[serde(skip)]
+    pub forecasts: BTreeSet<ForecastId>,
+    #[serde(skip)]
+    pub decisions: BTreeSet<String>,
 }
 
 impl Statement {
@@ -266,6 +273,11 @@ enum Entry {
     Use {
         id: String,
         forecast: ForecastId,
+    },
+    /// The points you ticked as used when you took a choice.
+    Took {
+        points: Vec<String>,
+        decision: String,
     },
     /// A local request to link a note if this exact template is installed.
     Pack {
@@ -405,6 +417,7 @@ impl<'a> Library<'a> {
         let rows = &mut history.rows;
         let mut indexes = BTreeMap::<String, usize>::new();
         let mut uses = BTreeMap::<String, BTreeSet<ForecastId>>::new();
+        let mut decisions = BTreeMap::<String, BTreeSet<String>>::new();
         for (index, row) in self
             .db
             .read(
@@ -450,6 +463,11 @@ impl<'a> Library<'a> {
                 Entry::Use { id, forecast } => {
                     uses.entry(id).or_default().insert(forecast);
                 }
+                Entry::Took { points, decision } => {
+                    for id in points {
+                        decisions.entry(id).or_default().insert(decision.clone());
+                    }
+                }
                 Entry::Pack { id, target, about } => {
                     history.requested.insert(target, (id, about));
                 }
@@ -463,15 +481,17 @@ impl<'a> Library<'a> {
                 }
             }
         }
-        if uses.is_empty() {
+        for row in rows.iter_mut() {
+            row.forecasts = uses.remove(&row.id).unwrap_or_default();
+            row.decisions = decisions.remove(&row.id).unwrap_or_default();
+        }
+        if rows.iter().all(|row| row.forecasts.is_empty()) {
             return Ok(history);
         }
         let ledger = Ledger::read(self.db, self.now)?;
         for row in rows {
-            let Some(ids) = uses.get(&row.id) else {
-                continue;
-            };
-            let mut scores = ids
+            let mut scores = row
+                .forecasts
                 .iter()
                 .filter_map(|id| {
                     let settlement = ledger.current(id)?;
@@ -580,6 +600,13 @@ impl<'a> Library<'a> {
         self.append(&[Entry::Use {
             id: id.into(),
             forecast: forecast.clone(),
+        }])
+    }
+    /// Keep the decision itself. Its choice may have no forecast to count a use on.
+    pub fn took(&self, points: Vec<String>, decision: &str) -> Result<()> {
+        self.append(&[Entry::Took {
+            points,
+            decision: decision.into(),
         }])
     }
 }
