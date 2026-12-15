@@ -929,7 +929,8 @@ function MapDiagram({ pins, active, choose, chooseEntity, expanded, focusPin = f
           </button>
         ))}
       </div>
-      {expanded && <Ring {...expanded} fold={fold} clear={drawn.some((p) => p.x > 60) ? 142 : undefined} />}
+      {/* The right column starts under a linked entity drawn there, and under its "quiet since". */}
+      {expanded && <Ring {...expanded} fold={fold} clear={drawn.some((p) => p.x > 60) ? (drawn.some((p) => p.x > 60 && p.quiet) ? 158 : 142) : undefined} />}
     </div>
   );
 }

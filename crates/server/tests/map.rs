@@ -842,6 +842,18 @@ fn an_entity_with_no_record_counts_from_the_day_you_added_it() {
     );
     w.saw("harbour/moored", LATELY, &["berth-4"], &[]);
     assert_eq!(quiet(&w), BTreeSet::new(), "added 30 days ago");
+    // It is quiet since the day it was added. With a record, since its last record.
+    let map = w.map();
+    let office = node(&map, "south-office");
+    assert_eq!(
+        (&office["last"], &office["since"]),
+        (&json!(""), &json!("2026-11-01"))
+    );
+    let berth = node(&map, "berth-4");
+    assert_eq!(
+        (&berth["last"], &berth["since"]),
+        (&json!("2026-11-28"), &json!("2026-11-28"))
+    );
     w.clock.set(t("2026-12-30T23:00:00Z"));
     assert_eq!(quiet(&w), BTreeSet::new());
     w.clock.set(t("2026-12-31T00:00:00Z"));
@@ -1860,7 +1872,7 @@ fn version_three_of_the_model_has_this_shape() {
             "node",
             vec![
                 "col", "group", "id", "kind", "last", "local", "name", "row", "score", "scored",
-                "sources", "state", "totals",
+                "since", "sources", "state", "totals",
             ],
         ),
         (

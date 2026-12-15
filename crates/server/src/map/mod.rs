@@ -151,8 +151,7 @@ pub struct Node {
     pub last: String,
     pub sources: BTreeSet<String>,
     /// The day its quiet counts from: its last record or, with none yet, the day you
-    /// added it or last changed it.
-    #[serde(skip)]
+    /// added it or last changed it. A quiet entity is quiet since this day.
     pub since: String,
     /// Something open names it: a decision, request, promise or forecast, or the record
     /// that raised one.

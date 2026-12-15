@@ -11,8 +11,8 @@ import { sentence } from "./decision/shared";
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
-export const quietLabel = (n: Pick<GraphNode, "state" | "last">) =>
-  n.state === "quiet" ? (n.last ? "Quiet since " + date(n.last) : "Quiet") : undefined;
+export const quietLabel = (n: Pick<GraphNode, "state" | "since">) =>
+  n.state === "quiet" ? (n.since ? "Quiet since " + date(n.since) : "Quiet") : undefined;
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
 export const partName = (part: string) => part.replace(/^\w+\/(\w+)$/, (_, name: string) => words(name));
 

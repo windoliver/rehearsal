@@ -92,6 +92,11 @@ export interface GraphNode {
   totals: Totals;
   /** The day of its last record as of the app's clock. Empty if it has none yet. */
   last: string;
+  /**
+   * The day its quiet counts from: its last record or, with none yet, the day you added it
+   * or last changed it. A quiet entity is quiet since this day.
+   */
+  since: string;
   sources: string[];
   /** The person using the app. */
   you?: boolean;
