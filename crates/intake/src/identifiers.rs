@@ -17,6 +17,12 @@ use serde::Serialize;
 
 use crate::Intake;
 
+impl ConfirmedIdentifier {
+    pub fn text(&self) -> String {
+        format!("{} · {}", self.key.field, self.key.value)
+    }
+}
+
 impl RecordIdentifier {
     pub(crate) fn stated(self, since: Time) -> ConfirmedIdentifier {
         ConfirmedIdentifier { key: self, since }
@@ -61,11 +67,14 @@ pub(crate) fn validate<'a>(
 }
 
 #[derive(Serialize)]
-pub struct Suggestion {
+pub struct Suggestion<'a> {
     pub id: String,
     #[serde(flatten)]
     pub key: RecordIdentifier,
     pub count: usize,
+    /// Shown only on request. These are the exact records used to compute the review ID.
+    #[serde(skip)]
+    pub records: Vec<&'a Event>,
 }
 
 impl Intake<'_> {
@@ -104,11 +113,11 @@ impl Intake<'_> {
 
     /// Offer a recurring value once, with a choice of eligible cards. Choosing a
     /// project by comparing its name to record text would attach unrelated records.
-    pub fn identifier_suggestions(
+    pub fn identifier_suggestions<'a>(
         &self,
-        records: &[Event],
+        records: &'a [Event],
         targets: &BTreeMap<&str, Vec<&str>>,
-    ) -> Result<Vec<Suggestion>> {
+    ) -> Result<Vec<Suggestion<'a>>> {
         if targets.is_empty() {
             return Ok(vec![]);
         }
@@ -142,7 +151,7 @@ impl Intake<'_> {
                 },
             );
             for key in seen {
-                counts.entry(key).or_insert_with(Vec::new).push(&e.id);
+                counts.entry(key).or_insert_with(Vec::new).push(e);
             }
         }
         let log = self.log()?;
@@ -151,11 +160,13 @@ impl Intake<'_> {
             if records.len() < 2 || log.contains_key(&digest(&("ignore identifier", &key))) {
                 continue;
             }
-            let id = digest(&("identifier", &key, &records));
+            let ids: Vec<_> = records.iter().map(|e| &e.id).collect();
+            let id = digest(&("identifier", &key, &ids));
             out.push(Suggestion {
                 id,
                 key,
                 count: records.len(),
+                records,
             });
         }
         out.sort_by_key(|item| std::cmp::Reverse(item.count));
@@ -166,8 +177,9 @@ impl Intake<'_> {
     /// Check the exact set of records again at review. The browser supplies neither
     /// the value nor its provenance.
     pub fn review_identifier(&mut self, id: &str, entity: Option<&str>) -> Result<()> {
+        let records = self.records()?;
         let item = self
-            .identifier_suggestions(&self.records()?, &self.identifier_targets()?)?
+            .identifier_suggestions(&records, &self.identifier_targets()?)?
             .into_iter()
             .find(|s| s.id == id)
             .context("The records changed. Review the current suggestions.")?;

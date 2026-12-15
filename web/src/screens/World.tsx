@@ -167,7 +167,7 @@ function WorldGraph({ g }: { g: Graph }) {
 
 type Decide = (item: Proposal, label: string) => void;
 
-function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look: boolean }) {
+function ProposalRow({ it, decide, look }: { it: Proposal; decide?: Decide; look: boolean }) {
   const { button, behind } = useLook(it.id ?? "", it.name);
   return (
     <div>
@@ -177,7 +177,7 @@ function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look:
         {it.identifier && !it.identifier.startsWith("transcript-") && it.identifier !== shortLabel(it.name) && <small>{it.identifier}</small>}
         <small>{[it.detail, ...(it.sources ?? [])].join(" · ")}</small>
       </span>
-      {it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
+      {!decide ? (look && button) : it.badge ? <StateBadge badge={it.badge} /> : it.actions && it.id ? (
         <span className="actions">{look && button}{it.actions.map((label) => <button key={label} type="button" className={label === "Add" ? "btn btn-p" : "btn btn-s"} onClick={() => decide(it, label)}>{label}</button>)}</span>
       ) : it.actions ? <Buttons labels={it.actions} /> : null}
       {behind}
@@ -186,7 +186,7 @@ function ProposalRow({ it, decide, look }: { it: Proposal; decide: Decide; look:
 }
 
 /** `look`: a row opens the records behind it. */
-function Proposals({ items, decide, look = false }: { items: Proposal[]; decide: Decide; look?: boolean }) {
+function Proposals({ items, decide, look = false }: { items: Proposal[]; decide?: Decide; look?: boolean }) {
   return (
     <div className="prop">
       {items.map((it) => <ProposalRow key={it.id ?? it.name} it={it} decide={decide} look={look} />)}
@@ -194,8 +194,51 @@ function Proposals({ items, decide, look = false }: { items: Proposal[]; decide:
   );
 }
 
+function ProposalGroup({ kind, items, decide, act, busy }: {
+  kind: string;
+  items: Proposal[];
+  decide: Decide;
+} & Pick<ReturnType<typeof useIntake>, "act" | "busy">) {
+  const [decision, review] = useState<"add" | "ignore" | null>(null);
+  if (items.length < 2 || !items.every((item) => item.review)) return <Proposals items={items} decide={decide} look />;
+  const label = items.length + (kind === "people/person" ? " people" : " proposals · " + kind);
+  if (decision) return (
+    <section className="proposal-group proposal-review" aria-label={"Review " + label}>
+      <h3 className="ai-h">{decision === "add" ? "Add " : "Ignore "}{label}?</h3>
+      <Proposals items={items} look />
+      <div className="actions">
+        <button type="button" className="btn btn-p" disabled={busy}
+          onClick={() => void act("review", { decision, kind, reviews: items.map((item) => item.review) })}>
+          {decision === "add" ? "Confirm add" : "Confirm ignore"}
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={() => review(null)}>Cancel</button>
+      </div>
+    </section>
+  );
+  return (
+    <section className="proposal-group" aria-label={label}>
+      <div className="actions">
+        <h3 className="ai-h">{label}</h3>
+        <button type="button" className="btn btn-s" disabled={busy} onClick={() => review("add")}>Add all</button>
+        <button type="button" className="btn btn-s" disabled={busy} onClick={() => review("ignore")}>Ignore all</button>
+      </div>
+      <Proposals items={items} decide={decide} look />
+    </section>
+  );
+}
+
+function byKind(items: Proposal[]) {
+  const groups = new Map<string, Proposal[]>();
+  for (const item of items) {
+    const kind = item.kind ?? "";
+    if (!groups.has(kind)) groups.set(kind, []);
+    groups.get(kind)!.push(item);
+  }
+  return [...groups];
+}
+
 const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
-const foundIn = (d: Found) => d.items.length + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + leadsOf(d);
+const foundIn = (d: Found) => d.items.length + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -213,7 +256,7 @@ export function World({ which }: { which: string }) {
   }
   function decide(item: Proposal, label: string) {
     if (label === "Define a kind") return open({ id: item.id, name: item.name });
-    const action = label === "Add" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
+    const action = label === "Add" || label === "Add as team" ? "confirm" : label === "Merge" ? "merge" : label === "Undo merge" ? "undo" : "ignore";
     void act(action, { id: item.id });
   }
   const drawn = useDrawn();
@@ -264,14 +307,22 @@ export function World({ which }: { which: string }) {
   const proposals = (
     <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
       {(d) => {
-        const names = d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
+        const names = live ? byKind(d.items).map(([kind, items]) => (
+          // An incoming record that changes the list closes the old review.
+          <ProposalGroup key={kind + items.map((item) => item.review).join()} kind={kind} items={items}
+            decide={decide} act={act} busy={busy} />
+        )) : d.items.length > 0 && <Proposals decide={decide} items={d.items} look />;
         return (
           <>
-            {/* With no lead there is one list of names, and it needs no heading. */}
             {leadsOf(d) === 0 ? names : <>
               <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length} {...leading}>{names}</Leads>
               <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
+            </>}
+            {!!d.held?.length && <>
+              {(d.items.length > 0 || leadsOf(d) > 0) && <div className="hr" />}
+              <h3 className="ai-h">Held back</h3>
+              <Proposals decide={decide} items={d.held} look />
             </>}
             {d.identifiers?.map((suggestion) => (
               <SuggestIdentifier key={suggestion.id} suggestion={suggestion} act={act} busy={busy}

@@ -137,6 +137,11 @@ enum Action {
     Ignore {
         id: String,
     },
+    Review {
+        kind: String,
+        reviews: Vec<String>,
+        decision: intake::Decision,
+    },
     Identify {
         entity: String,
         identifier: intake::world_import::RecordIdentifier,
@@ -225,6 +230,18 @@ fn change<D: crate::remember::Door>(
             } else {
                 i.ignore(&id)?;
             }
+        }
+        Action::Review {
+            kind,
+            reviews,
+            decision,
+        } => {
+            i.review(&kind, &reviews, decision)?;
+            let verb = match decision {
+                intake::Decision::Add => "Added",
+                intake::Decision::Ignore => "Ignored",
+            };
+            out["message"] = json!(format!("{verb} {} proposals.", reviews.len()));
         }
         Action::Identify { entity, identifier } => i.add_identifier(&entity, identifier)?,
         Action::Tie { entity, id } => i.review_identifier(&id, Some(&entity))?,

@@ -10,7 +10,7 @@ use kernel::engine::history;
 use kernel::ledger::digest;
 use kernel::nouns::{EntityId, Event, Time, Value};
 use privacy::{author, handle, others};
-use scoring::observe::Automated;
+use scoring::observe::{Automated, is_from_self};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,6 +49,7 @@ struct Count {
     sources: BTreeSet<String>,
     records: BTreeMap<String, String>,
     messages: usize,
+    sent: usize,
     turns: usize,
 }
 
@@ -65,7 +66,7 @@ pub fn correspondent(e: &Event) -> Option<String> {
     {
         return None;
     }
-    if e.fields.get("is_from_self") != Some(&Value::Bool(true)) {
+    if !is_from_self(e) {
         return Some(sender);
     }
     let mut recipients: BTreeSet<_> = others(e).into_iter().collect();
@@ -125,20 +126,36 @@ impl Intake<'_> {
         mut name: impl FnMut(Request) -> Result<Outcome<Naming>>,
         save: bool,
     ) -> Result<Vec<Draft>> {
-        let known: BTreeSet<_> = self
+        let mut known: BTreeSet<_> = self
             .profiles
             .values()
             .flat_map(|p| p.entity.keys.values().chain([&p.name]))
             .map(|s| handle(s))
             .collect();
         let automated = Automated::new(Senders::open(self.db)?.overrules()?);
+        // A duplicate arrival adds a route without rewriting the original envelope.
+        let accounts: Vec<String> = self.db.read_sql(|c| {
+            c.prepare(
+                "SELECT DISTINCT l.account FROM ingest_lines l JOIN observed o ON o.id=l.record
+                       WHERE l.account <> '' AND o.erased=0 AND o.recorded_at <= ?",
+            )?
+            .query_map([self.now.0], |r| r.get(0))?
+            .collect()
+        })?;
+        known.extend(accounts.iter().map(|a| handle(a)));
         let mut counts = BTreeMap::new();
         for e in self.records()? {
+            let sent = is_from_self(&e);
+            if sent {
+                known.extend(author(&e));
+            }
+            let sources = record_sources(&e, |account| {
+                known.insert(handle(account));
+            });
             if automated.is(&e) {
                 continue;
             }
             let mut seen = BTreeSet::new();
-            let sources = sources(&e);
             for speaker in crate::transcript::speakers(&e) {
                 if !known.contains(&speaker.key) {
                     counts.insert(
@@ -164,8 +181,7 @@ impl Intake<'_> {
             ] {
                 if key == "sender_id" && e.kind.as_str() == "message"
                     || key == "sender_name" && author(&e).is_some()
-                    || key.starts_with("sender")
-                        && e.fields.get("is_from_self") == Some(&Value::Bool(true))
+                    || key.starts_with("sender") && sent
                 {
                     continue;
                 }
@@ -189,6 +205,7 @@ impl Intake<'_> {
                 c.name = name.trim().into();
                 c.n += 1;
                 c.messages += usize::from(key == "contact");
+                c.sent += usize::from(key == "contact" && sent);
                 for source in &sources {
                     c.records
                         .entry(source.clone())
@@ -200,27 +217,46 @@ impl Intake<'_> {
         let log = self.log()?;
         let mut out = vec![];
         for ((category, key), c) in counts {
-            let id = digest(&("recurring", category, &key));
-            if (c.n < 2 && c.turns < 2) || matches!(log.get(&id), Some(None)) {
+            // Even the last record can identify an earlier sender as you.
+            if known.contains(&key) || (c.n < 2 && c.turns < 2) {
                 continue;
             }
+            let held_back = c.sent == c.n;
+            // Keep earlier dismissals, including ones made before lists were held back.
+            let recurring = digest(&("recurring", category, &key));
+            if matches!(log.get(&recurring), Some(None)) {
+                continue;
+            }
+            // A reply must not turn an outstanding "Add as team" into "Add person".
+            let id = if held_back {
+                let id = digest(&("recurring", "recipient", &key));
+                if matches!(log.get(&id), Some(None)) {
+                    continue;
+                }
+                id
+            } else {
+                recurring
+            };
             let kind = self.schema.kinds.values().find(|d| {
                 let name = d.kind.as_str().split('/').next_back().unwrap_or_default();
                 match category {
+                    "person" if held_back => name == "team",
                     "person" => name == "person",
                     "merchant" => matches!(name, "merchant" | "vendor" | "supplier"),
                     _ => d.keys.iter().any(|k| k == "name"),
                 }
             });
             let mut display = c.name.clone();
-            let mut sentence = if c.turns > 0 {
+            let mut sentence = if held_back {
+                "Only receives your messages. A list or a group?".into()
+            } else if c.turns > 0 {
                 format!("{} turns · speaker in this transcript only", c.turns)
             } else if c.messages == c.n {
                 format!("{} messages", c.n)
             } else {
                 format!("Recurring {category} in {} records", c.n)
             };
-            if !c.records.is_empty() {
+            if !held_back && !c.records.is_empty() {
                 let mut request = Request::new(naming_prompt().name, 0);
                 for (source, record) in c.records {
                     request =
@@ -249,6 +285,7 @@ impl Intake<'_> {
                 id,
                 input,
                 count: c.n,
+                held_back,
                 unclassified: kind.is_none(),
                 sources: c.sources.into_iter().collect(),
             };
@@ -423,15 +460,22 @@ impl Intake<'_> {
 }
 
 pub fn sources(e: &Event) -> BTreeSet<String> {
+    record_sources(e, |_| {})
+}
+
+fn record_sources(e: &Event, mut account: impl FnMut(&str)) -> BTreeSet<String> {
     let mut sources = BTreeSet::new();
     if let Some(text) = e.fields.get("seen_via").and_then(Value::as_text)
         && let Ok(lines) = serde_json::from_str::<Vec<serde_json::Value>>(text)
     {
-        sources.extend(
-            lines
-                .iter()
-                .filter_map(|l| l["source"].as_str().map(str::to_owned)),
-        );
+        for line in lines {
+            if let Some(id) = line["account_id"].as_str() {
+                account(id);
+            }
+            if let Some(source) = line["source"].as_str() {
+                sources.insert(source.to_owned());
+            }
+        }
     }
     if let Some(source) = e.fields.get("source").and_then(Value::as_text) {
         sources.insert(source.to_owned());

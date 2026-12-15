@@ -2,7 +2,7 @@
 /// <reference lib="es2023.intl" />
 import type { Comparison } from "../screens/decision/Compare";
 import type { LedgerRow, Said } from "../view";
-import { missingVerdict, percent, pretty, sentence, verdictReason } from "../screens/decision/shared";
+import { isTime, missingVerdict, percent, pretty, range, sentence, verdictReason } from "../screens/decision/shared";
 
 export const names = {
   record: "Record",
@@ -53,6 +53,7 @@ export function formatSaid(s: Said) {
     const lo = dollars(s.lo), hi = dollars(s.hi);
     return lo === hi ? lo : lo + " to " + hi;
   }
+  if (s.shape === "number" && isTime(s.unit)) return range(s.lo, s.hi, s.unit);
   return (s.lo === s.hi ? s.lo : s.lo + " to " + s.hi) + " " + s.unit;
 }
 

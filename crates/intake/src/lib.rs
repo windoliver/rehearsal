@@ -11,7 +11,7 @@ mod records;
 pub mod transcript;
 pub mod world_import;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
@@ -38,8 +38,32 @@ pub struct Draft {
     pub input: Interview,
     pub count: usize,
     pub unclassified: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held_back: bool,
     #[serde(default)]
     pub sources: Vec<String>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Decision {
+    Add,
+    Ignore,
+}
+
+const CHANGED: &str = "The records changed. Review the current proposals";
+
+impl Draft {
+    // A cached display name may differ from the raw count. The underlying
+    // identifier, sources and classification must still be the ones reviewed.
+    fn matches_count(&self, found: &Self) -> bool {
+        self.id == found.id
+            && self.count == found.count
+            && self.sources == found.sources
+            && self.input.kind == found.input.kind
+            && self.input.from == found.input.from
+            && self.held_back == found.held_back
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,6 +167,7 @@ impl Intake<'_> {
             input,
             count: 0,
             unclassified: false,
+            held_back: false,
             sources: prior.map(|d| d.sources.clone()).unwrap_or_default(),
         };
         self.append(&d.id, Some(d.clone()), "propose")?;
@@ -185,19 +210,55 @@ impl Intake<'_> {
             .ok_or_else(|| anyhow::anyhow!("No such pending draft"))?;
         if d.count > 0 {
             ensure!(
-                self.current_counts()?.iter().any(|found| found.id == id
-                    && found.count == d.count
-                    && found.sources == d.sources
-                    && found.input.kind == d.input.kind),
-                "The records changed. Review the current proposals"
+                self.current_counts()?
+                    .iter()
+                    .any(|found| d.matches_count(found)),
+                CHANGED
             );
         }
+        self.confirm_draft(d)
+    }
+
+    fn confirm_draft(&mut self, d: Draft) -> Result<Option<String>> {
         ensure!(!d.unclassified, "Define a kind for this record first");
         d.input.check(self)?;
         let entity =
-            (!matches!(d.input.mode, Mode::Kind | Mode::Link)).then(|| d.input.entity_id());
+            (!matches!(d.input.mode, Mode::Kind | Mode::Link)).then(|| d.input.entity_id(self));
         self.publish(d.input, d.sources)?;
-        self.append(id, None, "confirm")?;
+        self.append(&d.id, None, "confirm")?;
         Ok(entity)
+    }
+
+    /// Check the entire reviewed list against one recount before saving any
+    /// choice. The client cannot supply entities, handles or source tags.
+    pub fn review(&mut self, kind: &str, reviews: &[String], decision: Decision) -> Result<()> {
+        let mut log = self.log()?;
+        let mut drafts = Vec::new();
+        for found in self.current_counts()? {
+            if found.unclassified || found.held_back || found.input.kind != kind {
+                continue;
+            }
+            let d = log.remove(&found.id).flatten().context(CHANGED)?;
+            ensure!(d.matches_count(&found), CHANGED);
+            drafts.push(d);
+        }
+        ensure!(
+            !drafts.is_empty() && drafts.iter().map(digest).eq(reviews.iter().cloned()),
+            CHANGED
+        );
+        if matches!(decision, Decision::Add) {
+            for d in &drafts {
+                d.input.check(self)?;
+            }
+        }
+        for d in drafts {
+            match decision {
+                Decision::Add => {
+                    self.confirm_draft(d)?;
+                }
+                Decision::Ignore => self.append(&d.id, None, "ignore")?,
+            }
+        }
+        Ok(())
     }
 }

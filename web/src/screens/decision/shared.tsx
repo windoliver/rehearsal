@@ -63,6 +63,8 @@ const SECONDS: Record<string, number> = {
   second: 1, seconds: 1, minute: 60, minutes: 60, hour: 3600, hours: 3600,
   day: 86400, days: 86400, week: 604800, weeks: 604800,
 };
+/** Whether `amount` and `range` write this unit in words. */
+export const isTime = (unit: string) => Object.hasOwn(SECONDS, unit);
 const count = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s");
 function duration(value: number, unit: string) {
   const days = SECONDS[unit] >= 86400;
@@ -76,9 +78,11 @@ function duration(value: number, unit: string) {
   return (value < 0 ? "−" : "") + parts.join(" ");
 }
 
-/** Reply medians follow span_words in advisor so practice and Compare agree. */
+/** Reply medians follow span_words in advisor so practice and Compare agree. `amount` and
+ * `range` have twins for the server and the terminal: `amount_words` and `range_words` in
+ * crates/advisor/src/rehearse/timing.rs. Change them together. */
 export function amount(value: number, unit: string) {
-  if (!Object.hasOwn(SECONDS, unit)) return number.format(value) + " " + unit;
+  if (!isTime(unit)) return number.format(value) + " " + unit;
   if (SECONDS[unit] >= 86400 || value < 0) return duration(value, unit);
   const s = Math.round(value * SECONDS[unit]);
   if (s < 90 * 60) return count(Math.max(1, Math.round(s / 60)), "minute");
@@ -86,7 +90,7 @@ export function amount(value: number, unit: string) {
 }
 
 export function range(low: number, high: number, unit: string) {
-  if (!Object.hasOwn(SECONDS, unit)) return number.format(low) + "–" + number.format(high);
+  if (!isTime(unit)) return number.format(low) + "–" + number.format(high);
   const a = duration(low, unit), b = duration(high, unit);
   if (a === b) return a;
   const shared = /^(\d+) (\w+)$/.exec(a);

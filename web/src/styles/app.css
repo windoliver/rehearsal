@@ -154,6 +154,13 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .prop > div:last-child { border-bottom: 0; padding-bottom: 0; }
 .prop small { display: block; color: var(--ink-2); font-size: var(--t-sm); }
 .prop .actions { gap: var(--sp-3); }
+.proposal-group { display: grid; gap: var(--sp-5); }
+.proposal-group .ai-h { margin: 0 auto 0 0; overflow-wrap: anywhere; }
+.proposal-group + * { margin-top: var(--sp-6); }
+.proposal-review .prop { max-height: min(50vh, 32rem); overflow: auto; }
+@container screen (max-width: 520px) {
+  [data-panel="world.found"] .prop > div { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+}
 .leads + .leads { margin-top: var(--sp-6); padding-top: var(--sp-6); border-top: 1px solid var(--rule); }
 .leads > .src { margin: 0 0 var(--sp-4); }
 .leads > .prop + .prop { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--rule); }
