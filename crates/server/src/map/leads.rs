@@ -194,11 +194,24 @@ impl<'a> Model<'a> {
         Ok(self.leads(s, i)?.iter().any(|l| l.id == id))
     }
 
-    /// One page of the records behind a lead, from 1.
+    /// One page of the records behind a lead or a pending identifier, from 1.
     pub fn behind(&self, s: &Shared, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
-        let lead = self.leads(s, i)?.into_iter().find(|l| l.id == id);
-        let lead = lead.context("This lead is no longer there")?;
-        Page::of(&lead.records, page, |e| {
+        let records = if let Some(lead) = self.leads(s, i)?.into_iter().find(|l| l.id == id) {
+            lead.records
+        } else {
+            // Recount as at confirmation. A stale review ID must not show a different
+            // account's records, even when the field and value are identical.
+            let mut suggestion = i
+                .identifier_suggestions(self.records, &i.identifier_targets()?)?
+                .into_iter()
+                .find(|item| item.id == id)
+                .context("This lead is no longer there")?;
+            suggestion
+                .records
+                .sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            suggestion.records
+        };
+        Page::of(&records, page, |e| {
             recent(i, e, &Part::Named, subject(e)).into_iter().next()
         })
     }

@@ -700,6 +700,10 @@ impl<'m> Asked<'m, '_> {
                 let stated = card::stated(&self.i.profiles[*id]);
                 if said.get(*id) == Some(&true)
                     || stated.iter().filter_map(|p| p["part"].as_str()).any(&holds)
+                    || self.i.profiles[*id]
+                        .identifiers
+                        .iter()
+                        .any(|field| holds(&field.text()))
                 {
                     on.push("statement");
                 }
@@ -896,6 +900,10 @@ impl<'m> Asked<'m, '_> {
         let stated = card::stated(p);
         let stated = stated.iter().filter_map(|part| part["part"].as_str());
         out.extend(stated.map(|text| plainly(text.to_owned(), "stated")));
+        out.extend(p.identifiers.iter().map(|field| Statement {
+            last: day(field.since),
+            ..plainly(field.text(), "stated")
+        }));
         let modelled = card::targets(self.i, &p.entity.kind);
         out.extend(modelled.into_iter().map(|target| {
             let name = match target {

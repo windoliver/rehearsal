@@ -62,7 +62,9 @@ Use the exact `source` and `account_id` from the import. Omit `account_id` only 
 
 The work pack also accepts `thread_id`, `tracker_id`, `file_address` (document title or attachment name) and `link_address` (full address). Other kinds accept the fields their pack declares. For a calendar with no series ID, use the full meeting title.
 
-For an existing card, review recurring identifiers in **World → Found in your records** or add and remove them on the card. Removing one leaves the original records intact.
+In **World → Found in your records**, choose **Look** to review the records behind a suggested identifier. Check the source and account, choose a card, then select **Confirm identifier**. You can also add or remove identifiers on the card. Removing one leaves the original records intact.
+
+You can search for a confirmed value with `rehearsal map find C-harbor`. Use `rehearsal map about <entity> --json` to see the confirmation dates on the identifiers listed among the key statements.
 
 If a folder still uses work pack 0.1.0, upgrade it from the repository root with `rehearsal --data "$folder" pack add packs/work` before using the new project fields.
 

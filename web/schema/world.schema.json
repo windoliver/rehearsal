@@ -819,6 +819,13 @@
             "$ref": "#/definitions/Proposal"
           }
         },
+        "held": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Proposal"
+          },
+          "description": "One-way addresses are decided on individually."
+        },
         "merges": {
           "type": "array",
           "items": {
@@ -899,6 +906,10 @@
       "properties": {
         "id": {
           "$ref": "#/definitions/Text"
+        },
+        "review": {
+          "type": "string",
+          "description": "Identifies the version shown in a review of one kind."
         },
         "identifier": {
           "type": "string"

@@ -330,9 +330,8 @@ fn statements(card: &Value, stated_on: &BTreeMap<String, String>, p: &Profile) -
             json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
         });
     let identifiers = p.identifiers.iter().map(|entry| {
-        let k = &entry.key;
-        json!({"then":format!("{} · {}",k.field,k.value), "grounding":"assumed",
-            "at":day(entry.since), "basis":format!("Your statement · {}", k.source)})
+        json!({"then":entry.text(), "grounding":"assumed",
+            "at":day(entry.since), "basis":format!("Your statement · {}", entry.key.source)})
     });
     held.chain(identifiers).chain(modelled).collect()
 }

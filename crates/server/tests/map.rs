@@ -1989,3 +1989,96 @@ fn record_identifiers_reject_bad_fields_stale_counts_and_ignored_suggestions() {
     assert_eq!(w.page("harbor", 1)["total"], 4);
     w.running.stop();
 }
+
+#[test]
+fn preview_and_confirmation_use_the_same_channel_and_account() {
+    let w = World::new(
+        "channel-preview",
+        &["people", "work"],
+        &[],
+        &[
+            ("pier", "work/project", &[], &[]),
+            ("buoy", "work/project", &[], &[]),
+        ],
+    );
+    for account in ["one", "two"] {
+        for n in 0..2 {
+            let via = json!([{"source":"chat","account_id":account,"native_id":format!("{account}-{n}")}]).to_string();
+            w.saw(
+                "message",
+                LATELY,
+                &[],
+                &[
+                    ("channel_id", "C-same"),
+                    ("seen_via", &via),
+                    ("subject", account),
+                ],
+            );
+        }
+    }
+    let found = w.get("/view/world");
+    let drafts = found["panels"]["found"]["data"]["identifiers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(drafts.len(), 2);
+    let one = drafts.iter().find(|d| d["account_id"] == "one").unwrap();
+    assert_eq!(one["count"], 2);
+    let path = format!("/view/world/lead/{}/records", one["id"].as_str().unwrap());
+    let preview = || send_json(w.running.info(), "GET", &path, &Value::Null);
+    let (code, records) = preview();
+    assert_eq!(code, 200, "{records}");
+    assert_eq!(records["total"], one["count"]);
+    let items = records["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| item["title"] == "one"), "{records}");
+    assert_eq!(w.page("pier", 1)["total"], 0);
+    w.post(json!({"action":"tie","id":one["id"],"entity":"pier"}));
+    assert_eq!(preview().0, 400);
+    assert_eq!(w.page("pier", 1)["total"], 2);
+    let bind = |account: &str| {
+        w.post(json!({"action":"import","apply":true,"world":{"identifiers":[{
+            "entity":"buoy","source":"chat","account_id":account,"field":"channel_id","value":"C-same"
+        }]}}));
+    };
+    bind("two");
+    assert_eq!(w.page("buoy", 1)["total"], 2);
+    bind("one");
+    assert_eq!(w.page("buoy", 1)["total"], 2);
+    assert_eq!(w.page("pier", 1)["total"], 0);
+    w.running.stop();
+}
+
+#[test]
+fn map_answers_include_confirmed_identifier_statements_until_removed() {
+    let w = World::new(
+        "identifier-answers",
+        &["people", "work"],
+        &[],
+        &[("pier", "work/project", &[], &[])],
+    );
+    let ask = |question: &str| {
+        let path = format!("/view/map?ask={question}");
+        let (code, answer) = send_json(w.running.info(), "GET", &path, &Value::Null);
+        assert_eq!(code, 200, "{answer}");
+        answer["data"].clone()
+    };
+    let find = || ask("find&words=C-unique")["matched"].clone();
+    assert_eq!(find(), 0);
+    w.post(json!({"action":"identify","entity":"pier","identifier":{
+        "field":"channel_id","value":"C-unique","source":"chat","account_id":"one"
+    }}));
+    assert_eq!(find(), 1);
+    let about = ask("about&entity=pier");
+    let stated = about["about"]["statements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["text"] == "channel_id · C-unique")
+        .unwrap();
+    assert_eq!(stated["known"], "stated");
+    assert_eq!(stated["last"], "2026-12-01");
+    let previous = &w.card("pier")["identifiers"][0];
+    w.post(json!({"action":"untie","entity":"pier","previous":previous}));
+    assert_eq!(find(), 0);
+    w.running.stop();
+}
