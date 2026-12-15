@@ -1,11 +1,25 @@
 import { Fragment, useState } from "react";
+import { Link } from "../../app/Link";
 import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
-import { key, pretty, sentence, useRemote } from "./shared";
+import type { At, LedgerRow } from "../../view";
+import { Result } from "../Outcome";
+import { date, key, pretty, sentence, useRemote } from "./shared";
 
 type Counts = { text: string; helped: number; harmed: number };
 type ClaimTie = { type: "kind" | "trigger" | "person" | "question"; id: string };
+/** What a point in use is tied to. A choice is what a move was linked to. */
+export type Target = { type: ClaimTie["type"] | "choice"; id: string };
+type Standing = { drafts: number; accepted: number; notes: number; rejected: number; retired: number; used: number };
+export type Guide = {
+  name: string;
+  origin: "given" | "named" | "model";
+  counts: Standing;
+  /** The points are ids of statements. A rejected point is counted and not listed. */
+  chapters: { chapter: string | null; counts: Standing; points: string[] }[];
+};
 export type Library = {
+  guides: Guide[];
   statements: (Counts & {
     id: string;
     kind: keyof typeof mapping;
@@ -17,14 +31,17 @@ export type Library = {
     state: string;
     title: string;
     tie: ClaimTie | null;
+    target: Target | null;
     legacy: boolean;
+    /** The decisions in which you ticked it, newest first, with each forecast that can credit it. */
+    decisions: { id: string; text: string; at: At; choice: string | null; results: { address: string; row: LedgerRow }[] }[];
   })[];
   kinds: string[];
   templates: Record<string, string[]>;
   people: Record<string, string>;
   lessons: (Counts & { origin: string; retired: boolean })[];
 };
-type Statement = Library["statements"][number];
+export type Statement = Library["statements"][number];
 
 // Keep the stable id as the form value. Include the pack in the visible
 // label so two templates with the same short name are distinguishable.
@@ -32,51 +49,101 @@ function templateName(id: string) {
   const slash = id.lastIndexOf("/");
   if (slash < 0) return id;
   const pack = id.slice(0, slash).replace(/[-_/]/g, " ");
-  const move = pretty(id).replace(/^person /, "");
   const version = id.match(/-v(\d+)$/);
-  return sentence(move) + " · " + sentence(pack) + (version ? " v" + version[1] : "");
+  return shortName(id) + " · " + sentence(pack) + (version ? " v" + version[1] : "");
 }
+
+/** A template or kind without its pack, such as "Unanswered ask". */
+export const shortName = (id: string) => sentence(pretty(id).replace(/^person /, ""));
 
 function methodTitle(title: string) {
   return title.split(" · ").map(templateName).join(" · ");
 }
 
-function PointList({ statements, selected, select }: {
-  statements: Statement[];
+/** A text and a recollection of it are two sources, even under one name. */
+export const guideName = (g: Guide) => g.name + { given: "", named: " · recalled", model: " · from a model" }[g.origin];
+export const counted = (n: number, one: string, many = one) => n + " " + (n === 1 ? one : many);
+
+/** A source says all four, zero too. A chapter says only what it has. */
+function Counted({ counts: c, all = false }: { counts: Standing; all?: boolean }) {
+  const words = [
+    (all || c.drafts > 0) && counted(c.drafts, "draft", "drafts"),
+    (all || c.accepted > 0) && counted(c.accepted, "accepted"),
+    (all || c.notes > 0) && counted(c.notes, "note", "notes"),
+    (all || c.rejected > 0) && counted(c.rejected, "rejected"),
+    c.retired > 0 && counted(c.retired, "retired"),
+  ];
+  return <small>{words.filter(Boolean).join(" · ")}</small>;
+}
+
+function PointList({ library, selected, select }: {
+  library: Library;
   selected: string;
   select: (id: string) => void;
 }) {
-  const chapters = new Map<string, Statement[]>();
-  for (const point of statements) {
-    const key = JSON.stringify([point.name, point.chapter]);
-    const group = chapters.get(key) ?? [];
-    group.push(point);
-    chapters.set(key, group);
-  }
+  const byId = new Map(library.statements.map((s) => [s.id, s]));
   return (
     <div className="point-list" role="group" aria-label="Ideas by source">
-      {Array.from(chapters, ([id, points]) => {
-        const { name, chapter } = points[0];
-        return (
-          <div className="method-chapter" key={id}>
-            {chapter && <small>{name}</small>}
-            <h3>{chapter || name} · {points.length} {points.length === 1 ? "point" : "points"}</h3>
-            {points.map((s, i) => (
-              <Fragment key={s.id}>
-                {s.section && s.section !== points[i - 1]?.section && <h4>{s.section}</h4>}
-                <button type="button" aria-pressed={selected === s.id} onClick={() => select(s.id)}>
-                  <small>
-                    {s.state === "draft" ? sentence(s.kind) : methodTitle(s.title)}
-                    {s.legacy && " · Choose a tie"}
-                  </small>
-                  <span>{s.text}</span>
-                </button>
-              </Fragment>
-            ))}
-          </div>
-        );
-      })}
+      {library.guides.map((g) => (
+        <section className="method-guide" key={g.origin + g.name} aria-label={guideName(g)}>
+          <header>
+            <h3>{guideName(g)}</h3>
+            <Counted counts={g.counts} all />
+          </header>
+          {g.chapters.map(({ chapter, counts, points: ids }) => {
+            const points = ids.flatMap((id) => byId.get(id) ?? []);
+            return (
+              <div className="method-chapter" key={chapter}>
+                {chapter && (
+                  <header>
+                    <h4>{chapter}</h4>
+                    <Counted counts={counts} />
+                  </header>
+                )}
+                {points.map((s, i) => (
+                  <Fragment key={s.id}>
+                    {s.section && s.section !== points[i - 1]?.section && <h5>{s.section}</h5>}
+                    <button type="button" aria-pressed={selected === s.id} onClick={() => select(s.id)}>
+                      <small>
+                        {s.state === "draft" ? sentence(s.kind) : methodTitle(s.title)}
+                        {s.legacy && " · Choose a tie"}
+                      </small>
+                      <span>{s.text}</span>
+                    </button>
+                  </Fragment>
+                ))}
+              </div>
+            );
+          })}
+        </section>
+      ))}
     </div>
+  );
+}
+
+/** Where you ticked a point as used, and how each forecast that can credit it came out. */
+export function Uses({ s }: { s: Statement }) {
+  if (!s.decisions.length) return <p className="src">Not used in a decision yet.</p>;
+  return (
+    <section className="method-uses" aria-label="Decisions that used this point">
+      <b>Used in {counted(s.decisions.length, "decision", "decisions")}</b>
+      <ul>
+        {s.decisions.map((d) => (
+          <li key={d.id}>
+            <Link href={"/s/" + key(d.id)}>{d.text}</Link>
+            <small>{[date(d.at), d.choice && sentence(d.choice)].filter(Boolean).join(" · ")}</small>
+            {d.results.map(({ address, row }) => (
+              <div className="method-result" key={address}>
+                <span>{row.text}</span>
+                <span><Result r={row} /></span>
+                <Link href={address} aria-label={"Ledger row for " + row.text}>Ledger row</Link>
+              </div>
+            ))}
+            {!d.results.length && <p className="src">No Ledger row. No forecast of this choice can credit the point.</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -233,6 +300,7 @@ function MethodPoint({
       ) : (
         <>
           <p className="src">Helped {s.helped} · harmed {s.harmed}</p>
+          {(s.state === "in_use" || s.decisions.length > 0) && <Uses s={s} />}
           {s.kind === "claim" && s.state !== "retired" && (
             <form className="interview" onSubmit={(e) => {
               e.preventDefault();
@@ -315,6 +383,8 @@ export function Methods() {
       {(v) => {
         const current =
           v.statements.find((s) => s.id === selected) ?? v.statements[0];
+        // One point with no chapter needs no list.
+        const listed = v.statements.length > 1 || current?.chapter || v.guides.some((g) => g.counts.rejected > 0);
         return (
           <>
             {notice}
@@ -327,11 +397,9 @@ export function Methods() {
               Tie a claim to a kind, trigger, person or question to see it in Compare. Claims remain assumptions until scored.
               Link other points to installed templates or keep them as notes to draft a pack.
             </p>
-            {current && (
-              <div className={v.statements.length > 1 || current.chapter ? "point-review" : undefined}>
-                {(v.statements.length > 1 || current.chapter) && (
-                  <PointList statements={v.statements} selected={current.id} select={select} />
-                )}
+            <div className={listed && current ? "point-review" : undefined}>
+              {listed && <PointList library={v} selected={current?.id ?? ""} select={select} />}
+              {current && (
                 <MethodPoint
                   key={current.id + current.state + (current.tie ? tieValue(current.tie) : "")}
                   s={current}
@@ -339,8 +407,8 @@ export function Methods() {
                   busy={busy}
                   post={post}
                 />
-              </div>
-            )}
+              )}
+            </div>
             {adding ? (
               <form
                 className="interview"
