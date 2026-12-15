@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use kernel::api::{Cursor, LogId, Row, Store};
-use kernel::nouns::{SourceId, Time};
+use kernel::nouns::{EntityId, SourceId, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
 use serde_json::Value;
@@ -113,6 +113,44 @@ fn people_folder(root: &Path) {
         .unwrap();
 }
 
+/// More invented people of the people pack, with no record of their own.
+fn invented_people(root: &Path, names: &[&str]) {
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people");
+    let fixtures = load_fixtures(&load_pack(&pack, &[]).unwrap()).unwrap();
+    let tomas = &fixtures.world.entities[&EntityId::new("tomas")];
+    let db = Db::open(root).unwrap();
+    let at = Time::parse("2026-03-01T00:00:00Z").unwrap();
+    for name in names {
+        let mut person = tomas.clone();
+        person.id = EntityId::new(*name);
+        person.keys = [("handle".to_owned(), (*name).to_owned())].into();
+        db.put_entity(&person, at).unwrap();
+    }
+}
+
+/// The situation `id`, once its choices have been played and it is shown.
+fn shown_by_id(root: &Path, id: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let reply: Value = serde_json::from_str(&ok(rehearsal(
+            root,
+            &["recommend", "--wait", "5", "--json"],
+        )))
+        .unwrap();
+        let card = reply["situations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["situation"]["id"] == id)
+            .cloned();
+        if let Some(card) = card.filter(|c| c["situation"]["state"] == "shown") {
+            return card;
+        }
+        assert!(Instant::now() < deadline, "never shown: {reply}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// Tomas's situation, once its choices have been played and it is shown.
 fn shown(root: &Path) -> Value {
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -186,4 +224,101 @@ fn recommend_shows_the_situation_and_take_and_dismiss_answer_it() {
 
     let usage = rehearsal(&root, &["take", &id]);
     assert_eq!(usage.status.code(), Some(2), "{}", both(&usage));
+}
+
+/// The printed line of a choice, and the line under it that says why it is there.
+fn choice_lines<'o>(out: &'o str, choice: &str) -> (&'o str, &'o str) {
+    let head = format!("  - {choice}: ");
+    let mut lines = out.lines();
+    let line = lines
+        .by_ref()
+        .find(|l| l.starts_with(&head))
+        .unwrap_or_else(|| panic!("no line for {choice}: {out}"));
+    (line, lines.next().unwrap_or_default().trim())
+}
+
+/// The share of runs a choice's line shows, in percent.
+fn share(line: &str) -> u32 {
+    let (before, _) = line
+        .split_once("% of runs (80%:")
+        .unwrap_or_else(|| panic!("no share of runs: {line}"));
+    before.rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+/// Issue #134 through the command line: one ask put to candidates. Each candidate's line
+/// gives their share of runs and the record it is taken from; one with no record is held
+/// back with the reason and no share; with nobody's record, nothing is played.
+#[test]
+fn recommend_puts_one_ask_to_candidates_each_on_their_own_record() {
+    let folder = Folder(scratch("candidates"));
+    let root = folder.0.clone();
+    people_folder(&root);
+    invented_people(&root, &["lena", "omar"]);
+
+    let reply: Value = serde_json::from_str(&ok(rehearsal(
+        &root,
+        &[
+            "recommend",
+            "Who should review the storage budget draft?",
+            "--candidate",
+            "maya",
+            "--candidate",
+            "tomas",
+            "--candidate",
+            "lena",
+            "--wait",
+            "0",
+            "--json",
+        ],
+    )))
+    .unwrap();
+    let id = reply["described"].as_str().expect("described").to_owned();
+    shown_by_id(&root, &id);
+    let out = ok(rehearsal(&root, &["recommend", "--wait", "0"]));
+
+    let (maya, why) = choice_lines(&out, "people/person_ask_them@maya");
+    assert!(
+        why.contains("replied inside the window to 2 of 2 asks you sent them"),
+        "{why}"
+    );
+    let (tomas, why) = choice_lines(&out, "people/person_ask_them@tomas");
+    assert!(
+        why.contains("replied inside the window to 0 of 1 asks you sent them"),
+        "{why}"
+    );
+    assert!(
+        share(maya) > share(tomas),
+        "each plays at their own rate:\n{maya}\n{tomas}"
+    );
+    let (lena, why) = choice_lines(&out, "people/person_ask_them@lena");
+    assert!(lena.ends_with("no share shown"), "{lena}");
+    assert_eq!(
+        why,
+        "held back, not ranked: no record of their own: no ask you sent them has a reply \
+         window that has passed and been read"
+    );
+
+    let out = ok(rehearsal(
+        &root,
+        &[
+            "recommend",
+            "Who can cover the on-call week?",
+            "--candidate",
+            "lena",
+            "--candidate",
+            "omar",
+            "--wait",
+            "0",
+        ],
+    ));
+    let status = out
+        .lines()
+        .skip_while(|l| !l.contains("Who can cover the on-call week?"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no situation: {out}"));
+    assert_eq!(
+        status,
+        "  No pick: no candidate has a record of their own, so none is played and nothing is \
+         ranked"
+    );
 }

@@ -1,4 +1,5 @@
 import { KnowledgeMap } from "./KnowledgeMap";
+import { quietLabel } from "./EntityDetails";
 import { shortLabel } from "./Connections";
 import { Methods } from "./decision/Library";
 import type { Found, FoundLead, Graph, Panel as PanelState, Proposal, WorldView } from "../view";
@@ -15,7 +16,7 @@ import { Panel } from "../parts/Panel";
 import { GroundingBadge, StateBadge, TierBadge } from "../parts/Badge";
 import { ItemList } from "../parts/Lists";
 
-const NW = 130, NH = 40, PX = 45;
+const NW = 130, PX = 45;
 
 /** The links you confirmed. The grid draws no pair that was only seen together. */
 const confirmed = (g: Graph) => g.links.filter((l) => l.known === "confirmed");
@@ -46,6 +47,7 @@ function WorldGraph({ g }: { g: Graph }) {
   }, []);
   const links = confirmed(g);
   const nodes = live ? layoutGraph(g, narrow) : g.nodes;
+  const NH = nodes.some((n) => n.state === "quiet") ? 54 : 40;
   const DX = live ? 235 : 200;
   const DY = live ? 112 : 85;
   const PY = live && links.length ? 51 : 20;
@@ -106,9 +108,9 @@ function WorldGraph({ g }: { g: Graph }) {
           );
         })}
         {[...at.values()].map(({ x, y, n }) => (
-          <a key={n.id} href={live ? `/world/${n.kind}/${n.id}` : undefined} aria-label={live ? n.name : undefined}>
+          <a key={n.id} href={live ? `/world/${n.kind}/${n.id}` : undefined} aria-label={live ? n.name : undefined} aria-description={quietLabel(n)}>
           {live && <title>{n.name} · {n.kind}</title>}
-          <g data-node={n.id} data-scored={String(n.scored)}>
+          <g data-node={n.id} data-scored={String(n.scored)} data-quiet={n.state === "quiet" || undefined}>
             <rect className={`wn${n.you ? " wn-a" : ""}${n.scored ? "" : " wn-d"}`} x={x} y={y} width={NW} height={NH} rx={6} />
             <text className="wt" x={x + NW / 2} y={y + 18} textAnchor="middle">
               {live && n.name.length > 18 ? n.name.slice(0, 17) + "…" : n.name}
@@ -116,6 +118,7 @@ function WorldGraph({ g }: { g: Graph }) {
             <text className="wk" x={x + NW / 2} y={y + 32} textAnchor="middle">
               {live && n.kind.length > 10 && !n.scored ? `${n.kind.slice(0, 9)}… · assumed` : n.scored ? n.kind : `${n.kind} · assumed`}
             </text>
+            {n.state === "quiet" && <text className="wk" x={x + NW / 2} y={y + 46} textAnchor="middle">{quietLabel(n)}</text>}
           </g>
           </a>
         ))}
@@ -310,8 +313,11 @@ export function World({ which }: { which: string }) {
           note={live ? "Select a node to show details" : "solid box: scored or exact · dashed box: assumed, not scored yet"}
           panel={graph} isEmpty={(d) => d.nodes.length === 0}
           empty={live && new URLSearchParams(location.search).has("focus") ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
-          {(d) => live && served("entity") && (hasBehaviour || d.nodes.some((n) => n.totals.records > 0) || /[?&](focus|ask)=/.test(location.search))
-            ? <KnowledgeMap graph={d} /> : <WorldGraph g={d} />}
+          {(d) => {
+            if (!live || !served("entity")) return <WorldGraph g={d} />;
+            const grid = !hasBehaviour && !d.nodes.some((n) => n.totals.records > 0) && !/[?&](focus|ask|me)\b/.test(location.search);
+            return <KnowledgeMap graph={d} Grid={grid ? WorldGraph : undefined} />;
+          }}
         </Panel>
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&
           graph.status === "ready" && graph.data.nodes.length === 0 && !hasProposals && interview}

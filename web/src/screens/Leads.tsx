@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "../app/Link";
 import type { FoundLead, GraphNode, LeadList } from "../view";
 import { date, shortLabel } from "./Connections";
-import { attached, Records } from "./EntityDetails";
+import { Records, tally } from "./EntityDetails";
 
 /** The button that opens the records behind a row in place, and what it opens, for the row to place. */
 export function useLook(id: string, name: string, more?: ReactNode) {
@@ -37,8 +37,8 @@ function Lead({ lead, nodes, draft, ignore, busy }: { lead: FoundLead; nodes: Gr
           {ends.map((n) => (
             <div key={n.id}>
               <Link href={"/world/" + n.kind + "/" + encodeURIComponent(n.id)}>{shortLabel(n.name)}</Link> · {n.kind}
-              <small>{attached(n.totals)}</small>
-              <small>{n.last ? "Last record " + date(n.last) : "No record yet"}</small>
+              <small>{tally(n.totals)}</small>
+              <small>{n.last ? "Last record " + date(n.last) : n.totals.records ? "No past record yet" : "No record yet"}</small>
             </div>
           ))}
         </div>

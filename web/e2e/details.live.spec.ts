@@ -83,10 +83,20 @@ test("an entity's details say if it is active, what is attached and where to rea
     await expect(detail.getByRole("group", { name: "Links" })).toContainText("https://maps.example.org/cedar?layer=gauges");
     await expect(detail.locator('a[href*="example.org"]')).toHaveCount(0);
 
+    // #169. One quiet neighbour, one quiet contact. Neither gets drawn by default.
+    const quiet = map.getByRole("switch", { name: "Show quiet entities" });
+    await expect(quiet).not.toBeChecked();
+    await expect(map).toContainText("2 quiet entities hidden");
+    await expect(map.getByRole("button", { name: /^Reviews · Cedar/ })).toHaveCount(0);
+    await expect(map.locator(".relation-list")).toHaveCount(0);
+    await quiet.press("Space");
+    await expect(quiet).toBeChecked();
+    await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
+
     const pins = () => map.locator(".km-pin").evaluateAll((all) => all.map((p) => p.getAttribute("aria-label") + (p as HTMLElement).style.cssText));
     const [place, address] = [await pins(), page.url()];
     const shoot = async (name: string) => {
-      if (!process.env.AGENT_SHOTS) return;
+      if (!process.env.AGENT_SHOTS && !(name === "quiet" && process.env.QUIET_SHOTS)) return;
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["dark", "light"] as const) {
         await page.emulateMedia({ colorScheme: theme });
@@ -117,16 +127,28 @@ test("an entity's details say if it is active, what is attached and where to rea
     // Cedar is on Maya's map. Its details open beside it and the map stays on Maya.
     await map.getByRole("button", { name: /^Reviews · Cedar/ }).click();
     const cedar = detail.getByRole("region", { name: "About Cedar" });
+    await expect(cedar.locator(".km-state")).toContainText("Quiet");
     await expect(cedar).toContainText("No record yet");
     await expect(cedar).toContainText(/0 records · \d+ statements? · 1 link · /);
     await expect(cedar).toContainText("No record names a thread, file or link.");
     await expect(detail.getByRole("link", { name: "Open Cedar’s card ↗" })).toHaveAttribute("href", "/world/project/cedar");
+    // Choosing it also expands it in place (#165). Folded again, the map is as it was.
+    await page.keyboard.press("Escape");
     expect(await pins()).toEqual(place);
     expect(page.url()).toBe(address);
 
+    await quiet.click();
+    await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
+    await expect(map.getByRole("button", { name: /^Reviews · Cedar/ })).toHaveCount(0);
     await map.getByRole("searchbox").fill("Tomas");
+    await expect(map.getByRole("button", { name: "Show Tomas" })).toContainText("Quiet since " + day(90));
     await map.getByRole("button", { name: "Show Tomas" }).click();
     await expect(detail.locator(".km-state")).toHaveText(`Quiet since ${day(90)}Last record ${day(90)}`);
+    await expect(quiet).toBeChecked();
+    await quiet.click();
+    await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(detail.locator(".km-state")).toContainText("Quiet since " + day(90));
     await page.setViewportSize({ width: 360, height: 810 });
     await detail.getByText("All details", { exact: true }).click();
     await expect(detail).toContainText("Records · 1");
@@ -135,6 +157,17 @@ test("an entity's details say if it is active, what is attached and where to rea
 
     // A contact in My connections has the same details.
     await page.goto(new URL("/world?me", page.url()).href);
+    const tomas = map.getByRole("button", { name: /Messages · Tomas/ });
+    await expect(map).toContainText("1 quiet entity hidden");
+    await expect(tomas).toHaveCount(0);
+    await quiet.click();
+    await expect(tomas).toContainText("Quiet since " + day(90));
+    await expect(tomas.locator(".km-dot")).toHaveCSS("opacity", "0.5");
+    await tomas.click();
+    await expect(detail.getByRole("region", { name: "About Tomas" })).toContainText("Quiet since " + day(90));
+    await shoot("quiet");
+    await quiet.click();
+    await expect(tomas).toHaveCount(0);
     await map.getByRole("button", { name: /Messages · Maya/ }).click();
     await expect(detail.getByRole("region", { name: "About Maya" })).toContainText("Last record " + day(1));
     expect(asked).toEqual([]);

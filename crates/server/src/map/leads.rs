@@ -101,21 +101,27 @@ pub(super) struct Found<'a> {
     pub local: bool,
 }
 
+/// The newest records behind a lead, as an answer gives them.
+pub(super) fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
+    records.sort_by_key(|e| std::cmp::Reverse(e.at));
+    let row = |e: &Event| Behind {
+        id: e.id.to_string(),
+        at: day(e.at),
+        kind: e.kind.to_string(),
+        source: intake::sources(e).into_iter().next().unwrap_or_default(),
+    };
+    records.into_iter().take(CAPS.records).map(row).collect()
+}
+
 impl Found<'_> {
     pub(super) fn lead(self, named: impl Fn(&str) -> Named) -> Lead {
-        let behind = |e: &&Event| Behind {
-            id: e.id.to_string(),
-            at: day(e.at),
-            kind: e.kind.to_string(),
-            source: intake::sources(e).into_iter().next().unwrap_or_default(),
-        };
         Lead {
             lead: self.kind,
             entities: self.ends.iter().map(|id| named(id)).collect(),
             name: self.name,
             count: self.count,
             why: self.why,
-            records: self.records.iter().take(CAPS.records).map(behind).collect(),
+            records: behind(self.records),
         }
     }
 }
@@ -145,7 +151,7 @@ fn names(e: &Event) -> BTreeSet<String> {
 impl<'a> Model<'a> {
     /// Every lead you have not ignored, the most important first.
     pub(super) fn leads(&self, s: &Shared, i: &Intake<'_>) -> Result<Vec<Found<'a>>> {
-        let own = self.own(s)?;
+        let own = self.lead_records(s)?;
         let mut out = self.recurring_names(s, i, &own)?;
         out.extend(self.counted(s, i, &own)?);
         Ok(self.in_order(out))
@@ -154,7 +160,7 @@ impl<'a> Model<'a> {
     /// The same leads by kind, without the names World proposes itself.
     pub fn discover(&self, s: &Shared, i: &Intake<'_>) -> Result<Discover> {
         let mut kinds: [Vec<Found>; 3] = Default::default();
-        for lead in self.in_order(self.counted(s, i, &self.own(s)?)?) {
+        for lead in self.in_order(self.counted(s, i, &self.lead_records(s)?)?) {
             kinds[lead.kind as usize].push(lead);
         }
         let named = |id: &str| {
@@ -197,13 +203,15 @@ impl<'a> Model<'a> {
         })
     }
 
-    /// The records that count here. What a machine sent shows no tie between people, and
+    /// Only original records count. What a machine sent shows no tie between people, and
     /// no subject of yours.
-    fn own(&self, s: &Shared) -> Result<Vec<usize>> {
+    pub(super) fn lead_records(&self, s: &Shared) -> Result<Vec<usize>> {
         let automated = commitments::records::automated(s.db())?;
-        let counts = |e: &'a Event| self.source_of(e).is_none() && !automated.is(e);
         Ok((0..self.records.len())
-            .filter(|n| counts(&self.records[*n]))
+            .filter(|n| {
+                let e = &self.records[*n];
+                self.source_of(e).is_none() && !automated.is(e)
+            })
             .collect())
     }
 

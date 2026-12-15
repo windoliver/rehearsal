@@ -261,6 +261,10 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
                 attendees: list(item, "attendees")?,
                 responses,
                 recurrence: optional(item, "recurrence")?,
+                // A page does not say which sittings of a repeating event are off.
+                exdates: None,
+                time_zone: None,
+                sitting: None,
                 status: optional(item, "status")?,
             })
         }

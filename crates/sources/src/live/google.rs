@@ -4,9 +4,14 @@ use base64::{
     Engine,
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
 };
+use kernel::nouns::EventType;
 use std::collections::BTreeMap;
 
 const MAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
+/// Marks a sync token from a read that kept the cancelled sittings of repeating events.
+/// They used to be dropped, and a sync does not send them again, so a token without the
+/// mark is not used: the calendar is read whole once.
+const SITTINGS_KEPT: &str = "sittings:";
 // Keep the history checkpoint separate from the optional older-mail
 // page. A full mailbox takes many polls, and new arrivals must not wait.
 #[derive(Default, Serialize, Deserialize)]
@@ -152,9 +157,10 @@ impl Reader<'_> {
             "https://www.googleapis.com/calendar/v3/calendars/{}/events",
             segment(&self.config.container)
         );
-        let mut sync = from.position.as_str();
+        let mut sync = from.position.strip_prefix(SITTINGS_KEPT).unwrap_or("");
         let mut page = String::new();
         let mut events = vec![];
+        let mut records = vec![];
         for _ in 0..10000 {
             let mut params = vec![("showDeleted", "true")];
             if !page.is_empty() {
@@ -168,27 +174,30 @@ impl Reader<'_> {
                 sync = "";
                 page.clear();
                 events.clear();
+                records.clear();
                 continue;
             }
             let v = r.json()?;
             for item in rows(&v, "items")? {
                 let id = field(item, "id")?;
                 if item["status"] == "cancelled" {
-                    events.push(self.deleted(from, id));
+                    let mut gone = self.deleted(from, id);
+                    if let Some(sitting) = sitting(item)? {
+                        gone.kind = EventType::new("event");
+                        sitting.put(&mut gone.fields);
+                    }
+                    events.push(gone);
                     continue;
                 }
                 let event = calendar_event(item, false)?;
                 let updated = item["updated"].as_str().map(instant).transpose()?;
-                events.push(self.event(
-                    from,
-                    id,
-                    updated.unwrap_or(event.start),
-                    updated,
-                    Body::Event(event),
-                ));
+                let at = updated.unwrap_or(event.start);
+                records.push(self.record(id, at, updated, Body::Event(event)));
             }
             let Some(next) = v["nextPageToken"].as_str() else {
-                return Ok((events, field(&v, "nextSyncToken")?.into()));
+                events.extend(self.meetings(from, records));
+                let token = field(&v, "nextSyncToken")?;
+                return Ok((events, format!("{SITTINGS_KEPT}{token}")));
             };
             page = next.into();
         }

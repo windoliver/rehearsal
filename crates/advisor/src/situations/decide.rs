@@ -208,7 +208,9 @@ impl Advisor<'_> {
 
         let mut committed = Vec::new();
         let mut problems = Vec::new();
-        if let Some(i) = index {
+        if let Some(i) = index
+            && !s.choices[i].opens.is_empty()
+        {
             (committed, problems) = self.commit_choice(s, i, &event.id, event.at, now);
         }
         for (key, fc) in s.forecasts.iter_mut() {
@@ -361,6 +363,14 @@ impl Advisor<'_> {
     ) -> (Vec<ForecastId>, Vec<String>) {
         let mut ids = Vec::new();
         let mut problems = Vec::new();
+        if let Some(why) = s.choices[i]
+            .candidate
+            .as_ref()
+            .and_then(|c| c.held_back.as_ref())
+        {
+            problems.push(format!("held back, so never played: {why}"));
+            return (ids, problems);
+        }
         let Some(job) = &s.job else {
             problems.push("its choices were not simulated".to_owned());
             return (ids, problems);
@@ -423,7 +433,7 @@ impl Advisor<'_> {
             if let Some(last) = p.values_mut().last() {
                 *last = (1.0 - rest).clamp(0.0, 1.0);
             }
-            let mut q = match choices::fill(self.world, template, &s.subject, opened) {
+            let mut q = match choices::fill(self.world, template, c.subject(&s.subject), opened) {
                 Ok(q) => q,
                 Err(why) => {
                     problems.push(format!("{template}: {why}"));
@@ -653,7 +663,7 @@ impl Advisor<'_> {
         let ledger = Ledger::read(self.db, now)?;
         let setup = plan.frame.setup.digest();
         card.record = Some(Record::of(&setup, ledger.track_record(&setup).as_ref()));
-        card.withheld = self.withheld(s, &plan, now)?;
+        card.withheld = self.withheld(&plan, now)?;
         if card.withheld.is_none() {
             for c in &mut card.choices {
                 let Some(cs) = shown.choices.iter().find(|x| x.choice == c.choice) else {
