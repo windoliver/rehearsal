@@ -740,6 +740,30 @@ fn an_automatic_reply_is_not_read_for_an_ask_until_you_say_its_sender_is_a_perso
         cited(&read_off(&db, "people/asked_you", early.plus(HOUR))),
         ["m-away"]
     );
+
+    // Undone and said again, the ask is back, and it raises one situation. Dismissing its
+    // item dismisses that, as for any ask.
+    for (hour, person, asks) in [(2, None, 0), (3, Some(false), 1)] {
+        let now = early.plus(Span(hour * HOUR.0));
+        ingest::Senders::open(&db)
+            .unwrap()
+            .overrule(MAYA, person, now)
+            .unwrap();
+        a.pass(now).unwrap();
+        assert_eq!(read_off(&db, "people/asked_you", now).len(), asks);
+    }
+    read_to(&db, closed(), closed());
+    a.pass(closed()).unwrap();
+    let raised = a.situations().unwrap();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    let c = Commitments::open(&db).unwrap();
+    let owed = c.lists(&hours(), closed()).unwrap().you_owe;
+    assert_eq!(owed.len(), 1, "{owed:?}");
+    let after = closed().plus(HOUR);
+    c.dismiss(&owed[0].item.id, &NoPeople, after).unwrap();
+    a.pass(after).unwrap();
+    let s = a.situation(&raised[0].id).unwrap();
+    assert_eq!(s.state, State::Dismissed, "{s:?}");
 }
 
 /// Issue #234, sentences 1 and 2: an automatic reply is not their reply, so your message is
@@ -820,15 +844,26 @@ fn an_automatic_reply_is_no_reply_and_no_answer_until_you_say_its_sender_is_a_pe
         .collect();
     assert_eq!(waiting, [Some(EntityId::new("maya"))]);
 
-    ingest::Senders::open(&db)
-        .unwrap()
-        .overrule(MAYA, Some(false), closed())
-        .unwrap();
-    a.pass(closed().plus(HOUR)).unwrap();
-    assert_eq!(
-        cited(&read_off(&db, "people/replied", closed().plus(HOUR))),
-        ["m-maya-away"]
-    );
+    // Each time you say so: the first time, and again after you undid it. A pass that finds
+    // nothing new to read leaves it as it is.
+    let replied = |hour: i64, person: Option<bool>| {
+        let now = closed().plus(Span(hour * HOUR.0));
+        ingest::Senders::open(&db)
+            .unwrap()
+            .overrule(MAYA, person, now)
+            .unwrap();
+        a.pass(now).unwrap();
+        a.pass(now.plus(Span(60))).unwrap();
+        cited(&read_off(&db, "people/replied", now.plus(Span(60))))
+    };
+    for round in 0..3 {
+        assert_eq!(
+            replied(round * 2 + 1, Some(false)),
+            ["m-maya-away"],
+            "{round}"
+        );
+        assert!(replied(round * 2 + 2, None).is_empty(), "{round}");
+    }
 }
 
 /// Issue #235, sentences 1 and 2: a message first read once its ask would be past its
