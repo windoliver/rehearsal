@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 4,
+        "version": 5,
         "description": "Ten entities of six kinds. You report to Maya, own the Atlas project and are tenant of a lease. Priya is product manager of Atlas. Atlas depends on the Storage team, which Daniel leads. The vendor Northwind supplies Atlas and is paid from the Ops budget account. The Checking account pays the lease.",
         "start": "maya",
         "caps": {
@@ -122,6 +122,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -148,6 +149,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -174,6 +176,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -200,6 +203,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -226,6 +230,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": [],
             "you": true
           },
@@ -253,6 +258,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -279,6 +285,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -305,6 +312,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -331,6 +339,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           },
           {
@@ -357,6 +366,7 @@
               "forecasts": 0
             },
             "last": "",
+            "since": "2026-01-05",
             "sources": []
           }
         ],

@@ -59,7 +59,7 @@
               "shape": "outcomes",
               "p": 44
             },
-            "due": "Thu",
+            "due": "2026-12-10",
             "result": "open"
           },
           {
@@ -69,7 +69,7 @@
               "shape": "outcomes",
               "p": 64
             },
-            "due": "19 Dec",
+            "due": "2026-12-19",
             "result": "open"
           },
           {
@@ -79,7 +79,7 @@
               "shape": "outcomes",
               "p": 22
             },
-            "due": "—",
+            "due": "2026-12-19",
             "result": "void",
             "reason": "not scored: you took A"
           },
@@ -89,7 +89,7 @@
               "shape": "outcomes",
               "p": 80
             },
-            "due": "Mon",
+            "due": "2026-12-07",
             "result": "yes",
             "outcome": "Yes, 1 h 12 m",
             "score": "0.04",
@@ -101,7 +101,7 @@
               "shape": "outcomes",
               "p": 45
             },
-            "due": "Mon",
+            "due": "2026-12-07",
             "result": "yes",
             "outcome": "Yes",
             "score": "0.30",
@@ -113,7 +113,7 @@
               "shape": "outcomes",
               "p": 35
             },
-            "due": "Wed",
+            "due": "2026-12-02",
             "result": "no",
             "outcome": "No",
             "score": "0.12",
@@ -125,7 +125,7 @@
               "shape": "outcomes",
               "p": 50
             },
-            "due": "Tue",
+            "due": "2026-12-01",
             "result": "no",
             "outcome": "No",
             "score": "0.25",
@@ -137,7 +137,7 @@
               "shape": "outcomes",
               "p": 20
             },
-            "due": "2 Dec",
+            "due": "2026-12-02",
             "result": "yes",
             "outcome": "Yes, +9%",
             "score": "0.64",
@@ -149,7 +149,7 @@
               "shape": "outcomes",
               "p": 60
             },
-            "due": "27 Nov",
+            "due": "2026-11-27",
             "result": "yes",
             "outcome": "Yes, 26 Nov",
             "outcomeNote": "found 3 Dec in a mailbox connected later",
@@ -163,7 +163,7 @@
               "shape": "outcomes",
               "p": 60
             },
-            "due": "27 Nov",
+            "due": "2026-11-27",
             "result": "silent",
             "outcome": "No reply",
             "outcomeNote": "first recorded 28 Nov",

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { Comparison } from "../src/screens/decision/Compare";
 import type { LedgerRow } from "../src/view";
 import { comparisonStory, formatSaid, ledgerStory, planFor, resolvePlan } from "../src/stage/story";
+import { date } from "../src/time";
 
 const choices = ["person_send_now", "person_ask_them", "person_do_nothing"].map((name, i) => ({
   choice: "people/" + name,
@@ -43,7 +44,7 @@ const example: Comparison = {
 const row: LedgerRow = {
   rowKey: "s1",
   text: "A reply?",
-  due: "Friday",
+  due: "2026-12-16T23:47:00Z",
   said: { shape: "outcomes", p: 45 },
   result: "yes",
   outcome: "Yes, 2 h",
@@ -91,9 +92,13 @@ it("a stale or partial result cannot acquire a pick, a sender or a real outcome"
   ])
     expect(comparisonStory(v)).toBeNull();
   expect(ledgerStory({ ...row, superseded: true })).toBeNull();
-  expect(ledgerStory({ text: "test", due: "Fri", said: row.said, result: "open" })).toBeNull();
+  expect(ledgerStory({ text: "test", due: row.due, said: row.said, result: "open" })).toBeNull();
   const s = ledgerStory(row)!;
   expect(s.scenes.map((x) => x.kind)).toEqual(["record", "rehearsal", "real", "score"]);
+  expect(s.scenes[0].caption).toBe("Due · " + date(row.due));
+  const found = "2026-12-15T04:30:00Z";
+  const noted = ledgerStory({ ...row, outcomeNote: ["found ", { at: found }] })!;
+  expect(noted.scenes[2].caption).toBe("Yes, 2 h · found " + date(found));
   expect(s.scenes[2].caption).toContain("Yes, 2 h");
   expect(s.scenes[3].title).toContain("0.30");
   expect((await planFor(s)).revision).not.toEqual(

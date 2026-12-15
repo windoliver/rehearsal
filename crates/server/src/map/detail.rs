@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::join::Part;
 use super::records::{self, Places};
-use super::{CAPS, Known, Model, Node, day, plain, rank, seen_together};
+use super::{CAPS, Known, Model, Node, plain, rank, seen_together, when};
 use crate::Shared;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -107,7 +107,8 @@ pub struct Topic {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Observation {
-    pub when: String,
+    /// When you sent the message it answered.
+    pub sent: Time,
     pub then: String,
 }
 
@@ -221,7 +222,7 @@ fn response(sent: &Event, reply: &Event) -> Option<Observation> {
         format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
     };
     Some(Observation {
-        when: format!("I sent a message on {}", day(sent.at)),
+        sent: sent.at,
         then: format!("Replied {delay} later in the same thread"),
     })
 }
@@ -232,16 +233,16 @@ impl<'a> Model<'a> {
         let node = self.map.nodes.iter().find(|n| n.id == id);
         let node = node.context("No such entity")?.clone();
         let mut newest: Vec<(&Event, &Part, Recent)> = vec![];
-        let mut happened: BTreeMap<&EventType, (usize, Time)> = BTreeMap::new();
+        let mut happened: BTreeMap<&EventType, (usize, String)> = BTreeMap::new();
         let mut mine: Vec<Event> = vec![];
         for (e, parties) in self.records.iter().zip(&self.parties) {
             let Some(part) = parties.get(id) else {
                 continue;
             };
             if !is_record_type(&e.kind) {
-                let (count, last) = happened.entry(&e.kind).or_insert((0, e.at));
+                let (count, last) = happened.entry(&e.kind).or_default();
                 *count += 1;
-                *last = (*last).max(e.at);
+                *last = when(e).max(std::mem::take(last));
                 // The attributes below read the events that name this entity. One that
                 // names it by a key, or by an id since merged into it, names it too.
                 let mut e = e.clone();
@@ -393,7 +394,7 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
         .rev()
         .take(CAPS.records)
         .map(|line| Recent {
-            at: e.at.to_string(),
+            at: when(e),
             source: intake::sources(e).into_iter().next().unwrap_or_default(),
             direction: direction.into(),
             title: title.clone(),
@@ -410,7 +411,7 @@ fn details(
     i: &Intake<'_>,
     tuning: &Tuning,
     node: &Node,
-    happened: &BTreeMap<&EventType, (usize, Time)>,
+    happened: &BTreeMap<&EventType, (usize, String)>,
     mine: &[Event],
     now: Time,
 ) -> Details {
@@ -463,16 +464,14 @@ fn details(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(|id| {
-            let (count, last) = happened
-                .get(id)
-                .map_or((0, None), |(n, at)| (*n, Some(*at)));
+            let (count, last) = happened.get(id).cloned().unwrap_or_default();
             let def = i.schema.event_types.get(id);
             Happened {
                 kind: id.to_string(),
                 name: plain(id.as_str()),
                 about: def.map(|d| d.about.clone()).unwrap_or_default(),
                 count,
-                last: last.map(day).unwrap_or_default(),
+                last,
             }
         })
         .collect();

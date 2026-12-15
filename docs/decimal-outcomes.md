@@ -82,8 +82,9 @@ score values retain their wire formats. Rust callers distinguish
 The Ledger's data, the CLI and CSV keep the exact range endpoints, observed
 amount and individual loss. In CSV the range and outcome give the unit for
 the score and baseline columns. The Ledger screen writes them in the
-currency's format: a range in whole units, the rest to its precision. The
-Brier tile excludes decimal losses.
+currency's format: a range in whole units, the rest to its precision. Entity
+details write an open forecast's range the same way. The Brier tile excludes
+decimal losses.
 **Only final display may be lossy.** When printing a mean across forecasts,
 allow twelve places beyond the largest input scale and round ties away from
 zero. Comparisons always use the unrounded ratio. Never feed formatted

@@ -448,7 +448,7 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
         (&maya["id"], &maya["state"]),
         (&json!("maya"), &json!("active"))
     );
-    assert_eq!(maya["last"], "2026-11-25");
+    assert_eq!(maya["last"], "2026-11-25T10:00:00Z");
     assert_eq!(maya["totals"]["received"], 1);
     assert_eq!(maya["totals"]["links"], 4);
     let said = &a["about"]["statements"][0];
@@ -469,7 +469,10 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
     let a = w.ask(&["about", "kestrel"], json!({"entity":"kestrel"}));
     assert_eq!(a["entity"]["place"], 1);
     let why = a["entity"]["why"].as_str().unwrap();
-    assert_eq!(why, "1 of 10. 3 links point to it. 1 record in 30 days.");
+    assert_eq!(
+        why,
+        "1 of 10. 3 links point to it. 1 outgoing link. 1 record in 30 days."
+    );
     assert_eq!((&a["matched"], &a["withheld"]), (&json!(4), &json!(1)));
     let text = String::from_utf8(w.cli(&["map", "about", "kestrel"]).stdout).unwrap();
     for line in [
@@ -499,7 +502,8 @@ fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
     assert_eq!(ties(&links("direction", "out")["links"]), ["kestrel>mill"]);
     assert_eq!(
         ties(&links("direction", "in")["links"]),
-        ["dan>kestrel", "maya>kestrel"]
+        ["maya>kestrel", "dan>kestrel"],
+        "a link counts for both its ends, and maya has three to dan's two"
     );
     assert_eq!(links("strength", "medium")["matched"], 3, "dan's is weak");
     assert_eq!(links("strength", "strong")["matched"], 2);
@@ -512,7 +516,11 @@ fn links_are_filtered_by_kind_direction_strength_and_how_they_are_known() {
         &["links", "pia", "--known", "observed"],
         json!({"entity":"pia","known":"observed"}),
     );
-    assert_eq!(ties(&seen["links"]), ["pia>dan", "pia>maya"]);
+    assert_eq!(
+        ties(&seen["links"]),
+        ["pia>maya", "pia>dan"],
+        "three records each, so the more important first"
+    );
     let sure = w.ask(
         &["links", "pia", "--known", "confirmed"],
         json!({"entity":"pia","known":"confirmed"}),
@@ -697,8 +705,11 @@ fn top_lists_the_most_important_with_why_and_its_filters_count_as_the_screen_doe
 fn quiet_lists_what_has_nothing_open_and_no_record_in_the_days_asked() {
     let w = World::new();
     let a = w.ask(&["quiet", "--kind", "supplier"], json!({"kind":"supplier"}));
-    assert_eq!(a["matched"], 3);
-    assert!(!ids(&a["entities"]).contains(&"kestrel"));
+    assert_eq!(
+        ids(&a["entities"]),
+        ["press"],
+        "a supplier with no record was added 30 days ago"
+    );
     let a = w.ask(
         &["quiet", "--kind", "supplier", "--days", "10"],
         json!({"kind":"supplier","days":10}),
@@ -722,7 +733,14 @@ fn leads_are_counts_with_the_records_behind_them() {
     assert_eq!(found[0]["count"], 3);
     let behind = found[0]["records"].as_array().unwrap();
     let days: Vec<_> = behind.iter().map(|r| r["at"].as_str().unwrap()).collect();
-    assert_eq!(days, ["2026-11-22", "2026-11-21", "2026-11-20"]);
+    assert_eq!(
+        days,
+        [
+            "2026-11-22T10:00:00Z",
+            "2026-11-21T10:00:00Z",
+            "2026-11-20T10:00:00Z"
+        ]
+    );
     let a = leads("not_in_world");
     let names: Vec<_> = a["leads"]
         .as_array()
@@ -791,8 +809,8 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
     let rows = &a["both_ways"];
     assert_eq!(rows.as_array().unwrap().len(), 2);
     for (n, id, mine, theirs, day, one_way) in [
-        (0, "maya", 2, 0, "2026-11-27", false),
-        (1, "dan", 0, 1, "2026-11-26", true),
+        (0, "maya", 2, 0, "2026-11-27T10:00:00Z", false),
+        (1, "dan", 0, 1, "2026-11-26T10:00:00Z", true),
     ] {
         assert_eq!(rows[n]["entity"]["id"], id);
         assert_eq!(rows[n]["you_owe"], mine);
@@ -808,6 +826,7 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
         words.contains("You owe 2") && words.contains("They owe 1") && words.contains("One way"),
         "{words}"
     );
+    assert!(words.contains("Last exchange 2026-11-27\n"), "{words}");
 
     ask("dan", "sam", "send the price list", 1.);
     assert!(

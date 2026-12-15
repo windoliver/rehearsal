@@ -220,7 +220,7 @@
           "description": "Synced, stale, needs sign-in. A stale or signed-out source says so in words."
         },
         "stateNote": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [
@@ -237,7 +237,7 @@
       "type": "object",
       "properties": {
         "text": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         },
         "tone": {
           "$ref": "#/definitions/Tone"
@@ -249,6 +249,81 @@
       ],
       "additionalProperties": false,
       "description": "A state badge: a word or two, with a tone."
+    },
+    "Line": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Text"
+        },
+        {
+          "$ref": "#/definitions/Rich"
+        }
+      ],
+      "description": "Text that may have a time or a quote inside it."
+    },
+    "Rich": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/Text"
+          },
+          {
+            "$ref": "#/definitions/Quote"
+          },
+          {
+            "$ref": "#/definitions/Moment"
+          },
+          {
+            "$ref": "#/definitions/Day"
+          }
+        ]
+      },
+      "description": "Text with quoted evidence and times inline: plain runs, quotes from a record and times."
+    },
+    "Quote": {
+      "type": "object",
+      "properties": {
+        "quote": {
+          "$ref": "#/definitions/Text",
+          "description": "The words as they appear in the record, without quotation marks."
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "Moment": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, written with its time of day."
+    },
+    "At": {
+      "type": "string",
+      "description": "When something happened, in UTC, or the day alone if that is all that is known. The server sends this and never words for it: the screen writes it in the reader's zone.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}Z)?$"
+    },
+    "Day": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "$ref": "#/definitions/At"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "additionalProperties": false,
+      "description": "A time inside a text, of which only the day is written."
     },
     "Tone": {
       "type": "string",
@@ -587,7 +662,7 @@
           "$ref": "#/definitions/Text"
         },
         "value": {
-          "$ref": "#/definitions/Text"
+          "$ref": "#/definitions/Line"
         }
       },
       "required": [

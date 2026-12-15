@@ -9,6 +9,7 @@ import { StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { connectors, LiveSource } from "./LiveSource";
 import { Figures } from "../parts/Lists";
+import { Rich } from "../parts/Rich";
 import { AskTwice, post, useErase, type Asked } from "./erase";
 import { useRemote } from "./decision/shared";
 import { useLocation } from "../app/router";
@@ -514,7 +515,7 @@ export function Sources({ which }: { which: string }) {
                     <td>{r.lastSync}</td>
                     <td>
                       <StateBadge badge={r.state} />
-                      {r.stateNote && <small>{r.stateNote}</small>}
+                      {r.stateNote && <small><Rich value={r.stateNote} /></small>}
                       {live && Object.values(connectors).includes(r.how) && !(r.how === "Hand-off" && r.area?.includes("sensitive")) && (
                         <button className="btn btn-s" disabled={busy} onClick={() => run(async () => {
                           const action = r.state.text === "Off" ? "enable" : "disable";

@@ -106,7 +106,8 @@ test("a money situation opens Compare in the money view, and its balance questio
   await expect(main).toContainText("The bank flagged a low balance");
   const paths = page.locator('[data-panel="compare.paths"]');
   await expect(paths).toContainText("Balance over the next 12 months, 500 paths per choice");
-  const jan31 = "(31 Jan 2026|Jan 31, 2026)";
+  // The bank gives a day with no time: it is the same day in every zone.
+  const jan31 = "31 Jan";
   await expect(paths).toContainText(new RegExp("from the balance on " + jan31));
   await expect(paths).toContainText("your floor, $6,000");
   const fans = paths.locator("svg.viz");
@@ -172,4 +173,30 @@ test("Today can start a question from an account or a contract", async ({ page, 
   await expect(cut).toHaveCount(0);
   await page.getByRole("button", { name: /Should I let it renew/ }).click();
   await expect(page.getByLabel(/in your words/)).toHaveValue("Should I let it renew on its terms?");
+});
+
+// #229. Details read "5618.145 to 7203.662 USD", on the card and in the panel beside the map.
+test("an account's details write its open balance forecast as its Ledger row does", async ({ page, served }) => {
+  void served;
+  const question = "What will the balance be in 35 days?";
+  await page.goto(new URL("/ledger", page.url()).href);
+  const ledger = page.locator('[data-panel="ledger.forecasts"] tbody tr').filter({ hasText: "Everyday account: " + question });
+  await expect(ledger).toHaveCount(1);
+  const [, said, , result] = await ledger.locator("td").allInnerTexts();
+  expect([said, result]).toEqual(["$5,618 to $7,204", "Open"]);
+
+  await page.goto(new URL("/world?focus=00004217", page.url()).href);
+  const map = page.getByRole("region", { name: "Knowledge map" });
+  const account = map.getByRole("button", { name: "account · Everyday account" });
+  await expect(account).toBeVisible();
+  await account.click();
+  const forecasts = map.getByRole("group", { name: "Attached to Everyday account" }).getByRole("region", { name: "Open forecasts", exact: true });
+  const row = forecasts.getByRole("button", { name: question });
+  await expect(row.locator("small")).toHaveText(said);
+  await row.click();
+  const panel = map.getByRole("region", { name: "Selected context" });
+  await expect(panel.getByRole("heading", { name: question })).toBeVisible();
+  await expect(panel.locator("b").first()).toHaveText(said);
+  await expect(forecasts).not.toContainText("USD");
+  await expect(panel).not.toContainText("USD");
 });

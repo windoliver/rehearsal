@@ -28,6 +28,13 @@ export const pretty = (s: string) =>
     .replace(/-v\d+$/, "")
     .replaceAll("_", " ");
 export const sentence = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
+/** Puts words in place of each id in a note. An estimate's name stays as written, even one like "km/h". */
+export function worded(text: string, name: (id: string) => string, measure?: string | null) {
+  const kept = measure ? measure.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "|" : "";
+  return text
+    .replace(/^[Uu]ntested: /, "")
+    .replace(new RegExp(kept + "\\b[\\w-]+\\/[\\w-]+", "g"), (found) => (found === measure ? found : name(found)));
+}
 export function pathSummary(text: string, names: Record<string, string> = {}) {
   // Step names contain the participants followed by the pack's event ID.
   return text.replace(/([\w.-]+(?:, [\w.-]+)*) ([\w-]+\/[\w-]+)/g, (_, who: string, what: string) =>
@@ -54,7 +61,7 @@ export function rationale(c: Choice) {
   }
   return sentence(c.why);
 }
-export { localMoment as date } from "../../time";
+export { date } from "../../time";
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 // Keep subunits on delivery times and interval endpoints. Rounding both

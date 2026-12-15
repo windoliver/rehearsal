@@ -62,8 +62,11 @@ test("an entity's details say if it is active, what is attached and where to rea
     await page.goto(new URL("/world?focus=maya", page.url()).href);
     const map = page.getByRole("region", { name: "Knowledge map" });
     const detail = map.getByRole("region", { name: "Selected context" });
-    const day = (days: number) =>
-      new Date(at(days)).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    const day = (days: number) => {
+      const d = new Date(at(days));
+      const year = d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear();
+      return d.getDate() + " " + d.toLocaleDateString("en", { month: "short" }) + year;
+    };
 
     await expect(detail).toContainText("person");
     await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
@@ -83,14 +86,11 @@ test("an entity's details say if it is active, what is attached and where to rea
     await expect(detail.getByRole("group", { name: "Links" })).toContainText("https://maps.example.org/cedar?layer=gauges");
     await expect(detail.locator('a[href*="example.org"]')).toHaveCount(0);
 
-    // #169. One quiet neighbour, one quiet contact. Neither gets drawn by default.
+    // #169. Tomas, a contact, is quiet and not drawn. Cedar has no record, but it was added
+    // today: it is drawn.
     const quiet = map.getByRole("switch", { name: "Show quiet entities" });
     await expect(quiet).not.toBeChecked();
-    await expect(map).toContainText("2 quiet entities hidden");
-    await expect(map.getByRole("button", { name: /^Reviews · Cedar/ })).toHaveCount(0);
-    await expect(map.locator(".relation-list")).toHaveCount(0);
-    await quiet.press("Space");
-    await expect(quiet).toBeChecked();
+    await expect(map).toContainText("1 quiet entity hidden");
     await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
 
     const pins = () => map.locator(".km-pin").evaluateAll((all) => all.map((p) => p.getAttribute("aria-label") + (p as HTMLElement).style.cssText));
@@ -127,7 +127,7 @@ test("an entity's details say if it is active, what is attached and where to rea
     // Cedar is on Maya's map. Its details open beside it and the map stays on Maya.
     await map.getByRole("button", { name: /^Reviews · Cedar/ }).click();
     const cedar = detail.getByRole("region", { name: "About Cedar" });
-    await expect(cedar.locator(".km-state")).toContainText("Quiet");
+    await expect(cedar.locator(".km-state")).toContainText("Active");
     await expect(cedar).toContainText("No record yet");
     await expect(cedar).toContainText(/0 records · \d+ statements? · 1 link · /);
     await expect(cedar).toContainText("No record names a thread, file or link.");
@@ -137,9 +137,6 @@ test("an entity's details say if it is active, what is attached and where to rea
     expect(await pins()).toEqual(place);
     expect(page.url()).toBe(address);
 
-    await quiet.click();
-    await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
-    await expect(map.getByRole("button", { name: /^Reviews · Cedar/ })).toHaveCount(0);
     await map.getByRole("searchbox").fill("Tomas");
     await expect(map.getByRole("button", { name: "Show Tomas" })).toContainText("Quiet since " + day(90));
     await map.getByRole("button", { name: "Show Tomas" }).click();

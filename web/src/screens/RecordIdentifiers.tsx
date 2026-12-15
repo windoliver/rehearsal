@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { GraphNode, Identifier, IdentifierSuggestion, Overview } from "../view";
 import type { useIntake } from "./intake";
-import { date } from "./Connections";
+import { day } from "../time";
 import { useLook } from "./Leads";
 
 type Actions = Pick<ReturnType<typeof useIntake>, "act" | "busy">;
@@ -100,7 +100,7 @@ export function RecordIdentifiers({ overview, act, busy }: { overview: Overview 
       {keys?.map(({ key, since }) => (
         <div key={JSON.stringify(key)}>
           <b>{fieldName(key.field)} · {key.value}</b>
-          <p className="src">{[key.source, key.account_id].filter(Boolean).join(" · ")} · Confirmed {date(since)}</p>
+          <p className="src">{[key.source, key.account_id].filter(Boolean).join(" · ")} · Confirmed {day(since)}</p>
           <button type="button" className="btn btn-s" disabled={busy} aria-label={"Remove " + key.value}
             onClick={() => act("untie", { entity: node.id, previous: { key, since } })}>Remove</button>
         </div>

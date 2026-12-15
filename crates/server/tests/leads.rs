@@ -321,10 +321,10 @@ fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
     assert_eq!(w.totals(), [0, 0, 0], "89 days on it still does");
     w.clock.set(t("2027-03-01T09:00:00Z"));
     let leads = w.leads();
-    assert_eq!(
-        rows(&leads["much_depends"])[0]["why"],
-        "3 links point to it. Its last statement is from 2026-12-01."
-    );
+    let lead = &rows(&leads["much_depends"])[0];
+    assert_eq!(lead["why"], "3 links point to it.");
+    let said = lead["said"].as_str().unwrap();
+    assert!(said.starts_with("2026-12-01T"), "a time, not words: {said}");
 }
 
 /// Point 6. More of the same records do not bring a lead back.

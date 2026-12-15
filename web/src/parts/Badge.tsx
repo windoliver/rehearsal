@@ -1,3 +1,4 @@
+import { Rich } from "./Rich";
 import type { Grounding, StateBadge as StateBadgeData, Tier } from "../view";
 
 const GROUNDING_MEANS: Record<Grounding, string> = {
@@ -13,7 +14,7 @@ export function StateBadge({ badge }: { badge: StateBadgeData }) {
   return (
     <span className={`pill ${badge.tone}`}>
       <i aria-hidden="true" />
-      {badge.text}
+      <Rich value={badge.text} />
     </span>
   );
 }

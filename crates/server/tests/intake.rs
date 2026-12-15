@@ -262,13 +262,12 @@ fn one_restricted_episode_blocks_even_an_otherwise_shareable_card_and_its_items(
     assert_eq!(code, 200, "{card}");
     validate("entity", &card);
     let row = &card["panels"]["beliefs"]["data"]["rows"][0];
-    assert!(
-        row["state"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Candidate · expires")
-    );
-    assert!(row["citations"][0].as_str().unwrap().contains(quote));
+    let state = &row["state"]["text"];
+    assert_eq!(state[0], "Candidate · expires ");
+    assert!(state[1]["on"].is_string(), "{state}");
+    let citation = &row["citations"][0];
+    assert!(citation[0]["on"].is_string(), "{citation}");
+    assert!(citation[1].as_str().unwrap().contains(quote));
     assert_eq!(
         context(),
         json!(format!(

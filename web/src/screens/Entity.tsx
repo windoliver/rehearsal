@@ -9,11 +9,13 @@ import { useIntake } from "./intake";
 import { useForget } from "./erase";
 import { isLive, pick, useView } from "../data/source";
 import { Frame } from "../app/App";
+import { day } from "../time";
 import { Btn, Head, summaryOf } from "../app/common";
 import { Panel } from "../parts/Panel";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Avatar, Figures, ItemList } from "../parts/Lists";
+import { Rich } from "../parts/Rich";
 
 export function Entity({ which, entity }: { which: string; entity: string }) {
   const live = isLive();
@@ -99,8 +101,8 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
                       </span>
                       {b.confidence.toFixed(2)}
                     </td>
-                    <td>{b.citations?.length ? <details><summary>{b.evidence}</summary>{b.citations.map((c, n) => <p key={n}>{c}</p>)}</details> : b.evidence}</td>
-                    <td>{b.lastSeen}</td>
+                    <td>{b.citations?.length ? <details><summary>{b.evidence}</summary>{b.citations.map((c, n) => <p key={n}><Rich value={c} /></p>)}</details> : b.evidence}</td>
+                    <td>{day(b.lastSeen)}</td>
                     <td>
                       <StateBadge badge={b.state} />
                     </td>
@@ -128,7 +130,7 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
           )}
         </Panel>
         {(!live || !v || v.panels.goals.status !== "ready" || v.panels.goals.data.items.length > 0) && <Panel id="entity.goals" title="Stated goals" note={nonPerson ? undefined : live ? "in their own words · dated" : "in her words, with dates · never guessed"} panel={p((x) => x.panels.goals)} isEmpty={(d) => d.items.length === 0} empty={live ? "No stated goals yet." : "No goal stated in her own words yet. Goals are never guessed."}>
-          {(d) => <ItemList items={d.items.map((g) => ({ title: g.title, detail: [{ quote: g.quote }, ` ${g.source}`] }))} />}
+          {(d) => <ItemList items={d.items.map((g) => ({ title: g.title, detail: [{ quote: g.quote }, " ", ...(typeof g.source === "string" ? [g.source] : g.source)] }))} />}
         </Panel>}
         <details className="history" open={!live || !!nonPerson}>
         <summary>Measures and change history</summary>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "../../app/Link";
 import { navigate } from "../../app/router";
+import { day } from "../../time";
 import { ShareBar } from "../../parts/ShareBar";
 import { RunTimeline } from "../../parts/RunTimeline";
 import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, Screen, Section, useRemote } from "./shared";
@@ -68,12 +69,27 @@ type Answer = {
   question: string;
   as_of: string;
   answer: string;
-  rows: { belief: string; origin: "records" | "stated"; line: string; records: Citation[] }[];
+  rows: {
+    belief: string;
+    situation: string;
+    behaviour: string;
+    origin: "records" | "stated";
+    count: number;
+    against: number;
+    first: string;
+    last: string;
+    records: Citation[];
+  }[];
   words: Citation[];
-  basis: string;
 };
-// Card summaries use UTC dates. Keep each quote on the same day as its summary.
-const evidenceDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+/** A card row in the app's words. The server's `line` says the same with UTC days, for a
+ * reader with no screen. */
+function summary(r: Answer["rows"][number]) {
+  const said = r.situation + (r.origin === "stated" ? ", " : ": ") + r.behaviour;
+  if (r.origin === "stated" && !r.count && !r.against) return `You stated, on ${day(r.first)}: when ${said}.`;
+  const counted = `${r.count} ${r.count === 1 ? "record" : "records"} for, ${r.against} against, from ${day(r.first)} to ${day(r.last)}.`;
+  return `${r.origin === "stated" ? "You stated: when" : "When"} ${said}. ${counted}`;
+}
 function Evidence({ lines }: { lines: Citation[] }) {
   if (!lines.length) return null;
   return (
@@ -82,7 +98,7 @@ function Evidence({ lines }: { lines: Citation[] }) {
         <li key={c.record}>
           {c.text && <q className="ev">{c.text}</q>}
           <span className="src">
-            {[c.from, c.source, evidenceDay.format(new Date(c.at)), !/^(?:app-)?[a-f0-9]{64}$/i.test(c.record) && c.record].filter(Boolean).join(" · ")}
+            {[c.from, c.source, day(c.at), !/^(?:app-)?[a-f0-9]{64}$/i.test(c.record) && c.record].filter(Boolean).join(" · ")}
           </span>
         </li>
       ))}
@@ -98,13 +114,13 @@ function PastEvidence({ answer }: { answer: Answer }) {
     <section className="past-evidence" aria-label="Past evidence">
       <div role="status">
         {found
-          ? "From your records as of " + evidenceDay.format(new Date(answer.as_of)) + "."
+          ? "From your records as of " + day(answer.as_of) + "."
           : answer.answer}
       </div>
       {answer.rows.map((r) => (
         <div key={r.belief}>
           <h3 className="ai-h">{r.origin === "stated" ? "Stated by you" : "Inferred from records"}</h3>
-          <p>{r.line}</p>
+          <p>{summary(r)}</p>
           <Evidence lines={r.records} />
         </div>
       ))}
@@ -116,7 +132,7 @@ function PastEvidence({ answer }: { answer: Answer }) {
       )}
       <details>
         <summary>How was this found?</summary>
-        <p>{answer.basis}</p>
+        <p>The card as of {day(answer.as_of)}: its active rows and the records behind them, read from your data folder. No model was asked.</p>
       </details>
     </section>
   );

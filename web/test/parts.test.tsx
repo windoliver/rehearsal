@@ -17,7 +17,7 @@ const today: TodayView = JSON.parse(readFileSync(join(import.meta.dirname, "../p
 function corrected(panel: PanelState<Corrections>) {
   return renderToStaticMarkup(
     <Panel id="today.corrected" title="Corrected this week" panel={panel} isEmpty={(d) => d.items.length === 0} empty="Nothing was corrected this week.">
-      {(d) => <ul>{d.items.map((i) => <li key={i.title}>{i.title}</li>)}</ul>}
+      {(d) => <ul>{d.items.map((i, n) => <li key={n}><Rich value={i.title} /></li>)}</ul>}
     </Panel>,
   );
 }

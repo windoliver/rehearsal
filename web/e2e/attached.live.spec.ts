@@ -48,10 +48,11 @@ test("an entity expands in place to everything attached to it, by type, and fold
     const at = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString().slice(0, 19) + "Z";
     cli(["ingest", "--stdin"], JSON.stringify({
       source: "demo-mail", account_id: "sam@example.com",
+      // The oldest, 90 days old, is the colleagues' one record (#169).
       records: Array.from({ length: RECORDS }, (_, n) => ({
-        type: "message", native_id: "m" + n, thread_id: "t" + n, source_ts: at(n + 1), sender_id: MAYA, is_from_self: false,
+        type: "message", native_id: "m" + n, thread_id: "t" + n, source_ts: at(n < RECORDS - 1 ? n + 1 : 90 * 24), sender_id: MAYA, is_from_self: false,
         subject: SUBJECTS[n % SUBJECTS.length], body_text: `Field note ${RECORDS - n}: the crossing is clear.`,
-        recipients: { to: ["sam@example.com"], cc: n ? [] : team },
+        recipients: { to: ["sam@example.com"], cc: n < RECORDS - 1 ? [] : team },
       })),
     }));
     // The first look at World reads the files above into it.
@@ -71,15 +72,17 @@ test("an entity expands in place to everything attached to it, by type, and fold
       return [pin.getAttribute("aria-label"), [box.x - board.x, box.y - board.y, box.width].map(Math.round)];
     })));
     await expect(maya).toHaveAttribute("aria-expanded", "false", { timeout: 60_000 });
+    // #169. The colleagues are quiet. Her links count only the 150 projects, and the server
+    // filters before it pages them, until the switch shows the quiet ones.
     const quiet = map.getByRole("switch", { name: "Show quiet entities" });
-    await expect(map).toContainText("150 quiet entities hidden");
+    await expect(map).toContainText("50 quiet entities hidden");
     await maya.click();
-    await expect(group("Links").locator("header span")).toHaveText("50");
-    await expect(group("Links").locator(".km-row").first()).toContainText("Colleague");
-    await group("Links").getByRole("button", { name: "Show all 50 links" }).click();
+    await expect(group("Links").locator("header span")).toHaveText("150");
+    await group("Links").getByRole("button", { name: "Show all 150 links" }).click();
     await expect(detail.locator(".km-item")).toHaveCount(20, { timeout: 20_000 });
-    await expect(detail.locator(".km-item").first()).toContainText("Colleague");
-    await expect(detail).toContainText("1 / 3");
+    await expect(detail.locator(".km-item").first()).toContainText("Strength: strong.");
+    await expect(detail).toContainText("1 / 8");
+    await expect(detail.locator(".km-item", { hasText: "Colleague" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await quiet.check();
     const folded = await places();
