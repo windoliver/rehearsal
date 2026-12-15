@@ -80,8 +80,11 @@ test("review people by kind and decide on a one-way address separately", async (
     await page.reload();
     await expect(button("Add as team")).toBeVisible();
     await expect(button("Add")).toHaveCount(0);
+    await expect(found).not.toContainText("C-harbor");
     await button("Add as team").click();
-    await expect(found).toHaveCount(0);
+    await expect(button("Add as team")).toHaveCount(0);
+    // A team can hold a channel, so the one in the chat is now offered to it.
+    await expect(found).toContainText("C-harbor");
     const final = await nodes();
     expect(final).toHaveLength(7);
     expect(final).toContainEqual(expect.objectContaining({
