@@ -1485,6 +1485,36 @@ test("a completed comparison labels runs that reached precision", async({page})=
   });
 });
 
+// A change the server announces, such as a scheduler tick's jobs, reads Compare again.
+// The parts the reader opened stay open, and the screen never drops back to "Loading…".
+test("parts opened on Compare stay open while change events read it again", async ({ page }) => {
+  await hearJobs(page);
+  await withLauncher(page, "demo", async () => {
+    await page.getByRole("article").getByRole("link", { name: "Compare choices" }).click();
+    const part = (name: string) => page.locator("details", { has: page.locator("summary", { hasText: name }) });
+    const parts = [part("How to read these numbers"), part("Forecast details")];
+    for (const p of parts) {
+      await p.locator("summary").click({ timeout: 120_000 });
+      await expect(p).toHaveAttribute("open", "");
+    }
+    const opened = await Promise.all(parts.map((p) => p.elementHandle()));
+    await page.evaluate(() => {
+      const w = window as unknown as { dropped: boolean };
+      w.dropped = false;
+      const main = document.querySelector("main")!;
+      new MutationObserver(() => {
+        if (main.dataset.ready === "false") w.dropped = true;
+      }).observe(main, { attributes: true, attributeFilter: ["data-ready"] });
+    });
+    const again = page.waitForResponse((r) => /^\/view\/compare\/[^/]+$/.test(new URL(r.url()).pathname));
+    await finishJobs(page);
+    await again;
+    await ready(page);
+    for (const d of opened) expect(await d!.evaluate((el) => el.isConnected && (el as HTMLDetailsElement).open)).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as { dropped: boolean }).dropped), "the screen said Loading…").toBe(false);
+  });
+});
+
 test("Ledger describes a nudge and its evidence without internal IDs",async({page})=>{
   await withLauncher(page,"demo",async()=>{
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
