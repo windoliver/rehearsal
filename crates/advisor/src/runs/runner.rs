@@ -176,10 +176,21 @@ impl<'a> Runner<'a> {
             None
         };
         let plan = Plan::with_estimate(self.world, ask, model, now, estimate.as_ref())?;
-        let first: Vec<SeedOf> = batch(&plan, Variant::Base, 0, 0, ask.runs.first);
+        self.create_planned(job, plan, now)
+    }
+
+    /// The plan of run set `base` played under a future (issue 258): its own frame, seed,
+    /// inputs and run counts. Refused, with the reason, when the future does not fit.
+    pub fn plan_under(&self, base: &str, future: &crate::futures::Future) -> Result<Plan, Error> {
+        tables::plan(self.db, base)?.under(self.world, future)
+    }
+
+    /// Make a job of a plan, with the first runs of each choice queued.
+    pub fn create_planned(&self, job: &str, plan: Plan, now: Time) -> Result<Plan, Error> {
+        let first: Vec<SeedOf> = batch(&plan, Variant::Base, 0, 0, plan.ask.runs.first);
         tables::create(self.db, job, &plan, now)?;
-        let subject = format!("simulate:{}", ask.subject);
-        let input = serde_json::to_value(ask)?;
+        let subject = format!("simulate:{}", plan.ask.subject);
+        let input = serde_json::to_value(&plan.ask)?;
         self.table()
             .create(job, first.len() as u32, Some(&subject), Some(&input), now)?;
         tables::map_seeds(self.db, job, &first)?;
@@ -260,7 +271,8 @@ impl<'a> Runner<'a> {
                 } else {
                     Some(plan.world_for(self.world, v, i))
                 };
-                if let Some(w) = played {
+                if let Some(mut w) = played {
+                    plan.settle_future(&mut w);
                     owned.insert((v, i), w);
                 }
             }
@@ -536,7 +548,8 @@ impl<'a> Runner<'a> {
                 return Ok(Step::Grew(add.len() as u32));
             }
         }
-        if plan.weakest.is_some() && !variants_asked {
+        // Under a future, the comparison's own sensitivity runs stand: none is added.
+        if plan.weakest.is_some() && plan.future.is_none() && !variants_asked {
             let mut add = batch(&plan, Variant::WeakestLow, next, 0, base);
             let after = next + add.len() as u32;
             add.extend(batch(&plan, Variant::WeakestHigh, after, 0, base));

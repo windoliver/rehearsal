@@ -21,10 +21,11 @@ In Compare, each option is tried repeatedly. Without scored history, 60% means t
 - Every 40 runs, up to 200, the simulator checks a 99% interval for the average difference in weighted scores. If it stays above zero, the order is clear in this model. If every pair scores alike, it stops with a tie. Other close results stay unresolved at the cap.
 - The check measures variation in the simulation. It gives no guarantee about a real person or a future outcome. A recommendation still needs at least 30 scored forecasts that beat their baselines and a lead that survives the sensitivity checks. [See the calculation](ODD.md)
 
-Three details help interpret a comparison.
+Four details help interpret a comparison.
 
 - **A unanimous result still has uncertainty.** If all 40 runs succeed, the share is 100% and the 80% interval is about 94–100%. Rehearsal uses a [continuity-corrected Wilson interval](../crates/stats/src/resample.rs) when every run agrees. For a single choice with the default run budget it tries another batch before stopping. Other results use resampling.
 - **A sensitivity check tests the assumption you saved.** Change Cedar Ridge’s best upload time from four to seven hours. The next comparison tests the card’s low and high bounds against seven. The older comparison still uses four. The [pack controls variation around each value](custom-scenario.md).
+- **A future changes the kind of day, not one number.** A pack's `futures/` folder, or **Name a future** in Compare, names up to three futures for a kind. Each is up to four changes the pack already allows: an input a behavior declares `settable`, or a declared event. Compare plays the same choices under each future only when you ask, with the comparison's seed and run counts and no sensitivity runs. Each future gets one row: the lead holds, or it changes to another choice. A future can name a trigger as its early sign. When that trigger raises a decision, Today names the future. A future changes no share, ranking or recommendation of the comparison.
 - **Reply time only describes replies.** If 17 of 40 runs get a reply, the share is 42.5%. The median wait uses those 17 replies. A linked rehearsal reuses the completed timing comparison when it contains no voice output. Standalone practice labels its separate timing check. The plan uses the reply window to suggest when to check back.
 
 [Walk through the station example](tour.html#thinking) · [Reproduce its results](custom-scenario.md)
