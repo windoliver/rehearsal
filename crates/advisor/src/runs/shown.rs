@@ -20,6 +20,12 @@
 //!   result says at which step the runs split, and how.
 //! - Sensitivity: the lead under the weakest input at each end of its range, and under
 //!   each weight doubled.
+//! - When one stated chance alone decides an outcome (#267), what is shown for it is worked
+//!   out from what you stated, the same for every seed, and labelled as your starting
+//!   estimate: the runs of 40 would show it give or take sampling noise. Its 80% interval
+//!   is the range a share of the runs played falls in around it, the Wilson limit when
+//!   every run must end the same way. The ranking, the paired comparison, the stop rule
+//!   and the sensitivity runs still read the runs.
 
 use std::collections::BTreeMap;
 
@@ -94,6 +100,9 @@ pub struct QuestionShown {
     pub void: f64,
     pub failed: f64,
     pub spread: Option<Spread>,
+    /// One stated chance alone decides it: its outcomes are worked out, not counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stated: bool,
 }
 
 /// The lead outcome for one choice.
@@ -104,6 +113,18 @@ pub struct LeadShown {
     /// The 80% interval.
     pub low: f64,
     pub high: f64,
+    /// When one stated chance alone decides it, `raw` is worked out from what you stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stated: Option<FromStated>,
+}
+
+/// What a lead worked out from your starting estimate comes from (#267).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FromStated {
+    /// The share of runs its event follows the choice at all: the chance you stated.
+    pub follows: f64,
+    /// The share of those events inside the question's window.
+    pub inside: f64,
 }
 
 /// One group of runs that took the same path.
@@ -344,6 +365,10 @@ impl<'a> Tally<'a> {
             .filter(|s| s.state == SeedState::Failed)
             .count()
     }
+
+    fn done(&self) -> usize {
+        self.n() - self.failed()
+    }
 }
 
 /// Shrink a share toward its template's anchor, if it has one.
@@ -396,6 +421,7 @@ fn spread(unit: &str, mut xs: Vec<f64>) -> Option<Spread> {
 }
 
 fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> QuestionShown {
+    let stated = input.plan.stated(tally.choice, &q.template);
     let n = tally.n().max(1) as f64;
     let answers: Vec<Option<&Answer>> = tally.answers(&q.template).collect();
     let count =
@@ -406,7 +432,12 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
     match &q.answer {
         AnswerShape::Outcomes(names) => {
             for name in names {
-                let s = count(&|a| matches!(a, Some(Answer::Value(Value::Text(t))) if t == name));
+                let s = match stated {
+                    Some(stated) => stated.share(name),
+                    None => {
+                        count(&|a| matches!(a, Some(Answer::Value(Value::Text(t))) if t == name))
+                    }
+                };
                 raw.insert(name.clone(), s);
                 shares.insert(name.clone(), shrunk(input.records, &q.template, name, s));
             }
@@ -430,6 +461,7 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
         void: count(&|a| matches!(a, Some(Answer::Void(_)))),
         failed: tally.failed() as f64 / n,
         spread: spread_of,
+        stated: stated.is_some(),
     }
 }
 
@@ -438,24 +470,71 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
 fn lead(input: &Inputs, tally: &Tally, seed: u64) -> LeadShown {
     let plan = input.plan;
     let (t, o) = (plan.ranked(tally.choice), plan.lead.outcome.as_str());
-    let hits = tally.hits(t, o);
-    let raw = tally.share(t, o);
+    let stated = plan.stated(tally.choice, t);
+    let (raw, interval) = match stated {
+        Some(s) => {
+            let raw = s.share(o);
+            (raw, runs_range(raw, tally.done(), seed))
+        }
+        None => (
+            tally.share(t, o),
+            share_interval(&tally.hits(t, o), 0.0, INTERVAL_LEVEL, RESAMPLES, seed)
+                .ok()
+                .map(|i| (i.low, i.high)),
+        ),
+    };
     let share = shrunk(input.records, t, o, raw);
-    let Ok(i) = share_interval(&hits, 0.0, INTERVAL_LEVEL, RESAMPLES, seed) else {
+    let stated = stated.map(|s| FromStated {
+        follows: s.follows,
+        inside: s.inside,
+    });
+    let Some((low, high)) = interval else {
         return LeadShown {
             raw,
             share,
             low: 0.0,
             high: 1.0,
+            stated,
         };
     };
     let error = input.records.get(t).map_or(0.0, |a| a.calibration_error);
     LeadShown {
         raw,
         share,
-        low: (shrunk(input.records, t, o, i.low) - error).max(0.0),
-        high: (shrunk(input.records, t, o, i.high) + error).min(1.0),
+        low: (shrunk(input.records, t, o, low) - error).max(0.0),
+        high: (shrunk(input.records, t, o, high) + error).min(1.0),
+        stated,
     }
+}
+
+/// The 80% range a share of `n` runs falls in when each ends this way with the worked-out
+/// figure `p`: its 10th and 90th percentiles. When every run must end the same way, the
+/// continuity-corrected Wilson limit a unanimous share of runs gets. None with no runs.
+fn runs_range(p: f64, n: usize, seed: u64) -> Option<(f64, f64)> {
+    if n == 0 {
+        return None;
+    }
+    if p <= 0.0 || p >= 1.0 {
+        let i = share_interval(&vec![p >= 1.0; n], 0.0, INTERVAL_LEVEL, RESAMPLES, seed).ok()?;
+        return Some((i.low, i.high));
+    }
+    let tail = (1.0 - INTERVAL_LEVEL) / 2.0;
+    let (ln_p, ln_q) = (p.ln(), (1.0 - p).ln());
+    let (mut ln_ways, mut below) = (0.0, 0.0);
+    let mut low = None;
+    for k in 0..=n {
+        if k > 0 {
+            ln_ways += ((n - k + 1) as f64).ln() - (k as f64).ln();
+        }
+        below += (ln_ways + k as f64 * ln_p + (n - k) as f64 * ln_q).exp();
+        if low.is_none() && below >= tail {
+            low = Some(k);
+        }
+        if below >= 1.0 - tail {
+            return Some((low.unwrap_or(k) as f64 / n as f64, k as f64 / n as f64));
+        }
+    }
+    Some((low.unwrap_or(0) as f64 / n as f64, 1.0))
 }
 
 /// Rank by the same weighted score as the result. Index by run number,
@@ -818,14 +897,26 @@ fn words(plan: &Plan, s: &Shown) -> Vec<String> {
     }
     for c in &s.choices {
         let asked_as = c.question.as_ref().unwrap_or(&plan.lead.question);
-        let mut line = format!(
-            "{}: `{}` ({asked_as}) in {} of runs, 80% interval {} to {}.",
-            c.choice,
-            plan.lead.outcome,
-            pct(c.lead.share),
-            pct(c.lead.low),
-            pct(c.lead.high)
-        );
+        let mut line = if c.lead.stated.is_some() {
+            format!(
+                "{}: `{}` ({asked_as}) {}, worked out from your starting estimate, not a share of runs; 80% interval for a share of {} runs {} to {}.",
+                c.choice,
+                plan.lead.outcome,
+                pct(c.lead.share),
+                c.done,
+                pct(c.lead.low),
+                pct(c.lead.high)
+            )
+        } else {
+            format!(
+                "{}: `{}` ({asked_as}) in {} of runs, 80% interval {} to {}.",
+                c.choice,
+                plan.lead.outcome,
+                pct(c.lead.share),
+                pct(c.lead.low),
+                pct(c.lead.high)
+            )
+        };
         if c.failed > 0 {
             line.push_str(&format!(
                 " {} of {} runs failed (a model call failed twice) and are in no outcome.",

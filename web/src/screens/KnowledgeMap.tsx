@@ -989,7 +989,9 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
               </div>
               {c.done > 0 && (
                 <small>
-                  {shown.anchor?.scored ? "Adjusted share of runs" : "Share of runs"} ·{" "}
+                  {c.lead.stated
+                    ? shown.anchor?.scored ? "Adjusted starting estimate" : "Starting estimate"
+                    : shown.anchor?.scored ? "Adjusted share of runs" : "Share of runs"} ·{" "}
                   {[...new Set(v?.basis?.classes ?? [])].join(", ") || "simulation"} ·{" "}
                   80% interval · {percent(c.lead.low)}–{percent(c.lead.high)}%
                 </small>

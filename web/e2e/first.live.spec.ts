@@ -779,7 +779,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect(map).toContainText("Select a node to show details");
     for (const line of await detail.locator(".km-outcome").all()) {
       await expect(line.locator("small")).toHaveCount(1);
-      await expect(line.getByText(/share of runs/i)).toBeVisible();
+      await expect(line.getByText(/starting estimate/i)).toBeVisible();
       await expect(line.getByText(/80% interval/)).toBeVisible();
       await expect(line).toContainText(/assumed/i);
     }
@@ -925,14 +925,17 @@ test("changing a decision goal reruns the same choices and shows the selected ou
     const map = page.getByRole("region", { name: "Knowledge map" });
     await map.getByRole("button", {name:/Decision.*section two/}).click();
     await map.getByRole("link", {name:"Compare choices"}).click();
-    await expect(page.locator(".cmp")).toContainText("Yes · share of runs", {timeout:120000});
+    await expect(page.locator(".cmp")).toContainText("Yes · your starting estimate", {timeout:120000});
+    // #267: the assumed 50% less the replies after two days, the same for any seed.
+    await expect(page.locator(".cmp")).toContainText("49%");
+    await expect(page.locator(".cmp")).toContainText("50% reply chance · 2.1% of replies come too late");
     await page.getByText("Change goal", {exact:true}).click({timeout:120000});
     await page.getByLabel("Desired outcome").selectOption("people/replies_within-v1/no");
-    await expect(page.locator(".cmp")).toContainText("Yes · share of runs");
+    await expect(page.locator(".cmp")).toContainText("Yes · your starting estimate");
     await page.getByRole("button", {name:"Run with this goal"}).click();
-    await expect(page.locator(".cmp")).toContainText("No · share of runs", {timeout:120000});
+    await expect(page.locator(".cmp")).toContainText("No · your starting estimate", {timeout:120000});
     await page.reload();
-    await expect(page.locator(".cmp")).toContainText("No · share of runs");
+    await expect(page.locator(".cmp")).toContainText("No · your starting estimate");
     await expect(page.getByRole("button",{name:"I’m taking this"})).toBeVisible();
     expect(seen.failed).toEqual([]);
   });

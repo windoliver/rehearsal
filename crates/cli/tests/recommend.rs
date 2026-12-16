@@ -197,7 +197,12 @@ fn recommend_shows_the_situation_and_take_and_dismiss_answer_it() {
         assert!(out.contains(choice), "{choice}: {out}");
     }
     assert!(out.contains("always listed"), "each choice says why: {out}");
-    assert!(out.contains("of runs (80%:"), "shares of runs: {out}");
+    // #267: Maya's reply is one assumed chance, so each figure is worked out from it.
+    assert!(
+        out.contains("your starting estimate (80% for a share of runs:"),
+        "worked out, not counted: {out}"
+    );
+    assert!(!out.contains("of runs (80%:"), "{out}");
     assert!(out.contains("What would flip the lead:"), "{out}");
     assert!(out.contains("untested"), "{out}");
 

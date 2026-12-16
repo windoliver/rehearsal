@@ -358,7 +358,15 @@ fn print_card(card: &Value) {
     }
     for c in card["choices"].as_array().into_iter().flatten() {
         let lead = &c["lead"];
-        let share = if lead.is_object() {
+        let share = if lead["stated"].is_object() {
+            // One stated chance alone decides it: worked out, not counted (#267).
+            format!(
+                "{}, your starting estimate (80% for a share of runs: {} to {})",
+                percent(&lead["share"]),
+                percent(&lead["low"]),
+                percent(&lead["high"])
+            )
+        } else if lead.is_object() {
             format!(
                 "{} of runs (80%: {} to {})",
                 percent(&lead["share"]),

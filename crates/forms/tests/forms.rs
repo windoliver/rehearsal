@@ -1033,3 +1033,128 @@ fn a_stated_delay_is_never_at_the_triggers_instant() {
         waits.len()
     );
 }
+
+/// #267. What a stated range gives one trigger, worked out rather than drawn, is what its
+/// draws come to: the share of triggers it follows at all, and the share of those inside
+/// a question's window. Each case puts the draws where the working matters: a delay's
+/// tail past the window, a chance held at 0 or 1, a window that opens late or ends early.
+#[test]
+fn a_stated_range_worked_out_is_what_its_draws_come_to() {
+    use forms::assumed::worked_out;
+    use kernel::nouns::Span;
+    let hours = |h: i64| t(AT).plus(Span(h * 3_600));
+    let range = |param: &str, low: f64, best: f64, high: f64, sure: f64| AssumedRange {
+        param: param.into(),
+        low,
+        best,
+        high,
+        sure,
+    };
+    // (uncertain range, chance, delay in hours, window opens, window closes)
+    let cases = [
+        // The people pack's reply: 2% of replies come after two days.
+        (
+            range("delay", 0.25, 1.0, 24.0, 0.8),
+            0.5,
+            1.0,
+            hours(0),
+            hours(48),
+        ),
+        // The same range at its slow end.
+        (
+            range("delay", 0.25, 1.0, 24.0, 0.8),
+            0.5,
+            24.0,
+            hours(0),
+            hours(48),
+        ),
+        // A trigger ten hours into the window, and one before a window that opens late.
+        (
+            range("delay", 0.25, 1.0, 24.0, 0.8),
+            0.5,
+            1.0,
+            hours(-10),
+            hours(38),
+        ),
+        (
+            range("delay", 0.25, 1.0, 24.0, 0.8),
+            0.5,
+            1.0,
+            hours(2),
+            hours(48),
+        ),
+        // A drawn chance held at 0 near the bottom of its range, and at 1 near the top.
+        (
+            range("chance", 0.2, 0.5, 0.8, 0.6),
+            0.2,
+            168.0,
+            hours(0),
+            hours(336),
+        ),
+        (
+            range("chance", 0.6, 0.9, 1.0, 0.8),
+            0.9,
+            2.0,
+            hours(0),
+            hours(48),
+        ),
+        // A fixed delay past the window: it follows, never in time.
+        (
+            range("value", 1.0, 2.0, 3.0, 0.8),
+            0.7,
+            30.0,
+            hours(0),
+            hours(24),
+        ),
+    ];
+    const DRAWS: u64 = 100_000;
+    for (assumed, chance, delay, opened, due) in cases {
+        let mut case = cases_of_stated();
+        case.def.assumed = Some(assumed.clone());
+        case.def.params.insert("chance".into(), n(chance));
+        case.def.params.insert("delay".into(), n(delay));
+        case.def.params.insert("unit".into(), s("hours"));
+        if assumed.param == "value" {
+            case.def.params.insert("value".into(), n(2.0));
+            case.def.params.insert("field".into(), s("amount"));
+        }
+        let worked = worked_out(&case.def, &case.def.params, t(AT), opened, due)
+            .unwrap_or_else(|| panic!("{assumed:?} is worked out"));
+        let b = build(&case.def).unwrap();
+        let (mut follows, mut inside) = (0u64, 0u64);
+        for seed in 0..DRAWS {
+            if let Some(e) = react(b.as_ref(), &case, seed).first() {
+                follows += 1;
+                inside += u64::from(opened < e.at && e.at <= due);
+            }
+        }
+        let close = |worked: f64, drawn: u64, of: u64| {
+            let share = drawn as f64 / of as f64;
+            let error = (worked * (1.0 - worked) / of as f64).sqrt();
+            assert!(
+                (share - worked).abs() <= 4.0 * error + 1e-9,
+                "{assumed:?} at {chance}, {delay} h: worked out {worked}, drawn {share}"
+            );
+        };
+        close(worked.follows, follows, DRAWS);
+        close(worked.follows * worked.inside, inside, DRAWS);
+    }
+}
+
+/// #267. A number read when it reacts is not worked out: it can differ run to run.
+#[test]
+fn a_stated_range_reading_an_attribute_is_not_worked_out() {
+    let case = cases_of_stated();
+    assert_eq!(case.def.params["delay"], s("typical_days"));
+    let due = t(AT).plus(kernel::nouns::Span(86_400 * 14));
+    assert_eq!(
+        forms::assumed::worked_out(&case.def, &case.def.params, t(AT), t(AT), due),
+        None
+    );
+}
+
+fn cases_of_stated() -> Case {
+    let case = cases().remove(6);
+    assert_eq!(case.def.form, "stated_range");
+    case
+}

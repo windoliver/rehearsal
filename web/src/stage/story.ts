@@ -105,7 +105,13 @@ export function comparisonStory(v: Comparison, explore?: string): Story | null {
   const basis = v.basis?.classes?.join(", ") || "simulation";
   const question =
     sentence(v.questionText?.[s.lead.question] || pretty(s.lead.question)) + " · " + pretty(s.lead.outcome);
-  const measure = (s.anchor?.scored ? "Adjusted share" : "Share of runs") + " · " + basis + " · 80% interval";
+  // One stated chance alone decides every figure: your starting estimate, worked out (#267).
+  const worked = s.choices.every((c) => c.lead.stated);
+  const measure =
+    (worked
+      ? s.anchor?.scored ? "Adjusted starting estimate" : "Your starting estimate"
+      : s.anchor?.scored ? "Adjusted share" : "Share of runs") +
+    " · " + basis + " · 80% interval";
   const choice = v.taken?.choice && labels.get(v.taken.choice);
   const pick = v.verdict?.shown === "recommended" && v.verdict.choice && labels.get(v.verdict.choice);
   const status = choice
