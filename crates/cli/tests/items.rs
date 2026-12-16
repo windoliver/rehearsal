@@ -108,6 +108,11 @@ fn message(id: &str, at: Time, from: &str, to: &str, body: &str) -> Event {
 /// Maya's promise to you and yours to her, found an hour ago in a new source: both in
 /// "maybe". Returns their ids.
 fn promised(root: &Path) -> (String, String) {
+    promised_by(root, Some("2099-01-09"))
+}
+
+/// The same promises, both with this date, or with none.
+fn promised_by(root: &Path, due: Option<&str>) -> (String, String) {
     let db = Db::create(root).unwrap();
     let c = Commitments::open(&db).unwrap();
     let mut ids = Vec::new();
@@ -140,7 +145,7 @@ fn promised(root: &Path) -> (String, String) {
             what: what.into(),
             owner: "author".into(),
             to: "recipient".into(),
-            due: Some("2099-01-09".into()),
+            due: due.map(str::to_owned),
             kind: FoundKind::Other,
             confidence: 0.9,
             same_as: None,
@@ -220,6 +225,36 @@ fn items_in_both_directions_and_the_maybe_list_from_the_command_line() {
     assert_eq!(bad.status.code(), Some(2), "{}", text(&bad));
     let bad = rehearsal(&root, &["items", "dismiss", &theirs, "--due", "2099-01-01"]);
     assert_eq!(bad.status.code(), Some(2), "{}", text(&bad));
+}
+
+#[test]
+fn a_promise_with_no_date_says_when_it_is_up_for_review() {
+    let folder = Folder(scratch("items-undated"));
+    let root = folder.0.clone();
+    let (theirs, _) = promised_by(&root, None);
+
+    let json: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
+    let item = json["maybe"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == theirs.as_str())
+        .expect("the promise is in maybe");
+    assert_eq!(item["due"], serde_json::Value::Null);
+    // Two weeks ahead: not a review that already happened.
+    let review = item["review_at"].as_str().expect("a review date")[..10].to_owned();
+    let today = jiff::Timestamp::now().to_string();
+    assert!(review.as_str() > &today[..10], "{review}");
+
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains(&format!(
+            "{theirs}  send the seating plan from {MAYA}, no date (review on {review})"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("reviewed"), "{out}");
 }
 
 #[test]

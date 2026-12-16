@@ -660,3 +660,105 @@ fn bulk_review_requires_the_current_list_of_one_kind_before_writing_anything() {
     assert_eq!(reviews(&after, "yours/vendor").len(), 1);
     running.stop();
 }
+
+/// What a set-up built is its starting point, not a change (#262). `reviewed` retires the
+/// model changes made so far from Today, leaves evidence from a source listed, and a
+/// change made after it still shows.
+#[test]
+fn reviewed_retires_the_model_changes_so_far_and_a_later_change_still_shows() {
+    use kernel::api::{LogId, Row, Store};
+    use kernel::nouns::Event;
+    let root = folder("intake-reviewed");
+    let running = start_with(
+        &root,
+        vec![
+            server::intake_routes::routes(ContextItems::Absent),
+            server::decision::routes::<advisor::rehearse::Unwired>(),
+        ],
+        vec![],
+    );
+    let dir = root.join("kinds");
+    fs::write(
+        dir.join("person.yaml"),
+        "kind: person\nabout: A colleague, e.g. Harper\nkeys: [email]\n",
+    )
+    .unwrap();
+    for id in ["a", "b"] {
+        fs::write(
+            dir.join(format!("{id}.yaml")),
+            format!(
+                "name: {}\nentity: {{id: {id}, kind: yours/person}}\n",
+                id.to_uppercase()
+            ),
+        )
+        .unwrap();
+    }
+    let call = |method, path, body: Value| {
+        let (code, v) = send_json(running.info(), method, path, &body);
+        assert_eq!(code, 200, "{method} {path} → {v}");
+        v
+    };
+    let post = |v| call("POST", "/intake", v);
+    let draft = post(
+        json!({"action":"draft","input":{"mode":"link","name":"Supports","from":"b","to":"a",
+        "sentence":"Helps out.","answers":["up","strong"]}}),
+    );
+    post(json!({"action":"confirm","id":draft["id"]}));
+    // Evidence from a source, which is not a model change.
+    let shared = running.shared();
+    let now = shared.now();
+    let mut event = Event::draft(
+        "document",
+        now,
+        vec![],
+        [(
+            "body_text".into(),
+            kernel::nouns::Value::Text("A: moved to Friday.".into()),
+        )]
+        .into(),
+    );
+    event.id = kernel::nouns::EventId::new("record-a");
+    event.recorded_at = now;
+    event.content_key = Some("record-a".into());
+    shared
+        .db()
+        .append(LogId::Observed, now, &[Row::Event(event)], None)
+        .unwrap();
+    let rows = |reason: &str| -> Vec<String> {
+        call("GET", "/view/today", Value::Null)["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["reason"] == reason)
+            .map(|n| {
+                format!(
+                    "{} · {}",
+                    n["name"].as_str().unwrap(),
+                    n["detail"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        rows("Model updated"),
+        ["B · A connection changed. Check the direction and strength of its effect."]
+    );
+    assert_eq!(rows("New context").len(), 1);
+
+    assert_eq!(post(json!({"action":"reviewed"}))["reviewed"], 1);
+    assert!(rows("Model updated").is_empty());
+    assert_eq!(rows("New context").len(), 1, "evidence stays listed");
+    assert_eq!(post(json!({"action":"reviewed"}))["reviewed"], 0);
+
+    let card = call("GET", "/view/entity/b", Value::Null);
+    let previous = card["overview"]["outgoing"][0]["previous"].clone();
+    post(
+        json!({"action":"connection","entity":"b","previous":previous,
+        "direction":"up","strength":"weak"}),
+    );
+    assert_eq!(
+        rows("Model updated"),
+        ["B · Supports · up strong → up weak"]
+    );
+    running.stop();
+}
