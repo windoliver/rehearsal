@@ -118,8 +118,10 @@ export async function request<T>(path: string, init: RequestInit): Promise<T> {
   return r.json();
 }
 
-// Never restore a previous reply from history. Invalidation drops it immediately,
-// including during a slow read. A new read supersedes every earlier response.
+// Never restore a previous reply from history. A new path, a page shown again and, on a
+// watched view, your own change drop it immediately, including during a slow read. A
+// change the server announces keeps what is shown until the new read lands, so parts the
+// reader opened stay open. A new read supersedes every earlier response.
 export function useRemote<T>(path: string, watch = false, pollWhile?: (data:T)=>boolean) {
   const [vs, set] = useState<ViewState<T>>({ status: "loading" });
   const [busy, mark] = useState(false);
@@ -156,7 +158,7 @@ export function useRemote<T>(path: string, watch = false, pollWhile?: (data:T)=>
       // A scheduler tick emits one job event per task. A completed comparison
       // or stopped file reader still listens for actual changes and reconnects.
       if (kind === "job" && !pollActive.current) return;
-      if (!watch || !document.hidden) refresh(watch);
+      if (!watch || !document.hidden) refresh();
     });
     const hide = () => {
       pending.current?.abort();
