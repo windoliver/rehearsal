@@ -132,7 +132,7 @@ export function World({ which }: { which: string }) {
   const reviewing = intake.status === "ready" && intake.data.pending?.some((d) => d.input.mode === "person");
   const start = entry?.mode === "person" && reviewing ? undefined : entry;
   const interview = (
-    <Panel id="world.intake" title={guided ? "Add a person" : "Intake"} note="Drafts stay out of forecasts" panel={intake} isEmpty={() => false} empty="">
+    <Panel id="world.intake" title={guided ? "Add a person" : "Add something"} note="Drafts stay out of forecasts" panel={intake} isEmpty={() => false} empty="">
       {(d) => <>
         {start && notice}
         <Interview key={start?.draft?.id ?? start?.id ?? start?.lead ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
@@ -256,18 +256,19 @@ export function World({ which }: { which: string }) {
         {live && (guided || start || intake.status !== "ready" || !!intake.data.pending?.length) && interview}
         <Panel id="world.graph" title="Knowledge map"
           note={/[?&](focus|me|ask|guides)\b/.test(location.search) ? "Select a node to show details"
-            : graph.status === "ready" && graph.data.nodes.length <= FEW ? "Choose an entity" : "Choose a group, then an entity"}
+            : graph.status === "ready" && graph.data.nodes.length <= FEW ? "Choose a person, project or thing" : "Choose a group, then a person, project or thing"}
           panel={graph} isEmpty={(d) => d.nodes.length === 0}
-          empty={live && /[?&](focus|group)=/.test(location.search) ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
+          empty={live && /[?&](focus|group)=/.test(location.search) ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No people, projects or things yet. Add a source or describe something to add."}>
           {(d) => <KnowledgeMap graph={d} />}
         </Panel>
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&
           graph.status === "ready" && graph.data.nodes.length === 0 && !hasProposals && interview}
         {live && <button className="model-toggle" aria-expanded={settings} onClick={() => showSettings(!settings)}>
-          {settings ? "▾" : "▸"} Model settings · kinds, packs and methods
+          {settings ? "▾" : "▸"} Model settings
         </button>}
-        {settings && intake.status === "ready" && <div className="src">Edit YAML in <code>{intake.data.folder}</code>. Reload World to validate your changes.</div>}
-        <div className="two" hidden={live && !settings}>
+        {settings && intake.status === "ready" && <div className="src" data-settings="">Edit YAML in <code>{intake.data.folder}</code>. Reload World to validate your changes.</div>}
+        {/* Issue 273: in the app, what the toggle opens is Settings, and keeps the model's words. */}
+        <div className="two" hidden={live && !settings} data-settings={live ? "" : undefined}>
           <div className="stack">
             <Panel id="world.kinds" title="Kinds" note="how each is modelled" panel={kinds} isEmpty={(d) => d.items.length === 0} empty="No kinds yet. A pack or intake adds them.">
               {(d) => (

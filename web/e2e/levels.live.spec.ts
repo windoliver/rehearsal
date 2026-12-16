@@ -141,7 +141,7 @@ test("World opens on every group, and each level says how long it takes to draw"
 
   // 9. The level in words.
   await expect(board(page, "Map")).toHaveAccessibleDescription(
-    "5 groups. boat, 20 entities. person, 160 entities, 30 quiet. project, 190 entities. site, 80 entities. team, 50 entities.");
+    "5 groups. boat, 20 inside. person, 160 inside, 30 quiet. project, 190 inside. site, 80 inside. team, 50 inside.");
 
   // 8. The links between active entities, in words, would be a page of their own. The first
   // few are listed.
@@ -151,7 +151,7 @@ test("World opens on every group, and each level says how long it takes to draw"
   // 8. Draw each level, and say how long it took.
   const times: Record<string, number> = {};
   times.group = await timed(bubble(page, "project"), "[data-node]:not([data-outside])", 24);
-  await expect(board(page, "project")).toContainText("24 of 190 entities");
+  await expect(board(page, "project")).toContainText("24 of 190 inside");
   times.whole = await timed(board(page, "project").getByRole("link", { name: "Show all 190" }), "[data-node]:not([data-outside])", 190);
   await page.goBack();
   await expect(inside(page, "project")).toHaveCount(24);
@@ -271,7 +271,7 @@ test("a group shows its entities with those of other groups at its edge, and eve
 test("search finds a group, an entity and a topic, and opens its level", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
-  const field = map(page).getByRole("searchbox", { name: "Find an entity, a group or a topic" });
+  const field = map(page).getByRole("searchbox", { name: "Find a name, a group or a topic" });
   const result = (name: string) => map(page).locator(".km-results").getByRole("button", { name, exact: true });
 
   await field.fill("boat");
@@ -333,14 +333,14 @@ test("the map fits a phone and both themes, and quiet entities come and go witho
   await board(page, "person").getByRole("link", { name: "Show all 130" }).click();
   await expect(inside(page, "person")).toHaveCount(130);
   const before = await places(inside(page, "person"));
-  await map(page).getByRole("switch", { name: "Show quiet entities" }).check();
+  await map(page).getByRole("switch", { name: "Show quiet ones" }).check();
   await expect(inside(page, "person")).toHaveCount(160);
   await expect(board(page, "person").locator("[data-quiet]:not([data-outside])")).toHaveCount(30);
   expect(await places(inside(page, "person"))).toMatchObject(before);
   // Hiding them again from a quiet entity goes back to its group. The switch keeps the focus.
   await page.goto(new URL("/world?focus=person-040", page.url()).href);
   await expect(crumbs(page)).toHaveText("Map › person › Maya Reed 2".replace("Maya Reed 2", ALL.find((e) => e.id === "person-040")!.name), { timeout: 60_000 });
-  const quiet = map(page).getByRole("switch", { name: "Show quiet entities" });
+  const quiet = map(page).getByRole("switch", { name: "Show quiet ones" });
   await quiet.focus();
   await page.keyboard.press("Space");
   await expect(crumbs(page)).toHaveText("Map › person");
@@ -442,6 +442,6 @@ test("adding one entity moves no group and no other entity", async ({ page }) =>
   await expect(inside(page, "boat")).toHaveCount(21, { timeout: 60_000 });
   expect(await places(inside(page, "boat"))).toMatchObject(before.boat);
   await page.goto(new URL("/world?group=yours%2Fproject", page.url()).href);
-  await expect(board(page, "project")).toContainText("24 of 191 entities", { timeout: 60_000 });
+  await expect(board(page, "project")).toContainText("24 of 191 inside", { timeout: 60_000 });
   expect(await places(inside(page, "project"))).toEqual(before.first);
 });

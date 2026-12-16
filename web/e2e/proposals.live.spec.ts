@@ -84,13 +84,13 @@ test("review people by kind and decide on a one-way address separately", async (
     await button("Add as team").click();
     await expect(button("Add as team")).toHaveCount(0);
     // A team can be known by its channel (#197), so the one in the chat is now offered to it.
-    const channel = found.getByRole("combobox", { name: "Tie chat channel to" });
-    await expect(channel.locator("option")).toHaveText(["Choose an entity", list + " · team"]);
+    const channel = found.getByRole("combobox", { name: "Chat channel belongs to" });
+    await expect(channel.locator("option")).toHaveText(["Choose a person, project or thing", list + " · team"]);
     const team = async () => (await nodes()).find((n: { name: string }) => n.name === list);
     expect(await nodes()).toHaveLength(7);
     expect(await team()).toMatchObject({ kind: "team", totals: { records: 6 } });
     await channel.selectOption({ index: 1 });
-    await button("Confirm identifier").click();
+    await button("Confirm chat channel").click();
     await expect(channel).toHaveCount(0);
     expect(await team()).toMatchObject({ totals: { records: 30 } });
   } finally {

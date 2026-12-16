@@ -419,7 +419,7 @@ function ComparisonBasis({ v, touching, toggle }: { v: Comparison; touching?: To
     : assumed
       ? "This comparison uses a stated estimate. Check its range before relying on it."
       : classes.includes("fitted")
-        ? "Past patterns may carry over to this situation."
+        ? "Past patterns may carry over to this decision."
         : classes.includes("rule")
           ? "The inputs and rules are assumed to hold for the period shown."
           : "Each option is tested under the conditions saved with this comparison.";

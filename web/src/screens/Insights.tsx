@@ -308,7 +308,7 @@ export function Insights({ view, intake }: { view: EntityView; intake: ReturnTyp
   if (update && goal === "understand") {
     data.gap =
       update.sample == null
-        ? "Does this mention refer to this specific entity?"
+        ? "Is this mention about this one, and not another with the same name?"
         : "Is this measurement representative, or was something different this time?";
     data.suggestion =
       update.sample == null

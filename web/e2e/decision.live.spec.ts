@@ -45,9 +45,9 @@ test("a project without a common outcome can be reviewed without waiting for a n
   try {
     cli(["intake"], "A design review.\nthing\nCedar\nwork/project\nA milestone slips\nDesign team\nWill it land on time?\nCalendar\nyes\n");
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
-    await page.getByRole("button", { name: "Describe a situation" }).click();
+    await page.getByRole("button", { name: "Describe what happened" }).click();
     await page.getByLabel(/in your words/).fill("Check on the Cedar milestone?");
-    await page.getByRole("button", { name: "Sort it" }).click();
+    await page.getByRole("button", { name: "Find people and decisions" }).click();
     await page.getByRole("button", { name: "Confirm and save" }).click();
     const card = page.getByRole("article").filter({ hasText: "Cedar milestone" });
     await expect(card).toContainText("no shared outcome");
@@ -225,9 +225,9 @@ test("299 replies, failure, pass and rollback on saved turns, Runs, history and 
   await expect(page.locator("main")).toContainText("Friday");
 });
 test("Today to Compare, a simulation, a taken choice and its Ledger entry", async ({ page, change }) => {
-  await button(page, "Describe a situation").click();
+  await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   await button(page, "Confirm and save").click();
   // For you repeats the question of the decision it suggests, so count on the card.
   const added = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Ann needs a new launch date" }) });
@@ -376,9 +376,9 @@ test("with the Ledger's switch on, Compare asks your guess before it shows any s
   await expect(on).toBeChecked();
   await capture(page, "guesses");
   await link(page, "Today").first().click();
-  await button(page, "Describe a situation").click();
+  await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   await button(page, "Confirm and save").click();
   await link(page, "Compare choices").first().click();
   const outcomes = page.locator('[data-panel="compare.outcomes"]');
@@ -442,9 +442,9 @@ test("World reviews recalled statements as drafts before use", async ({ page, ch
 
 test("older claims stay visible until reviewed and each choice starts with three matches", async ({ page, change }) => {
   await change("legacy claim");
-  await button(page, "Describe a situation").click();
+  await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   await button(page, "Confirm and save").click();
   await link(page, "Compare choices").first().click();
   const take = page.locator('[data-panel="compare.take"]');
@@ -556,9 +556,9 @@ test("a send-now choice fills the draft box with a first draft to copy", async (
   void change;
   const sendDraft = "Here are the launch dates you asked for: [dates]. I will confirm them in writing by [day].";
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await button(page, "Describe a situation").click();
+  await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann asked for the launch dates in writing");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   // What Ann did is something for her card. Here it is only the thing to decide about.
   await page.getByRole("dialog").getByRole("button", { name: "Leave out Ann" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
@@ -632,7 +632,7 @@ test("a draft is confirmed for your agent to send, and editing it withdraws it",
 
 test("Today offers editable examples for the selected subject without replacing my words", async ({ page, change }) => {
   void change;
-  await button(page, "Describe a situation").click();
+  await button(page, "Describe what happened").click();
   const subject = page.getByLabel("About whom");
   const text = page.getByLabel(/in your words/);
   await subject.selectOption("ann");
@@ -651,7 +651,7 @@ test("Today offers editable examples for the selected subject without replacing 
   await text.clear();
   await subject.selectOption("ann");
   await example.click();
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Ann");
   await button(page, "Confirm and save").click();
   await expect(page.getByRole("heading", { name: /Should I send them the message now/ })).toBeVisible();

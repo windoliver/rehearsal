@@ -164,7 +164,7 @@ test("a money situation opens Compare in the money view, and its balance questio
 
 test("Today can start a question from an account or a contract", async ({ page, served }) => {
   void served;
-  await page.getByRole("button", { name: "Describe a situation" }).click();
+  await page.getByRole("button", { name: "Describe what happened" }).click();
   const subject = page.getByLabel("About whom");
   await subject.selectOption({ label: "Everyday account · account" });
   const cut = page.getByRole("button", { name: /Should I spend \$250/ });

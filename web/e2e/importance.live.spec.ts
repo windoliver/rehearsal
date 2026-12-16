@@ -68,7 +68,7 @@ test("search lists what matters most first, and the map says how importance work
     await expect(limit).toBeVisible();
     await expect(how).toContainText("Activity is not closeness or influence.");
     await expect(how).toContainText("gives a flat ranking");
-    await expect(how).toContainText("An entity's mark on the map grows with its score.");
+    await expect(how).toContainText("A mark on the map grows with its score.");
     await expect(how.locator("tbody td:nth-child(2)")).toHaveText(["40", "30", "15", "15"]);
     await expect(how.getByRole("row", { name: /^Confirmed links/ })).toContainText("10 strong links");
 

@@ -13,8 +13,8 @@ Describe a day in one box, fill in what it leaves out, and save a person, a proj
 
 - `0:00` **What happened today?** · Describe the day once. It asks only for what is missing.
 - `0:03` **Your words** · Describe the day in one box, the way you would say it.
-- `0:07` **Sort it** · Sort it. It asks only for what your words leave out.
-- `0:10` **Fill the gaps** · Add Maya’s address, what to predict, and how the link pushes.
+- `0:07` **Find people and decisions** · Find the people and decisions. It asks only for what your words leave out.
+- `0:10` **Fill the gaps** · Add Maya’s address, what to predict, and whether Maya helps or slows Orchid.
 - `0:13` **Review** · Check a person, a project, a link and a decision. Nothing is saved yet.
 - `0:18` **Saved** · Confirm and save. Each one links to where it now lives.
 - `0:22` **Compare** · The decision opens its comparison, ready to simulate.

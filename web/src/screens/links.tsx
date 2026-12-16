@@ -144,7 +144,7 @@ export function LinkFilters({ graph }: { graph: Graph }) {
             options={[["weak", "Weak"], ["medium", "Medium"], ["strong", "Strong"]]} />
           <Choice label="Kind of link" any="Any" value={on.get("relation") ?? ""} set={(v) => set("relation", v)}
             options={graph.relations.map((r) => [r, sentence(r)])} />
-          <Choice label="Only what touches" any="Any entity" value={on.get("touches") ?? ""} set={(v) => set("touches", v)}
+          <Choice label="Only what touches" any="Anyone or anything" value={on.get("touches") ?? ""} set={(v) => set("touches", v)}
             options={entities.map((n) => [n.id, shortLabel(n.name)])} />
         </div>
       </details>

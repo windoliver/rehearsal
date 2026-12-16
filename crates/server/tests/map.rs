@@ -2386,7 +2386,7 @@ fn a_new_group_stands_after_the_others() {
     assert_eq!(names(&map), ["_toy/tank", "people/person", "_toy/pump"]);
     assert_eq!(
         map["description"],
-        "3 groups. tank, 1 entity. person, 1 entity. pump, 1 entity."
+        "3 groups. tank, 1 inside. person, 1 inside. pump, 1 inside."
     );
     w.running.stop();
 }

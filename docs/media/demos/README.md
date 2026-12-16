@@ -38,7 +38,7 @@ The launcher fixes the random draws for these examples. Your own decisions use i
 | [Check a corrected reply time against a forecast](evidence.md) | 0:37 | `./start replay evidence` |
 | [Explore three months of forecast accuracy](calibration.md) | 0:23 | `./start calibration` |
 | [Compare choices for a cash buffer](money.md) | 0:30 | `./start replay money` |
-| [Open the whole map and narrow to one entity](levels.md) | 0:39 | `./start replay levels` |
+| [Open the whole map and narrow to one project](levels.md) | 0:39 | `./start replay levels` |
 | [Read one person’s details beside the map](maya.md) | 0:31 | `./start replay maya` |
 | [Check a lead before adding a link](leads.md) | 0:36 | `./start replay leads` |
 | [Review what an agent drafted from chat](drafts.md) | 0:36 | `./start replay drafts` |

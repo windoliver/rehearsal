@@ -115,7 +115,7 @@ test("model a supplier, review a link and open the estimate from the phone graph
     // world this small is drawn by name, with no group (#265).
     const entity = (name: string) => graph.getByRole("group", { name: "Map", exact: true }).getByRole("link", { name, exact: true });
     await expect(entity("Cedar Mill")).toBeVisible();
-    await expect(graph.getByRole("switch", { name: "Show quiet entities" })).toHaveCount(0);
+    await expect(graph.getByRole("switch", { name: "Show quiet ones" })).toHaveCount(0);
     await expect(graph).toBeInViewport();
 
     await describe("number", "Packing time", "Time to pack a crate.");
@@ -145,7 +145,7 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel("From").selectOption({ label: "Cedar Mill" });
     await expect(intake.locator('select[name="to"] option[value="cedar-mill"]')).toHaveJSProperty("disabled", true);
     await intake.getByRole("combobox", { name: "To", exact: true }).selectOption({ label: "Packing time" });
-    await intake.getByLabel(/which way/i).selectOption("up");
+    await intake.getByLabel("Does Cedar Mill help or slow Packing time?").selectOption({ label: "Helps" });
     await intake.getByLabel(/how strongly/i).selectOption("strong");
     await button("Save draft").click();
     await expect(intake).toContainText("Cedar Mill → Packing time");
@@ -273,7 +273,7 @@ test("an answer from the terminal opens on the map with its selection, filters a
 
     await page.goto(ask("find", "relay", "--limit", "1").address);
     await expect(answer).toContainText("2 matched, 1 shown");
-    await expect(page.getByLabel("Find an entity")).toHaveValue("relay");
+    await expect(page.getByLabel("Find a name")).toHaveValue("relay");
     await answer.getByRole("link", { name: "Show every link" }).click();
     await expect(answer).toHaveCount(0);
     await expect(page.locator('[data-panel="world.graph"] .relation-list')).toContainText("Relays to");
@@ -307,20 +307,20 @@ test("review a project identifier, tie a recurring thread and remove it on the c
     await intake.getByLabel(/depend on/).fill("Weather");
     await intake.getByLabel(/want to predict/).fill("When it lands");
     await intake.getByLabel(/evidence/).fill("Mail");
-    await intake.getByRole("button", { name: "Add identifier" }).click();
-    await intake.getByLabel("Identifier type").selectOption("tracker_id");
-    await intake.getByLabel("Identifier value").fill("CED-2");
-    await intake.getByLabel("Identifier source").fill("Project log");
+    await intake.getByRole("button", { name: "Add a thread, channel or file name" }).click();
+    await intake.getByLabel("Matched by").selectOption("tracker_id");
+    await intake.getByLabel("Exact value").fill("CED-2");
+    await intake.getByLabel("Seen in").fill("Project log");
     await intake.getByRole("button", { name: "Save draft" }).click();
     await expect(intake).toContainText("CED-2");
     await intake.getByRole("button", { name: "Confirm" }).click();
     await expect(found).toContainText("cedar-survey");
     await expect(found).toContainText("sam@example.com");
-    await found.getByLabel("Tie thread to").selectOption("cedar");
-    await found.getByRole("button", { name: "Confirm identifier" }).click();
+    await found.getByLabel("Thread belongs to").selectOption("cedar");
+    await found.getByRole("button", { name: "Confirm thread" }).click();
     await expect(found).not.toContainText("cedar-survey");
     await page.goto(new URL("/world/project/cedar", page.url()).href);
-    const card = page.getByRole("region", { name: "Record identifiers" });
+    const card = page.getByRole("region", { name: "Matched in records by" });
     await expect(card).toContainText("CED-2");
     await expect(card).toContainText("Project log");
     await expect(card).toContainText("cedar-survey");

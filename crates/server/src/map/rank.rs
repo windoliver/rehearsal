@@ -113,9 +113,9 @@ pub fn importance() -> Importance {
         full,
     };
     Importance {
-        about: "Each entity gets a score from 0 to 100, worked out on this machine from what is \
-                stored here. Nobody types it in and no model sets it. The highest scores come \
-                first in search and in lists. An entity's mark on the map grows with its score."
+        about: "Everything on the map gets a score from 0 to 100, worked out on this machine \
+                from what is stored here. Nobody types it in and no model sets it. The highest \
+                scores come first in search and in lists. A mark on the map grows with its score."
             .into(),
         signals: vec![
             signal(

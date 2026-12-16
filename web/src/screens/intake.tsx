@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { GraphNode, Intake, InterviewMode, Kind, PendingDraft } from "../view";
 import { DraftIdentifiers, fieldName, identifiers } from "./RecordIdentifiers";
 import { GroundingBadge } from "../parts/Badge";
+import { helpOrSlow } from "../capture/sort";
 
 export function useIntake() {
   const [status, setStatus] = useState("");
@@ -28,9 +29,9 @@ export function useIntake() {
               confirm: "Confirmed.",
               draft: "Draft saved for review.",
               ignore: "Dismissed.",
-              identify: "Identifier confirmed.",
-              tie: "Identifier confirmed.",
-              untie: "Identifier removed.",
+              identify: "Confirmed.",
+              tie: "Confirmed.",
+              untie: "Removed.",
               dismiss: "Dismissed.",
               edit: "Statement saved.",
               delete: "Row closed.",
@@ -57,6 +58,19 @@ export function useIntake() {
       </p>
     ),
   };
+}
+
+/** Issue 273: the interview's questions in plain words. The terminal asks the server's. */
+const PLAIN: Record<string, string> = {
+  "In what situation did this happen?": "What was going on when this happened?",
+  "Which address or handle identifies them?": "Which email address or chat name do their messages come from?",
+  "How strongly? (weak, medium or strong)": "How strongly?",
+};
+const ANSWERS: Record<string, string> = { up: "Helps", down: "Slows", weak: "Weak", medium: "Medium", strong: "Strong" };
+
+/** A question as the browser asks it. A link names its two ends. */
+function plain(q: string, mode: InterviewMode, n: number, from?: GraphNode, to?: GraphNode): string {
+  return mode === "link" && n === 0 ? helpOrSlow(from?.name ?? "", to?.name ?? "", to?.kind === "person") : (PLAIN[q] ?? q);
 }
 
 /** Your choice on two names that may be one thing, by its button. */
@@ -91,7 +105,8 @@ export function Interview({
   const [account, setAccount] = useState(input?.mode === "person" ? input.answers[0] : "");
   const [from, setFrom] = useState(input?.from ?? start?.from ?? "");
   const [to, setTo] = useState(input?.to ?? start?.to ?? "");
-  const entityName = (id: string) => nodes.find((node) => node.id === id)?.name ?? id;
+  const node = (id: string) => nodes.find((n) => n.id === id);
+  const entityName = (id: string) => node(id)?.name ?? id;
   const prompts = intake.prompts!;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -122,12 +137,12 @@ export function Interview({
           <label>
             What are you adding?
             <select value={mode} onChange={(e) => setMode(e.target.value as InterviewMode)}>
-              <option value="thing">An entity</option>
-              <option value="kind">A kind</option>
+              <option value="thing">A project or thing</option>
+              <option value="kind">A kind of thing</option>
               <option value="person">A person</option>
-              <option value="number">An entity with a number</option>
+              <option value="number">A number</option>
               <option value="link" disabled={nodes.length < 2}>
-                A link between entities{nodes.length < 2 && " (confirm two entities first)"}
+                A link{nodes.length < 2 && " (confirm two first)"}
               </option>
             </select>
           </label>
@@ -150,7 +165,7 @@ export function Interview({
                 {key === "from" ? "From" : "To"}
                 <select name={key} required value={key === "from" ? from : to}
                   onChange={(e) => (key === "from" ? setFrom : setTo)(e.target.value)}>
-                  <option value="">Choose an entity</option>
+                  <option value="">Choose a person, project or thing</option>
                   {nodes.map((n) => (
                     <option key={n.id} value={n.id} disabled={n.id === (key === "from" ? to : from)}>
                       {n.name}
@@ -169,11 +184,11 @@ export function Interview({
         {prompts[mode].map((q, i) =>
           mode === "person" && i > 0 && !account.trim() ? null : (
             <label key={q}>
-              {q}
+              {plain(q, mode, i, node(from), node(to))}
               {mode === "link" ? (
                 <select name={"answer" + i} required defaultValue={input?.answers[i]}>
                   {(i === 0 ? ["up", "down"] : ["weak", "medium", "strong"]).map((v) => (
-                    <option key={v}>{v}</option>
+                    <option key={v} value={v}>{ANSWERS[v]}</option>
                   ))}
                 </select>
               ) : (
@@ -233,8 +248,8 @@ export function Interview({
             ))}
             {prompts[d.mode].map((q, k) => (
               <div key={q}>
-                <dt>{q}</dt>
-                <dd>{d.answers[k]}</dd>
+                <dt>{plain(q, d.mode, k, node(d.from), node(d.to))}</dt>
+                <dd>{d.mode === "link" ? (ANSWERS[d.answers[k]] ?? d.answers[k]) : d.answers[k]}</dd>
               </div>
             ))}
           </dl>

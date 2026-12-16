@@ -18,13 +18,13 @@ export function fieldName(field: string) {
 export function IdentifierFields({ fields, initial }: { fields: string[]; initial?: Identifier }) {
   return (
     <div className="interview-fields">
-      <label>Identifier type
+      <label>Matched by
         <select name="identifierField" required defaultValue={initial?.field}>
           {fields.map((key) => <option key={key} value={key}>{fieldName(key)}</option>)}
         </select>
       </label>
-      <label>Identifier value<input name="identifierValue" required defaultValue={initial?.value} /></label>
-      <label>Identifier source<input name="identifierSource" required defaultValue={initial?.source} /></label>
+      <label>Exact value<input name="identifierValue" required defaultValue={initial?.value} /></label>
+      <label>Seen in<input name="identifierSource" required defaultValue={initial?.source} /></label>
       <label>Source account<input name="identifierAccount" defaultValue={initial?.account_id} placeholder="If the record has one" /></label>
     </div>
   );
@@ -46,12 +46,12 @@ export function DraftIdentifiers({ fields, initial }: { fields: string[]; initia
       {rows.map(({ id, key }) => (
         <div key={id}>
           <IdentifierFields fields={fields} initial={key} />
-          <button type="button" className="btn btn-s" onClick={() => setRows(rows.filter((r) => r.id !== id))}>Remove identifier</button>
+          <button type="button" className="btn btn-s" onClick={() => setRows(rows.filter((r) => r.id !== id))}>Remove</button>
         </div>
       ))}
       <div>
         <button type="button" className="btn" onClick={() => setRows([...rows, { id: (rows.at(-1)?.id ?? -1) + 1, key: { field: fields[0], value: "", source: "" } }])}>
-          Add identifier
+          Add a thread, channel or file name
         </button>
         <p className="src">Optional. Use the exact value in your records, such as a channel ID or a recurring meeting title.</p>
       </div>
@@ -75,15 +75,15 @@ export function SuggestIdentifier({ suggestion, targets, act, busy }: {
         <b>{label} · {value}</b>
         <div className="src">{[count + " records", source, account_id].filter(Boolean).join(" · ")}</div>
       </div>
-      <label>Tie {label.toLowerCase()} to
+      <label>{label} belongs to
         <select required value={entity} onChange={(e) => select(e.target.value)}>
-          <option value="">Choose an entity</option>
+          <option value="">Choose a person, project or thing</option>
           {targets.map((n) => <option key={n.id} value={n.id}>{n.name} · {n.kind}</option>)}
         </select>
       </label>
       <div className="actions">
         {button}
-        <button className="btn btn-p" disabled={busy || !entity}>Confirm identifier</button>
+        <button className="btn btn-p" disabled={busy || !entity}>Confirm {label.toLowerCase()}</button>
         <button type="button" className="btn btn-s" disabled={busy} onClick={() => act("dismiss", { id })}>Ignore</button>
       </div>
       {behind}
@@ -96,8 +96,8 @@ export function RecordIdentifiers({ overview, act, busy }: { overview: Overview 
   const { node, identifierFields, identifiers: keys } = overview;
   if (!identifierFields?.length && !keys?.length) return null;
   return (
-    <section className="portrait stack" aria-label="Record identifiers">
-      <h2>Record identifiers</h2>
+    <section className="portrait stack" aria-label="Matched in records by">
+      <h2>Matched in records by</h2>
       {keys?.map(({ key, since }) => (
         <div key={JSON.stringify(key)}>
           <b>{fieldName(key.field)} · {key.value}</b>
@@ -115,14 +115,14 @@ export function RecordIdentifiers({ overview, act, busy }: { overview: Overview 
         }}>
           <IdentifierFields fields={identifierFields} />
           <div className="actions">
-            <button className="btn btn-p" disabled={busy}>Confirm identifier</button>
+            <button className="btn btn-p" disabled={busy}>Confirm</button>
             <button type="button" className="btn" onClick={() => add(false)}>Cancel</button>
           </div>
         </form>
       ) : (
-        <div><button type="button" className="btn" onClick={() => add(true)}>Add identifier</button></div>
+        <div><button type="button" className="btn" onClick={() => add(true)}>Add a thread, channel or file name</button></div>
       ))}
-      <small className="src">Records join by exact value. If two entities claim the same identifier, it matches neither.</small>
+      <small className="src">Records join by exact value. If two cards claim the same value, it matches neither.</small>
     </section>
   );
 }

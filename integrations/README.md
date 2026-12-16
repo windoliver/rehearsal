@@ -57,7 +57,7 @@ To run a new comparison in the Maya demo, use the confirmed ID and two choice te
 
 ## Open your agent from the browser
 
-Choose [Start with an agent](../docs/tour.html#start) in the local tour, **Start intake with an agent** on an empty Today screen, or **Use a connector in Claude Code or Codex** under Sources. The buttons use [Claude Code deep links](https://code.claude.com/docs/en/deep-links) and [Codex desktop links](https://learn.chatgpt.com/docs/reference/commands#deep-links). They pass only the public repository identifier and the displayed request. Check the selected checkout and send the draft yourself.
+Choose [Start with an agent](../docs/tour.html#start) in the local tour, **Start with an agent** on an empty Today screen, or **Use a connector in Claude Code or Codex** under Sources. The buttons use [Claude Code deep links](https://code.claude.com/docs/en/deep-links) and [Codex desktop links](https://learn.chatgpt.com/docs/reference/commands#deep-links). They pass only the public repository identifier and the displayed request. Check the selected checkout and send the draft yourself.
 
 If the browser blocks the link or your agent opens in the wrong folder, open the checkout in your agent and paste the request. You can also complete intake directly with **Today → Add a person**.
 

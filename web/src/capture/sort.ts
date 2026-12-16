@@ -143,7 +143,7 @@ const plain = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) 
 function unclear(field: "when" | "did", value: string): string | undefined {
   const said = plain(value);
   if (!said.length) return undefined;
-  if (field === "when") return EVERY.includes(said.join(" ")) ? "Name one situation. A card cannot check “" + value.trim() + "”." : undefined;
+  if (field === "when") return EVERY.includes(said.join(" ")) ? "Name one moment. A card cannot check “" + value.trim() + "”." : undefined;
   if (TRAITS.includes(said[0])) return "Say what they did. A card does not keep what someone is like.";
   const hedge = said.find((w) => HEDGES.includes(w));
   return hedge && `A later record cannot check “${hedge}”. Say it without the word, or leave it out.`;
@@ -441,20 +441,22 @@ export function questions(x: Sorted): Question[] {
     if (i.kind === PERSON) {
       const acts = i.acts.length || i.known ? i.acts : [{ when: "", did: "" }];
       acts.forEach((a, n) => {
-        ask("when" + n, "In what situation did this happen?", a.when, { hint: "When I asked for a review", problem: unclear("when", a.when) });
+        ask("when" + n, "What was going on when this happened?", a.when, { hint: "When I asked for a review", problem: unclear("when", a.when) });
         ask("did" + n, "What did they do or say?", a.did, { hint: "Promised the draft by Friday", problem: unclear("did", a.did) });
       });
-      if (!i.known) ask("handle", "Which address or handle identifies them?", i.handle, { hint: "An email address, or the name their messages show" });
+      if (!i.known) ask("handle", "Which email address or chat name do their messages come from?", i.handle, { hint: "An email address, or the name their messages show" });
     } else if (!i.known) {
       ask("prediction", "What do you want to predict?", i.prediction, { hint: "Will it land in June?" });
       ask("event", "What can happen to it?", i.event, { needed: false });
       ask("dependency", "What does it depend on?", i.dependency, { needed: false });
     }
   }
+  const named = (key: string) => x.items.find((i) => i.key === key) ?? x.known.find((k) => k.id === key);
   for (const l of x.links) {
     const ask = (field: string, label: string, value: string, options?: [string, string][]) => all.push({ of: l.key, field, label, value, needed: true, options });
     ask("label", "How are they linked?", l.label);
-    ask("direction", "Which way does it push?", l.direction, [["up", "Up: it helps"], ["down", "Down: it gets in the way"]]);
+    const to = named(l.to);
+    ask("direction", helpOrSlow(named(l.from)?.name ?? "", to?.name ?? "", to?.kind === PERSON), l.direction, [["up", "Helps"], ["down", "Slows"]]);
     ask("strength", "How strongly?", l.strength, [["weak", "Weak"], ["medium", "Medium"], ["strong", "Strong"]]);
   }
   const subjects = (): [string, string][] => [
@@ -466,6 +468,11 @@ export function questions(x: Sorted): Question[] {
     all.push({ of: d.key, field: "about", label: "Who or what is it about?", value: d.about, needed: true, options: subjects() });
   }
   return all;
+}
+
+/** Issue 273: "Does Dan help or slow Maya’s work?", or "Does Maya help or slow Atlas?". */
+export function helpOrSlow(from: string, to: string, person: boolean): string {
+  return `Does ${from || "it"} help or slow ${!to ? "the other" : person ? to + "’s work" : to}?`;
 }
 
 export const gaps = (x: Sorted) => questions(x).filter((q) => (q.needed && !q.value.trim()) || q.problem);

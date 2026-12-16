@@ -17,9 +17,9 @@ The agent checks the [build tools](#build-tools), builds the app and opens your 
 2. **Review in World.** Add or ignore suggested people. Select a person to see the exchange, shared records and dated excerpts. Check the suggested observation or edit it in place.
 3. **Compare choices.** Compare sending now, asking first and waiting. The first simulation uses [default reply and delay assumptions](../packs/people/behaviours/reply_assumed.yaml). You can inspect the runs even when the evidence is too thin to recommend a choice.
 
-The [project skill](../integrations/skills/rehearsal/SKILL.md) needs no separate plugin, model key or MCP setup. You can also open [Start with an agent](tour.html#start) from a local checkout or choose **Start intake with an agent** on a fresh Today screen. Review the request in your agent before sending it.
+The [project skill](../integrations/skills/rehearsal/SKILL.md) needs no separate plugin, model key or MCP setup. You can also open [Start with an agent](tour.html#start) from a local checkout or choose **Start with an agent** on a fresh Today screen. Review the request in your agent before sending it.
 
-[Use an existing connector](#use-a-connector-you-already-have) · [Create an entity and draw a link](#draw-the-relationship) · [Check forecast accuracy](#did-the-forecasts-get-better)
+[Use an existing connector](#use-a-connector-you-already-have) · [Add a thing and draw a link](#draw-the-relationship) · [Check forecast accuracy](#did-the-forecasts-get-better)
 
 </details>
 
@@ -27,7 +27,7 @@ The [project skill](../integrations/skills/rehearsal/SKILL.md) needs no separate
 
 Ask **“Open the Rehearsal knowledge map with sample data”** or run `./start map`. It opens on Maya. Select **Walk through** to follow the original exchange, the model’s assumptions, and the simulated results. Choose **Open a run** to see one possible path.
 
-**World** opens on the whole map, with one circle for each kind of thing you track. A circle with more inside is larger. Choose one to see its entities. Those faded at the edge belong to other groups and link into this one. Choose an entity to see everything attached to it, by type, with the total of each. **Show all** lists the rest. Press Escape or click the background to go up one level, or use the path above the map, such as **Map › person › Maya**. In a world of twelve things or fewer, the map draws each one by name, with no circles, and the path is **Map › Maya**. The search finds groups, entities and topics.
+**World** opens on the whole map, with one circle for each kind of thing you track. A circle with more inside is larger. Choose one to see the people, projects or things inside. Those faded at the edge belong to other groups and link into this one. Choose one of them to see everything attached to it, by type, with the total of each. **Show all** lists the rest. Press Escape or click the background to go up one level, or use the path above the map, such as **Map › person › Maya**. In a world of twelve things or fewer, the map draws each one by name, with no circles, and the path is **Map › Maya**. The search finds people, projects, groups and topics.
 
 [![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 
@@ -35,7 +35,7 @@ Blue nodes show records and topics. Orange nodes and links come from the model. 
 
 **Keep a decision with its project.** Tell your agent “Compare how to ask Maya about section two and file the decision under Cedar.” For a project and person already in your folder, the command is `rehearsal recommend "Should I ask Maya to review section two?" --about maya --project cedar`. Maya is the person in the comparison. Cedar is the heading in your weekly status note after you choose. Rehearsal sends nothing.
 
-**Why did this rank first?** The map weighs open decisions, requests, forecasts, recent records and the strength of confirmed dependencies at either end of an arrow. A dependency on something adds more when what depends on it ranks high itself. Sharing a record alone adds no dependency weight. An entity’s mark on the map grows with its score. Open **How importance works** above the map for the weights and the limits. In `./start case`, one source supports the hypothesis and another challenges it. Both links raise the hypothesis’s rank. Citing a source doesn’t raise the source’s rank. The rank helps you decide what to inspect first. It says nothing about whether the hypothesis is true.
+**Why did this rank first?** The map weighs open decisions, requests, forecasts, recent records and the strength of confirmed dependencies at either end of an arrow. A dependency on something adds more when what depends on it ranks high itself. Sharing a record alone adds no dependency weight. A mark on the map grows with its score. Open **How importance works** above the map for the weights and the limits. In `./start case`, one source supports the hypothesis and another challenges it. Both links raise the hypothesis’s rank. Citing a source doesn’t raise the source’s rank. The rank helps you decide what to inspect first. It says nothing about whether the hypothesis is true.
 
 Search for **Packing time** to explore the supplier’s effect on an estimate. From a comparison, choose **Open map** to return to the map.
 
@@ -150,9 +150,9 @@ You can start with a sentence, even without a connector. Try this in the demo.
 
 To do the same by hand, follow these steps.
 
-1. In **World → Add something**, choose **A person** or **An entity**. For a new category, create **A kind** first, such as `supplier`.
-2. Choose **Save draft**, review the details, then **Confirm**. Once the kind is ready, choose **An entity**, name it **Valley Box**, select `yours/supplier` and confirm its draft. Each confirmed entity appears as a node.
-3. Choose **A link between entities**. Set **From** to Valley Box, **To** to Packing time and **Name** to Adds delay. Choose the direction and strength of the assumed influence, review and confirm. Select a node or either name below the graph to inspect its card.
+1. In **World → Add something**, choose **A person** or **A project or thing**. For a new category, create **A kind of thing** first, such as `supplier`.
+2. Choose **Save draft**, review the details, then **Confirm**. Once the kind is ready, choose **A project or thing**, name it **Valley Box**, select `yours/supplier` and confirm its draft. Each one you confirm appears as a node.
+3. Choose **A link**. Set **From** to Valley Box, **To** to Packing time and **Name** to Adds delay. Answer whether Valley Box helps or slows Packing time and how strongly, then review and confirm. Select a node or either name below the graph to inspect its card.
 
 A link records your interpretation. Simulation also needs compatible behaviours, choices and a measurable outcome. [Walk through a custom type and link](tour.html#world)
 
@@ -208,7 +208,7 @@ If the screens are missing or old, stop that folder’s server, build the web fi
 <details>
 <summary>More about the screens</summary>
 
-On **Today**, write what happened in your own words under **What happened today?** and choose **Sort it**. Review the people, projects, links and decisions it found before anything is saved. Once somebody is in **World**, **Describe a situation** opens the same box. Select a person, project or account there to see editable examples. In **Compare**, open **How to read these numbers** for help with the chart. In **Rehearse**, use **Ask about** to check past messages. Choose **Back to draft** to keep the evidence in view while editing.
+On **Today**, write what happened in your own words under **What happened today?** and choose **Find people and decisions**. Review the people, projects, links and decisions it found before anything is saved. Once somebody is in **World**, **Describe what happened** opens the same box. Select a person, project or account there to see editable examples. In **Compare**, open **How to read these numbers** for help with the chart. In **Rehearse**, use **Ask about** to check past messages. Choose **Back to draft** to keep the evidence in view while editing.
 
 [Explore all eight screens](../web/README.md#fixture-preview) · [See light and dark themes](../web/README.md#screenshots) · [Read the design](design.html)
 

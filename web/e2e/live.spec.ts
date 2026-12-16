@@ -637,7 +637,7 @@ production("World keeps a draft apart until confirmed and the card closes edited
   await intake.getByLabel("What are you adding").selectOption("person");
   await intake.getByLabel("Name", {exact: true}).fill("Opal");
   await intake.getByLabel(/recent exchange/).fill("I asked for a review.");
-  await intake.getByLabel(/situation/).fill("a date slips");
+  await intake.getByLabel(/going on/).fill("a date slips");
   await intake.getByLabel(/What did they do/).fill("asks for a written plan");
   await intake.getByLabel(/address/).fill("opal@example.test");
   await intake.getByLabel(/evidence/).fill("mail");

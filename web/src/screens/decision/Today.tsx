@@ -382,7 +382,7 @@ export function LiveToday() {
           <ol className="first-steps">
             <li><Pixel icon="mail" /><b>Bring one conversation</b>Tell your agent “use this chat”, share a file or pick a thread in <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link> or <Link href="/sources?connect=slack">Slack</Link>.</li>
             <li><Pixel icon="map" /><b>Review the people</b>Confirm who is involved and what they asked for.</li>
-            <li><Pixel icon="compare" /><b>Compare choices</b>See a suggested decision and try two ways to handle it. Nothing is sent.</li>
+            <li><Pixel icon="compare" /><b>Compare choices</b>See a suggested decision and try two ways to respond. Nothing is sent.</li>
           </ol>
           <div className="actions">
             {v.hasRecords ? <Link className="btn btn-p" href="/world">Review in World</Link> :
@@ -395,7 +395,7 @@ export function LiveToday() {
             <Link href="/world?add=person">Add a person</Link>
           </div>
           <details className="agent-import" ref={handoff} onToggle={e=>{if(!e.currentTarget.open) trySample(false);}}>
-            <summary>{sample ? "Try the demo with an agent" : "Start intake with an agent"}</summary>
+            <summary>{sample ? "Try the demo with an agent" : "Start with an agent"}</summary>
             <p>{sample ? "Try Maya’s review request in a separate folder. Your own data stays untouched." : "To use an existing conversation, paste this request in that chat. Your agent previews your words before saving."}</p>
             <AgentRequest task={sample ? "demo" : "intake"} />
           </details>
@@ -430,7 +430,7 @@ export function LiveToday() {
         Sync now
       </button>
       <button className={suggest ? "btn" : "btn btn-p"} onClick={() => open(!describe)} aria-expanded={describe}>
-        Describe a situation
+        Describe what happened
       </button>
     </>
   );
@@ -521,7 +521,7 @@ export function LiveToday() {
           <div className="stack">
             {/* An open decision comes first, then a held-back one, each as a card (#271). */}
             {(cards.length + held.length > 0 || !describe) && (
-              <Section id="today.situations" title="Situations" bare empty={!cards.length && !held.length && !suggest ? "No situation needs a decision today." : undefined}>
+              <Section id="today.situations" title="Decisions" bare empty={!cards.length && !held.length && !suggest ? "No decision is waiting today." : undefined}>
                 {subject && starter && suggest && <NextDecision id={subject} name={starter.name ?? sentence(subject)}
                   comparison={starter.kind === "people/person" ? undefined : {question:suggest, moves:v.starters.examples[starter.kind]}} />}
                 {[...cards, ...held].map(card)}
@@ -529,7 +529,7 @@ export function LiveToday() {
             )}
             <ForYou v={v} visible={[...cards, ...held]} busy={busy} save={goal=>void post("/decision/priority",goal)} />
             {!!v.updates?.length && <Changes updates={v.updates} busy={busy} mark={ids=>void post("/decision/seen",ids)} />}
-            <Section id="today.more" title="More situations" note={board.daily_limit + " a day"}>
+            <Section id="today.more" title="More decisions" note={board.daily_limit + " a day"}>
               {grouped.length > 0 && (
                 <CountedList name="Due soon" count={grouped.length} note="Grouped for today">
                   {grouped.map(nudge)}

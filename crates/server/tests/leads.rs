@@ -297,11 +297,11 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
     );
     assert_eq!(
         rows(new)[0]["why"],
-        "A file in 4 records. No entity matches it."
+        "A file in 4 records. Nothing in World matches it."
     );
     assert_eq!(
         rows(new)[1]["why"],
-        "The subject of 3 records. No entity matches it."
+        "The subject of 3 records. Nothing in World matches it."
     );
     assert_eq!(w.behind(&rows(new)[0]).0, 4);
     assert_eq!(w.behind(&rows(new)[1]).0, 3);

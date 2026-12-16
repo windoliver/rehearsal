@@ -83,7 +83,7 @@ test("Harbor, its team and its status are added only after review", async ({ pag
     await expect(statements).toContainText("Harbor billing migration · blocked");
     await expect(statements).toContainText("“" + said[1] + "”");
     await page.goto(about);
-    await expect(page.getByRole("region", { name: "Record identifiers" })).toContainText("C-harbor");
+    await expect(page.getByRole("region", { name: "Matched in records by" })).toContainText("C-harbor");
     await expect(confirmed).toHaveCount(0);
     await page.goto(new URL("/world", page.url()).href);
     await statements.getByRole("button", { name: "Confirm" }).click();

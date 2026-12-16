@@ -45,6 +45,7 @@ const words = (page: Page) => page.getByLabel(/in your words/);
 const column = (page: Page, name: string) => box(page).getByRole("region", { name });
 const button = (page: Page, name: string) => box(page).getByRole("button", { name, exact: true });
 const DAN = "Dan plans the survey.\nperson\nDan\nI asked for dates.\nWhen I asked for dates\nSent two options\ndan@example.org\nMail\nyes\n";
+const MAYA = "Maya reviews the survey.\nperson\nMaya\nI asked for a review.\nWhen the draft was ready\nReplied that afternoon\nmaya@example.org\nMail\nyes\n";
 const shot = async (page: Page, name: string) => {
   if (process.env.CAPTURE_SHOTS) await page.screenshot({ path: join(import.meta.dirname, "../shots/live/capture-" + name + ".png"), fullPage: true });
 };
@@ -54,35 +55,35 @@ test("a first day in your own words becomes a person, a project, a link and a co
   // Above the three steps, and the one primary action of the screen.
   await expect(box(page)).toBeVisible();
   await expect(page.locator('[data-panel="today.situations"]')).toContainText("Compare choices");
-  await expect(page.locator("main .btn-p")).toHaveText(["Sort it"]);
+  await expect(page.locator("main .btn-p")).toHaveText(["Find people and decisions"]);
   await shot(page, "first-run");
 
   await words(page).fill(
     "I met Maya about the survey, she promised the notes by Friday. Maya leads the Orchid project. Should I ask Maya to look at section two today?",
   );
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   const ask = page.getByRole("dialog", { name: "A few things it does not say" });
   await expect(ask).toBeVisible();
   await shot(page, "ask");
   // What she did and when is in the text, so it is not asked.
   await expect(ask.getByLabel("What did they do or say?")).toHaveCount(0);
-  await expect(ask.getByLabel("In what situation did this happen?")).toHaveCount(0);
-  await ask.getByLabel("Which address or handle identifies them?").fill("maya@example.org");
+  await expect(ask.getByLabel("What was going on when this happened?")).toHaveCount(0);
+  await ask.getByLabel("Which email address or chat name do their messages come from?").fill("maya@example.org");
   await ask.getByLabel("What do you want to predict?").fill("Will it land in June?");
-  await ask.getByLabel("Which way does it push?").selectOption("up");
+  await ask.getByLabel("Does Maya help or slow Orchid?").selectOption("up");
   await ask.getByLabel("How strongly?").selectOption("medium");
   await ask.getByRole("button", { name: "Continue" }).click();
   await expect(ask).toHaveCount(0);
   await expect(page.getByRole("form", { name: "Review before saving" })).toBeFocused();
 
   await expect(column(page, "People").getByLabel("What did they do or say?")).toHaveValue("promised the notes by Friday");
-  await expect(column(page, "People").getByLabel("In what situation did this happen?")).toHaveValue("I met Maya about the survey");
+  await expect(column(page, "People").getByLabel("What was going on when this happened?")).toHaveValue("I met Maya about the survey");
   await expect(column(page, "Projects and organizations").getByRole("group", { name: "Orchid" })).toBeVisible();
   await expect(column(page, "Links").getByRole("group", { name: "Maya → Orchid" })).toBeVisible();
   await expect(column(page, "Decisions").getByLabel("What are you deciding?")).toHaveValue("Should I ask Maya to look at section two today?");
   await shot(page, "review");
   // Enter in a field is not a yes.
-  await column(page, "People").getByLabel("In what situation did this happen?").press("Enter");
+  await column(page, "People").getByLabel("What was going on when this happened?").press("Enter");
   expect(app.writes, "nothing is written before you choose").toEqual([]);
 
   await button(page, "Confirm and save").click();
@@ -107,9 +108,9 @@ test("a first day in your own words becomes a person, a project, a link and a co
 
   // From now on the box waits behind the button.
   await page.getByRole("link", { name: "Today", exact: true }).first().click();
-  await expect(page.getByRole("button", { name: "Describe a situation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Describe what happened" })).toBeVisible();
   await expect(box(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "Describe a situation" }).click();
+  await page.getByRole("button", { name: "Describe what happened" }).click();
   await expect(words(page)).toBeFocused();
 });
 
@@ -118,9 +119,9 @@ test("a first day in your own words becomes a person, a project, a link and a co
 test("Compare shows the options and the question you wrote, in your words", async ({ page, app }) => {
   await app.open();
   await words(page).fill("I met Dan about the Kestrel launch. He promised the test report by Friday. Should I ask him for it today or wait?");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   const ask = page.getByRole("dialog", { name: "A few things it does not say" });
-  await ask.getByLabel("Which address or handle identifies them?").fill("dan@example.org");
+  await ask.getByLabel("Which email address or chat name do their messages come from?").fill("dan@example.org");
   await ask.getByLabel("What do you want to predict?").fill("Will the test report arrive by Friday?");
   await ask.getByRole("button", { name: "Continue" }).click();
   await button(page, "Confirm and save").click();
@@ -145,8 +146,8 @@ test("Compare shows the options and the question you wrote, in your words", asyn
 test("drafts wait in World, and confirming them later adds the decision that needed them", async ({ page, app }) => {
   await app.open();
   await words(page).fill("I met Maya, she promised the notes by Friday. Should I ask her to look at section two?");
-  await button(page, "Sort it").click();
-  await page.getByRole("dialog").getByLabel("Which address or handle identifies them?").fill("maya@example.org");
+  await button(page, "Find people and decisions").click();
+  await page.getByRole("dialog").getByLabel("Which email address or chat name do their messages come from?").fill("maya@example.org");
   await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
   await button(page, "Save as drafts").click();
   await expect(box(page).getByRole("status")).toContainText("Maya, as a draft to review");
@@ -164,9 +165,9 @@ test("somebody already in World gets the new observation, and a refused one stay
   app.cli(["intake"], DAN);
   await app.open();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Describe a situation" }).click();
+  await page.getByRole("button", { name: "Describe what happened" }).click();
   await words(page).fill("When I asked for the plan, Dan sent it the same day. Later Dan said the survey might slip.");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   const ask = page.getByRole("dialog");
   // A card keeps only what a later record could contradict.
   await expect(ask).toContainText("A later record cannot check “might”");
@@ -181,7 +182,7 @@ test("somebody already in World gets the new observation, and a refused one stay
 
   // The server's own refusal is shown beside the item, and nothing is lost.
   await words(page).fill("When I asked for the plan, Dan sent it the same day.");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   await button(page, "Confirm and save").click();
   await expect(column(page, "People").getByRole("alert")).toHaveText("This observation is already on the card.");
   await expect(column(page, "People").getByLabel("What did they do or say?")).toHaveValue("sent it the same day");
@@ -189,21 +190,44 @@ test("somebody already in World gets the new observation, and a refused one stay
   await expect(page.locator("main")).toContainText("sent it the same day");
 });
 
+// Issue 273, sentence 2. A link between two people is asked with their names, as help or
+// slow, never as a push.
+test("a link between two people asks whether one helps or slows the other's work", async ({ page, app }) => {
+  app.cli(["intake"], DAN);
+  app.cli(["intake"], MAYA);
+  await app.open();
+  await page.getByRole("button", { name: "Describe what happened" }).click();
+  await words(page).fill("Dan manages Maya.");
+  await button(page, "Find people and decisions").click();
+  const ask = page.getByRole("dialog");
+  const how = ask.getByLabel("Does Dan help or slow Maya’s work?");
+  await expect(how.locator("option:not([disabled])")).toHaveText(["Helps", "Slows"]);
+  await how.selectOption({ label: "Slows" });
+  await ask.getByLabel("How strongly?").selectOption({ label: "Medium" });
+  await ask.getByRole("button", { name: "Continue" }).click();
+  const link = column(page, "Links").getByRole("group", { name: "Dan → Maya" });
+  await expect(link.getByLabel("Does Dan help or slow Maya’s work?").locator("option:checked")).toHaveText("Slows");
+  await button(page, "Confirm and save").click();
+  await expect(box(page).getByRole("status")).toContainText("Dan → Maya");
+  const world = await page.evaluate(() => fetch("/view/world").then((r) => r.json()));
+  expect(world.panels.graph.data.links).toContainEqual(expect.objectContaining({ from: "dan", to: "maya", direction: "down" }));
+});
+
 test("a name that could be a person or a project is asked about, and can be left out", async ({ page, app }) => {
   await app.open();
   await words(page).fill("We talked about Juniper and the Orchid project.");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   const ask = page.getByRole("dialog");
   const juniper = ask.getByRole("group", { name: "Juniper" });
   await juniper.getByLabel("What is Juniper?").selectOption("people/person");
-  await expect(juniper.getByLabel("Which address or handle identifies them?")).toBeVisible();
+  await expect(juniper.getByLabel("Which email address or chat name do their messages come from?")).toBeVisible();
   await juniper.getByRole("button", { name: "Leave out Juniper" }).click();
   await expect(juniper).toHaveCount(0);
   await ask.getByRole("button", { name: "Back to my words" }).click();
   await expect(words(page)).toHaveValue("We talked about Juniper and the Orchid project.");
   await expect(words(page)).toBeFocused();
   await words(page).fill("a slow day, nothing new");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   await expect(box(page)).toContainText("No name found.");
   expect(app.writes).toEqual([]);
 });
