@@ -1,9 +1,11 @@
 //! The routes the `items` command calls (package 4.4, Builds 3, 8 and 11):
 //!
 //! - `GET /items`: open items in both directions, the "maybe" list, each owner's record
-//!   on dated promises, and extraction's score per source. It is for the terminal and the
-//!   agent door; the screen reads the lists on Today. An item kept on this machine is
-//!   counted in `withheld`, by list, and not shown, and `address` opens Today (issue 263).
+//!   on dated promises, extraction's score per source, and `unconfirmed_people`: how
+//!   many people your records name that you have not confirmed. It is for the terminal
+//!   and the agent door; the screen reads the lists on Today. An item kept on this
+//!   machine is counted in `withheld`, by list, and not shown, and `address` opens Today
+//!   (issue 263).
 //! - `POST /items/{id}/confirm`: `{}`, or `{"owner": "<name>"}` to say who owes an item
 //!   whose owner has no name. The item is open.
 //! - `POST /items/{id}/dismiss`: `{}`. It was not a promise.
@@ -77,10 +79,13 @@ pub fn people(db: &Db) -> Box<dyn People> {
     }
 }
 
-/// `GET /items`.
+/// `GET /items`, with how many people your records name that you have not confirmed:
+/// asks from them are not listed yet (#261).
 async fn list(State(shared): State<Shared>) -> Response {
     blocking(shared, |shared| {
         let db = shared.db();
+        let unconfirmed = crate::intake_routes::unconfirmed_people(shared, None)
+            .map_err(|e| refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
         let mut lists = Lists {
             you_owe: Vec::new(),
             owed_to_you: Vec::new(),
@@ -99,6 +104,7 @@ async fn list(State(shared): State<Shared>) -> Response {
         }
         let [you_owe, owed_to_you, maybe] = withheld;
         let mut body = serde_json::json!(lists);
+        body["unconfirmed_people"] = unconfirmed.into();
         body["withheld"] =
             serde_json::json!({"you_owe":you_owe,"owed_to_you":owed_to_you,"maybe":maybe});
         body["address"] = format!("http://127.0.0.1:{}/today", shared.info().port).into();

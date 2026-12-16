@@ -306,6 +306,19 @@ describe("saving what you kept", () => {
     expect(calls).toEqual([["/recommend", { wait_ms: 0, text: "Wait for Dan or call?", about: "dan" }]]);
   });
 
+  it("sends what you want to predict with the decision it was written beside (issue 266)", async () => {
+    const { calls, post } = server();
+    let x = sort("I met Dan about the Kestrel launch. He promised the test report by Friday. Should I ask him for it today or wait?");
+    x = answer(x, "handle", "dan@example.org", "Dan");
+    x = answer(x, "prediction", "Will the test report arrive by Friday?", "Kestrel");
+    expect(gaps(x)).toEqual([]);
+    await save(x, true, post);
+    expect(calls.at(-1)).toEqual([
+      "/recommend",
+      { wait_ms: 0, text: "Should I ask him for it today or wait?", about: "dan", predict: "Will the test report arrive by Friday?" },
+    ]);
+  });
+
   it("cuts an account at a sentence when it is too long for one answer", async () => {
     const { calls, post } = server();
     const long = "I met Maya. " + "Maya sent the survey notes from the river crossing. ".repeat(120);

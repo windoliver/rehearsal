@@ -184,6 +184,9 @@ pub struct Item {
     pub listed_at: Time,
     /// The date agreed, as moved or corrected. None: no date was given.
     pub due: Option<Time>,
+    /// The date is the day an ask named, read from its text, and no one has corrected it
+    /// since: it carries no forecast and counts in no kept rate (issue #264).
+    pub due_from_text: bool,
     /// For an item with no date: when it is reviewed, 14 days after it was made.
     pub review_at: Option<Time>,
     pub shows_as: ShowsAs,
@@ -228,7 +231,9 @@ pub(crate) const COLUMNS: &str = "i.id, i.owner_kind, i.owner, i.owner_entity, i
     i.to_whom, i.to_entity, i.what, i.sentence, i.record, i.source, i.thread, \
     i.unnamed_speaker, i.found_at, i.listed_at, i.due, i.review_at, i.shows_as, i.confidence, \
     i.label, i.state, i.kept, i.ended_at, i.answered, i.p_kept, \
-    (SELECT count(*) FROM commitments_mentions m WHERE m.item = i.id)";
+    (SELECT count(*) FROM commitments_mentions m WHERE m.item = i.id), \
+    coalesce((SELECT k.kind = 'dated' FROM commitments_marks k \
+              WHERE k.item = i.id AND k.due IS NOT NULL ORDER BY k.seq DESC LIMIT 1), 0)";
 
 pub(crate) fn from_row(r: &Row<'_>) -> rusqlite::Result<Item> {
     let state: String = r.get(20)?;
@@ -245,6 +250,7 @@ pub(crate) fn from_row(r: &Row<'_>) -> rusqlite::Result<Item> {
         found_at: Time(r.get(13)?),
         listed_at: Time(r.get(14)?),
         due: r.get::<_, Option<i64>>(15)?.map(Time),
+        due_from_text: r.get(26)?,
         review_at: r.get::<_, Option<i64>>(16)?.map(Time),
         shows_as: if r.get::<_, String>(17)? == "reply" {
             ShowsAs::Reply
@@ -282,6 +288,9 @@ pub(crate) fn one(c: &Connection, id: &str) -> rusqlite::Result<Option<Item>> {
     )
     .optional()
 }
+
+/// The mark of a date read from an ask's text, the day it named.
+pub const DATED: &str = "dated";
 
 /// A mark: what happened to an item, and what shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

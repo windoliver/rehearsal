@@ -36,7 +36,9 @@ import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
 
-export type Paths = { groups: { steps: string[]; runs: number; share: number; lead: number }[]; why?: string };
+/** The completed runs that missed the goal, and up to three steps that set them apart. */
+type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
+export type Paths = { groups: { steps: string[]; runs: number; share: number; lead: number }[]; why?: string; missed?: Missed };
 type Shares = Record<string, number>;
 type Question = {
   template: string;
@@ -75,6 +77,10 @@ export type Comparison = Base & {
   verdict?: Verdict;
   withheld?: string;
   note?: string;
+  /** Options your words named that are not among the choices, each with why (issue 266). */
+  unplayed?: { said: string; why: string }[];
+  /** What you wrote you want to predict: the question that answers it, or why none can. */
+  predict?: { text: string; answered_by?: string; nearest?: string; why?: string } | null;
   methods: { id: string; name: string; text: string; title: string; choices: string[]; legacy: boolean }[];
   progress?: {
     state: string;
@@ -119,8 +125,13 @@ function answers(q: Question, except?: string) {
 export function Outcomes({ v }: { v: Comparison }) {
   const [expanded, show] = useState(false);
   const shown = v.shown!;
-  const name = (id: string) => sentence(v.choices.find((c) => c.choice === id)?.about ?? pretty(id));
+  const name = (id: string) => {
+    const c = v.choices.find((c) => c.choice === id);
+    return sentence(c?.said ?? c?.about ?? pretty(id));
+  };
   const question = (id: string) => sentence(v.questionText?.[id] ?? pretty(id));
+  // Your own question first, when a rule answers it.
+  const yours = v.predict?.answered_by === shown.lead.question ? v.predict.text : undefined;
   // The first row has each choice's own ranked question. The rest are listed below it.
   const ranked = (c: Result) => c.question ?? shown.lead.question;
   const other = [
@@ -163,8 +174,9 @@ export function Outcomes({ v }: { v: Comparison }) {
     >
       {row(
         "lead",
-        question(shown.lead.question),
-        sentence(shown.lead.outcome) + (shown.anchor?.scored ? " · adjusted for past outcomes" : " · share of runs") +
+        yours ?? question(shown.lead.question),
+        (yours ? "Answered as “" + question(shown.lead.question) + "” · " : "") +
+          sentence(shown.lead.outcome) + (shown.anchor?.scored ? " · adjusted for past outcomes" : " · share of runs") +
           (sharedReply ? ". Sending now and asking first use the same reply model. It gives both the same chance of a reply." : ""),
         (c, i) =>
           c.done ? (
@@ -224,6 +236,39 @@ export function Outcomes({ v }: { v: Comparison }) {
           </>
         ))}
     </Table>
+  );
+}
+
+const runCount = (n: number) => n + (n === 1 ? " run" : " runs");
+
+/** What the runs that missed the goal had in common. Information only: the ranking never reads it. */
+function WhenItMissed({ m, miss, names }: { m: Missed; miss: string; names?: Record<string, string> }) {
+  const listed = m.reasons.reduce((sum, r) => sum + r.runs, 0);
+  const rest = m.runs - m.untold - listed;
+  return (
+    <div className="missed">
+      <small>When it missed · in the simulation</small>
+      {m.reasons.length === 0 ? (
+        <p>
+          {m.runs === m.of
+            ? `${miss} in all ${m.of} runs. No run met the goal, so the runs cannot say why.`
+            : `${miss} in ${m.runs} of ${m.of} runs. This model has no input that says why.`}
+        </p>
+      ) : (
+        <>
+          <p>{miss} in {m.runs} of {m.of} runs. Those runs had:</p>
+          <ul>
+            {m.reasons.map((r) => (
+              <li key={r.step + r.happened}>
+                {pathSummary(r.step, names)}{!r.happened && " does not happen"} · {runCount(r.runs)}
+              </li>
+            ))}
+            {rest > 0 && <li>Other steps · {runCount(rest)}</li>}
+            {m.untold > 0 && <li>Nothing in the run says why · {runCount(m.untold)}</li>}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -350,7 +395,15 @@ export function LiveCompare({ id }: { id: string }) {
   const played = v?.choices.filter((c) => c.opens.length > 0 && !c.candidate?.held_back) ?? [];
   const failed = p?.state === "done" && p.runs.failed > 0 && !shown?.choices.some(c => c.done > 0);
   const pair = !failed && !p?.partial && p?.state === "done" ? shown?.order : undefined;
-  const name = (id: string) => v?.choices.find((c) => c.choice === id)?.about ?? pretty(id);
+  const name = (id: string) => {
+    const c = v?.choices.find((c) => c.choice === id);
+    return c?.said ?? c?.about ?? pretty(id);
+  };
+  // Said first when no rule can answer what you want to predict.
+  const unanswered = v?.predict?.why;
+  const nothingRan = v && (failed
+    ? v.withheld ?? "No runs succeeded. Check the subject and its model in Open map, then start a new comparison."
+    : v.job ? undefined : simulationNote(v.note || "There are no simulation results for these choices."));
   const explain = (text?: string) => text && worded(text, name, v?.basis?.measure);
   const sensitivity = explain(v?.sensitivity);
   const gapLeader = v?.gaps?.[0]?.lead;
@@ -394,9 +447,7 @@ export function LiveCompare({ id }: { id: string }) {
             <Section
               id="compare.outcomes"
               title={v.job ? "Outcomes across runs" : "No simulation"}
-              empty={failed
-                ? v.withheld ?? "No runs succeeded. Check the subject and its model in Open map, then start a new comparison."
-                : v.job ? undefined : simulationNote(v.note || "There are no simulation results for these choices.")}
+              empty={nothingRan && [unanswered, nothingRan].filter(Boolean).join(" ")}
               note={
                 p && (
                   <span role="status">
@@ -413,6 +464,7 @@ export function LiveCompare({ id }: { id: string }) {
               }
               flush
             >
+              {unanswered && <p className="caveat">{unanswered}</p>}
               {p?.budget && <p className="caveat">Needs budget · {p.budget}</p>}
               {shown && <Outcomes v={v} />}
               <div className="panel-b comparison-summary">
@@ -489,6 +541,9 @@ export function LiveCompare({ id }: { id: string }) {
                 : "Taking a choice records your decision without a forecast.")
             }
           >
+            {v.unplayed?.map((u) => (
+              <p key={u.said}>{u.why}</p>
+            ))}
             <div className="choice-picker" role="radiogroup" aria-label="Explore a choice">
               {v.choices.map((c) => (
                 <label key={c.choice}>
@@ -500,7 +555,8 @@ export function LiveCompare({ id }: { id: string }) {
                   />
                   {played.includes(c) && <Swatch series={series(played.indexOf(c))} />}
                   <span>
-                    {sentence(c.about)}
+                    {sentence(c.said ?? c.about)}
+                    {c.said && <small> · Played as {c.about}</small>}
                     {!c.opens.length && <> <b className="tag">Not forecast</b></>}
                     {c.candidate && <small> · {sentence(c.why)}</small>}
                   </span>
@@ -522,7 +578,7 @@ export function LiveCompare({ id }: { id: string }) {
               const legacy = methods.find((m) => m.legacy);
               return (
                 <form
-                  aria-label={sentence(c.about)}
+                  aria-label={sentence(c.said ?? c.about)}
                   key={c.choice}
                   className="decision-line"
                   onSubmit={async (e) => {
@@ -648,6 +704,15 @@ export function LiveCompare({ id }: { id: string }) {
                             ? "No split among completed paths."
                             : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}
                       </span>
+                      {c.paths.missed && (
+                        <WhenItMissed
+                          m={c.paths.missed}
+                          names={v.participants}
+                          miss={shown.lead.outcome === "yes" && REPLIES.includes(c.question ?? shown.lead.question)
+                            ? "No reply in time"
+                            : "Missed the goal"}
+                        />
+                      )}
                     </li>
                   ))}
                 </ul>
