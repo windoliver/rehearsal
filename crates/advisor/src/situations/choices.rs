@@ -26,7 +26,7 @@ use kernel::nouns::{
     Belief, BeliefId, BeliefState, Change, ChoiceTemplateId, EntityId, QuestionTemplateId, Time,
 };
 use kernel::questions::{AnswerShape, Question};
-use kernel::schema::ChoiceTemplate;
+use kernel::schema::{ChoiceTemplate, Undo};
 use scoring::observe::REPLY;
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +94,10 @@ pub struct Drafted {
     pub cites: Vec<BeliefId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate: Option<Candidate>,
+    /// How hard it is to take back, when its template says (#255). Shown beside it; the
+    /// ranking does not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Undo>,
 }
 
 impl Drafted {
@@ -262,6 +266,7 @@ pub(super) fn fill_choice(
         not_forecast,
         cites: cites(world, c, held),
         candidate: None,
+        undo: c.undo,
     }
 }
 

@@ -8,7 +8,8 @@
 //!   its choices, or a rehearsal of it;
 //! - the weekly review, at the time set: what was forecast, what happened, what changes,
 //!   with the week's one proposal (package 3.2), which you approve or decline;
-//! - a plan record (package 4.2): at its cue, its question; at its expiry, it lapses;
+//! - a plan record (package 4.2): at its cue, its question; at its expiry, it lapses. The
+//!   stop line kept with a choice (#255) is one, asked on its day;
 //! - a pack's trigger that raises a check-in, one open check-in per trigger and subject;
 //! - before a meeting on your calendar, in the batch before it starts: what is open with
 //!   each person in it ([`super::meetings`], #136).
@@ -462,19 +463,31 @@ impl Delivery<'_> {
                 continue;
             }
             let s = advisor.situation(&p.situation)?;
-            let mut c = CheckIn::new(
-                key,
-                CheckInKind::Plan,
-                p.ask.clone(),
-                p.when,
-                p.expires,
-                now,
-            );
+            // A stop line (#255) is in your words: the question says what it is.
+            let (text, ask) = if p.is_stop() {
+                let about = s
+                    .choices
+                    .iter()
+                    .find(|c| c.choice.as_str() == p.choice)
+                    .map_or_else(|| p.choice.clone(), |c| c.about.clone());
+                (
+                    format!(
+                        "you took \"{about}\" and wrote what would make you stop or change course"
+                    ),
+                    format!(
+                        "Is it time to stop or change course? You wrote: \"{}\"",
+                        p.ask
+                    ),
+                )
+            } else {
+                (p.ask.clone(), p.ask.clone())
+            };
+            let mut c = CheckIn::new(key, CheckInKind::Plan, text, p.when, p.expires, now);
             c.subject = Some(s.subject);
             c.situation = Some(p.situation.clone());
             c.plan = Some(p.id.clone());
             c.question = Some(Asked {
-                text: p.ask.clone(),
+                text: ask,
                 answers: PLAN_ANSWERS.iter().map(|a| (*a).to_owned()).collect(),
                 forecast: None,
                 voids_at: p.expires,

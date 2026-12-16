@@ -247,6 +247,9 @@ pub(super) fn applicable(s: &Shared, w: &World, sit: &situations::Situation) -> 
 pub(super) struct Take {
     choice: String,
     methods: BTreeSet<String>,
+    /// The optional stop line (#255), as the situations route reads it.
+    #[serde(default)]
+    stop: Option<crate::situations::StopBody>,
 }
 /// Only count guidance the user actually applied, and only against the chosen
 /// forecasts. Neither a measure nor a claim tied to a question can earn
@@ -268,7 +271,8 @@ pub(super) async fn take(
         let lib = Library::new(s.db(), now).with_catalog(&cat);
         let rows = lib.statements()?.into_iter().filter(|r| b.methods.contains(&r.id) && matches(r, &w, &sit, choice)).collect::<Vec<_>>();
         ensure!(rows.len() == b.methods.len(), "This guidance no longer applies");
-        let taken = a.take(&id, &b.choice, now)?;
+        let stop = b.stop.as_ref().map(|s| s.read(now)).transpose()?;
+        let taken = a.take_with(&id, &b.choice, stop.as_ref(), now)?;
         if !rows.is_empty() {
             lib.took(rows.iter().map(|r| r.id.clone()).collect(), &id)?;
         }

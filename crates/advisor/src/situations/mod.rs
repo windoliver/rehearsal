@@ -68,7 +68,7 @@ use crate::triggers::{self, DESCRIBED, Mode, Past, Stored, Template};
 
 pub use choices::{Candidate, Drafted, Opened, Role};
 pub use confirmed::{CONFIRMED, Confirmed, Goes, WITHDREW};
-pub use decide::{Card, ChoiceCard, Cue, PlanRecord, undo_until};
+pub use decide::{Card, ChoiceCard, Cue, PlanRecord, Stop, undo_until};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
 pub use yours::{Predict, Unplayed};

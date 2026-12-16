@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use advisor::runs::Runner;
 use advisor::situations::{
     APP_READING, APP_SOURCE, Advisor, BY_MESSAGE, By, Cue, DESCRIBED_EVENT, ENDED, Error, Fc,
-    OTHER, Record, Role, State, TOOK, UNDO_FOR, Verdict, gate,
+    OTHER, Record, Role, State, Stop, TOOK, UNDO_FOR, Verdict, gate,
 };
 use advisor::triggers::{self, DESCRIBED, Mode};
 use kernel::api::{LogId, Row, Store};
@@ -20,7 +20,7 @@ use kernel::nouns::{
     Belief, BeliefId, BeliefState, ChoiceTemplateId, EntityId, EventId, Span, Time, Value,
 };
 use kernel::questions::{Distribution, VoidReason};
-use kernel::schema::{Grounding, Pack, load_pack};
+use kernel::schema::{Grounding, Pack, Undo, load_pack};
 use scoring::ledger::Ledger;
 use situation_support::*;
 
@@ -1210,4 +1210,94 @@ fn after_ten_minutes_the_choice_stands_and_undo_is_refused_with_the_reason() {
     assert_eq!(advisor.decisions().unwrap().len(), 1);
     let l = ledger(&db);
     assert!(taken.committed.iter().all(|id| l.current(id).is_none()));
+}
+
+// ---------------------------------------------------------------------------
+// Issue #255: a choice may say how hard it is to undo, and one optional stop line is
+// kept with the choice you take.
+
+/// Sentence 3: a choice is drafted with the undo cost its pack declares. One whose pack
+/// says nothing has none.
+#[test]
+fn a_choice_is_drafted_with_the_undo_cost_its_pack_declares() {
+    let db = fresh("undo-cost");
+    let mut world = world();
+    world
+        .schema
+        .choices
+        .get_mut(&ChoiceTemplateId::from(SEND_NOW))
+        .unwrap()
+        .undo = Some(Undo::Hard);
+    let advisor = advisor(&db, &world);
+    let s = advisor
+        .describe("Tomas wants me to cover his on-call week", None, raised())
+        .unwrap();
+    let undo: Vec<_> = s
+        .choices
+        .iter()
+        .map(|c| (c.choice.as_str(), c.undo))
+        .collect();
+    assert_eq!(
+        undo,
+        vec![
+            (SEND_NOW, Some(Undo::Hard)),
+            (ASK_THEM, None),
+            (NOTHING, None)
+        ]
+    );
+}
+
+/// Sentence 1: a stop line says something, on one line, and its day has not passed. A
+/// stop line refused leaves the choice untaken.
+#[test]
+fn a_stop_line_needs_words_on_one_line_and_a_day_not_yet_past() {
+    let db = shown("stop-refused");
+    let world = world();
+    let advisor = advisor(&db, &world);
+    let s = the_situation(&advisor);
+    for (line, on, about) in [
+        ("  ", later(48), "no words"),
+        ("Tomas has not replied\nby Friday", later(48), "two lines"),
+        (
+            "Tomas has not replied",
+            later(1 - 4 * 24),
+            "a day long past",
+        ),
+    ] {
+        let stop = Stop {
+            line: line.into(),
+            on,
+        };
+        let refused = advisor.take_with(&s.id, ASK_THEM, Some(&stop), later(1));
+        assert!(
+            matches!(refused, Err(Error::Invalid(_))),
+            "{about}: {refused:?}"
+        );
+        assert_eq!(advisor.situation(&s.id).unwrap(), s, "{about}: not taken");
+    }
+    assert!(advisor.decisions().unwrap().is_empty());
+
+    let stop = Stop {
+        line: "  Tomas has not replied by Friday ".into(),
+        on: later(48),
+    };
+    advisor
+        .take_with(&s.id, ASK_THEM, Some(&stop), later(1))
+        .unwrap();
+    let [d] = advisor.decisions().unwrap().try_into().unwrap();
+    assert_eq!(
+        d.stop,
+        Some(Stop {
+            line: "Tomas has not replied by Friday".into(),
+            on: later(48),
+        }),
+        "kept with the decision record, in your words"
+    );
+    // Skipped, there is none.
+    let db = shown("stop-skipped");
+    let advisor = crate::advisor(&db, &world);
+    let s = the_situation(&advisor);
+    advisor.take(&s.id, ASK_THEM, later(1)).unwrap();
+    assert_eq!(advisor.decisions().unwrap()[0].stop, None);
+    assert!(advisor.plans().unwrap().is_empty());
 }

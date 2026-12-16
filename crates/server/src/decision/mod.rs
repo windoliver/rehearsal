@@ -269,16 +269,23 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             Some(_) => checks_back(s.db(), &sit.committed)?,
             None => None,
         };
+        // The stop line kept with the choice taken (#255).
+        let stop = match sit.taken {
+            Some(_) => a.decisions()?.into_iter().find(|d| d.situation == sit.id).and_then(|d| d.stop),
+            None => None,
+        };
         let mut data = json!({"id":id,"settings":settings(s),"text":sit.text,"subject":sit.subject,
             "canRehearse":is_person(&w,&sit.subject),
             // A person and a team can stand in one ask. Only a person can be rehearsed with.
             "rehearsable":sit.choices.iter().filter(|c| is_person(&w,c.subject(&sit.subject)))
                 .map(|c| &c.choice).collect::<Vec<_>>(),
             // What the screen confirms after a choice is taken (#268): the forecasts
-            // recorded, when the app checks back, and until when Undo is offered.
+            // recorded, when the app checks back, until when Undo is offered, and the
+            // stop line kept with it (#255).
             "taken":sit.taken.as_ref().map(|t| json!({"choice":t.choice,"by":t.by,
                 "forecasts":sit.committed.len(),"checksBack":checks_back,
-                "undoUntil":situations::undo_until(sit).filter(|until| now <= *until)})),
+                "undoUntil":situations::undo_until(sit).filter(|until| now <= *until),
+                "stop":stop})),
             "choices":sit.choices,"open":sit.state.pending() && now<=sit.deadline,
             // Your options that could not be played, and your question (issue #266).
             "unplayed":sit.unplayed,"predict":sit.predict,

@@ -198,6 +198,18 @@ pub struct ChoiceTemplate {
     pub change: Change,
     #[serde(default)]
     pub opens: Vec<QuestionTemplateId>,
+    /// How hard the choice is to take back once carried out, when the pack says. It is
+    /// shown beside the choice and never changes the ranking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Undo>,
+}
+
+/// How hard a choice is to take back once carried out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Undo {
+    Easy,
+    Hard,
 }
 
 impl ChoiceTemplate {

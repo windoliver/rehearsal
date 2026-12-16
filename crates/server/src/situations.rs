@@ -9,7 +9,9 @@
 //! - `GET /situations`: the open situations, a ranked-down trigger's after the others.
 //!   `GET /situations/{id}`: one, open or ended.
 //! - `POST /situations/{id}/take`: `{"choice": "<choice template>"}`, or `"other"` for
-//!   something not listed (Build 13). `POST /situations/{id}/dismiss`: `{}` (Build 14).
+//!   something not listed (Build 13), with an optional `"stop": {"line": "…", "on":
+//!   "<YYYY-MM-DD>"}`: what would make you stop or change course, asked on that day in
+//!   the machine's time zone (#255). `POST /situations/{id}/dismiss`: `{}` (Build 14).
 //! - `POST /situations/{id}/undo`: `{}`, within ten minutes of taking a choice in the
 //!   app: as if it had not been taken (#268). After that it is refused with the reason.
 //! - `POST /situations/{id}/weights`: `{"weights": {"<question>/<outcome>": 1.0}}`: the
@@ -410,6 +412,37 @@ async fn one(State(shared): State<Shared>, Path(id): Path<String>) -> Response {
 #[serde(deny_unknown_fields)]
 struct TakeBody {
     choice: String,
+    #[serde(default)]
+    stop: Option<StopBody>,
+}
+
+/// A stop line as a take route reads it: your words, and a local date (#255).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StopBody {
+    line: String,
+    on: String,
+}
+
+impl StopBody {
+    /// The day to ask, from its first moment in the machine's time zone. A day before
+    /// today is refused.
+    pub(crate) fn read(&self, now: Time) -> Result<situations::Stop, Error> {
+        use advisor::delivery::clock;
+        let zone = jiff::tz::TimeZone::system();
+        let day: jiff::civil::Date = self.on.trim().parse().map_err(|_| {
+            Error::Invalid(format!("{:?} is not a date such as 2026-12-18", self.on))
+        })?;
+        if day < clock::date(&zone, now) {
+            return Err(Error::Invalid(
+                "the day to ask about your stop line has passed: pick today or a later day".into(),
+            ));
+        }
+        Ok(situations::Stop {
+            line: self.line.clone(),
+            on: clock::start_of(&zone, day),
+        })
+    }
 }
 
 /// `POST /situations/{id}/take`.
@@ -421,7 +454,8 @@ async fn take(State(shared): State<Shared>, Path(id): Path<String>, request: Req
     blocking(shared, move |shared| {
         let now = shared.now();
         let card = with_advisor(shared, |a| {
-            a.take(&id, &b.choice, now)?;
+            let stop = b.stop.as_ref().map(|s| s.read(now)).transpose()?;
+            a.take_with(&id, &b.choice, stop.as_ref(), now)?;
             a.card(&id, now)
         })?;
         Ok(Json(card).into_response())
