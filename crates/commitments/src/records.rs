@@ -199,6 +199,33 @@ pub(crate) fn decisions(db: &Db, from: Time, to: Time) -> Result<Vec<Record>> {
     })?)
 }
 
+/// The coding-agent sessions that wait for your answer (#274), earliest first: of each
+/// session, its latest current record, when that is the agent's question to you. The
+/// session importer keeps the question a session waits on and withdraws it once you
+/// answer; a question stored before it did so is followed by your answer.
+pub(crate) fn waiting(db: &Db) -> Result<Vec<Record>> {
+    Ok(db.read_sql(|c| {
+        let mut q = c.prepare(&format!(
+            "{SELECT} WHERE o.seq IN (
+                 SELECT seq FROM (
+                     SELECT o.seq, o.fields, row_number() OVER (
+                         PARTITION BY json_extract(o.fields, '$.thread_id')
+                         ORDER BY o.at DESC, o.seq DESC
+                     ) AS latest
+                     FROM observed o
+                     WHERE {CURRENT} AND json_extract(o.fields, '$.agent') IS NOT NULL
+                 )
+                 WHERE latest = 1
+                   AND json_extract(fields, '$.is_from_self') = 0
+                   AND ifnull(json_extract(fields, '$.asks'), '') != ''
+             )
+             ORDER BY o.at, o.seq"
+        ))?;
+        let rows = q.query_map([], decode)?;
+        rows.map(|r| r.map(|(seq, e)| Record::of(seq, e))).collect()
+    })?)
+}
+
 /// A record from a coding-agent session: the session importer names the agent.
 pub(crate) fn is_session(r: &Record) -> bool {
     r.event.fields.contains_key("agent")

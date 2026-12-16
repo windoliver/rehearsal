@@ -318,6 +318,8 @@ impl FileSource {
             sha256: &receipt.sha256,
             fetched_at: self.fetched_at,
         };
+        // A session's records each come with a note, added once they are in the envelope.
+        let mut notes = Vec::new();
         let parsed = match &self.format {
             Format::Mbox => mail::mbox(&bytes, &cx, false),
             Format::Takeout => mail::mbox(&bytes, &cx, true),
@@ -330,7 +332,10 @@ impl FileSource {
             Format::Hledger => ledger::parse(&bytes, &cx, ledger::Dialect::Hledger),
             Format::Pdf => pdf::parse(&bytes, &cx),
             Format::Table(mapping) => table::parse(&bytes, &self.path, mapping, &cx),
-            Format::AgentSession => session::parse(&bytes, &cx),
+            Format::AgentSession => session::read(&bytes, &cx).map(|(parsed, read)| {
+                notes = read;
+                parsed
+            }),
         };
         let parsed = match parsed {
             Ok(p) => p,
@@ -356,7 +361,7 @@ impl FileSource {
             }
         }
         if self.format == Format::AgentSession {
-            session::annotate(&mut events);
+            session::annotate(&mut events, &notes);
         }
         receipt.read = events.len();
         receipt.skipped = parsed.skipped;

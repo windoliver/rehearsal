@@ -15,14 +15,15 @@
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::process::{Command as Process, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use commitments::view::Way;
 use commitments::{Commitments, State};
 use kernel::api::StoreError;
-use kernel::nouns::EntityId;
+use kernel::nouns::{EntityId, Time};
 use serde_json::Value;
 use server::ServerFile;
+use server::views::format;
 use server::client;
 use server::commands::{Command, CommandModule, Context};
 use server::context_items as context;
@@ -210,6 +211,32 @@ fn section(title: &str, list: &Value, way: &str) {
     println!();
 }
 
+/// "You owe": the items, then each coding-agent session waiting for your answer (#274),
+/// by its name and how long it has waited, with its question.
+fn you_owe(lists: &Value) {
+    let items = lists["you_owe"].as_array().cloned().unwrap_or_default();
+    let sessions = lists["waiting_sessions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    println!("You owe ({})", items.len() + sessions.len());
+    for item in &items {
+        show(item, "owe");
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = Time(now.map_or(0, |d| d.as_secs() as i64));
+    for s in &sessions {
+        let at = text(s, "asked_at");
+        let asked = Time::parse(at).map_or_else(|_| at.to_owned(), |t| format::ago(t, now));
+        println!("  {}, asked {asked}", text(s, "name"));
+        println!("      \"{}\"", text(s, "question"));
+    }
+    if items.is_empty() && sessions.is_empty() {
+        println!("  none");
+    }
+    println!();
+}
+
 /// `rehearsal items [--json]`.
 fn list(ctx: &Context, as_json: bool) -> ExitCode {
     let lists = match route(ctx, "GET", "/items", &Value::Null) {
@@ -223,7 +250,7 @@ fn list(ctx: &Context, as_json: bool) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    section("You owe", &lists["you_owe"], "owe");
+    you_owe(&lists);
     section("Owed to you", &lists["owed_to_you"], "owed");
     section("Maybe: confirm or dismiss", &lists["maybe"], "maybe");
     let sources = lists["sources"].as_array().cloned().unwrap_or_default();

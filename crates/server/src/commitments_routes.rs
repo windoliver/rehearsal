@@ -74,15 +74,17 @@ pub fn people(db: &Db) -> Box<dyn People> {
 async fn list(State(shared): State<Shared>) -> Response {
     blocking(shared, |shared| {
         let db = shared.db();
-        let none = || Lists {
-            you_owe: Vec::new(),
-            owed_to_you: Vec::new(),
-            maybe: Vec::new(),
-            sources: Vec::new(),
-        };
-        // A data folder that never held an item has no tables, and a read makes none.
+        // A data folder that never held an item has no tables, and a read makes none. A
+        // session waiting for your answer is read from the records alone (#274).
         if !commitments::present(db).map_err(error)? {
-            return Ok(Json(none()).into_response());
+            let none = Lists {
+                you_owe: Vec::new(),
+                waiting_sessions: commitments::view::waiting_sessions(db).map_err(error)?,
+                owed_to_you: Vec::new(),
+                maybe: Vec::new(),
+                sources: Vec::new(),
+            };
+            return Ok(Json(none).into_response());
         }
         let hours = crate::wire::yours(&shared.settings());
         let lists = Commitments::open(db)

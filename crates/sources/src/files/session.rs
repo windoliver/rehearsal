@@ -2,20 +2,21 @@
 //! (`~/.claude/projects/<folder>/<session>.jsonl`) and Codex
 //! (`~/.codex/sessions/YYYY/MM/DD/rollout-….jsonl`) write as you work.
 //!
-//! Three things are kept from a transcript: what you typed, each turn's closing message,
-//! the agent's last text before it handed the turn back to you, and a question the agent
-//! asks you through its question tool, with your answer (issue #236): `AskUserQuestion`
-//! in Claude Code, `request_user_input` and `request_user_input_async` in Codex. Of such
-//! a call only the questions are kept, not their options. Every other tool call and all
-//! tool output, the agent's reasoning and its messages along the way, subagents, and the
-//! notices, reminders and commands the agent's program adds are not imported. Ingest
-//! masks credentials in the text kept, as in every record's (#129).
+//! Two things are kept from a transcript: what you typed, and the one question the session
+//! waits on, if it waits on one (issue #274). That question is asked in a turn's closing
+//! message, the agent's last text before it handed the turn back to you, or through the
+//! agent's question tool (issue #236): `AskUserQuestion` in Claude Code,
+//! `request_user_input` and `request_user_input_async` in Codex. Of a closing message only
+//! the question is kept; of a call, only its questions, not their options. Every other
+//! text of the agent, every other tool call and all tool output, the agent's reasoning,
+//! subagents, and the notices, reminders and commands the agent's program adds are not
+//! imported. Ingest masks credentials in the text kept, as in every record's (#129).
 //!
-//! A question is kept as soon as it is asked: the agent waits on it. One you turned away
-//! is withdrawn: its record is handed over as deleted, with no words, since an earlier
-//! read may have stored it. One marked secret is never kept. Neither program writes a
-//! line when it asks for permission to run a tool, so a permission prompt looks like a
-//! tool still running, and nothing here can tell that one is waiting.
+//! Every other record of the agent is withdrawn: handed over as deleted, with no words,
+//! since an earlier read may have stored it while it was the question waited on. So is a
+//! question you answered or turned away. One marked secret is never kept. Neither program
+//! writes a line when it asks for permission to run a tool, so a permission prompt looks
+//! like a tool still running, and nothing here can tell that one is waiting.
 //!
 //! Each is a `message` in the thread `<agent>:<session id>`, from you to the agent or
 //! from the agent to you, with the session's title as its subject when the log has one.
@@ -23,9 +24,8 @@
 //! app reads a session by:
 //!
 //! - `agent`: `claude-code` or `codex`; `project`: the project folder;
-//! - `asks`: on a closing message that asks you to decide or approve, the question; on a
-//!   question asked through the tool, its words;
-//! - `decision`: `true` on your answer to it: what you typed next, or chose.
+//! - `asks`: on the question the session waits on, the question;
+//! - `decision`: `true` on your answer to a question: what you typed next, or chose.
 //!
 //! A turn the agent is still working on has no closing message yet. A closing message
 //! keeps one native id per turn, so when a turn goes on its new last text is the next
@@ -37,12 +37,12 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use kernel::nouns::{Event, Time, Value};
+use kernel::nouns::{Event, EventId, Time, Value};
 use regex::Regex;
 use serde_json::Value as Json;
 
-use super::envelope::{Body, Message, Recipients, Record};
-use super::{Context, Parse, Parsed, Problem};
+use super::envelope::{self, Body, Message, Recipients, Record};
+use super::{Context, Parsed, Problem};
 
 /// The agent a Claude Code session is with, as a handle.
 pub const CLAUDE_CODE: &str = "claude-code";
@@ -55,8 +55,20 @@ pub const METHOD: &str = "session_log";
 /// The longest question a closing message is quoted by.
 const QUOTE: usize = 280;
 
-/// Read one transcript.
-pub(crate) fn parse(bytes: &[u8], cx: &Context<'_>) -> Parse {
+/// What the rest of the app reads a record of a session by, beside its words: [`annotate`]
+/// adds it once the record is in the envelope.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Note {
+    /// On the agent's record of the question the session waits on: the question.
+    asks: Option<String>,
+    /// On your answer to a question the agent asked.
+    decision: bool,
+    /// A record of the agent's that is not kept: handed over as deleted, with no words.
+    withdrawn: bool,
+}
+
+/// Read one transcript: its records, and a note for each.
+pub(crate) fn read(bytes: &[u8], cx: &Context<'_>) -> Result<(Parsed, Vec<Note>), Vec<Problem>> {
     let (lines, skipped) = lines(bytes)?;
     let codex = lines.iter().find_map(|(_, j)| agent_of(j)).ok_or_else(|| {
         vec![Problem::new(
@@ -75,10 +87,8 @@ pub(crate) fn parse(bytes: &[u8], cx: &Context<'_>) -> Parse {
     } else {
         claude_session(&lines)
     }?;
-    Ok(Parsed {
-        records: session.records(&you),
-        skipped,
-    })
+    let (records, notes) = session.records(&you).into_iter().unzip();
+    Ok((Parsed { records, skipped }, notes))
 }
 
 /// A transcript's lines by line number, and the problems with the ones left out.
@@ -248,22 +258,109 @@ fn questions(of: &Json, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// A question as the rest of the app quotes it: on one line, cut short.
+fn quote(text: &str) -> String {
+    text.replace('\n', " ").chars().take(QUOTE).collect()
+}
+
 impl Session {
-    fn records(self, you: &str) -> Vec<Record> {
-        let thread = format!("{}:{}", self.agent, self.id);
-        let last = self.turns.len().saturating_sub(1);
+    /// Everything said in the session, in order. A turn still working has no closing
+    /// message yet: what it wrote last has no words, so that it is withdrawn, since a read
+    /// before its tool call may have kept it as one.
+    fn said(turns: Vec<Turn>) -> Vec<Said> {
+        let last = turns.len().saturating_sub(1);
         let mut out = Vec::new();
-        for (n, turn) in self.turns.into_iter().enumerate() {
-            let mut said = |native: String, at: Time, text: String, from_you: bool| {
-                let (from, to) = if from_you {
-                    (you, self.agent)
-                } else {
-                    (self.agent, you)
+        for (n, turn) in turns.into_iter().enumerate() {
+            if let Some((native, at, text)) = turn.prompt {
+                out.push(Said {
+                    line: 0,
+                    native,
+                    at,
+                    text,
+                    from_you: true,
+                });
+            }
+            let mut rest = turn.asked;
+            if let Some((line, (native, at, text))) = turn.closing {
+                let working = n == last && turn.working;
+                rest.push(Said {
+                    line,
+                    native,
+                    at,
+                    text: if working { String::new() } else { text },
+                    from_you: false,
+                });
+            }
+            rest.sort_by_key(|s| s.line);
+            out.extend(rest);
+        }
+        out
+    }
+
+    /// The records of the session, each with its note. What you typed is kept. Of the
+    /// agent's records only one keeps words: the question the session waits on, which is
+    /// the last thing said in it, as the record that first asked it since you last wrote.
+    /// That is when it was asked: an agent that goes on working after it asks through its
+    /// question tool closes its turn still asking (#236). Its words are the question
+    /// alone. Every other record of the agent is withdrawn.
+    fn records(self, you: &str) -> Vec<(Record, Note)> {
+        let said = Self::said(self.turns);
+        let mut notes = vec![Note::default(); said.len()];
+        // Whether the agent's last record asked you something, and the tool's open question.
+        let (mut waiting, mut open) = (false, None::<String>);
+        for (s, note) in said.iter().zip(notes.iter_mut()) {
+            if s.from_you {
+                note.decision = waiting;
+                (waiting, open) = (false, None);
+                continue;
+            }
+            note.withdrawn = true;
+            if s.text.is_empty() {
+                continue;
+            }
+            let by_tool = s.native.starts_with(QUESTION);
+            if by_tool {
+                open = Some(quote(&s.text));
+            }
+            note.asks = match by_tool {
+                true => open.clone(),
+                false => asks(&s.text).or_else(|| open.clone()),
+            };
+            waiting = note.asks.is_some();
+        }
+        let latest = said
+            .iter()
+            .rposition(|s| s.from_you || !s.text.is_empty());
+        let kept = latest.filter(|&i| !said[i].from_you).and_then(|i| {
+            let question = notes[i].asks.clone()?;
+            let since = said[..i].iter().rposition(|s| s.from_you).map_or(0, |y| y + 1);
+            (since..=i).find(|&j| notes[j].asks.as_ref() == Some(&question))
+        });
+        for (i, note) in notes.iter_mut().enumerate() {
+            if Some(i) == kept {
+                note.withdrawn = false;
+            } else if note.withdrawn {
+                note.asks = None;
+            }
+        }
+        let thread = format!("{}:{}", self.agent, self.id);
+        said.into_iter()
+            .zip(notes)
+            .map(|(s, note)| {
+                let text = match (s.from_you, &note) {
+                    (true, _) => s.text,
+                    (false, Note { withdrawn: true, .. }) => String::new(),
+                    _ if s.native.starts_with(QUESTION) => s.text,
+                    _ => note.asks.clone().unwrap_or_default(),
                 };
-                out.push(Record {
-                    source_ts: at,
+                let (from, to) = match s.from_you {
+                    true => (you, self.agent),
+                    false => (self.agent, you),
+                };
+                let record = Record {
+                    source_ts: s.at,
                     account_id: self.project.clone(),
-                    native_id: native,
+                    native_id: s.native,
                     edited_at: None,
                     body: Body::Message(Message {
                         thread_id: thread.clone(),
@@ -276,31 +373,12 @@ impl Session {
                         },
                         subject: self.title.clone(),
                         body_text: text,
-                        is_from_self: from_you,
+                        is_from_self: s.from_you,
                     }),
-                });
-            };
-            if let Some((native, at, text)) = turn.prompt {
-                said(native, at, text, true);
-            }
-            let mut rest = turn.asked;
-            if let Some((line, (native, at, text))) = turn.closing
-                && (n < last || !turn.working)
-            {
-                rest.push(Said {
-                    line,
-                    native,
-                    at,
-                    text,
-                    from_you: false,
-                });
-            }
-            rest.sort_by_key(|s| s.line);
-            for s in rest {
-                said(s.native, s.at, s.text, s.from_you);
-            }
-        }
-        out
+                };
+                (record, note)
+            })
+            .collect()
     }
 }
 
@@ -667,58 +745,42 @@ fn codex_session(lines: &[(usize, Json)]) -> Result<Session, Vec<Problem>> {
 // ---------------------------------------------------------------------------
 // What the rest of the app reads a session by
 
-/// Add `agent`, `project`, `asks` and `decision` to a transcript's records, in the order
-/// they were read from it. A question asked through the tool and not answered is what the
-/// session still waits on when its turn closes with no other. One with no words was
-/// turned away: it is marked deleted, and asks nothing.
-pub fn annotate(events: &mut [Event]) {
-    // Of each session: whether it asked you something, and the tool's question if so.
-    let mut asked: HashMap<String, (bool, Option<String>)> = HashMap::new();
-    for e in events.iter_mut() {
-        let text = |name: &str| {
-            e.fields
-                .get(name)
-                .and_then(Value::as_text)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let thread = text("thread_id");
-        let body = text("body_text");
+/// Add `agent`, `project`, `asks` and `decision` to a transcript's records, by the notes
+/// [`read`] gave them, in the same order. A withdrawn record is marked deleted. The
+/// question kept is the session's own: two sessions can end on the same words in the same
+/// minute, so its content key, and so its id, names its session too.
+pub(crate) fn annotate(events: &mut [Event], notes: &[Note]) {
+    for (e, note) in events.iter_mut().zip(notes) {
+        let thread = e
+            .fields
+            .get("thread_id")
+            .and_then(Value::as_text)
+            .unwrap_or_default()
+            .to_owned();
         let project = seen(e, "account_id");
-        let by_tool = seen(e, "native_id").starts_with(QUESTION);
         let agent = thread.split(':').next().unwrap_or_default().to_owned();
         e.fields.insert("agent".into(), Value::Text(agent));
         if !project.is_empty() {
             e.fields.insert("project".into(), Value::Text(project));
         }
-        if by_tool && body.is_empty() {
+        if note.withdrawn {
             e.deleted = true;
             continue;
         }
-        let (waiting, open) = asked.entry(thread).or_default();
-        if e.fields.get("is_from_self") == Some(&Value::Bool(true)) {
-            if *waiting {
-                e.fields.insert("decision".into(), Value::Bool(true));
-            }
-            (*waiting, *open) = (false, None);
-        } else {
-            if by_tool {
-                *open = Some(body.replace('\n', " ").chars().take(QUOTE).collect());
-            }
-            let question = match by_tool {
-                true => open.clone(),
-                false => asks(&body).or_else(|| open.clone()),
-            };
-            *waiting = question.is_some();
-            if let Some(q) = question {
-                e.fields.insert("asks".into(), Value::Text(q));
+        if note.decision {
+            e.fields.insert("decision".into(), Value::Bool(true));
+        }
+        if let Some(question) = &note.asks {
+            e.fields.insert("asks".into(), Value::Text(question.clone()));
+            if let Some(key) = &mut e.content_key {
+                *key = envelope::key_with(key, &thread);
+                e.id = EventId::new(envelope::id_of(key));
             }
         }
     }
 }
 
-/// Where the record was seen: its account, which for a session is its project folder, or
-/// its native id.
+/// Where the record was seen: its account, which for a session is its project folder.
 fn seen(e: &Event, name: &str) -> String {
     let lines = e
         .fields
@@ -788,7 +850,7 @@ pub fn asks(text: &str) -> Option<String> {
         .iter()
         .find(|s| s.ends_with('?'))
         .or_else(|| last.iter().find(|s| APPROVAL.is_match(s)))?;
-    Some(chosen.chars().take(QUOTE).collect())
+    Some(quote(chosen))
 }
 
 #[cfg(test)]

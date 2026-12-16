@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
-import { ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
+import { Items, ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
 import { Pick, date, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
@@ -190,4 +190,23 @@ test("a choice you described has no filler line, and Today's subtitle counts", (
   expect(todayCounts(0, 1, 1)).toBe("1 held back · 1 open action item.");
   expect(todayCounts(2, 0, 3)).toBe("2 to decide · 3 open action items.");
   expect(todayCounts(0, 0, 0)).toBe("Nothing to decide · 0 open action items.");
+});
+
+// #274: a coding-agent session waiting for your answer is listed under "You owe", with
+// its name, its question and how long it has waited, though you owe no item.
+test("a session waiting for your answer is listed under You owe", () => {
+  const asked = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  const waiting = [{
+    record: "e1",
+    thread: "claude-code:5f0c1d2e",
+    name: "Claude Code session “Kite launch page” in kite",
+    question: "Should I deploy it to staging now, or wait for Maya's review?",
+    asked_at: asked,
+  }];
+  const text = renderToStaticMarkup(<Items items={[]} subjects={{}} waiting={waiting} />).replace(/<[^>]+>/g, " ");
+  expect(text).toContain("Claude Code session “Kite launch page” in kite");
+  expect(text).toContain("Should I deploy it to staging now, or wait for Maya&#x27;s review?");
+  expect(text).toContain("Asked 3 h ago");
+  expect(text).not.toContain("Nothing open.");
+  expect(renderToStaticMarkup(<Items items={[]} subjects={{}} />)).toContain("Nothing open.");
 });
