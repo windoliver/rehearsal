@@ -80,6 +80,10 @@ pub struct Drafted {
     pub choice: ChoiceTemplateId,
     /// What it does, in the template's words.
     pub about: String,
+    /// Your words for it, when the situation is from your words and one of the options
+    /// they name was matched to it (issue #266).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
     pub role: Role,
     /// Why it is among the choices.
     pub why: String,
@@ -251,6 +255,7 @@ pub(super) fn fill_choice(
     Drafted {
         choice: c.choice.clone(),
         about: c.about.clone(),
+        said: None,
         role,
         why,
         opens,
