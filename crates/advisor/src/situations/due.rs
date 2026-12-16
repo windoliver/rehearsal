@@ -39,8 +39,8 @@ const MONTHS: [&[&str]; 12] = [
 ];
 
 /// The last second of the day your words name after "by", "before", "until", "till" or
-/// "due", in `zone`. A weekday is the next one, today included. A date with no year is
-/// the one nearest today. A day already past names no deadline.
+/// "due", in `zone`. A weekday is the next one after today, as an ask's is. A date with
+/// no year is the one nearest today. A day already past names no deadline.
 pub fn named_day(words: &str, zone: &TimeZone, now: Time) -> Option<Time> {
     let today = clock::date(zone, now);
     let words: Vec<String> = words
@@ -73,13 +73,7 @@ fn day_at(words: &[String], today: Date) -> Option<Date> {
         _ => {}
     }
     if let Some((weekday, _)) = WEEKDAYS.iter().find(|(_, names)| names.contains(&first)) {
-        return today.nth_weekday(1, *weekday).ok().map(|next| {
-            if today.weekday() == *weekday {
-                today
-            } else {
-                next
-            }
-        });
+        return today.nth_weekday(1, *weekday).ok();
     }
     // "4 January [2027]" or "January 4 [2027]".
     let (day, month, year) = match (day_of_month(first), words.get(1).and_then(|w| month(w))) {
@@ -150,8 +144,8 @@ mod tests {
         assert_eq!(by("by the end of Thursday"), end_of("2026-12-17"));
         assert_eq!(by("The review is due on Wednesday"), end_of("2026-12-16"));
         assert_eq!(by("by today"), end_of("2026-12-15"));
-        // Today's weekday is today.
-        assert_eq!(by("by Tuesday"), end_of("2026-12-15"));
+        // Today's weekday is a week on, as for an ask.
+        assert_eq!(by("by Tuesday"), end_of("2026-12-22"));
     }
 
     #[test]
