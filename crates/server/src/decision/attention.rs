@@ -220,7 +220,35 @@ fn source_note(
     Some(n)
 }
 
+const CHANGED: &str = "Model updated";
+
 pub(crate) fn list(
+    db: &Db,
+    now: Time,
+    focus: Option<&str>,
+    pending: &[situations::Situation],
+) -> Result<Vec<Notice>> {
+    let mut out = every(db, now, focus, pending)?;
+    out.truncate(20);
+    Ok(out)
+}
+
+/// Mark every model change listed so far reviewed, as Today's button does, so that
+/// Today lists only later ones. Evidence from sources stays listed. A set-up, such as
+/// the launcher's example, is a starting point rather than a change. Returns how many.
+pub(crate) fn review_changes(db: &Db, now: Time) -> Result<usize> {
+    let tokens: Vec<String> = every(db, now, None, &[])?
+        .into_iter()
+        .filter(|n| n.reason == CHANGED)
+        .map(|n| n.token)
+        .collect();
+    for some in tokens.chunks(20) {
+        acknowledge(db, now, some)?;
+    }
+    Ok(tokens.len())
+}
+
+fn every(
     db: &Db,
     now: Time,
     focus: Option<&str>,
@@ -257,7 +285,7 @@ pub(crate) fn list(
             && let Some(old) = prior.and_then(|prev| serde_json::from_str(&prev).ok())
             && let Some(detail) = difference(&old, &p)
         {
-            let n = Notice::new(&p, Time(at), "profile", seq, 2, "Model updated", detail);
+            let n = Notice::new(&p, Time(at), "profile", seq, 2, CHANGED, detail);
             if !seen.contains(&n.token) {
                 out.push(n);
             }
@@ -347,7 +375,6 @@ pub(crate) fn list(
         out.push(n);
     }
     out.sort_by_key(|n| (n.rank, std::cmp::Reverse(n.at)));
-    out.truncate(20);
     Ok(out)
 }
 

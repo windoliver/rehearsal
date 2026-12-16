@@ -1000,10 +1000,36 @@ test("a supplier relationship can be corrected without changing past runs", asyn
   });
 });
 
+test("the demo opens on its decision, not on its own set-up, and a later edit still shows", async ({ page, seen }) => {
+  await withLauncher(page, "demo", async () => {
+    const me = page.getByRole("region", { name: "For you" });
+    const changes = page.getByRole("region", { name: "What changed" });
+    await expect(me).toContainText("Should I ask Maya to review section two today?");
+    await expect(changes).toHaveCount(0);
+    await nav(page).filter({ hasText: "World" }).click();
+    const map = page.getByRole("region", { name: "Knowledge map" });
+    await map.getByRole("searchbox").fill("Cedar Mill");
+    await map.getByRole("button", { name: /Show Cedar Mill/ }).click();
+    await map.getByRole("link", { name: /Open Cedar Mill/ }).click();
+    await page.getByText("Review connections", { exact: true }).click({ timeout: 3000 });
+    await page.getByLabel("Strength").selectOption("weak");
+    await page.getByRole("button", { name: "Save connection" }).click();
+    await expect(page.getByRole("region", { name: "Relationship overview" })).toContainText("up weak");
+    await nav(page).filter({ hasText: "Today" }).click();
+    await expect(changes).toContainText("Model updated");
+    await expect(changes).toContainText("Cedar Mill");
+    await expect(changes).toContainText("up strong → up weak");
+    await expect(changes).not.toContainText("Maya");
+    expect(seen.failed).toEqual([]);
+  });
+});
+
 test("updates demo turns a supplier email into a reviewable measurement and back into history", async ({ page, seen }) => {
   await withLauncher(page, "updates", async () => {
     const changes = page.getByRole("region", { name: "What changed" });
     await expect(changes).toContainText("20 → 25");
+    // The supplier's evidence is listed, the launcher's own set-up is not (#262).
+    await expect(changes).not.toContainText("Model updated");
     await changes.getByRole("link", { name: "Packing time" }).click();
     await expect(page.getByRole("region", { name: "At a glance" })).toContainText("25 minutes per crate");
     await expect(page.getByRole("region", {name:"At a glance"})).toContainText("demo-operations");
@@ -1107,11 +1133,10 @@ test("agent snapshots stay in scope and a new message appears on Today without a
     const duplicate=list.find((d:{input:{name:string}})=>d.input.name==="Maya");
     expect(duplicate).toBeTruthy();
     await api("/intake",{action:"confirm",id:duplicate.id});
-    // Acknowledge the sample setup before watching the incoming thread.
+    // The sample setup is not a change (#262), so nothing is listed before the incoming thread.
     await page.reload();
-    const baseline = page.getByRole("region", { name: "What changed" });
-    await baseline.getByRole("button", { name: "Mark reviewed" }).click();
-    await expect(baseline).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "For you" })).toContainText("Maya");
+    await expect(page.getByRole("region", { name: "What changed" })).toHaveCount(0);
     const dir = mkdtempSync(join(tmpdir(), "rehearsal-approved-"));
     const snapshot = join(dir, "conversation.json");
     const cli = ["--data", folder, "watch"];
@@ -1166,7 +1191,9 @@ test("For you separates my sent activity from incoming evidence and remembers my
     const prior = Number((await me.locator("[data-sent]").getAttribute("data-sent")));
     await expect(me).toContainText(prior+" sent");
     await expect(me).toContainText("0 choices");
-    await expect(me).toContainText(/changed assumption for Maya/);
+    // The first suggestion is the demo's decision, not the launcher's own set-up (#262).
+    await expect(me).toContainText("Should I ask Maya to review section two today?");
+    await expect(me).not.toContainText("changed assumption");
     await expect.soft(me.locator(".my-advice")).toContainText(/automatic.*follow-up/i, {timeout:1300});
     await focus.selectOption("review");
     await expect(me).toContainText("No choices recorded");
@@ -1848,10 +1875,9 @@ test("personal walkthrough follows seven sent messages through a recorded choice
     const cli = (args: string[], input?: string) =>
       execFileSync(BINARY, ["--data", folder, ...args], { input, encoding: "utf8" });
     const native = JSON.parse(readFileSync(join(ROOT, "integrations/examples/cedar-review.json"), "utf8"));
-    // The sample setup has already been reviewed. Watch only this exercise's changes.
-    const baseline = page.getByRole("region", { name: "What changed" });
-    await baseline.getByRole("button", { name: "Mark reviewed" }).click();
-    await expect(baseline).toHaveCount(0);
+    // The sample setup is not a change (#262). Watch only this exercise's changes.
+    await expect(page.getByRole("region", { name: "For you" })).toContainText("Maya");
+    await expect(page.getByRole("region", { name: "What changed" })).toHaveCount(0);
     // Keep the original exchange within the rolling activity window,
     // even when running the walkthrough months after the sample was written.
     const day = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
