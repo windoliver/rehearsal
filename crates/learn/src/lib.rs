@@ -22,7 +22,8 @@
 //!   the next 20 settled; a rolled-back edit needs 3 new records before it is tried again
 //!   (Build 5).
 //! - [`playbook`]: lessons with helped and harmed counts, edited by small deltas only; a
-//!   lesson that harms more than it helps is retired and keeps its counts (Builds 6, 13).
+//!   lesson whose last ten scored uses harmed more than they helped is retired, as a guide
+//!   point is, and keeps its counts (Builds 6, 13).
 //! - [`proposal`]: one proposal a week, to prompt wording or card fields, never code,
 //!   applied only when you approve it (Build 7).
 //! - [`assumed`]: an assumed value changes only when you change it or accept a proposal;
