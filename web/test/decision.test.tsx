@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
-import { Pick, date, fidelityReason, pretty, rationale, worded } from "../src/screens/decision/shared";
+import { ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
+import { Pick, date, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -107,4 +110,84 @@ test("Compare writes a shared unit once, and leaves a number that is not a time 
   );
   expect(answer("delivery/lead_days-v1", { unit: "days", low: 3, median: 7, high: 26 })).toContain("3 to 26 days");
   expect(answer("toy/level-v1", { unit: "litres", low: 1.25, median: 2.5, high: 4 })).toMatch(/2\.5 litres\s+80% interval · 1\.25–4/);
+});
+
+// QA of the four-way demos: the fourth choice was drawn in the first choice's blue.
+test("each of four choices in Compare has its own colour, and each colour is a token", () => {
+  const lead = "people/replies_within-v1";
+  const choice = (id: string) => ({
+    choice: id,
+    lead: { share: 0.5, low: 0.4, high: 0.6 },
+    questions: [{ template: lead, shares: { yes: 0.5, no: 0.5 }, not_yet: 0, void: 0 }],
+    failed: 0,
+    asked: 40,
+    done: 40,
+    seeds_done: [1],
+    paths: { groups: [] },
+  });
+  const v = {
+    choices: [],
+    shown: { choices: ["fx/wait", "fx/ask", "fx/skip", "fx/start"].map(choice), lead: { question: lead, outcome: "yes" }, unread: [] },
+  } as unknown as Comparison;
+  const head = renderToStaticMarkup(<Outcomes v={v} />).split("</thead>")[0];
+  const colours = [...head.matchAll(/class="sw (s\d+)"/g)].map((m) => m[1]);
+  expect(colours).toHaveLength(4);
+  expect(new Set(colours).size).toBe(4);
+  const css = (file: string) => readFileSync(join(import.meta.dirname, "../src/styles", file), "utf8");
+  for (const c of colours) {
+    expect(css("app.css")).toContain(`.${c} { --c: var(--${c}); }`);
+    expect(css("tokens.css").match(new RegExp(`--${c}:`, "g"))).toHaveLength(3);
+  }
+});
+
+// QA of the field demo: "If Hours per upload were 2 instead of 4, … would lead" had no full stop.
+test("a note shown as a sentence starts with a capital and ends with a full stop", () => {
+  expect(said("if Hours per upload were 2 instead of 4, Ask for a signal check would lead")).toBe(
+    "If Hours per upload were 2 instead of 4, Ask for a signal check would lead.",
+  );
+  expect(said("There is no clear lead after 40 paired runs. Check whether it matters.")).toBe(
+    "There is no clear lead after 40 paired runs. Check whether it matters.",
+  );
+});
+
+// UI audit: Model health listed all 13 triggers as "Name · active / 0 dismissed of 0." and
+// four rows of "—" before anything was scored.
+test("model health names only triggers that need a look, and no empty figures", () => {
+  const triggers = [
+    { trigger: "advisor/described", mode: "active", of: 1, dismissed: 0 },
+    { trigger: "delivery/late", mode: "active", of: 0, dismissed: 0 },
+    { trigger: "people/no_reply", mode: "off", of: 3, dismissed: 3 },
+  ];
+  const health = (scored: number) =>
+    renderToStaticMarkup(<ModelHealth v={{ scored, triggers, health: [] }} busy={false} on={() => {}} />).replace(/<[^>]+>/g, " ");
+  const empty = health(0);
+  expect(empty).toContain("No forecast scored in 30 days.");
+  expect(empty).not.toContain("Brier score");
+  expect(empty).toMatch(/2 active, none dismissed/);
+  expect(empty).not.toContain("0 dismissed of");
+  expect(empty).toMatch(/No reply · off\s+3 dismissed of 3\./);
+  expect(empty).toContain("Switch on");
+  expect(health(4)).toContain("Brier score");
+});
+
+// UI audit: "Check-ins · Due now" sat above "Weekly review · Mon 21 Dec", six days away,
+// with nothing due.
+test("check-ins say due now only when one is due, and the review line says it is next", () => {
+  expect(checkInNote(0)).toBeUndefined();
+  expect(checkInNote(2)).toBe("Due now");
+  const monday = Date.parse("2026-12-15T12:00:00Z");
+  expect(nextReview("2026-12-21T09:00:00Z", monday)).toMatch(/^Next weekly review · \w{3} 2\d Dec/);
+  expect(nextReview("2026-12-14T09:00:00Z", monday)).toMatch(/^Weekly review due · \w{3} 1\d Dec/);
+  expect(nextReview(undefined)).toBe("No weekly review scheduled.");
+});
+
+// UI audit: every choice of a situation you described read "One option to compare.", and
+// the Today subtitle repeated the held-back note that each card already gives.
+test("a choice you described has no filler line, and Today's subtitle counts", () => {
+  const move = (trigger: string) => ({ choice: "wait", about: "Wait", why: "a move the pack lists for " + trigger, role: "move", opens: [], not_forecast: [] });
+  expect(rationale(move("advisor/described"))).toBe("");
+  expect(rationale(move("delivery/late"))).toBe("Available for late.");
+  expect(todayCounts(0, 1, 1)).toBe("1 held back · 1 open action item.");
+  expect(todayCounts(2, 0, 3)).toBe("2 to decide · 3 open action items.");
+  expect(todayCounts(0, 0, 0)).toBe("Nothing to decide · 0 open action items.");
 });

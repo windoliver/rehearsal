@@ -197,7 +197,7 @@ export function Ledger({ which }: { which: string }) {
   const overTime = reliability.status === "ready" && reliability.data.tracks?.some((t) => t.months.length > 1);
   const chart = (
     <Panel id="ledger.reliability" title={overTime ? "Calibration over time" : "Said versus happened"}
-      heading={(d) => ({ note: overTime ? "By month made · UTC" : d.note })} panel={reliability} isEmpty={(d) => d.bins.length === 0}
+      heading={(d) => ({ note: overTime ? "By month made · UTC" : d.bins.length ? d.note : undefined })} panel={reliability} isEmpty={(d) => d.bins.length === 0}
       empty="Nothing to plot until forecasts are scored.">
       {(d) => <Calibration data={d} overTime={!!overTime} />}
     </Panel>

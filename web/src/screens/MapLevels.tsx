@@ -203,7 +203,7 @@ export function AllGroups({ graph, quiet, came }: { graph: Graph; quiet: boolean
       words={graph.description}
       height={Math.ceil(graph.groups.length / shape.columns) * shape.row}
       board={board}
-      foot={<span>{counted(graph.groups.length, "group", "groups")} · {entities(graph.nodes.length)}. Choose a group to see what is inside.</span>}
+      foot={<span>{counted(graph.groups.length, "group", "groups")} · {entities(graph.nodes.length)}.</span>}
     >
       {drawn.map(({ g, x, y }) => (
         <Link

@@ -79,6 +79,12 @@ test("an entity expands in place to everything attached to it, by type, and fold
     await expect(map).toContainText("50 quiet entities hidden");
     await maya.click();
     await expect(group("Links").locator("header span")).toHaveText("150");
+    // The details count all 200. The card says where the other 50 went, uncut.
+    await expect(detail).toContainText("200 links");
+    await expect(group("Links")).toContainText("50 quiet hidden");
+    const uncut = () => ring("Maya").locator("header span, .km-sorted small, .km-sorted button").evaluateAll((all) =>
+      all.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > el.closest(".km-group")!.getBoundingClientRect().right).map((el) => el.textContent));
+    expect(await uncut()).toEqual([]);
     await group("Links").getByRole("button", { name: "Show all 150 links" }).click();
     await expect(detail.locator(".km-item")).toHaveCount(20, { timeout: 20_000 });
     await expect(detail.locator(".km-item").first()).toContainText("Strength: strong.");
@@ -99,9 +105,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
       ["Open questions", "2", 2, "Newest first"],
     ];
     // Whole words, and whole numbers: neither is cut to fit its card.
-    const cut = await ring("Maya").locator("header span, .km-sorted small, .km-sorted button").evaluateAll((all) =>
-      all.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > el.closest(".km-group")!.getBoundingClientRect().right).map((el) => el.textContent));
-    expect(cut).toEqual([]);
+    expect(await uncut()).toEqual([]);
     for (const [name, total, rows, sorted] of groups) {
       await expect(group(name).locator("header span")).toHaveText(total);
       await expect(group(name).locator(".km-row")).toHaveCount(rows);

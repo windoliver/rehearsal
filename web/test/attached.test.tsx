@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { attachment, Ring, type Bodies } from "../src/screens/Attached";
-import type { Attached } from "../src/view";
+import { attachment, Ring, visibleGroup, type Bodies } from "../src/screens/Attached";
+import type { Attached, Linked } from "../src/view";
 import type { Forecasted } from "../src/view/entity";
 
 const bodies: Bodies = { link: () => null, question: () => null, showQuiet: false };
@@ -28,4 +28,19 @@ test("a probability, a time and any other unit are not written as money", () => 
   expect(shown({ shape: "outcomes", p: 62 })).toEqual(both("62%"));
   expect(shown({ shape: "number", lo: 0.34305, hi: 17.2167, unit: "hours" })).toEqual(both("21 minutes to 17 hours 13 minutes"));
   expect(shown({ shape: "number", lo: 3, hi: 5, unit: "crates" })).toEqual(both("3 to 5 crates"));
+});
+
+// The levels walkthrough: the details said "10 links" and the Links card "9", because one
+// neighbour had gone quiet and "Show quiet entities" was off. The card says what it hides.
+test("the Links card counts the links it hides to quiet entities", () => {
+  const link = (id: string) => ({ id, name: id, kind: "project", relation: "Depends on", incoming: false, known: "confirmed", drawn: true, records: 0 }) as unknown as Linked;
+  const active = ["a", "b"].map(link);
+  const group: Attached = { type: "links", sorted: "strongest first", total: 3, items: [...active, link("quiet")], active: { total: 2, items: active } };
+  const card = (showQuiet: boolean) =>
+    renderToStaticMarkup(
+      <Ring name="North house" x={50} y={50} groups={{ status: "ready", view: [visibleGroup(group, showQuiet)] }} bodies={{ ...bodies, showQuiet }} selected="" choose={() => {}} fold={() => {}} />,
+    ).replace(/<[^>]+>/g, " ");
+  expect(card(false)).toMatch(/Links\s+2\s+Strongest first\s+1 quiet hidden\s/);
+  expect(card(true)).toMatch(/Links\s+3\s+Strongest first\s/);
+  expect(card(true)).not.toContain("hidden");
 });

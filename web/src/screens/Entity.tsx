@@ -124,8 +124,8 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
                 <p className="src" style={{ margin: 0 }}>
                   {d.footnote}
                 </p>
-                {d.untested && <p className="src" style={{ margin: "8px 0 0" }}>
-                  <b>{d.untested.count} untested.</b> {d.untested.count > 0 && d.untested.text}
+                {!!d.untested?.count && <p className="src" style={{ margin: "8px 0 0" }}>
+                  <b>{d.untested.count} untested.</b> {d.untested.text}
                 </p>}
               </div>
             </>

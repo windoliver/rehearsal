@@ -1,7 +1,7 @@
 // The details beside the map (#166): is this still active, what is attached, and where to
 // read more. Read-only, from the same view as the card, for an entity of any kind. A
 // thread, file or link is text from a record, so it is never made into something to open.
-import { useCallback, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useState, type ReactNode } from "react";
 import { day } from "../time";
 import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
@@ -14,14 +14,23 @@ const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 /** What is attached to an entity, in counts. */
-export const tally = (t: Totals) =>
-  line(
-    count(t.records, "record"),
-    count(t.statements, "statement"),
-    count(t.links, "link"),
-    count(t.decisions, "open question"),
-    count(t.promises, "open request or promise", "open requests and promises"),
-  );
+const counts = (t: Totals) => [
+  count(t.records, "record"),
+  count(t.statements, "statement"),
+  count(t.links, "link"),
+  count(t.decisions, "open question"),
+  count(t.promises, "open request or promise", "open requests and promises"),
+];
+/** The counts in a line that breaks only between them, so a number never ends a line
+ * without its noun. */
+export function Tally({ totals }: { totals: Totals }) {
+  return counts(totals).map((c, i) => (
+    <Fragment key={c}>
+      {i > 0 && " · "}
+      <span className="whole">{c}</span>
+    </Fragment>
+  ));
+}
 export const quietLabel = (n: Pick<GraphNode, "state" | "since">) =>
   n.state === "quiet" ? (n.since ? "Quiet since " + day(n.since) : "Quiet") : undefined;
 /** A modelled part of a pack has the name of its variable, such as `pack/some_name`. */
@@ -178,7 +187,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
         <StateBadge badge={{ text: quietLabel(node) ?? "Active", tone: node.state === "quiet" ? "neutral" : "good" }} />
         <small>{node.last ? "Last record " + day(node.last) : t.records ? "No past record yet" : "No record yet"}</small>
       </div>
-      <p>{tally(t)}</p>
+      <p><Tally totals={t} /></p>
       <p>Ranks {why}</p>
       {statements.length > 0 && (
         <>

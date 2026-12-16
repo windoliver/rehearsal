@@ -19,7 +19,8 @@ export type Choice = {
 };
 export type Verdict = { shown: string; choice?: string; why: string };
 export const percent = (value: number) => Math.round(value * 1000) / 10;
-export const series = (n: number) => (1 + (n % 3)) as Series;
+/** Compare draws two to four choices, each in its own colour. */
+export const series = (n: number) => (1 + (n % 4)) as Series;
 export const pretty = (s: string) =>
   s
     .split("/")
@@ -28,6 +29,8 @@ export const pretty = (s: string) =>
     .replace(/-v\d+$/, "")
     .replaceAll("_", " ");
 export const sentence = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
+/** A note from the server, such as what would change the ranking, as a whole sentence. */
+export const said = (s: string) => sentence(s) + (/[.!?]$/.test(s) ? "" : ".");
 /** Puts words in place of each id in a note. An estimate's name stays as written, even one like "km/h". */
 export function worded(text: string, name: (id: string) => string, measure?: string | null) {
   const kept = measure ? measure.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "|" : "";
@@ -57,7 +60,8 @@ export function rationale(c: Choice) {
   if (c.role === "ask_first") return "Check your assumptions before you decide.";
   if (c.why.startsWith("a move the pack lists for ")) {
     const trigger = c.why.slice("a move the pack lists for ".length);
-    return trigger === "advisor/described" ? "One option to compare." : "Available for " + pretty(trigger) + ".";
+    // A choice in a situation you described needs no line to say it is a choice.
+    return trigger === "advisor/described" ? "" : "Available for " + pretty(trigger) + ".";
   }
   return sentence(c.why);
 }

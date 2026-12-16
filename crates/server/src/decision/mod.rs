@@ -233,7 +233,11 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
         let titles = all.iter().map(|s| (s.id.as_str(), s.text.as_str())).collect::<std::collections::BTreeMap<_, _>>();
         let ledger = Ledger::read(db, now)?;
         let summary = ledger.summary(now, 30);
-        let corrected = feedback::week(db, &ledger, now)?;
+        let worded = |q: &kernel::questions::Question| {
+            w.schema.questions.get(&q.template).map(|t| t.text.clone()).filter(|t| !t.is_empty())
+                .unwrap_or_else(|| q.template.to_string())
+        };
+        let corrected = feedback::week(db, &ledger, now, &reviewed_names(db)?, &worded)?;
         let items = commitments::Commitments::open(db)?.lists(&wire::yours(&s.settings()), now)?;
         let has_records = w.entities.is_empty() && db.read_sql(|c| {
             c.query_row(

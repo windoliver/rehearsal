@@ -19,6 +19,7 @@ import {
   range,
   series,
   sentence,
+  said,
   rationale,
   simulationNote,
   pathSummary,
@@ -543,7 +544,7 @@ export function LiveCompare({ id }: { id: string }) {
                     )}
                     <details>
                       <summary>Forecast details</summary>
-                      <p>{rationale(c)}</p>
+                      {rationale(c) && <p>{rationale(c)}</p>}
                       {c.opens
                         .filter((q) => !q.forecast)
                         .map((q) => (
@@ -671,7 +672,7 @@ export function LiveCompare({ id }: { id: string }) {
                 {v.gaps?.map((g) => (
                   <details key={g.other} className="comparison-gap">
                     <summary>
-                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">Still need outcomes for one or both choices</b>}
+                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">Untested</b>}
                     </summary>
                     {explain(g.why) ?? "Both choices have a settled record."}
                   </details>
@@ -683,11 +684,11 @@ export function LiveCompare({ id }: { id: string }) {
                     <p>The tests found no change in the lead.</p>
                     <details>
                       <summary>What was tested</summary>
-                      {sentence(sensitivity)}
+                      {said(sensitivity)}
                     </details>
                   </>
                 ) : (
-                  <p>{sentence(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
+                  <p>{said(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
                 )}
               </Section>
             </div>

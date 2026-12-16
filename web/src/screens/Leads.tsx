@@ -6,7 +6,7 @@ import { Link } from "../app/Link";
 import { day } from "../time";
 import type { FoundLead, GraphNode, Lead as MapLead, LeadList } from "../view";
 import { shortLabel } from "./Connections";
-import { Records, tally } from "./EntityDetails";
+import { Records, Tally } from "./EntityDetails";
 
 /** Why a lead is listed, with the day of the last statement when that is what is old. */
 export const leadWhy = (l: Pick<MapLead, "why" | "said">) =>
@@ -42,7 +42,7 @@ function Lead({ lead, nodes, draft, ignore, busy }: { lead: FoundLead; nodes: Gr
           {ends.map((n) => (
             <div key={n.id}>
               <Link href={"/world/" + n.kind + "/" + encodeURIComponent(n.id)}>{shortLabel(n.name)}</Link> · {n.kind}
-              <small>{tally(n.totals)}</small>
+              <small><Tally totals={n.totals} /></small>
               <small>{n.last ? "Last record " + day(n.last) : n.totals.records ? "No past record yet" : "No record yet"}</small>
             </div>
           ))}

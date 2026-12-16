@@ -34,9 +34,14 @@ export interface Bodies {
   showQuiet: boolean;
 }
 
+/** A type of what is attached, as drawn: `hidden` links lead to quiet neighbours. */
+export type Shown = Attached & { hidden?: number };
+
 /** Filter before taking a page. A quiet neighbour can otherwise use an active one's slot. */
-export function visibleGroup(group: Attached, showQuiet: boolean): Attached {
-  return !showQuiet && group.type === "links" && group.active ? { ...group, ...group.active } : group;
+export function visibleGroup(group: Attached, showQuiet: boolean): Shown {
+  return !showQuiet && group.type === "links" && group.active
+    ? { ...group, ...group.active, hidden: group.total - group.active.total }
+    : group;
 }
 
 interface Row {
@@ -185,11 +190,12 @@ export function attachment(groups: Attached[], selection: string, entity: string
 const STAGE = 414;
 const LEFT: Kind[] = ["records", "statements", "topics", "promises"];
 const EDGE = 10;
-const height = (g: Attached) => (g.items.length ? 60 + 27 * g.items.length : 34);
+/** A card grows by a line when it says how many links lead to quiet neighbours. */
+const height = (g: Shown) => (g.items.length ? 60 + 27 * g.items.length : 34) + (g.hidden ? 24 : 0);
 
 /** Cards in two columns either side of the entities, which stand between them. `clear`
  * is where the right column can start, under a linked entity drawn there. */
-function place(groups: Attached[], clear: number) {
+function place(groups: Shown[], clear: number) {
   const next = { left: EDGE, right: clear };
   const cards = groups.map((group) => {
     const side = LEFT.includes(group.type) ? ("left" as const) : ("right" as const);
@@ -205,7 +211,7 @@ export interface Expanded {
   /** Where the entity stands, in percent of the stage. */
   x: number;
   y: number;
-  groups: ViewState<Attached[]>;
+  groups: ViewState<Shown[]>;
   bodies: Bodies;
   selected: string;
   choose: (id: string) => void;
@@ -232,6 +238,7 @@ export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear
       </svg>
       {layout.cards.map(({ group: g, side, top, height }) => {
         const { title } = NAMES[g.type];
+        const quiet = g.hidden ? count(g.hidden) + " quiet hidden" : "";
         return (
           <section
             key={g.type}
@@ -257,6 +264,11 @@ export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear
                     Show all {count(g.total)}
                   </button>
                 )}
+              </div>
+            )}
+            {quiet && (
+              <div className="km-sorted">
+                <small>{quiet}</small>
               </div>
             )}
             {rows(g, bodies).map((r, i) => (
