@@ -407,9 +407,9 @@ test("with the Ledger's switch on, Compare asks your guess before it shows any s
 // Issue 258: a future you name in Compare is played only when you ask, gets one row
 // that says whether the lead holds, and its early sign shows on Today.
 test("a future named in Compare is played when asked and its early sign shows on Today", async ({ page, change }) => {
-  await button(page, "Describe a situation").click();
+  await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
-  await button(page, "Sort it").click();
+  await button(page, "Find people and decisions").click();
   await button(page, "Confirm and save").click();
   await link(page, "Compare choices").first().click();
   await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
