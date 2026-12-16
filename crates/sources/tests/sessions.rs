@@ -1,10 +1,13 @@
-//! Coding-agent session logs (issue 135). The importer keeps what you typed and each
-//! turn's closing message, never a tool call or its output (1). The sessions source reads
-//! only the project folders you chose (2). A closing message that asks you to decide or
-//! approve carries the question (3), and your answer to it is marked as a decision (4).
-//! Ingest masks credentials (5): the server's session tests check it. Every transcript
-//! here is invented (6). Issue #236: a question the agent asks through its question tool
-//! is kept, with your answer, and nothing else of the call.
+//! Coding-agent session logs (issue 135). The importer keeps what you typed, never a tool
+//! call or its output (1). The sessions source reads only the project folders you chose
+//! (2). A closing message that asks you to decide or approve carries the question (3), and
+//! your answer to it is marked as a decision (4). Ingest masks credentials (5): the
+//! server's session tests check it. Every transcript here is invented (6). Issue #236: a
+//! question the agent asks through its question tool is kept, with your answer, and
+//! nothing else of the call. Issue #274, sentence 3: of the agent's words only the
+//! question the session still waits on is kept, and only the question; every other record
+//! of the agent is handed over as deleted, with no words, since an earlier read may have
+//! stored it.
 
 mod support;
 
@@ -64,22 +67,31 @@ fn decision(e: &Event) -> bool {
     e.fields.get("decision") == Some(&Value::Bool(true))
 }
 
+/// Every text field of every record, and its content key, which is stored too.
 fn all_text(es: &[Event]) -> String {
     es.iter()
-        .flat_map(|e| e.fields.values())
-        .filter_map(Value::as_text)
+        .flat_map(|e| {
+            e.fields
+                .values()
+                .filter_map(Value::as_text)
+                .chain(e.content_key.as_deref())
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-const FORM: &str = "The form is in place. Two ways to store signups:\n\n1. A sheet\n2. The mail list\n\n```sh\necho \"is this a question?\"\n```\nWhich one should I use?";
-const DEPLOY: &str = "Signups now go to the mail list. Should I deploy it to staging now, or wait for Maya's review?";
+/// Which records are handed over as deleted.
+fn withdrawn(es: &[Event]) -> Vec<bool> {
+    es.iter().map(|e| e.deleted).collect()
+}
+
+const DEPLOY: &str = "Should I deploy it to staging now, or wait for Maya's review?";
 
 // ---------------------------------------------------------------------------
-// 1. What you typed and each turn's closing message
+// 1. What you typed, and of the agent only the question it waits on (#274)
 
 #[test]
-fn a_claude_code_transcript_gives_what_you_typed_and_each_turns_closing_message() {
+fn a_claude_code_transcript_gives_what_you_typed_and_only_the_question_it_waits_on() {
     let es = read("claude-code");
     assert_eq!(
         said(&es),
@@ -88,24 +100,30 @@ fn a_claude_code_transcript_gives_what_you_typed_and_each_turns_closing_message(
                 true,
                 "Draft the launch page for the kite shop. Use the palette in brand.md.".into()
             ),
-            (
-                false,
-                "The page is drafted in launch.html with the teal and sand palette.".into()
-            ),
+            (false, String::new()),
             (
                 true,
                 "Add a signup form. The test key is sk-ant-api03-INVENTEDinventedINVENTED0000000000 if you need it.".into()
             ),
-            (false, FORM.into()),
+            (false, String::new()),
             (true, "Use the mail list.".into()),
             (false, DEPLOY.into()),
         ]
+    );
+    assert_eq!(
+        withdrawn(&es),
+        vec![false, true, false, true, false, false],
+        "the agent's other records are withdrawn"
     );
     let all = all_text(&es);
     for never in [
         "never imported",
         "read brand.md first",
-        "teal and sand. Never",
+        "teal and sand",
+        "The page is drafted",
+        "Two ways to store signups",
+        "Which one should I use?",
+        "Signups now go to the mail list",
         "hunter-invented",
         "cat .env",
         "toolu_",
@@ -134,42 +152,35 @@ fn a_claude_code_transcript_gives_what_you_typed_and_each_turns_closing_message(
     }
     assert_eq!(text(&es[0], "sender_id"), Some("sam@example.com"));
     assert!(text(&es[0], "recipients").unwrap().contains("claude-code"));
-    assert_eq!(text(&es[1], "sender_id"), Some("claude-code"));
+    assert_eq!(text(&es[5], "sender_id"), Some("claude-code"));
     assert!(
-        text(&es[1], "recipients")
+        text(&es[5], "recipients")
             .unwrap()
             .contains("sam@example.com")
     );
     assert_eq!(
-        es[1].at,
-        t("2026-12-08T09:03:00Z"),
+        es[5].at,
+        t("2026-12-08T10:20:00Z"),
         "the closing message's own time"
     );
 }
 
 #[test]
-fn a_codex_rollout_gives_what_you_typed_and_each_turns_closing_message() {
+fn a_codex_rollout_gives_what_you_typed_and_no_question_once_you_answered() {
     let es = read("codex");
     assert_eq!(
         said(&es),
         vec![
             (true, "Check why the checkout test fails.".into()),
-            (
-                false,
-                "The test fails because the price is rounded twice. I can fix the rounding in \
-                 cart.rs or change the test. Do you approve changing cart.rs?"
-                    .into()
-            ),
+            (false, String::new()),
             (
                 true,
                 "Yes, change cart.rs. The staging header is Authorization: Bearer eyJinvented.payload.signature0000".into()
             ),
-            (
-                false,
-                "Fixed the double rounding in cart.rs; the checkout test passes.".into()
-            ),
+            (false, String::new()),
         ]
     );
+    assert_eq!(withdrawn(&es), vec![false, true, false, true]);
     let all = all_text(&es);
     for never in [
         "never imported",
@@ -177,6 +188,9 @@ fn a_codex_rollout_gives_what_you_typed_and_each_turns_closing_message() {
         "environment_context",
         "cargo test",
         "FAILED",
+        "rounded twice",
+        "Do you approve",
+        "Fixed the double rounding",
     ] {
         assert!(!all.contains(never), "{never:?} was imported");
     }
@@ -208,15 +222,20 @@ fn a_turn_still_working_has_no_closing_message_yet() {
         import(&path)
     };
     // The agent wrote a line, then called a tool that is still running: what it wrote is
-    // not the turn's closing message.
+    // not the turn's closing message. A read before the call may have kept it as one, so
+    // it is withdrawn.
     let es = up_to("a3");
     assert_eq!(
         said(&es),
-        vec![(
-            true,
-            "Draft the launch page for the kite shop. Use the palette in brand.md.".into()
-        )]
+        vec![
+            (
+                true,
+                "Draft the launch page for the kite shop. Use the palette in brand.md.".into()
+            ),
+            (false, String::new())
+        ]
     );
+    assert!(es[1].deleted);
     // The last turn has only a tool call, its result and an API error so far.
     let es = up_to("a7");
     assert_eq!(es.len(), 5, "{:?}", said(&es));
@@ -277,22 +296,48 @@ fn a_closing_message_that_asks_you_to_decide_or_approve_carries_the_question() {
     let asks: Vec<Option<&str>> = es.iter().map(|e| text(e, "asks")).collect();
     assert_eq!(
         asks,
-        vec![
-            None,
-            None,
-            None,
-            Some("Which one should I use?"),
-            None,
-            Some("Should I deploy it to staging now, or wait for Maya's review?"),
-        ],
-        "a question inside a code block is not the one asked"
+        vec![None, None, None, None, None, Some(DEPLOY)],
+        "the question you answered is no longer asked"
     );
+    // Cut after the closing message that asks which store to use: that question is the one
+    // the session waits on, not the one inside its code block.
+    let whole = fs::read_to_string(fixture("sessions/claude-code.jsonl")).unwrap();
+    let cut: Vec<&str> = whole
+        .lines()
+        .take_while(|l| !l.contains("\"uuid\": \"u8\""))
+        .collect();
+    let path = scratch("asks-in-code").join("cut.jsonl");
+    fs::write(&path, cut.join("\n") + "\n").unwrap();
+    let es = import(&path);
+    let last = es.last().unwrap();
+    assert_eq!(text(last, "asks"), Some("Which one should I use?"));
+    assert_eq!(text(last, "body_text"), Some("Which one should I use?"));
     let codex = read("codex");
-    assert_eq!(
-        text(&codex[1], "asks"),
-        Some("Do you approve changing cart.rs?")
-    );
-    assert_eq!(text(&codex[3], "asks"), None);
+    assert!(codex.iter().all(|e| text(e, "asks").is_none()));
+}
+
+/// Two sessions can end on the same words in the same minute, as two agents finishing at
+/// once ask "Want me to commit this?". Each keeps its own question.
+#[test]
+fn two_sessions_asking_the_same_words_at_once_keep_a_question_each() {
+    let dir = scratch("same-words");
+    let whole = fs::read_to_string(fixture("sessions/claude-code.jsonl")).unwrap();
+    let ids: Vec<_> = ["c1a0", "c1a9"]
+        .iter()
+        .map(|session| {
+            let path = dir.join(format!("{session}.jsonl"));
+            fs::write(
+                &path,
+                whole.replace("00000000c1a0", &format!("00000000{session}")),
+            )
+            .unwrap();
+            let es = import(&path);
+            let last = es.last().unwrap();
+            assert_eq!(text(last, "asks"), Some(DEPLOY));
+            (last.id.clone(), last.content_key.clone())
+        })
+        .collect();
+    assert_ne!(ids[0], ids[1]);
 }
 
 #[test]
@@ -342,6 +387,7 @@ const SIGN_UPS: &str = "Where should sign-ups go?\nPick a colour for the button"
 
 /// Sentences 1 and 2: the question is the agent's message, its words are what it asks,
 /// and your answer is yours, marked as a decision. Nothing else of the call is imported.
+/// Of the agent's words only the question it still waits on is kept (#274).
 #[test]
 fn a_question_asked_through_claude_codes_tool_is_kept_with_your_answer() {
     let es = read("claude-code-question");
@@ -349,11 +395,15 @@ fn a_question_asked_through_claude_codes_tool_is_kept_with_your_answer() {
         turns(&es),
         vec![
             (true, "Plan the picnic page for the kite shop.", None, false),
-            (false, PHOTO, Some(PHOTO), false),
+            // Answered: no longer asked.
+            (false, "", None, false),
             (true, "The red kite", None, true),
-            (false, "The page now opens with the red kite.", None, false),
+            (false, "", None, false),
             (true, "Now the sign-up page.", None, false),
-            // The last turn waits on this: the text before it is no closing message.
+            // The text before the call is no closing message: a read before the call may
+            // have kept it as one, so it is withdrawn.
+            (false, "", None, false),
+            // The last turn waits on this.
             (
                 false,
                 SIGN_UPS,
@@ -362,8 +412,19 @@ fn a_question_asked_through_claude_codes_tool_is_kept_with_your_answer() {
             ),
         ]
     );
+    assert_eq!(
+        withdrawn(&es),
+        vec![false, true, false, true, false, true, false]
+    );
     let all = all_text(&es);
-    for never in ["never imported", "The beach", "Teal", "Two photos"] {
+    for never in [
+        "never imported",
+        "The beach",
+        "Teal",
+        "Two photos",
+        PHOTO,
+        "The page now opens",
+    ] {
         assert!(!all.contains(never), "{never:?} was imported");
     }
 }
@@ -393,9 +454,10 @@ fn your_answers_to_several_questions_are_one_decision() {
     }});
     for result in [answers, serde_json::Value::Null] {
         let es = followed_by("claude-code-question", &[claude_result(result, text)]);
-        assert_eq!(es.len(), 7, "{:?}", said(&es));
+        assert_eq!(es.len(), 8, "{:?}", said(&es));
+        assert!(es[6].deleted, "the question you answered is withdrawn");
         assert_eq!(
-            turns(&es)[6],
+            turns(&es)[7],
             (
                 true,
                 "Where should sign-ups go? The mail list\nPick a colour for the button Teal",
@@ -403,7 +465,7 @@ fn your_answers_to_several_questions_are_one_decision() {
                 true
             )
         );
-        assert_eq!(es[6].at, t("2026-12-10T12:00:00Z"));
+        assert_eq!(es[7].at, t("2026-12-10T12:00:00Z"));
     }
 }
 
@@ -416,18 +478,25 @@ fn a_question_turned_away_is_no_longer_asked() {
         "claude-code-question",
         &[claude_result(serde_json::json!(away), away)],
     );
-    let (withdrawn, kept) = es.split_last().unwrap();
-    assert_eq!(kept.len(), 5, "{:?}", said(&es));
-    assert!(kept.iter().all(|e| !e.deleted));
-    assert_eq!(text(&kept[4], "body_text"), Some("Now the sign-up page."));
-    assert!(withdrawn.deleted);
-    assert_eq!(text(withdrawn, "body_text"), Some(""));
-    assert_eq!(text(withdrawn, "asks"), None);
+    let (yours, agents): (Vec<&Event>, Vec<&Event>) = es
+        .iter()
+        .partition(|e| e.fields.get("is_from_self") == Some(&Value::Bool(true)));
+    assert_eq!(yours.len(), 3, "{:?}", said(&es));
+    assert!(yours.iter().all(|e| !e.deleted));
+    assert_eq!(text(yours[2], "body_text"), Some("Now the sign-up page."));
+    assert_eq!(agents.len(), 4, "{:?}", said(&es));
+    for e in agents {
+        assert!(e.deleted);
+        assert_eq!(text(e, "body_text"), Some(""));
+        assert_eq!(text(e, "asks"), None);
+    }
 }
 
 /// Sentence 4: Codex's two question tools. One goes on working: your answer comes as a
 /// message in the same turn, and a question left open when the turn ends is what the
 /// session still waits on. The other waits for its answer. One marked secret is not read.
+/// The question kept is the record that first asked it, so its age is the question's
+/// (#274); the closing message that still asks it is withdrawn.
 #[test]
 fn a_question_asked_through_codexs_tools_is_kept_with_your_answer() {
     let es = read("codex-question");
@@ -435,26 +504,11 @@ fn a_question_asked_through_codexs_tools_is_kept_with_your_answer() {
         turns(&es),
         vec![
             (true, "Set up the shop's delivery page.", None, false),
-            (
-                false,
-                "Do we deliver on Sundays?",
-                Some("Do we deliver on Sundays?"),
-                false
-            ),
+            (false, "", None, false),
             (true, "Only in December", None, true),
-            (
-                false,
-                "The delivery page offers Sundays in December.",
-                None,
-                false
-            ),
+            (false, "", None, false),
             (true, "Now the returns page.", None, false),
-            (
-                false,
-                "How many days do people have to return a kite?",
-                Some("How many days do people have to return a kite?"),
-                false
-            ),
+            (false, "", None, false),
             (true, "30 days", None, true),
             (
                 false,
@@ -462,13 +516,12 @@ fn a_question_asked_through_codexs_tools_is_kept_with_your_answer() {
                 Some("Who pays the return postage?"),
                 false
             ),
-            (
-                false,
-                "The returns page is ready but for the postage line.",
-                Some("Who pays the return postage?"),
-                false
-            ),
+            (false, "", None, false),
         ]
+    );
+    assert_eq!(
+        withdrawn(&es),
+        vec![false, true, false, true, false, true, false, false, true]
     );
     let all = all_text(&es);
     for never in [
@@ -478,6 +531,10 @@ fn a_question_asked_through_codexs_tools_is_kept_with_your_answer() {
         "test shop",
         "send_user_message_question_reply",
         "accepted",
+        "Do we deliver on Sundays?",
+        "The delivery page offers",
+        "How many days",
+        "The returns page is ready",
     ] {
         assert!(!all.contains(never), "{never:?} was imported");
     }
@@ -633,4 +690,43 @@ fn a_project_folder_must_be_a_full_path() {
     assert!(config.validate().is_err());
     config.container = KITE.into();
     assert!(config.validate().is_ok());
+}
+
+/// Issue #274, sentence 3: a source that read sessions before kept every closing message of
+/// the agent. Its cursor holds the time alone, so its next read opens every log once more:
+/// what the agent said other than the question waited on is withdrawn.
+#[test]
+fn a_cursor_from_before_reads_every_log_once_more() {
+    let home = home("before");
+    let now = t("2026-12-10T12:00:00Z");
+    let page = Reader::new(sessions(&home, KITE), &Http, now)
+        .read(&begin())
+        .unwrap();
+    assert!(
+        page.next.position.starts_with("2:"),
+        "{}",
+        page.next.position
+    );
+    // The logs last changed 1,000 seconds after the epoch: a cursor written then.
+    let before = Cursor {
+        position: (1_000u128 * 1_000_000_000).to_string(),
+        ..begin()
+    };
+    let again = Reader::new(sessions(&home, KITE), &Http, now)
+        .read(&before)
+        .unwrap();
+    assert_eq!(again.events.len(), 10, "{:?}", said(&again.events));
+    assert_eq!(
+        again.events.iter().filter(|e| e.deleted).count(),
+        4,
+        "two of each agent"
+    );
+    let next = Reader::new(sessions(&home, KITE), &Http, now)
+        .read(&again.next)
+        .unwrap();
+    assert!(
+        next.events.is_empty(),
+        "only once: {:?}",
+        said(&next.events)
+    );
 }

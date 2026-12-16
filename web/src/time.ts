@@ -28,6 +28,18 @@ export const day = (at: At) => write(at, {});
 /** The day with its year, for words that are kept and read in a later year. */
 export const datedDay = (at: At) => write(at, { year: true });
 
+/** How long ago, such as `just now`, `4 min ago`, `3 h ago` or `6 days ago`, in the words
+ * the terminal uses (`format::ago`). */
+export function ago(at: At, now = Date.now()) {
+  const s = Math.floor((now - new Date(at).getTime()) / 1000);
+  if (!Number.isFinite(s)) return at;
+  if (s < 60) return "just now";
+  if (s < 3_600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.floor(s / 3_600)} h ago`;
+  if (s < 2 * 86_400) return "1 day ago";
+  return `${Math.floor(s / 86_400)} days ago`;
+}
+
 /** Words and their times as one string, where a screen takes text and no elements. */
 export const plain = (line: Line) =>
   typeof line === "string"

@@ -111,7 +111,7 @@ async function capture(page: Page, name: string) {
       await expect(page.locator(".tl .glyph").last()).toBeVisible();
       await expect(page.locator('[data-panel="runs.tree"]')).not.toContainText("people/replied");
     }
-    if (width === 390 && ["today", "compare", "taken", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft"].includes(name)) await shot("phone");
+    if (width === 390 && ["today", "compare", "taken", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft", "guess", "guesses"].includes(name)) await shot("phone");
   }
   await page.setViewportSize(desktop);
 }
@@ -236,6 +236,8 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await capture(page, "today");
   await link(page, "Compare choices").first().click();
   await expect(page.locator("main")).toContainText("80% interval", { timeout: 180000 });
+  // Issue 257: with "Score my own guesses too" off, the default, Compare asks nothing first.
+  await expect(page.getByRole("group", { name: /how likely do you think/i })).toHaveCount(0);
   const gap = page.locator(".comparison-gap").first();
   await expect(gap.locator(".tag")).toHaveText("Untested", { timeout: 180000 });
   // Before a click scrolls the page: the action is on the first screen.
@@ -359,6 +361,42 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
     data: { step: 2, job: run.searchParams.get("job") },
   });
   expect(denied.status()).toBe(400);
+});
+test("with the Ledger's switch on, Compare asks your guess before it shows any share", async ({ page, change }) => {
+  void change;
+  await page.goto(new URL("/ledger", page.url()).href);
+  const on = page.getByRole("switch", { name: "Score my own guesses too" });
+  await expect(on).not.toBeChecked();
+  await on.check();
+  await expect(on).toBeChecked();
+  await capture(page, "guesses");
+  await link(page, "Today").first().click();
+  await button(page, "Describe a situation").click();
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Sort it").click();
+  await button(page, "Confirm and save").click();
+  await link(page, "Compare choices").first().click();
+  const outcomes = page.locator('[data-panel="compare.outcomes"]');
+  const asked = page.getByRole("group", { name: /how likely do you think/i });
+  await expect(asked).toContainText(/reply within two days/i, { timeout: 180000 });
+  await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
+  // Nothing that carries a share is on the page until you answer.
+  await expect(page.locator("main")).not.toContainText(/80% interval|\d+%|starting reply chance/);
+  await expect(button(page, "Skip")).toBeVisible();
+  await capture(page, "guess");
+  await button(page, "Likely").click();
+  await expect(outcomes).toContainText("80% interval");
+  await expect(asked).toHaveCount(0);
+  await expect(outcomes).toContainText("Your guess before the runs");
+  await expect(outcomes).toContainText("Likely · 70%");
+  // Saved before the shares appeared, and it cannot be changed.
+  const [, , situation] = new URL(page.url()).pathname.split("/");
+  const again = await page.request.post(new URL("/situations/" + situation + "/guess", page.url()).href, {
+    data: { answer: "very_likely" },
+  });
+  expect(again.status()).toBe(409);
+  await page.reload();
+  await expect(outcomes).toContainText("Likely · 70%");
 });
 test("World reviews recalled statements as drafts before use", async ({ page, change }) => {
   void change;

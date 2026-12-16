@@ -364,6 +364,8 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
         }
         let now = shared.now();
         let cards = with_advisor(shared, |a| a.cards(now))?;
+        // #257: a card holds back the shares while your own guess is owed.
+        let cards = crate::guesses::cards(shared, cards).map_err(error)?;
         Ok(Json(serde_json::json!({
             "synced": synced,
             "raised": passed.raised,
@@ -384,6 +386,7 @@ async fn list(State(shared): State<Shared>) -> Response {
         }
         let now = shared.now();
         let cards = with_advisor(shared, |a| a.cards(now))?;
+        let cards = crate::guesses::cards(shared, cards).map_err(error)?;
         Ok(Json(serde_json::json!({ "situations": cards })).into_response())
     })
     .await
@@ -397,6 +400,7 @@ async fn one(State(shared): State<Shared>, Path(id): Path<String>) -> Response {
         }
         let now = shared.now();
         let card = with_advisor(shared, |a| a.card(&id, now))?;
+        let card = crate::guesses::card(shared, &mut None, card).map_err(error)?;
         Ok(Json(card).into_response())
     })
     .await
@@ -484,6 +488,7 @@ async fn weigh(State(shared): State<Shared>, Path(id): Path<String>, request: Re
             play(shared, vec![job]);
         }
         let card = with_advisor(shared, |a| a.card(&id, now))?;
+        let card = crate::guesses::card(shared, &mut None, card).map_err(error)?;
         Ok(Json(card).into_response())
     })
     .await

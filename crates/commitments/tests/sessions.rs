@@ -196,3 +196,91 @@ fn session_records_are_not_read_for_promises() {
         events.len()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Issue #274, sentence 2: a session waiting for your answer is listed under "You owe"
+
+fn utc() -> scoring::calendar::WorkingHours {
+    scoring::calendar::WorkingHours::office(jiff::tz::TimeZone::UTC)
+}
+
+/// A transcript read by the importer and stored at `now`, but for the records already
+/// stored: a later read of the same log hands over the earlier records again.
+fn read_again(c: &Commitments<'_>, path: &Path, now: Time) {
+    let events = FileSource::new(SourceId::new("sessions"), path, Format::AgentSession, now)
+        .with_options(Options {
+            me: vec![YOU.into()],
+            ..Options::default()
+        })
+        .import()
+        .unwrap_or_else(|r| panic!("{r}"))
+        .events;
+    for e in &events {
+        let held: bool = c
+            .db()
+            .read_sql(|q| {
+                q.query_row(
+                    "SELECT count(*) > 0 FROM observed WHERE id = ?1",
+                    [e.id.as_str()],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        if !held {
+            put(c.db(), e, now);
+        }
+    }
+}
+
+#[test]
+fn a_session_that_ends_on_its_question_is_listed_until_you_answer_it() {
+    let folder = Folder::new("session-waiting");
+    let c = folder.commitments();
+    session(&c, t("2026-12-08T10:21:00Z"));
+    // The Codex session asked once, and you answered: it waits on nothing.
+    read_again(&c, &fixture("codex.jsonl"), t("2026-12-09T16:36:00Z"));
+
+    let lists = c.lists(&utc(), t("2026-12-09T17:00:00Z")).unwrap();
+    let [waiting] = &lists.waiting_sessions[..] else {
+        panic!("one session waits: {:?}", lists.waiting_sessions)
+    };
+    assert_eq!(
+        waiting.name,
+        "Claude Code session “Kite launch page” in kite"
+    );
+    assert_eq!(
+        waiting.question,
+        "Should I deploy it to staging now, or wait for Maya's review?"
+    );
+    assert_eq!(waiting.asked_at, t("2026-12-08T10:20:00Z"), "its age");
+    assert_eq!(
+        waiting.thread,
+        "claude-code:5f0c1d2e-0000-4000-8000-00000000c1a0"
+    );
+    assert!(lists.you_owe.is_empty(), "no item is stored for it");
+
+    // You answer in the session.
+    let dir = std::env::temp_dir().join(format!("session-waiting-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut log = std::fs::read_to_string(fixture("claude-code.jsonl")).unwrap();
+    log.push_str(
+        &serde_json::json!({
+            "type": "user", "uuid": "u11", "timestamp": "2026-12-09T21:00:00.000Z",
+            "sessionId": "5f0c1d2e-0000-4000-8000-00000000c1a0",
+            "cwd": "/home/sam/projects/kite", "isSidechain": false,
+            "origin": {"kind": "human"},
+            "message": {"role": "user", "content": "Wait for Maya's review."}
+        })
+        .to_string(),
+    );
+    log.push('\n');
+    let answered = dir.join("answered.jsonl");
+    std::fs::write(&answered, log).unwrap();
+    read_again(&c, &answered, t("2026-12-09T21:01:00Z"));
+    let lists = c.lists(&utc(), t("2026-12-09T21:05:00Z")).unwrap();
+    assert!(
+        lists.waiting_sessions.is_empty(),
+        "answered: {:?}",
+        lists.waiting_sessions
+    );
+}

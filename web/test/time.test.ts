@@ -1,7 +1,7 @@
 // #201: a screen writes every time through one formatter, in the reader's zone.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { howKnown } from "../src/screens/Connections";
-import { date, datedDay, day } from "../src/time";
+import { ago, date, datedDay, day } from "../src/time";
 
 beforeEach(() => {
   vi.stubEnv("TZ", "America/Los_Angeles");
@@ -40,4 +40,14 @@ it("keeps the day you gave a link, and writes when a record or a draft came in t
   expect(howKnown({ known: "confirmed", since: "2026-11-01T00:00:00Z" })).toBe("Confirmed by you · since 1 Nov");
   expect(howKnown({ known: "observed", since: "2026-12-15T04:30:00Z" })).toBe("Seen in records, not confirmed as a relation · since 14 Dec");
   expect(howKnown({ known: "assumed", since: "2026-12-15T04:30:00Z" })).toBe("Assumed, not confirmed · drafted 14 Dec");
+});
+
+// #274: how long a session has waited for your answer, in the terminal's words.
+it("says how long ago, as the terminal does", () => {
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  expect(ago("2026-12-20T11:59:30Z", now)).toBe("just now");
+  expect(ago("2026-12-20T11:56:00Z", now)).toBe("4 min ago");
+  expect(ago("2026-12-20T09:00:00Z", now)).toBe("3 h ago");
+  expect(ago("2026-12-19T09:00:00Z", now)).toBe("1 day ago");
+  expect(ago("2026-12-14T12:00:00Z", now)).toBe("6 days ago");
 });

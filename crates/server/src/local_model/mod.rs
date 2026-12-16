@@ -2,6 +2,7 @@
 //! Records and the substantially more expensive fidelity evaluation each
 //! require their own explicit opt-in. Nothing here launches a model server.
 mod history;
+pub mod setup;
 
 use crate::remember::Door;
 use advisor::rehearse::{self, Voice};
@@ -10,11 +11,11 @@ use gateway::{Content, EndpointSettings, Gateway, Price, Registry, Request, Sett
 use kernel::nouns::{EntityId, Time};
 use learn::fidelity::{self, Inputs, Setup};
 use memory::{Memory, persona::Situation};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use store::Db;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     port: std::num::NonZeroU16,
@@ -35,13 +36,18 @@ impl Config {
         };
         let config: Self = serde_json::from_slice(&bytes)
             .map_err(|_| "Check the model name and local port in local-model.json")?;
-        if config.model.trim().is_empty()
-            || config.model.len() > 200
-            || (config.evaluate_voice && !config.allow_records)
+        config.checked().map(Some)
+    }
+
+    /// The rules a configuration meets, whether written by hand or from Sources.
+    fn checked(self) -> Result<Self, String> {
+        if self.model.trim().is_empty()
+            || self.model.len() > 200
+            || (self.evaluate_voice && !self.allow_records)
         {
             return Err("Specify a local model. Voice evaluation requires record access.".into());
         }
-        Ok(Some(config))
+        Ok(self)
     }
 
     fn settings(&self) -> Settings {

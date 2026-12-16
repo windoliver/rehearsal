@@ -56,6 +56,7 @@ pub mod events;
 pub mod fidelity_routes;
 pub mod folder;
 mod guard;
+pub mod guesses;
 pub mod inbox_routes;
 pub mod ingest_routes;
 pub mod intake_routes;

@@ -7,9 +7,11 @@ use forms::voice::{NORMAL_TIERS, NORMAL_WORDINGS, VOICE, WIDER_TIERS, WORDINGS};
 use gateway::Tier;
 use kernel::engine::{Frame, World};
 use kernel::ledger::{BehaviourKey, SetupKey};
-use kernel::nouns::{BehaviourId, Choice, ChoiceTemplateId, QuestionTemplateId, Time, Value};
-use kernel::questions::{AnswerShape, Question};
-use kernel::schema::{AssumedRange, Grounding};
+use kernel::nouns::{
+    BehaviourId, Change, Choice, ChoiceTemplateId, Inject, QuestionTemplateId, Time, Value,
+};
+use kernel::questions::{AnswerShape, Predicate, Question};
+use kernel::schema::{AssumedRange, Grounding, Target};
 use serde::{Deserialize, Serialize};
 
 use super::{Ask, Error, Lead};
@@ -98,6 +100,39 @@ impl Timing {
     }
 }
 
+/// An outcome one stated chance alone decides (#267), worked out from what you stated
+/// when the run set was planned, so it is the same for every seed. The question reads
+/// only the event of one assumed stated range that states a chance, played for the
+/// choice's subject; nothing in a run triggers it but the choice, which puts in one
+/// trigger or none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stated {
+    pub choice: usize,
+    pub question: QuestionTemplateId,
+    /// The outcome its event settles, and the one when none comes in the window.
+    pub hit: String,
+    pub miss: String,
+    /// The share of runs its event follows the choice at all: none when the choice puts
+    /// in nothing it answers.
+    pub follows: f64,
+    /// The share of those events inside the question's window.
+    pub inside: f64,
+}
+
+impl Stated {
+    /// The figure for one outcome of the question.
+    pub fn share(&self, outcome: &str) -> f64 {
+        let hit = self.follows * self.inside;
+        if outcome == self.hit {
+            hit
+        } else if outcome == self.miss {
+            1.0 - hit
+        } else {
+            0.0
+        }
+    }
+}
+
 /// A run set, planned.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
@@ -122,6 +157,10 @@ pub struct Plan {
     // A saved comparison must never borrow a newer estimate from a live card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<Timing>,
+    /// The outcomes of the base world one stated chance alone decides. Older plans have
+    /// none, and keep their shares of runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stated: Vec<Stated>,
     /// Wordings of the voice prompt, and the model tiers, each run draws from.
     pub wordings: usize,
     pub tiers: Vec<Tier>,
@@ -275,7 +314,7 @@ impl Plan {
             .flat_map(|k| &k.behaviours);
         let (weakest, subject_input) = weakest(world, behaviours, subject, estimate)
             .map_or((None, None), |(w, attr)| (Some(w), attr));
-        Ok(Plan {
+        let mut plan = Plan {
             frame: Frame {
                 as_of: ask.as_of,
                 recorded_at: now,
@@ -294,9 +333,20 @@ impl Plan {
                 .and_then(|input| Timing::for_subject(world, ask, input)),
             weakest,
             subject_input,
+            stated: Vec::new(),
             wordings,
             tiers,
-        })
+        };
+        plan.stated = stated(world, &plan);
+        Ok(plan)
+    }
+
+    /// The figure for question `template` of choice `i`, when one stated chance alone
+    /// decides it.
+    pub fn stated(&self, i: usize, template: &QuestionTemplateId) -> Option<&Stated> {
+        self.stated
+            .iter()
+            .find(|s| s.choice == i && s.question == *template)
     }
 
     /// The world a variant plays in.
@@ -490,4 +540,105 @@ fn weakest<'k>(
                 .total_cmp(&b.sure)
                 .then_with(|| a.behaviour.cmp(&b.behaviour))
         })
+}
+
+/// Each outcome of the base world one stated chance alone decides (#267). Candidates each
+/// play at their own record's rate, a measured one, so none of theirs is.
+fn stated(world: &World, plan: &Plan) -> Vec<Stated> {
+    if !plan.ask.candidates.is_empty() {
+        return Vec::new();
+    }
+    let world = plan.world(world, Variant::Base);
+    let mut out = Vec::new();
+    for (i, (choice, questions)) in plan.choices.iter().zip(&plan.questions).enumerate() {
+        for question in questions {
+            if let Some(mut s) = stated_one(&world, &plan.frame, choice, question) {
+                s.choice = i;
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// One question of one choice, when one stated chance alone decides it: the question
+/// reads only the event of one assumed stated range that states a chance, for the
+/// subject; the behaviour does not pick up the history; and the choice puts in one of
+/// its triggers or none. Every number it reads is written in it or stated on the
+/// subject's card.
+fn stated_one(
+    world: &World,
+    frame: &Frame,
+    choice: &Choice,
+    question: &Question,
+) -> Option<Stated> {
+    let AnswerShape::Outcomes(names) = &question.answer else {
+        return None;
+    };
+    let setup = SetupKey::for_template(&world.schema, &question.template, &[], None, None).ok()?;
+    let [only] = &setup.behaviours[..] else {
+        return None;
+    };
+    let def = world.schema.behaviours.get(&only.behaviour)?;
+    let subject = world.entities.get(&choice.subject)?;
+    let Target::Event(event) = &def.governs else {
+        return None;
+    };
+    if def.grounding != Grounding::Assumed
+        || def.kind != subject.kind
+        || def.resumes
+        || !def.params.contains_key("chance")
+        || question.void_if.iter().any(|v| v.event == *event)
+        || question.due > frame.horizon
+    {
+        return None;
+    }
+    let (hit, miss) = match question.settle.as_ref()? {
+        Predicate::EventBy { event: read } if read == event => ("yes".to_owned(), "no".to_owned()),
+        Predicate::FirstOf { events, otherwise } => {
+            let (name, _) = events.iter().find(|(_, read)| *read == event)?;
+            (name.clone(), otherwise.clone())
+        }
+        _ => return None,
+    };
+    if !names.contains(&hit) || !names.contains(&miss) {
+        return None;
+    }
+    let triggers: Vec<&Inject> = match &choice.change {
+        Change::Inject(injects) => injects
+            .iter()
+            .filter(|i| def.on.contains(&i.event))
+            .collect(),
+        Change::Nothing | Change::Set(_) => Vec::new(),
+    };
+    let (follows, inside) = match triggers[..] {
+        [] => (0.0, 1.0),
+        [trigger] => {
+            let kind = world.schema.kinds.get(&def.kind)?;
+            let mut params = def.params.clone();
+            for value in params.values_mut() {
+                // An attribute of the subject's card that no record changes.
+                let Value::Text(name) = &*value else { continue };
+                let card_only = kind
+                    .attributes
+                    .get(name.as_str())
+                    .is_some_and(|a| a.observer.is_none());
+                if card_only && def.reads.contains(name) {
+                    *value = subject.stated.get(name.as_str())?.clone();
+                }
+            }
+            let at = frame.as_of.plus(trigger.after);
+            let w = forms::assumed::worked_out(def, &params, at, question.opened, question.due)?;
+            (w.follows, w.inside)
+        }
+        _ => return None,
+    };
+    Some(Stated {
+        choice: 0,
+        question: question.template.clone(),
+        hit,
+        miss,
+        follows,
+        inside,
+    })
 }

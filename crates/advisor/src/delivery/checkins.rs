@@ -12,10 +12,10 @@
 //! - a pack's trigger that raises a check-in, one open check-in per trigger and subject;
 //! - before a meeting on your calendar, in the batch before it starts: what is open with
 //!   each person in it ([`super::meetings`], #136).
-//! - a coding-agent session whose last turn asks you to decide or approve, in its closing
-//!   message or through its question tool (#236), and has waited past [`SESSION_WAITS`]
-//!   (issue 135): one check-in per question, which quotes it and
-//!   names the session. You answer in the session; that closes it.
+//!
+//! A coding-agent session waiting for your answer raised a check-in until #274; it is now
+//! listed under "You owe" instead, so that it is said once. A session check-in still open
+//! from then is closed.
 //!
 //! When no record can show a result, a check-in asks one question with fixed answers.
 //! Your answer is stored as an observed event from "you, in the app"; an answer about a
@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use super::meetings::Meeting;
 use super::sittings::Calendar;
-use super::{Delivery, SESSION_WAITS, UNANSWERED_AFTER, clock, tables};
+use super::{Delivery, UNANSWERED_AFTER, clock, tables};
 use crate::situations::{APP_SOURCE, Advisor, Error, Result};
 use crate::triggers::{self, Fired, Raises, Template};
 
@@ -56,7 +56,7 @@ pub enum CheckInKind {
     Plan,
     Trigger,
     BeforeMeeting,
-    /// A coding-agent session waiting on you.
+    /// A coding-agent session waiting on you, raised until #274: one still open is closed.
     Session,
 }
 
@@ -313,7 +313,6 @@ impl Delivery<'_> {
         let calendar = Calendar::read(self.db(), &events, now, &self.config().zone)?;
         self.before_meeting(advisor, &calendar, &events, now, moved)?;
         self.trigger_check_ins(templates, &events, read_to, now, moved)?;
-        self.waiting_sessions(&events, now, moved)?;
         self.close_check_ins(
             advisor, templates, &ledger, &calendar, &events, read_to, now, moved,
         )
@@ -643,33 +642,6 @@ impl Delivery<'_> {
         Ok(())
     }
 
-    /// A coding-agent session waiting on you: its latest record is the agent's closing
-    /// message, the importer found a question in it (`asks`), and nothing has come in the
-    /// session for [`SESSION_WAITS`]. One check-in per question, however many records of
-    /// the session ask it.
-    fn waiting_sessions(&self, events: &[Event], now: Time, moved: &mut Moved) -> Result<()> {
-        for e in sessions(events).into_values() {
-            let Some(question) = text(e, "asks") else {
-                continue;
-            };
-            if from_self(e) || now < e.at.plus(SESSION_WAITS) {
-                continue;
-            }
-            let asked = first_asked(events, e);
-            let key = format!("session:{}", asked.id);
-            if tables::has_key(self.db(), &key)? {
-                continue;
-            }
-            let said = format!("{} is waiting for you: “{question}”", session_name(e));
-            let due = now.plus(UNANSWERED_AFTER);
-            let mut c = CheckIn::new(key, CheckInKind::Session, said, now, due, now);
-            c.raised_by = Some(asked.id.clone());
-            c.raised_by_at = Some(asked.at);
-            self.fire(c, moved)?;
-        }
-        Ok(())
-    }
-
     /// A firing already has its check-in: one was raised from the same record; one for
     /// the same trigger and subject is still open; or one was raised from a later
     /// record. As first worded, only the same record counted.
@@ -742,21 +714,7 @@ impl Delivery<'_> {
                     moved.closed.push(c.id.clone());
                 }
                 CheckInKind::Session => {
-                    let latest = c.raised_by.as_ref().and_then(|asked| {
-                        let thread = events
-                            .iter()
-                            .find(|e| &e.id == asked)
-                            .and_then(|e| text(e, "thread_id"))?;
-                        let latest = sessions(events).remove(thread)?;
-                        Some(first_asked(events, latest).id.clone())
-                    });
-                    if latest.as_ref() != c.raised_by.as_ref() {
-                        c.close(CheckInState::Closed, "closed by itself", now);
-                    } else if now >= c.due {
-                        c.close(CheckInState::Closed, "its date came", now);
-                    } else {
-                        continue;
-                    }
+                    c.close(CheckInState::Closed, "listed under You owe", now);
                     moved.closed.push(c.id.clone());
                 }
                 CheckInKind::BeforeDate => {
@@ -983,86 +941,6 @@ impl Delivery<'_> {
         self.db().append(LogId::Ledger, now, &rows, None)?;
         Ok(())
     }
-}
-
-// ---------------------------------------------------------------------------
-// Coding-agent sessions. Their records come from the session importer of `sources`,
-// which marks each with the `agent` it was with and, on a closing message that asks you
-// to decide or approve or a question asked through the agent's question tool (#236), the
-// question in `asks`.
-
-fn text<'e>(e: &'e Event, name: &str) -> Option<&'e str> {
-    e.fields
-        .get(name)
-        .and_then(Value::as_text)
-        .filter(|t| !t.is_empty())
-}
-
-fn from_self(e: &Event) -> bool {
-    e.fields.get("is_from_self") == Some(&Value::Bool(true))
-}
-
-/// The latest current record of each coding-agent session, by its thread.
-fn sessions(events: &[Event]) -> BTreeMap<&str, &Event> {
-    let mut latest: BTreeMap<&str, &Event> = BTreeMap::new();
-    for e in events {
-        if e.deleted || e.kind.as_str() != "message" || text(e, "agent").is_none() {
-            continue;
-        }
-        let Some(thread) = text(e, "thread_id") else {
-            continue;
-        };
-        if latest.get(thread).is_none_or(|l| l.at <= e.at) {
-            latest.insert(thread, e);
-        }
-    }
-    latest
-}
-
-/// The record that first asked what `latest`, the latest of its session, asks: the
-/// earliest with that question since you last wrote. An agent that goes on working after
-/// it asks through its question tool closes its turn still asking (#236).
-fn first_asked<'e>(events: &'e [Event], latest: &'e Event) -> &'e Event {
-    let Some(question) = text(latest, "asks") else {
-        return latest;
-    };
-    let session = || {
-        events.iter().filter(|e| {
-            !e.deleted
-                && e.kind.as_str() == "message"
-                && text(e, "agent").is_some()
-                && text(e, "thread_id") == text(latest, "thread_id")
-        })
-    };
-    let wrote = session().filter(|e| from_self(e)).map(|e| e.at).max();
-    session()
-        .filter(|e| !from_self(e) && text(e, "asks") == Some(question))
-        .filter(|e| wrote.is_none_or(|at| e.at > at))
-        .min_by_key(|e| e.at)
-        .unwrap_or(latest)
-}
-
-/// A session by its agent, its title or the start of its id, and its project folder:
-/// "Claude Code session “Kite launch page” in kite".
-fn session_name(e: &Event) -> String {
-    let agent = match text(e, "agent") {
-        Some("claude-code") => "Claude Code",
-        Some("codex") => "Codex",
-        Some(other) => other,
-        None => "Agent",
-    };
-    let named = match text(e, "subject") {
-        Some(title) => format!("“{title}”"),
-        None => text(e, "thread_id")
-            .and_then(|t| t.split(':').nth(1))
-            .map(|id| id.chars().take(8).collect())
-            .unwrap_or_default(),
-    };
-    let project = text(e, "project")
-        .and_then(|p| p.trim_end_matches('/').rsplit('/').next())
-        .map(|p| format!(" in {p}"))
-        .unwrap_or_default();
-    format!("{agent} session {named}{project}")
 }
 
 /// What a forecast said, in a few words: each outcome's share.

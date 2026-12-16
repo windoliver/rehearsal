@@ -117,6 +117,7 @@ fn decision_server() {
             server::judge_routes::routes(),
             server::intake_routes::routes(server::context_items::ContextItems::Absent),
             server::decision::routes::<Voiced>(),
+            server::guesses::routes(),
         ]))
     };
     let mut running = start();

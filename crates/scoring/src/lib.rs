@@ -19,6 +19,8 @@
 //! - [`ledger`]: the views: forecasts, current resolutions after corrections, scores
 //!   beside their three baselines, void rows with their reasons, track records per set-up.
 //! - [`select`]: one active behaviour per governed thing, and tier badges 3 and 4.
+//! - [`guesses`]: your own guesses, scored beside the forecasts they were paired with,
+//!   and never written to the ledger (#257).
 //!
 //! This crate reads only the observed log and the ledger. Simulated and proposed events
 //! are never evidence.
@@ -28,6 +30,7 @@
 pub mod baselines;
 pub mod calendar;
 pub mod calibrate;
+pub mod guesses;
 pub mod ledger;
 mod logs;
 pub mod observe;
