@@ -115,6 +115,7 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     const commit = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/take"));
     await take.getByRole("button", { name: "I’m taking this" }).click();
     expect((await commit).postDataJSON().methods).toHaveLength(1);
+    await take.getByRole("link", { name: "Open Ledger" }).click();
     await expect(page.locator('[data-panel="ledger.forecasts"]')).toContainText(/Maya.*reply within two days/i);
     await capture(page, "policy-ledger", '[data-panel="ledger.forecasts"]');
 

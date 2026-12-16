@@ -174,6 +174,22 @@ pub(super) fn decide(db: &Db, d: &DecisionRow<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+/// A decision taken back (#268): its record and the plans kept with it go, in one
+/// transaction.
+pub(super) fn undecide(db: &Db, situation: &str) -> Result<(), Error> {
+    db.write_sql(|tx| {
+        tx.execute(
+            "DELETE FROM advisor_plans WHERE situation = ?1",
+            [situation],
+        )?;
+        tx.execute(
+            "DELETE FROM advisor_decisions WHERE situation = ?1",
+            [situation],
+        )
+    })?;
+    Ok(())
+}
+
 /// Every decision: situation, choice (none for something not listed), how it was taken,
 /// the record that showed it, what was shown, the forecasts committed, the beliefs the
 /// choices passed over cited, and when.

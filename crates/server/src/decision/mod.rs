@@ -264,12 +264,20 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         let a = advisor(s, &w)?;
         let card = a.card(&id, now)?;
         let sit = &card.situation;
+        let checks_back = match sit.taken {
+            Some(_) => checks_back(s.db(), &sit.committed)?,
+            None => None,
+        };
         let mut data = json!({"id":id,"settings":settings(s),"text":sit.text,"subject":sit.subject,
             "canRehearse":is_person(&w,&sit.subject),
             // A person and a team can stand in one ask. Only a person can be rehearsed with.
             "rehearsable":sit.choices.iter().filter(|c| is_person(&w,c.subject(&sit.subject)))
                 .map(|c| &c.choice).collect::<Vec<_>>(),
-            "taken":sit.taken.as_ref().map(|t| json!({"choice":t.choice,"by":t.by})),
+            // What the screen confirms after a choice is taken (#268): the forecasts
+            // recorded, when the app checks back, and until when Undo is offered.
+            "taken":sit.taken.as_ref().map(|t| json!({"choice":t.choice,"by":t.by,
+                "forecasts":sit.committed.len(),"checksBack":checks_back,
+                "undoUntil":situations::undo_until(sit).filter(|until| now <= *until)})),
             "choices":sit.choices,"open":sit.state.pending() && now<=sit.deadline,
             "record":card.record,"note":sit.note,"methods":methods::applicable(s,&w,sit)?});
         if let Some(job) = &sit.job {
@@ -327,6 +335,28 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         Ok(data)
     })
     .await
+}
+
+/// When the app checks back on a choice taken: the after-choice check-in comes once
+/// every forecast it committed is due. None when it committed none.
+fn checks_back(db: &store::Db, committed: &[kernel::nouns::ForecastId]) -> Result<Option<Time>> {
+    if committed.is_empty() {
+        return Ok(None);
+    }
+    let ids = serde_json::to_string(committed)?;
+    let dues: Vec<String> = db
+        .read_sql(|c| {
+            c.prepare(
+                "SELECT json_extract(question, '$.due') FROM forecasts
+                 WHERE id IN (SELECT value FROM json_each(?1))",
+            )?
+            .query_map([ids], |r| r.get(0))?
+            .collect()
+        })
+        .map_err(|e| anyhow!(e.0))?;
+    let dues = dues.iter().map(|d| Time::parse(d).map_err(|e| anyhow!(e)));
+    dues.collect::<Result<Vec<_>>>()
+        .map(|d| d.into_iter().max())
 }
 
 #[derive(serde::Deserialize)]
