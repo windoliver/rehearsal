@@ -92,6 +92,14 @@ const ABOUT: &[&str] = &[
     "what", "whether", "if", "how", "why", "which", "when", "about", "first", "think",
     "thinks", "opinion", "view", "views", "thoughts", "out", "with",
 ];
+/// Verbs that undo each other: an option led by one is never a choice led by the other.
+const OPPOSITES: &[(&[&str], &[&str])] = &[
+    (
+        &["cut", "drop", "reduce", "trim", "shrink", "remove", "lower"],
+        &["keep", "hold", "retain", "maintain", "add", "raise", "increase"],
+    ),
+    (&["stop", "cancel", "end", "abandon"], &["start", "begin", "continue"]),
+];
 /// Words that stand for the person or the thing, left out of a label.
 const STANDS_FOR: &[&str] = &["him", "them", "it"];
 /// Words that tie a left-out word to the option: "for it", "to him".
@@ -253,6 +261,9 @@ fn matched<'t>(templates: &[&'t ChoiceTemplate], said: &str) -> Option<&'t Choic
     if waits {
         return nothing(templates);
     }
+    if let Some(named) = named(templates, &lower) {
+        return Some(named);
+    }
     if FIND_OUT.contains(&first) && lower[1..].iter().any(|w| ABOUT.contains(&w.as_str())) {
         return ask(templates);
     }
@@ -267,7 +278,32 @@ fn matched<'t>(templates: &[&'t ChoiceTemplate], said: &str) -> Option<&'t Choic
         }
         return best(writes, &lower);
     }
-    best(templates.to_vec(), &lower)
+    let led = |c: &&ChoiceTemplate| c.about.split_whitespace().next().unwrap_or_default().to_owned();
+    best(templates.iter().copied().filter(|c| !opposite(first, &led(c))).collect(), &lower)
+}
+
+/// The choice whose own words name the option: its verb and at least one more word, as
+/// "ask its owner" names "ask its owner where it stands" (issue 275). None when no choice
+/// does, or two do as well.
+fn named<'t>(templates: &[&'t ChoiceTemplate], said: &[String]) -> Option<&'t ChoiceTemplate> {
+    let first = said.first()?;
+    if FILLER.contains(&first.as_str()) {
+        return None;
+    }
+    let verb = stem(first);
+    let theirs = |c: &ChoiceTemplate| content(c.about.split_whitespace());
+    let words = content(said.iter().map(String::as_str));
+    let with_verb = templates.iter().copied().filter(|c| theirs(c).contains(&verb)).collect();
+    best(with_verb, said).filter(|c| words.iter().filter(|w| theirs(c).contains(w)).count() >= 2)
+}
+
+/// Whether two verbs undo each other: cutting scope is never keeping it (issue 275).
+fn opposite(a: &str, b: &str) -> bool {
+    let (a, b) = (bare(a), bare(b));
+    OPPOSITES.iter().any(|(one, other)| {
+        (one.contains(&a.as_str()) && other.contains(&b.as_str()))
+            || (other.contains(&a.as_str()) && one.contains(&b.as_str()))
+    })
 }
 
 /// The one choice whose own words share most with `said`, when one shares any.
