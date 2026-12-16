@@ -7,12 +7,17 @@
 //!   the longer text's words (and at least one word). Every version is kept.
 //! - A use is counted once, when the forecast it was used in settles and is scored:
 //!   helped when it scored better than the person's own past frequency, harmed when worse.
-//! - A lesson that harms more than it helps is retired. It keeps its counts and its
-//!   versions; it is no longer offered and cannot be edited or used.
+//! - A lesson is judged as a guide point is, by [`scoring::ledger::retired`]: once it has
+//!   ten scored uses, it is retired when harmed outnumber helped among ten in a row. Fewer
+//!   are too few to judge. A retired lesson keeps its counts and its versions; it is no
+//!   longer offered and cannot be edited or used.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use kernel::ledger::digest;
 use kernel::nouns::{ForecastId, Time};
-use scoring::ledger::{Ledger, PAST_FREQUENCY};
+use scoring::ledger::{Ledger, PAST_FREQUENCY, retired};
 use store::rusqlite::{OptionalExtension, params};
 
 use crate::{Learn, LearnError, Result};
@@ -57,6 +62,8 @@ pub struct Lesson {
     pub retired: bool,
     pub helped: u32,
     pub harmed: u32,
+    /// Its uses scored so far: helped, harmed and even.
+    pub scored: u32,
     pub at: Time,
     pub retired_at: Option<Time>,
 }
@@ -100,6 +107,7 @@ type LessonRow = (
     String,
     u32,
     u32,
+    u32,
     i64,
     Option<i64>,
 );
@@ -113,13 +121,15 @@ fn lesson_of(r: LessonRow) -> Result<Lesson> {
         retired: r.4 == "retired",
         helped: r.5,
         harmed: r.6,
-        at: Time(r.7),
-        retired_at: r.8.map(Time),
+        scored: r.7,
+        at: Time(r.8),
+        retired_at: r.9.map(Time),
     })
 }
 
-const COLUMNS: &str =
-    "id, version, text, origin, state, helped, harmed, at, retired_at FROM learn_lessons";
+const COLUMNS: &str = "id, version, text, origin, state, helped, harmed,
+    (SELECT count(*) FROM learn_lesson_uses u WHERE u.lesson = l.id AND u.counted IS NOT NULL),
+    at, retired_at FROM learn_lessons l";
 
 impl Learn<'_> {
     /// Add a lesson. Its id is drawn from its text, origin and time.
@@ -157,6 +167,7 @@ impl Learn<'_> {
                     r.get(6)?,
                     r.get(7)?,
                     r.get(8)?,
+                    r.get(9)?,
                 ))
             })
             .optional()
@@ -179,6 +190,7 @@ impl Learn<'_> {
                     r.get(6)?,
                     r.get(7)?,
                     r.get(8)?,
+                    r.get(9)?,
                 ))
             })?
             .collect()
@@ -261,7 +273,7 @@ impl Learn<'_> {
     }
 
     /// Count each use whose forecast has settled and been scored, and retire the lessons
-    /// that now harm more than they help.
+    /// whose last ten scored uses harmed more than they helped.
     pub fn credit(&self, ledger: &Ledger, now: Time) -> Result<Credited> {
         let open: Vec<(String, String)> = self.db.read_sql(|c| {
             let mut q = c.prepare(
@@ -318,11 +330,41 @@ impl Learn<'_> {
                 }
             })?;
         }
-        let retire: Vec<String> = self
-            .lessons()?
+        // Judge each lesson in use as a guide point is judged: its scored uses in the order
+        // they were scored.
+        let judged: Vec<(String, String, String)> = self.db.read_sql(|c| {
+            let mut q = c.prepare(
+                "SELECT u.lesson, u.forecast, u.counted FROM learn_lesson_uses u
+                 JOIN learn_lessons l ON l.id = u.lesson
+                 WHERE l.state = 'active' AND u.counted IS NOT NULL",
+            )?;
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect()
+        })?;
+        let mut uses = BTreeMap::<String, Vec<(Time, String, Ordering)>>::new();
+        for (lesson, forecast, counted) in judged {
+            let id = ForecastId::new(forecast.clone());
+            let Some(score) = ledger
+                .current_before(&id, Time(now.0 + 1))
+                .and_then(|row| ledger.score_of(&row.id))
+            else {
+                continue;
+            };
+            let order = match counted.as_str() {
+                "helped" => Ordering::Less,
+                "harmed" => Ordering::Greater,
+                _ => Ordering::Equal,
+            };
+            uses.entry(lesson)
+                .or_default()
+                .push((score.recorded_at, forecast, order));
+        }
+        let retire: Vec<String> = uses
             .into_iter()
-            .filter(|l| !l.retired && l.harmed > l.helped)
-            .map(|l| l.id)
+            .filter_map(|(lesson, mut uses)| {
+                uses.sort();
+                retired(&uses.iter().map(|u| u.2).collect::<Vec<_>>()).then_some(lesson)
+            })
             .collect();
         for id in &retire {
             self.db.write_sql(|tx| {
