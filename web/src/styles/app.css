@@ -443,6 +443,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .led tr.was td { color: var(--ink-2); }
 .led tr[aria-current] td { background: var(--accent-wash); }
 .led tr[aria-current] td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.led-apart h3 { font: 600 var(--t-sm)/1.3 var(--f-body); margin: 0 0 var(--sp-2); }
+.led-apart .src { margin: 0; }
 .led td small { display: block; font-weight: 400; color: var(--ink-2); font-size: var(--t-s); margin-top: 3px; }
 .res { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
 .res svg { width: 13px; height: 13px; }

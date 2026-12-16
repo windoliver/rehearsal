@@ -382,6 +382,25 @@ impl Store for Db {
     }
 }
 
+impl Db {
+    /// The observed records with these ids, in append order: an indexed read of a few
+    /// records where `read` would read the whole log.
+    pub fn observed_by_id(&self, ids: &[EventId]) -> Result<Vec<Event>, StoreError> {
+        let ids: Vec<&str> = ids.iter().map(EventId::as_str).collect();
+        let ids = serde_json::to_string(&ids).sql()?;
+        let conn = self.lock();
+        Ok(read_events(
+            &conn,
+            "observed",
+            "id IN (SELECT value FROM json_each(?1))",
+            [ids],
+        )?
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect())
+    }
+}
+
 /// Events of one log matching a condition on its columns, in append order, with their
 /// `seq`.
 pub(crate) fn read_events<P: rusqlite::Params>(

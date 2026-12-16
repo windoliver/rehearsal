@@ -14,10 +14,16 @@
 //!   clock predicate), the question to ask, and an expiry.
 //! - For ten minutes a choice you took in the app can be undone, as if it had not been
 //!   taken (#268). After that it stands.
+//! - The nudge settles as the decision closes (#272): the ledger's own settle of its
+//!   predicate, run at once over the situation's events, so the Ledger shows it closed
+//!   when you take or dismiss, not at the next scheduled settle. A choice undone that
+//!   settled it leaves it open again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kernel::api::{LogId, Row, Store, predicate_observers};
+use kernel::api::{
+    Appended, Cursor, Cut, LogId, Row, Rows, Store, StoreError, predicate_observers,
+};
 use kernel::engine::Frame;
 use kernel::ledger::{
     Correction, Forecast, Origin, Resolution, Resolved, SettledBy, SetupKey, digest,
@@ -32,7 +38,7 @@ use super::choices::{self, Drafted, Role};
 use super::gate::{self, Gap, Record};
 use super::{
     APP_READING, APP_SOURCE, Advisor, BY_MESSAGE, By, ENDED, Error, Fc, How, OTHER, Result,
-    Situation, State, TOOK, Taken, UNDO_FOR, tables,
+    Situation, State, TOOK, Taken, UNDO_FOR, nudge, tables,
 };
 use crate::runs::{LeadShown, Runner, Shown};
 
@@ -256,6 +262,7 @@ impl Advisor<'_> {
                 now,
                 now,
             )?;
+            self.reopen_nudge(&mut s, &record, now)?;
         }
         tables::undecide(self.db, &s.id)?;
         s.taken = None;
@@ -368,7 +375,8 @@ impl Advisor<'_> {
         };
         s.closed_at = Some(now);
         self.scored_on_close(s, by != By::Deadline, now)?;
-        self.save(s)
+        self.save(s)?;
+        self.settle_nudge(s, now)
     }
 
     /// A situation ended without a choice of yours.
@@ -411,7 +419,95 @@ impl Advisor<'_> {
             s.note = note;
         }
         self.scored_on_close(s, false, now)?;
-        self.save(s)
+        self.save(s)?;
+        self.settle_nudge(s, now)
+    }
+
+    /// Settle the nudge now, unless a row already does (#272): the kernel's settle of its
+    /// predicate over the situation's events, scored against the three baselines, as the
+    /// scheduled settle writes it. Only the first close answers it, so a later close adds
+    /// nothing. An event dated after `now`, as one taken in the second the situation was
+    /// raised is, waits for the scheduled settle.
+    fn settle_nudge(&self, s: &Situation, now: Time) -> Result<()> {
+        let Some(id) = &s.nudge else {
+            return Ok(());
+        };
+        let ledger = Ledger::read(self.db, now)?;
+        if ledger.current(id).is_some() {
+            return Ok(());
+        }
+        let Some(f) = ledger.forecasts().iter().find(|f| f.id == *id) else {
+            return Ok(());
+        };
+        let part = self.part_of(s, vec![Row::Forecast(f.clone())])?;
+        let baselines = |f: &Forecast| scoring::baselines::three(&ledger, f);
+        kernel::api::settle(&part, now, &*predicate_observers(), &baselines)?;
+        Ok(())
+    }
+
+    /// The nudge as it stood before a choice you undo: when taking it settled the nudge,
+    /// that row is taken back and the same forecast is committed again from now, open. A
+    /// nudge an earlier close settled, such as a dismissal, stays as it is.
+    fn reopen_nudge(&self, s: &mut Situation, took: &EventId, now: Time) -> Result<()> {
+        let Some(id) = s.nudge.clone() else {
+            return Ok(());
+        };
+        let ledger = Ledger::read(self.db, now)?;
+        let Some(stood) = ledger.current(&id).filter(|r| r.cites.contains(took)) else {
+            return Ok(());
+        };
+        let Some(was) = ledger.forecasts().iter().find(|f| f.id == id) else {
+            return Ok(());
+        };
+        let Distribution::Outcomes(p) = &was.distribution else {
+            return Ok(());
+        };
+        let Some(&yes) = p.get("yes") else {
+            return Ok(());
+        };
+        let again = nudge::forecast(was.question.clone(), yes, now);
+        // The tombstone is among the situation's events, so nothing answers it yet.
+        kernel::api::commit(
+            &self.part_of(s, Vec::new())?,
+            &again,
+            &*predicate_observers(),
+        )?;
+        let mut back = Correction {
+            id: String::new(),
+            forecast: id,
+            replaces: stood.id.clone(),
+            found: Resolved::Void(VoidReason::NotTaken),
+            by: SettledBy::You,
+            cites: Vec::new(),
+            as_of: now,
+            recorded_at: now,
+        };
+        back.id = digest(&back);
+        self.db
+            .append(LogId::Ledger, now, &[Row::Correction(back)], None)?;
+        s.nudge = Some(again.id);
+        Ok(())
+    }
+
+    /// A situation's part of the store, as the kernel reads it for the nudge: every
+    /// version of the events about the situation, which the advisor writes numbered, and
+    /// `ledger`'s rows.
+    fn part_of(&self, s: &Situation, ledger: Vec<Row>) -> Result<Part<'_>> {
+        let ids: Vec<EventId> = (1..=s.events)
+            .map(|n| EventId::new(format!("{}-{n:04}", s.id)))
+            .collect();
+        let events = self.db.observed_by_id(&ids)?;
+        Ok(Part {
+            db: self.db,
+            observed: Rows {
+                rows: events.into_iter().map(Row::Event).collect(),
+                watermarks: BTreeMap::new(),
+            },
+            ledger: Rows {
+                rows: ledger,
+                watermarks: BTreeMap::new(),
+            },
+        })
     }
 
     /// As first worded: each close scores the nudge on its own, whether it was scored
@@ -844,4 +940,32 @@ pub fn untested_beliefs(db: &Db, now: Time) -> Result<Vec<BeliefId>> {
         }
     }
     Ok(out.into_iter().collect())
+}
+
+/// One situation's part of the store: reads of the observed log and the ledger give the
+/// rows given, appends go to the data folder.
+struct Part<'s> {
+    db: &'s Db,
+    observed: Rows,
+    ledger: Rows,
+}
+
+impl Store for Part<'_> {
+    fn read(&self, log: LogId, cut: &Cut) -> std::result::Result<Rows, StoreError> {
+        match log {
+            LogId::Observed => Ok(self.observed.clone()),
+            LogId::Ledger => Ok(self.ledger.clone()),
+            _ => self.db.read(log, cut),
+        }
+    }
+
+    fn append(
+        &self,
+        log: LogId,
+        at: Time,
+        rows: &[Row],
+        cursor: Option<&Cursor>,
+    ) -> std::result::Result<Appended, StoreError> {
+        self.db.append(log, at, rows, cursor)
+    }
 }

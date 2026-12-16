@@ -6,11 +6,16 @@
 //! backfilled are kept in the backtest ledger and never count toward the track record,
 //! so they are not listed here. The probability shown is the one committed.
 //!
-//! The "Brier score" tile pools the forecasts with named outcomes only, and says how many
+//! The Brier score's tile pools the forecasts with named outcomes only, and says how many
 //! it pools; its best baseline is over the same forecasts. A pinball loss is in its own
 //! question's unit, so it shows on its own row and pools with nothing. The calibration
 //! error and the reliability diagram count forecasts with two outcomes only: the tile
 //! those scored in the period, the diagram every current outcome.
+//!
+//! #272: the two score tiles are named in plain words, with the technical name in the
+//! note, and a score worse than the simple estimate, the best baseline, says so. The
+//! forecast that you will act on a suggestion is marked as about you, so the screen lists
+//! it apart from forecasts about the world.
 //!
 //! #257: the switch "Score my own guesses too", and from ten scored guesses on, your mean
 //! score beside the simulation's and your past frequency's on the same questions. A
@@ -142,6 +147,10 @@ pub struct LedgerRow {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
+    /// `you` for the forecast that you will act on a suggestion; none for a forecast
+    /// about the world.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<&'static str>,
     pub said: Said,
     pub due: Time,
     /// `open`, `void`, `yes`, `no`, `silent` or `value`.
@@ -497,7 +506,8 @@ fn lines(
     for &index in groups.iter().rev() {
         let f = &ledger.forecasts()[index];
         let question = &f.question;
-        let text = if question.template.as_str() == advisor::situations::nudge::TEMPLATE {
+        let yours = question.template.as_str() == advisor::situations::nudge::TEMPLATE;
+        let text = if yours {
             NUDGE.to_owned()
         } else {
             let subject = match subjects.entry(&question.subject) {
@@ -510,12 +520,13 @@ fn lines(
         // Compare displayed or whether the advisor recommended an action.
         let context = (shown.get(index) == Some(&false)
             && matches!(f.distribution, Distribution::Outcomes(_)))
-        .then(|| "No single outcome cleared the confidence threshold when saved".to_owned());
+        .then(|| "No option was clearly ahead when this was saved".to_owned());
         let (said_view, p) = said(&f.distribution, &question.answer);
         let base = |result: &'static str, version: usize| LedgerRow {
             row_key: paged.then(|| format!("{index}.{version}")),
             text: text.clone(),
             context: context.clone(),
+            about: yours.then_some("you"),
             said: said_view.clone(),
             due: question.due,
             result,
@@ -673,6 +684,17 @@ fn forecasts(n: usize) -> String {
     )
 }
 
+/// How a mean score compares with the best baseline's, lower being better, as the tile
+/// shows both: to three places.
+fn against(score: f64, baseline: f64) -> &'static str {
+    let shown = |v: f64| (v * 1_000.0).round();
+    match shown(score).total_cmp(&shown(baseline)) {
+        std::cmp::Ordering::Less => "Better than",
+        std::cmp::Ordering::Equal => "Level with",
+        std::cmp::Ordering::Greater => "Worse than",
+    }
+}
+
 fn tiles(history: &History) -> Tiles {
     if history.live.is_empty() {
         return Tiles { tiles: Vec::new() };
@@ -700,29 +722,33 @@ fn tiles(history: &History) -> Tiles {
                 }),
             },
             Tile {
-                label: "Brier score".into(),
+                label: "How close the forecasts were".into(),
                 value: s.score.map(|v| format::score(v, 3)).unwrap_or_else(none),
-                note: Words::from(match (&s.score, &s.best_baseline) {
-                    (Some(_), Some((name, value))) => format!(
-                        "{} with named outcomes · best baseline {} ({}) · lower is better",
-                        forecasts(s.compared),
+                note: Words::from(match (s.score, &s.best_baseline) {
+                    (Some(score), Some((name, value))) => format!(
+                        "{} the simple estimate: {} scored {} · Brier score over {} with named \
+                         outcomes, lower is better",
+                        against(score, *value),
+                        baseline_named(name),
                         format::score(*value, 3),
-                        baseline_named(name)
+                        forecasts(s.compared),
                     ),
                     (Some(_), None) => format!(
-                        "{} with named outcomes · no baseline on these forecasts · lower is better",
+                        "Brier score over {} with named outcomes, lower is better · no simple \
+                         estimate on these forecasts",
                         forecasts(s.compared)
                     ),
                     (None, _) if s.scored == 0 => {
-                        format!("nothing scored in the last {PERIOD_DAYS} days")
+                        format!("Brier score · nothing scored in the last {PERIOD_DAYS} days")
                     }
                     (None, _) => format!(
-                        "no forecast with named outcomes scored in the last {PERIOD_DAYS} days"
+                        "Brier score · no forecast with named outcomes scored in the last \
+                         {PERIOD_DAYS} days"
                     ),
                 }),
             },
             Tile {
-                label: "Calibration error".into(),
+                label: "How honest the percentages were".into(),
                 value: s
                     .calibration_error
                     .map(|v| format::score(v, 2))
@@ -731,12 +757,13 @@ fn tiles(history: &History) -> Tiles {
                     Some(_) => {
                         let n = s.said_happened.len();
                         format!(
-                            "over the {} scored {} with two outcomes",
+                            "Calibration error over the {} scored {} with two outcomes, lower \
+                             is better",
                             format::count(n),
                             if n == 1 { "forecast" } else { "forecasts" }
                         )
                     }
-                    None => "needs scored forecasts with two outcomes".into(),
+                    None => "Calibration error · needs scored forecasts with two outcomes".into(),
                 }),
             },
         ],
@@ -1007,7 +1034,15 @@ fn csv_lines(lines: Vec<Line>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::scored;
+    use super::{against, scored};
+
+    // #272: a score worse than the simple estimate says so, at the places the tile shows.
+    #[test]
+    fn the_score_is_better_level_or_worse_than_the_simple_estimate_as_shown() {
+        assert_eq!(against(0.109, 0.25), "Better than");
+        assert_eq!(against(0.2024, 0.1992), "Worse than");
+        assert_eq!(against(0.2004, 0.1996), "Level with", "both show 0.200");
+    }
 
     // The asks walkthrough showed "1 forecasts, 1 bin" under Said versus happened.
     #[test]

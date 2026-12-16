@@ -219,9 +219,10 @@ test("done when 1 and 2: forecasts open from one archive and settle from a later
   await expect(panel(page, "ledger", "forecasts")).not.toContainText("Waiting for a reply");
   await expect(dan.locator("td[data-score]")).toContainText("0.07");
   // The tile shows what `/view/ledger` says, which is what `rehearsal ledger` prints.
-  const brier = panel(page, "ledger", "tiles").locator(".tile").filter({ hasText: "Brier score" });
+  // #272: named in plain words, the technical name in the note.
+  const brier = panel(page, "ledger", "tiles").locator(".tile").filter({ hasText: "How close the forecasts were" });
   await expect(brier.locator("b")).toHaveText("0.109");
-  await expect(brier.locator("small")).toHaveText("2 forecasts with named outcomes · best baseline 0.250 (global base rate) · lower is better");
+  await expect(brier.locator("small")).toHaveText("Better than the simple estimate: global base rate scored 0.250 · Brier score over 2 forecasts with named outcomes, lower is better");
   await expect(panel(page, "ledger", "reliability")).toHaveAttribute("data-state", "filled");
 });
 

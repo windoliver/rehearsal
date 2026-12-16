@@ -33,14 +33,14 @@
             "note": "131 shadow, 17 from decisions"
           },
           {
-            "label": "Brier score",
+            "label": "How close the forecasts were",
             "value": "0.196",
-            "note": "148 forecasts with named outcomes · best baseline 0.214 (past frequency) · lower is better"
+            "note": "Better than the simple estimate: past frequency scored 0.214 · Brier score over 148 forecasts with named outcomes, lower is better"
           },
           {
-            "label": "Calibration error",
+            "label": "How honest the percentages were",
             "value": "0.06",
-            "note": "was 0.11 in October"
+            "note": "Calibration error over the 148 scored forecasts with two outcomes, lower is better"
           }
         ]
       }
