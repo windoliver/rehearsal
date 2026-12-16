@@ -140,6 +140,8 @@ enum Action {
     /// Your agent's drafts of what stored records name.
     Things(intake::things::Drafting),
     List,
+    /// Mark the model changes so far reviewed, as Today's button does.
+    Reviewed,
     Confirm {
         id: String,
     },
@@ -243,6 +245,10 @@ fn change<D: crate::remember::Door>(
             let mut rows = world::reviewed(i, rows)?;
             rows.extend(world::offered(s, i)?);
             return Ok(json!(rows));
+        }
+        Action::Reviewed => {
+            let n = crate::decision::attention::review_changes(s.db(), s.now())?;
+            out = json!({"reviewed":n});
         }
         Action::Confirm { id } => {
             if let Some(entity) = i.confirm_with_entity(&id)? {

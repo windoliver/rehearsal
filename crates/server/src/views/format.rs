@@ -23,6 +23,21 @@ pub fn moment_in(t: Time, now: Time, zone: &TimeZone) -> String {
     }
 }
 
+/// A day, such as `Tue 17 Mar`, with the year when it is not `now`'s, as a status note
+/// writes it.
+pub fn day(t: Time, now: Time) -> String {
+    let zone = TimeZone::system();
+    let (Ok(at), Ok(today)) = (Timestamp::from_second(t.0), Timestamp::from_second(now.0)) else {
+        return t.to_string();
+    };
+    let at = at.to_zoned(zone.clone());
+    if at.year() == today.to_zoned(zone).year() {
+        at.strftime("%a %-d %b").to_string()
+    } else {
+        at.strftime("%a %-d %b %Y").to_string()
+    }
+}
+
 /// How long ago, such as `just now`, `4 min ago`, `3 h ago` or `6 days ago`.
 pub fn ago(t: Time, now: Time) -> String {
     let s = now.0 - t.0;

@@ -230,9 +230,8 @@ test("in a group a draft is dashed and a filter moves nothing, and a link opens 
     await filters.getByRole("button", { name: "Reset" }).click();
     await expect(page).toHaveURL(/\/world$/);
 
-    // A link of an entity opens by keyboard.
-    await graph.getByRole("link", { name: "relay, 3 entities" }).press("Enter");
-    await board.getByRole("link", { name: "North Relay", exact: true }).press("Enter");
+    // A link of an entity opens by keyboard. Three things are drawn by name, with no group (#265).
+    await graph.getByRole("region", { name: "Map", exact: true }).getByRole("link", { name: "North Relay", exact: true }).press("Enter");
     const open = graph.getByRole("region", { name: "Selected context" });
     await row.press("Enter");
     await expect(open).toContainText("Backs up · Pushes South Relay up. Strength: strong.");
