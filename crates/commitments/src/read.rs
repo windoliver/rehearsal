@@ -159,7 +159,10 @@ impl Commitments<'_> {
             )?;
             let ends = match outcome {
                 "done" => {
-                    let kept = item.due.map(|due| r.at() <= due);
+                    let kept = item
+                        .due
+                        .filter(|_| !item.due_from_text)
+                        .map(|due| r.at() <= due);
                     item::end(tx, &item.id, State::Done, kept, r.at())?;
                     true
                 }

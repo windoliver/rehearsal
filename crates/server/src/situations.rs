@@ -290,6 +290,9 @@ struct RecommendBody {
     about: Option<EntityId>,
     #[serde(default)]
     project: Option<EntityId>,
+    /// What you wrote you want to predict, in your words (issue #266).
+    #[serde(default)]
+    predict: Option<String>,
     /// Two to four people or teams to put the ask in `text` to (issues #134 and #197).
     #[serde(default)]
     candidates: Vec<EntityId>,
@@ -320,6 +323,12 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
                 "`about` goes with the words that describe a situation",
             ));
         }
+        if b.predict.is_some() && (b.text.is_none() || !b.candidates.is_empty()) {
+            return Err(refused(
+                StatusCode::BAD_REQUEST,
+                "`predict` goes with the words that describe a situation",
+            ));
+        }
         if !b.candidates.is_empty() && (b.text.is_none() || b.about.is_some()) {
             return Err(refused(
                 StatusCode::BAD_REQUEST,
@@ -335,8 +344,14 @@ async fn recommend<W: Wire + 'static>(State(shared): State<Shared>, request: Req
                     Some(a.describe_candidates(words, &b.candidates, now)?.id)
                 }
                 Some(words) => Some(
-                    a.describe_in_project(words, b.about.as_ref(), b.project.as_ref(), now)?
-                        .id,
+                    a.describe_in_project(
+                        words,
+                        b.about.as_ref(),
+                        b.project.as_ref(),
+                        b.predict.as_deref(),
+                        now,
+                    )?
+                    .id,
                 ),
                 None => None,
             };

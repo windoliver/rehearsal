@@ -57,6 +57,9 @@ pub fn routes() -> Vec<RouteModule> {
         server::decision::routes_with::<server::local_model::Local, server::local_model::Local>(),
         // 5.2 · money pack: the money view on Compare, /view/compare/{situation}/money.
         server::money::routes(),
+        // #256 · who else a choice touches: /view/compare/{situation}/touches for Compare,
+        // /situations/{situation}/touches for the CLI and the agent tools.
+        server::touches::routes(),
         // 6.2 · code packs: /pack/review and /pack/allow, which `pack allow` calls.
         server::code_routes::routes(),
         // 6.2 · the inbox: /inbox, a file, a path, a link or text in, and your answers.

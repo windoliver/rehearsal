@@ -127,6 +127,36 @@ pub struct Paths {
     pub split_at: Option<usize>,
     /// Why the runs split: what happened at that step, and in what share of runs.
     pub why: Option<String>,
+    /// The runs that missed the lead outcome, and what set them apart. None when every
+    /// completed run met it. It changes no share and no ranking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<Missed>,
+}
+
+/// What some runs that missed had, or lacked, where the nearest run that met the goal
+/// went on another way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MissReason {
+    /// A step, as in a path.
+    pub step: String,
+    /// False when the step is one the run that met the goal had, and these runs did not.
+    pub happened: bool,
+    pub runs: u32,
+}
+
+/// The completed runs of a choice that missed the lead outcome (Klein 2007, the
+/// premortem). The steps that settle the question are the outcome, not a reason, so they
+/// are left out of every path before the runs are compared.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Missed {
+    pub runs: u32,
+    /// Completed runs.
+    pub of: u32,
+    /// Up to three, the most runs first.
+    pub reasons: Vec<MissReason>,
+    /// Missed runs whose path a run that met the goal also took, or every missed run when
+    /// none met it: nothing in them says why.
+    pub untold: u32,
 }
 
 /// One choice over its runs.
@@ -536,19 +566,91 @@ fn step_name(e: &Event) -> String {
     format!("{} {}", who.join(", "), e.kind)
 }
 
+/// The longest run of steps `a` and `b` start with alike.
+fn common(a: &[String], b: &[String]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// What set the missed runs apart from the runs that met the goal. `runs` holds each
+/// completed run's path without the steps that settle the question, and whether it met
+/// the goal. A missed run is told by the first step at which it leaves the run that met
+/// the goal and went its way longest: a step it took there, or the next step that run
+/// took and it did not.
+fn missed(runs: &[(Vec<String>, bool)]) -> Option<Missed> {
+    let missed = runs.iter().filter(|(_, hit)| !hit).count() as u32;
+    if missed == 0 {
+        return None;
+    }
+    let met: Vec<&Vec<String>> = runs
+        .iter()
+        .filter(|(_, hit)| *hit)
+        .map(|(p, _)| p)
+        .collect();
+    let mut told: BTreeMap<(String, bool), u32> = BTreeMap::new();
+    let mut untold = 0;
+    for (path, _) in runs.iter().filter(|(_, hit)| !hit) {
+        let nearest = met
+            .iter()
+            .map(|m| (common(path, m), *m))
+            .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(a.1)));
+        let Some((k, m)) = nearest.filter(|_| !met.contains(&path)) else {
+            untold += 1;
+            continue;
+        };
+        // A path that is not one that met the goal either goes on past `k`, or stops
+        // where the nearest one went on.
+        let reason = match path.get(k) {
+            Some(step) => (step.clone(), true),
+            None => (m[k].clone(), false),
+        };
+        *told.entry(reason).or_default() += 1;
+    }
+    let mut reasons: Vec<MissReason> = told
+        .into_iter()
+        .map(|((step, happened), runs)| MissReason {
+            step,
+            happened,
+            runs,
+        })
+        .collect();
+    reasons.sort_by(|a, b| b.runs.cmp(&a.runs));
+    reasons.truncate(3);
+    Some(Missed {
+        runs: missed,
+        of: runs.len() as u32,
+        reasons,
+        untold,
+    })
+}
+
 fn paths(input: &Inputs, tally: &Tally) -> Paths {
     let plan = input.plan;
     let n = tally.n().max(1) as f64;
+    let ranked = plan.ranked(tally.choice);
+    let outcome: Vec<&kernel::nouns::EventType> = plan.questions[tally.choice]
+        .iter()
+        .filter(|q| q.template == *ranked)
+        .filter_map(|q| q.settle.as_ref())
+        .flat_map(|p| p.reads())
+        .collect();
     let mut groups: BTreeMap<Vec<String>, (u32, u32)> = BTreeMap::new();
+    let mut runs = Vec::new();
     for s in &tally.seeds {
         let Some(kept) = s.kept.filter(|_| s.state == SeedState::Done) else {
             continue;
         };
         let steps: Vec<String> = kept.events.iter().map(step_name).collect();
         let hit = matches!(
-            kept.answers.get(plan.ranked(tally.choice).as_str()),
+            kept.answers.get(ranked.as_str()),
             Some(Answer::Value(Value::Text(t))) if *t == plan.lead.outcome
         );
+        let before: Vec<String> = kept
+            .events
+            .iter()
+            .filter(|e| !outcome.contains(&&e.kind))
+            .map(step_name)
+            .collect();
+        runs.push((before, hit));
         let g = groups.entry(steps).or_default();
         g.0 += 1;
         g.1 += u32::from(hit);
@@ -592,6 +694,7 @@ fn paths(input: &Inputs, tally: &Tally) -> Paths {
         groups,
         split_at: split_at.map(|k| k + 1),
         why,
+        missed: missed(&runs),
     }
 }
 
@@ -923,16 +1026,19 @@ mod tests {
         schema::{fixtures::load_fixtures, load_pack},
     };
 
-    #[test]
-    fn no_order_from_a_missing_answer_or_a_gap_that_only_clears_at_eighty_percent() {
+    fn now() -> Time {
+        Time::parse("2026-03-20T09:00:00Z").unwrap()
+    }
+
+    /// Maya's review: send now, then do nothing.
+    fn maya() -> Plan {
         let pack = load_pack(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/people"),
             &[],
         )
         .unwrap();
         let world = load_fixtures(&pack).unwrap().world;
-        let now = Time::parse("2026-03-20T09:00:00Z").unwrap();
-        let plan = Plan::new(
+        Plan::new(
             &world,
             &Ask {
                 subject: "maya".into(),
@@ -943,7 +1049,7 @@ mod tests {
                 situation: String::new(),
                 lead: None,
                 weights: BTreeMap::new(),
-                as_of: now,
+                as_of: now(),
                 horizon: None,
                 wider: false,
                 seed: 7,
@@ -951,9 +1057,183 @@ mod tests {
                 candidates: Vec::new(),
             },
             None,
-            now,
+            now(),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// A run of the first choice that took `steps`, each an event Maya is in, and gave
+    /// `answer` for the reply question.
+    fn run(plan: &Plan, steps: &[&str], answer: &str) -> Kept {
+        Kept {
+            answers: BTreeMap::from([(
+                plan.lead.question.to_string(),
+                Answer::Value(Value::Text(answer.into())),
+            )]),
+            events: steps
+                .iter()
+                .map(|kind| Event {
+                    id: kernel::nouns::EventId::new(""),
+                    kind: kernel::nouns::EventType::new(*kind),
+                    at: now(),
+                    recorded_at: now(),
+                    entities: vec![kernel::nouns::EntityId::new("maya")],
+                    fields: BTreeMap::new(),
+                    content_key: None,
+                    supersedes: None,
+                    deleted: false,
+                    erased: false,
+                })
+                .collect(),
+            said: vec![],
+        }
+    }
+
+    /// The first choice's paths over these runs.
+    fn paths_of(plan: &Plan, runs: &[Kept]) -> Paths {
+        let input = Inputs {
+            job: "test",
+            state: "done".into(),
+            needs_budget: None,
+            plan,
+            seeds: runs
+                .iter()
+                .enumerate()
+                .map(|(i, kept)| SeedNow {
+                    of: SeedOf {
+                        seed: i as u32,
+                        choice: 0,
+                        variant: Variant::Base,
+                        run: i as u64,
+                    },
+                    state: SeedState::Done,
+                    kept: Some(kept),
+                })
+                .collect(),
+            failures: &BTreeMap::new(),
+            records: &Records::new(),
+            models: vec![],
+            drop_failed: false,
+        };
+        paths(&input, &Tally::of(&input, Variant::Base, 0))
+    }
+
+    const SENT: &str = "people/message";
+    const ASKED: &str = "people/question";
+    const PROPOSED: &str = "people/proposal";
+    const REPLIED: &str = "people/replied";
+
+    /// #254, sentence 6. Three of five runs miss: two after Maya asks a question first,
+    /// one after a proposal. A run that met the goal also has the question, later.
+    #[test]
+    fn the_runs_that_missed_say_what_set_them_apart() {
+        let plan = maya();
+        let runs = [
+            run(&plan, &[SENT, REPLIED], "yes"),
+            run(&plan, &[ASKED, SENT, REPLIED], "yes"),
+            run(&plan, &[SENT, ASKED], "no"),
+            run(&plan, &[SENT, ASKED], "no"),
+            run(&plan, &[SENT, PROPOSED], "no"),
+        ];
+        let missed = paths_of(&plan, &runs).missed.expect("three runs missed");
+        assert_eq!((missed.runs, missed.of, missed.untold), (3, 5, 0));
+        let reasons: Vec<(&str, bool, u32)> = missed
+            .reasons
+            .iter()
+            .map(|r| (r.step.as_str(), r.happened, r.runs))
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                ("maya people/question", true, 2),
+                ("maya people/proposal", true, 1)
+            ]
+        );
+    }
+
+    /// #254, sentence 2: the runs that missed went the way runs that met the goal did, but
+    /// for the reply itself.
+    #[test]
+    fn a_miss_that_only_lacks_the_outcome_has_no_reason() {
+        let plan = maya();
+        let runs = [
+            run(&plan, &[SENT, REPLIED], "yes"),
+            // A reply after the two days is a miss on the same path.
+            run(&plan, &[SENT, REPLIED], "no"),
+            run(&plan, &[SENT], "no"),
+        ];
+        let missed = paths_of(&plan, &runs).missed.unwrap();
+        assert_eq!((missed.runs, missed.of, missed.untold), (2, 3, 2));
+        assert!(missed.reasons.is_empty());
+        // A step missing from the runs that missed is a reason too, unless it is the
+        // outcome.
+        let runs = [
+            run(&plan, &[SENT, ASKED, REPLIED], "yes"),
+            run(&plan, &[SENT], "no"),
+        ];
+        let missed = paths_of(&plan, &runs).missed.unwrap();
+        assert_eq!(missed.untold, 0, "{missed:?}");
+        assert_eq!(
+            missed.reasons,
+            [MissReason {
+                step: "maya people/question".into(),
+                happened: false,
+                runs: 1
+            }]
+        );
+    }
+
+    /// #254, sentences 2 and 3: with no run that met the goal there is nothing to set the
+    /// misses apart from; with none that missed there is no list.
+    #[test]
+    fn no_list_when_every_run_met_the_goal_and_no_reason_when_none_did() {
+        let plan = maya();
+        let met = [
+            run(&plan, &[SENT, REPLIED], "yes"),
+            run(&plan, &[SENT, ASKED, REPLIED], "yes"),
+        ];
+        assert_eq!(paths_of(&plan, &met).missed, None);
+        let none = [run(&plan, &[SENT], "no"), run(&plan, &[SENT, ASKED], "no")];
+        let missed = paths_of(&plan, &none).missed.unwrap();
+        assert_eq!((missed.runs, missed.of, missed.untold), (2, 2, 2));
+        assert!(missed.reasons.is_empty());
+    }
+
+    /// #254, sentence 1: three reasons at most, the most runs first; the rest are counted.
+    #[test]
+    fn at_most_three_reasons() {
+        let plan = maya();
+        let mut runs = vec![run(&plan, &[SENT, REPLIED], "yes")];
+        for (kind, n) in [
+            ("people/a", 1),
+            ("people/b", 3),
+            ("people/c", 2),
+            ("people/d", 1),
+        ] {
+            for _ in 0..n {
+                runs.push(run(&plan, &[SENT, kind], "no"));
+            }
+        }
+        let missed = paths_of(&plan, &runs).missed.unwrap();
+        let reasons: Vec<(&str, u32)> = missed
+            .reasons
+            .iter()
+            .map(|r| (r.step.as_str(), r.runs))
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                ("maya people/b", 3),
+                ("maya people/c", 2),
+                ("maya people/a", 1)
+            ]
+        );
+        assert_eq!((missed.runs, missed.untold), (7, 0));
+    }
+
+    #[test]
+    fn no_order_from_a_missing_answer_or_a_gap_that_only_clears_at_eighty_percent() {
+        let plan = maya();
         let answer = |outcome: &str| Kept {
             answers: BTreeMap::from([(
                 plan.lead.question.to_string(),

@@ -365,6 +365,11 @@ fn promise_line(
     }
     // An ask made of you: you promised nothing, so it is theirs to quote, yours to answer.
     let ask = mine && i.label.starts_with(ASKED_YOU);
+    let due = || match i.due {
+        Some(d) if i.due_from_text => format!("due {}, read from the message", day(d)),
+        Some(d) => format!("due {}", day(d)),
+        None => "no date set".to_owned(),
+    };
     Ok(match i.state {
         State::Done if ask && i.ended_at.is_some_and(in_week) => {
             let when = i.ended_at.map(day).unwrap_or_default();
@@ -380,9 +385,10 @@ fn promise_line(
         State::Open if ask => Some((
             Part::Next,
             format!(
-                "Next: answer {} on \u{201c}{}\u{201d}, no date set",
+                "Next: answer {} on \u{201c}{}\u{201d}, {}",
                 party(&i.to)?,
-                i.what
+                i.what,
+                due()
             ),
         )),
         State::Done if i.ended_at.is_some_and(in_week) => {
@@ -394,15 +400,10 @@ fn promise_line(
             let when = i.ended_at.map(day).unwrap_or_default();
             Some((Part::Landed, format!("Landed: {}, {with}, {when}", i.what)))
         }
-        State::Open if mine => {
-            let due = i
-                .due
-                .map_or_else(|| "no date set".to_owned(), |d| format!("due {}", day(d)));
-            Some((
-                Part::Next,
-                format!("Next: {}, for {}, {due}", i.what, party(&i.to)?),
-            ))
-        }
+        State::Open if mine => Some((
+            Part::Next,
+            format!("Next: {}, for {}, {}", i.what, party(&i.to)?, due()),
+        )),
         State::Open => Some((
             Part::Waiting,
             format!(

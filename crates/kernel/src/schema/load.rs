@@ -172,7 +172,7 @@ fn finish(
 ) -> Result<Pack, LoadError> {
     let mut full = Schema::base();
     for pack in uses {
-        reasons.extend(full.merge(&pack.full));
+        reasons.extend(add_used(&mut full, &pack.full));
     }
     reasons.extend(full.merge(&schema));
     reasons.extend(validate(&manifest, &schema, &full));
@@ -186,6 +186,30 @@ fn finish(
     } else {
         Err(LoadError { reasons })
     }
+}
+
+/// Add a used pack's full schema. Two used packs that share a pack each hold a copy of
+/// it, so a name already there with the same definition is that pack met again, not a
+/// second definition. A different definition of the name is still a problem.
+fn add_used(full: &mut Schema, used: &Schema) -> Vec<String> {
+    fn unseen<K: Ord + Clone, V: Clone + PartialEq>(
+        have: &BTreeMap<K, V>,
+        from: &BTreeMap<K, V>,
+    ) -> BTreeMap<K, V> {
+        from.iter()
+            .filter(|(k, v)| have.get(*k) != Some(*v))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+    let fresh = Schema {
+        kinds: unseen(&full.kinds, &used.kinds),
+        event_types: unseen(&full.event_types, &used.event_types),
+        relation_types: unseen(&full.relation_types, &used.relation_types),
+        behaviours: unseen(&full.behaviours, &used.behaviours),
+        questions: unseen(&full.questions, &used.questions),
+        choices: unseen(&full.choices, &used.choices),
+    };
+    full.merge(&fresh)
 }
 
 // ---------------------------------------------------------------------------

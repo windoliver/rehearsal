@@ -238,6 +238,8 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page.locator("main")).toContainText("80% interval", { timeout: 180000 });
   const gap = page.locator(".comparison-gap").first();
   await expect(gap.locator(".tag")).toHaveText("Untested", { timeout: 180000 });
+  // Before a click scrolls the page: the action is on the first screen.
+  await expect(button(page, "I’m taking this").last()).toBeInViewport({ ratio: 1 });
   await gap.locator("summary").click();
   await expect(gap).toContainText("no settled record yet for choices of type");
   await expect(
@@ -248,13 +250,31 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
       .filter({ hasText: "80% interval ·" })
       .first(),
   ).toHaveCSS("display", "block");
-  await expect(button(page, "I’m taking this").last()).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".cmp")).toContainText(/reply within two days/i);
   const guide = page.getByText("How to read these numbers", { exact: true });
   await guide.click({ timeout: 5000 });
   await expect(page.getByText(/The dot shows how often/)).toBeVisible();
   await capture(page, "compare");
   await guide.click();
+  // Issue 254: each choice that missed says how often, beside its squares. The reply
+  // model has no input that tells a silent run from one with a reply.
+  const split = page.locator('[data-panel="compare.split"] .learn > li');
+  await expect(split).toHaveCount(3);
+  for (const row of await split.all()) {
+    const n = await row.locator(".run-matrix [data-result]").count();
+    const hits = await row.locator('.run-matrix [data-result="hit"]').count();
+    const missed = row.locator(".missed");
+    if (hits === n) {
+      await expect(missed).toHaveCount(0);
+      continue;
+    }
+    await expect(missed).toContainText("When it missed · in the simulation");
+    await expect(missed).toContainText(
+      hits === 0
+        ? `No reply in time in all ${n} runs. No run met the goal, so the runs cannot say why.`
+        : `No reply in time in ${n - hits} of ${n} runs. This model has no input that says why.`,
+    );
+  }
   // Add a cached line to the pack's timing run. Both are replayed. Neither
   // opening Runs nor forking it is allowed to draw another sample.
   expect(await change("line")).toBe(0);
