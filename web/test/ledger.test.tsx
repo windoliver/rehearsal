@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ForecastTable } from "../src/screens/Ledger";
-import type { ScoredRow } from "../src/view";
+import type { LedgerRow, ScoredRow } from "../src/view";
 
 const row: ScoredRow = {
   text: "Everyday account: what is its balance 35 days on?",
@@ -31,4 +31,18 @@ test("a range of anything else with equal ends is one value too, and its score s
   const days = { ...row, said: { shape: "number", lo: 3, hi: 3, unit: "days" }, outcome: "4 days", score: "0.50", baseline: undefined } as const;
   const [, said, , result, score] = cells(days);
   expect([said, result, score]).toEqual(["3 days", "4 days", "0.50"]);
+});
+
+// #272. Whether you will act on a suggestion is a forecast about you: listed apart from the
+// forecasts about the world, under its own heading.
+test("a forecast about you is listed apart from the forecasts about the world", () => {
+  const world: ScoredRow = { ...row, said: { shape: "outcomes", p: 62 }, text: "Maya: replies within a working day", outcome: "Yes", score: "0.14", baseline: undefined };
+  const you: LedgerRow = { text: "Will you act on this suggestion by the deadline?", about: "you", said: { shape: "outcomes", p: 50 }, due: row.due, result: "open" };
+  const html = renderToStaticMarkup(<ForecastTable data={{ rows: [you, world] }} go={() => {}} />);
+  const regions = [...html.matchAll(/role="region" aria-label="([^"]+)"[\s\S]*?<\/table>/g)].map(([table, label]) => [label, table]);
+  expect(regions.map(([label]) => label)).toEqual(["Forecasts", "Forecasts about you"]);
+  expect(regions[0][1]).toContain("Maya: replies within a working day");
+  expect(regions[0][1]).not.toContain("Will you act");
+  expect(regions[1][1]).toContain("Will you act on this suggestion by the deadline?");
+  expect(html).toContain("<h3>About you</h3>");
 });

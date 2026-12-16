@@ -999,6 +999,47 @@ fn a_situation_closes_by_itself_when_its_loop_closes_without_you() {
     );
 }
 
+// Issue #272, sentence 4: the forecast that you will act closes when you take or dismiss
+// the decision, not at the next scheduled settle up to 30 minutes later.
+
+#[test]
+fn taking_a_choice_closes_the_nudge_at_once_scored_as_the_settle_scores_it() {
+    let db = shown("nudge-at-once-take");
+    let world = world();
+    let advisor = advisor(&db, &world);
+    let s = the_situation(&advisor);
+    let nudge = s.nudge.as_ref().unwrap();
+    advisor.take(&s.id, ASK_THEM, later(1)).unwrap();
+    // No settle has run.
+    assert_eq!(nudge_value(&db, &s).as_deref(), Some("yes"));
+    let l = ledger(&db);
+    let row = l.current(nudge).unwrap();
+    let took = situation_events(&db, &s.id).pop().unwrap();
+    assert_eq!(took.kind.as_str(), TOOK);
+    assert_eq!(row.cites, vec![took.id], "settled on its predicate");
+    let score = l.score_of(&row.id).expect("scored");
+    assert_eq!(score.baselines.len(), 3, "against the three baselines");
+    settle(&db, &world, later(2));
+    assert_eq!(settlement_rows(&db, nudge), 1, "the settle finds it done");
+}
+
+#[test]
+fn dismissing_closes_the_nudge_at_once_and_a_later_choice_leaves_it() {
+    let db = shown("nudge-at-once-dismiss");
+    let world = world();
+    let advisor = advisor(&db, &world);
+    let s = the_situation(&advisor);
+    advisor.dismiss(&s.id, later(1)).unwrap();
+    assert_eq!(nudge_value(&db, &s).as_deref(), Some("no"));
+    advisor.take(&s.id, SEND_NOW, later(2)).unwrap();
+    assert_eq!(
+        nudge_value(&db, &s).as_deref(),
+        Some("no"),
+        "the first close"
+    );
+    assert_eq!(settlement_rows(&db, s.nudge.as_ref().unwrap()), 1);
+}
+
 // ---------------------------------------------------------------------------
 // Build 3: a situation from your own words, through the same templates.
 
@@ -1165,14 +1206,25 @@ fn a_choice_undone_inside_ten_minutes_is_as_if_it_had_not_been_taken() {
     assert_eq!(fields(tombstone)["source"], APP_SOURCE);
     let standing = kernel::engine::history(&events, Time::LATEST, Time::LATEST);
     assert!(standing.iter().all(|e| e.kind.as_str() != TOOK));
-    // So the nudge has no "you acted" to settle on.
+    // So the nudge stands open, as before it was taken. Taking closed it at once (#272):
+    // that row is taken back, and the same chance is open again from now.
     settle(&db, &world, later(2));
-    assert_eq!(nudge_value(&db, &s), None);
+    let (was, open) = (s.nudge.as_ref().unwrap(), undone.nudge.as_ref().unwrap());
+    let l = ledger(&db);
+    assert!(l.taken_back(was), "{:?}", l.current(was));
+    assert_ne!(open, was);
+    assert_eq!(l.current(open), None, "open");
+    let forecast =
+        |id: &kernel::nouns::ForecastId| l.forecasts().iter().find(|f| f.id == *id).unwrap();
+    assert_eq!(forecast(open).question, forecast(was).question);
+    assert_eq!(forecast(open).distribution, forecast(was).distribution);
+    assert_eq!(forecast(open).origin, Origin::Nudge);
 
     // You may take a choice again.
     let again = advisor.take(&s.id, SEND_NOW, later(2)).unwrap();
     assert_eq!(again.state, State::Acted);
     assert_eq!(advisor.decisions().unwrap().len(), 1);
+    assert_eq!(nudge_value(&db, &again).as_deref(), Some("yes"));
 
     // The undone forecasts are void as not taken, and stay so once their questions
     // could settle.

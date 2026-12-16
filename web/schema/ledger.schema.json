@@ -438,6 +438,11 @@
         "context": {
           "$ref": "#/definitions/Text"
         },
+        "about": {
+          "type": "string",
+          "const": "you",
+          "description": "`you`: whether you will act on a suggestion, listed apart from forecasts about the world."
+        },
         "said": {
           "$ref": "#/definitions/Said"
         },
@@ -548,6 +553,11 @@
         "context": {
           "$ref": "#/definitions/Text"
         },
+        "about": {
+          "type": "string",
+          "const": "you",
+          "description": "`you`: whether you will act on a suggestion, listed apart from forecasts about the world."
+        },
         "said": {
           "$ref": "#/definitions/Said"
         },
@@ -584,6 +594,11 @@
         },
         "context": {
           "$ref": "#/definitions/Text"
+        },
+        "about": {
+          "type": "string",
+          "const": "you",
+          "description": "`you`: whether you will act on a suggestion, listed apart from forecasts about the world."
         },
         "said": {
           "$ref": "#/definitions/Said"

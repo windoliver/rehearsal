@@ -568,15 +568,15 @@ fn forecasts_open_on_one_archive_and_settle_on_a_later_one() {
             .get("guidance")
             .is_none()
     );
-    let brier = tile(&ledger, "Brier score");
+    let brier = tile(&ledger, "How close the forecasts were");
     assert_eq!(brier["value"], "0.109");
     assert_eq!(
         brier["note"],
-        "2 forecasts with named outcomes · best baseline 0.250 (global base rate) · lower is better"
+        "Better than the simple estimate: global base rate scored 0.250 · Brier score over 2 forecasts with named outcomes, lower is better"
     );
     assert_eq!(
-        tile(&ledger, "Calibration error")["note"],
-        "over the 2 scored forecasts with two outcomes"
+        tile(&ledger, "How honest the percentages were")["note"],
+        "Calibration error over the 2 scored forecasts with two outcomes, lower is better"
     );
     let bins = ledger["panels"]["reliability"]["data"]["bins"]
         .as_array()
@@ -1178,8 +1178,8 @@ fn ledger_pages_keep_groups_ties_citations_and_whole_history_scores() {
     let end = read(3);
     for v in [&first, &middle, &end] {
         assert_eq!(tile(v, "Scored, last 30 days")["value"], "102");
-        assert_eq!(tile(v, "Brier score")["value"], "0.125");
-        assert_eq!(tile(v, "Calibration error")["value"], "0.25");
+        assert_eq!(tile(v, "How close the forecasts were")["value"], "0.125");
+        assert_eq!(tile(v, "How honest the percentages were")["value"], "0.25");
         let data = &v["panels"]["reliability"]["data"];
         let tracks = data["tracks"].as_array().expect("per-setup history");
         assert_eq!(tracks.len(), 1);
@@ -1245,7 +1245,7 @@ fn ledger_pages_keep_groups_ties_citations_and_whole_history_scores() {
     );
     assert_eq!(
         all.last().unwrap()["context"],
-        "No single outcome cleared the confidence threshold when saved"
+        "No option was clearly ahead when this was saved"
     );
     // A second connection can append a future row. At the cut the snapshot
     // must advance even without a further write on the server connection.

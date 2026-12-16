@@ -132,42 +132,56 @@ export function ForecastTable({ data, through, row, go }: { data: Forecasts; thr
     tr.focus({ preventScroll: true });
   }, []);
   const pages = page && (page.total > page.size || page.through < page.total) ? page : null;
+  const table = pages ? "led paged" : "led";
+  const head = ["Forecast", { label: "Said", className: "num" }, "Due", "Result", { label: "Score", className: "num" }, "What changed"];
+  // Issue 272: whether you will act on a suggestion is a forecast about you, listed apart from the world's.
+  const world = rows.filter((r) => r.about !== "you");
+  const yours = rows.filter((r) => r.about === "you");
+  const body = (list: LedgerRow[]) =>
+    list.map((r, i) => {
+      const story = ledgerStory(r);
+      const scored = r.result !== "open" && r.result !== "void";
+      const words = scored ? settled(r) : undefined;
+      return (
+        <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}
+          {...(r === rows[asked] && { ref: find, tabIndex: -1, "aria-current": true })}>
+          <td>
+            {r.text}
+            {r.context && <span className="src"> {r.context}</span>}
+            {scored && r.correction && (
+              <>
+                {" "}
+                <span className="tag">correction</span>
+              </>
+            )}
+          </td>
+          <td className="p">{said(r.said)}</td>
+          <td>{date(r.due)}</td>
+          <td>
+            <Result r={r} />
+          </td>
+          <td className="p" data-score="">
+            {scored && r.superseded ? <s>{words?.score}</s> : story ? <StoryButton story={story}>{words?.score}</StoryButton> : words?.score}
+            {words?.measures && <small>{words.measures}</small>}
+            {words?.baseline && <small>{words.baseline}</small>}
+          </td>
+          <td>{scored ? r.changed : ""}</td>
+        </tr>
+      );
+    });
   return (
     <KeepPosition through={page?.through}>
       {pages && <Paging page={pages} go={go} />}
-      <Table className={pages ? "led paged" : "led"} label="Forecasts" head={["Forecast", { label: "Said", className: "num" }, "Due", "Result", { label: "Score", className: "num" }, "What changed"]}>
-        {rows.map((r, i) => {
-          const story = ledgerStory(r);
-          const scored = r.result !== "open" && r.result !== "void";
-          const words = scored ? settled(r) : undefined;
-          return (
-            <tr key={r.rowKey ?? i} className={scored && r.superseded ? "was" : undefined}
-              {...(i === asked && { ref: find, tabIndex: -1, "aria-current": true })}>
-              <td>
-                {r.text}
-                {r.context && <span className="src"> {r.context}</span>}
-                {scored && r.correction && (
-                  <>
-                    {" "}
-                    <span className="tag">correction</span>
-                  </>
-                )}
-              </td>
-              <td className="p">{said(r.said)}</td>
-              <td>{date(r.due)}</td>
-              <td>
-                <Result r={r} />
-              </td>
-              <td className="p" data-score="">
-                {scored && r.superseded ? <s>{words?.score}</s> : story ? <StoryButton story={story}>{words?.score}</StoryButton> : words?.score}
-                {words?.measures && <small>{words.measures}</small>}
-                {words?.baseline && <small>{words.baseline}</small>}
-              </td>
-              <td>{scored ? r.changed : ""}</td>
-            </tr>
-          );
-        })}
-      </Table>
+      {(world.length > 0 || yours.length === 0) && <Table className={table} label="Forecasts" head={head}>{body(world)}</Table>}
+      {yours.length > 0 && (
+        <>
+          <div className="panel-f led-apart">
+            <h3>About you</h3>
+            <p className="src">Will you act on a suggestion by its deadline? Each closes when you take or dismiss the decision.</p>
+          </div>
+          <Table className={table} label="Forecasts about you" head={head}>{body(yours)}</Table>
+        </>
+      )}
       {pages && <Paging page={pages} go={go} bottom />}
     </KeepPosition>
   );
