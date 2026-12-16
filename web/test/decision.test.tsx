@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
+import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/Compare";
+import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
 import { Items, ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
 import { Pick, date, due, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
@@ -167,6 +168,22 @@ test("a figure one stated chance decides is labelled as your starting estimate, 
   expect(lead([null, null])).toContain("Yes · share of runs");
 });
 
+// Issue 275: the demo read 49% as your starting estimate, then "18 of 40 runs" for the same
+// outcome under "Why the runs split", with nothing to say why the two differ.
+test("the runs' squares say their count differs by chance from a starting estimate above", () => {
+  const shown = (stated: boolean[]) =>
+    stated.map((s) => ({ lead: s ? { share: 0.45, stated: { follows: 0.5, inside: 0.979 } } : { share: 0.45 } }));
+  const both = squaresNote(shown([true, true]) as never);
+  expect(both).toBe(
+    "One square per completed simulation. Blue marks the outcome before adjustment. " +
+      "Where a figure above is your starting estimate, these runs draw from it, so their count differs from it by chance.",
+  );
+  expect(squaresNote(shown([true, false]) as never)).toContain("Where a figure above is your starting estimate");
+  expect(squaresNote(shown([false, false]) as never)).toBe(
+    "One square per completed simulation. Blue marks the outcome before adjustment.",
+  );
+});
+
 // QA of the four-way demos: the fourth choice was drawn in the first choice's blue.
 test("each of four choices in Compare has its own colour, and each colour is a token", () => {
   const lead = "people/replies_within-v1";
@@ -305,4 +322,13 @@ test("a lesson with fewer than ten scored uses shows its counts with too few to 
   expect(lessonRecord({ ...lesson, helped: 0, harmed: 1, too_few: true })).toBe("ledger · Helped 0 · harmed 1 · too few to judge");
   expect(lessonRecord({ ...lesson, helped: 9, harmed: 1, too_few: false })).toBe("ledger · Helped 9 · harmed 1");
   expect(lessonRecord({ ...lesson, helped: 4, harmed: 6, retired: true, too_few: false })).toBe("ledger · Helped 4 · harmed 6 · retired");
+});
+
+// Issue 275: the status note cited "Source 1 · Maya@example.org", an address with a capital.
+test("a source's sender keeps an address as written, and a name starts with a capital", () => {
+  expect(sourceLabel({ from: "maya@example.org", source: "demo-mail", at: "2026-12-07T10:00:00Z" })).toMatch(
+    /^maya@example\.org · demo-mail · /,
+  );
+  expect(sourceLabel({ from: "maya", source: "chat", at: "2026-12-07T10:00:00Z" })).toMatch(/^Maya · chat · /);
+  expect(sourceLabel({ from: "me", source: "chat", at: "2026-12-07T10:00:00Z" })).toMatch(/^You · chat · /);
 });

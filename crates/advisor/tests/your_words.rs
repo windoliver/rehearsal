@@ -139,3 +139,60 @@ fn sentence_3_the_title_is_still_your_decision() {
     let (_, s) = described("your-title", LINE, Some("Will the test report arrive by Friday?"));
     assert_eq!(s.text, LINE);
 }
+
+// Issue 275, a gap the dry run found in sentence 1, on a decision about a project: an
+// option is played as the choice that does what it says, never as one that only shares a
+// noun with it, or as the one choice that injects something.
+
+/// `words` described about the work pack's invented project Atlas.
+fn about_atlas(name: &str, words: &str) -> Situation {
+    let packs = pack_dir().join("..");
+    let people = kernel::schema::load_pack(&packs.join("people"), &[]).expect("people loads");
+    let work = kernel::schema::load_pack(&packs.join("work"), &[&people]).expect("work loads");
+    let fixtures = kernel::schema::fixtures::load_fixtures(&work).expect("its fixtures load");
+    let db = Db::create(&support::scratch(name)).expect("a new data folder");
+    support::observe(&db, &fixtures.events);
+    let (templates, problems) = advisor::triggers::load(&[people, work]);
+    assert!(problems.is_empty(), "{problems:?}");
+    Advisor::new(&db, &fixtures.world, templates)
+        .unwrap()
+        .with_runs(runs())
+        .describe(words, Some(&kernel::nouns::EntityId::new("atlas")), raised())
+        .unwrap()
+}
+
+const KEEP_SCOPE: &str = "work/hold_scope";
+const ASK_OWNER: &str = "work/ask_owner";
+const WAIT: &str = "work/wait";
+
+#[test]
+fn sentence_1_cutting_scope_is_not_played_as_keeping_it() {
+    let s = about_atlas("cut-scope", "Should we cut scope on Atlas or move its milestone?");
+    // "Keep its scope and let its date pass" shares only "scope" with "cut scope". With
+    // neither option played, the choices are the pack's own.
+    assert_eq!(labelled(&s), [(KEEP_SCOPE, None), (ASK_OWNER, None), (WAIT, None)]);
+    assert_eq!(
+        s.unplayed.iter().map(|u| u.why.as_str()).collect::<Vec<_>>(),
+        [
+            "“Cut scope on Atlas” could not be played: no choice for a project does that.",
+            "“Move its milestone” could not be played: no choice for a project does that.",
+        ]
+    );
+}
+
+#[test]
+fn sentence_1_asking_its_owner_is_the_choice_that_asks_its_owner() {
+    for (name, words, label) in [
+        ("ask-owner", "Should we ask its owner or wait?", "Ask its owner"),
+        ("ask-owner-where", "Should we ask its owner where it stands or wait?", "Ask its owner where stands"),
+    ] {
+        let s = about_atlas(name, words);
+        assert_eq!(labelled(&s), [(ASK_OWNER, Some(label)), (WAIT, Some("Wait"))], "{words}");
+    }
+}
+
+#[test]
+fn sentence_1_keeping_its_scope_is_still_the_choice_that_keeps_it() {
+    let s = about_atlas("keep-scope", "Should we keep its scope or wait?");
+    assert_eq!(labelled(&s), [(KEEP_SCOPE, Some("Keep its scope")), (WAIT, Some("Wait")), (ASK_OWNER, None)]);
+}

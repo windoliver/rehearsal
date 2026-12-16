@@ -333,6 +333,17 @@ function GuessFirst({ v, busy, answer }: { v: Comparison; busy: boolean; answer:
 
 const runCount = (n: number) => n + (n === 1 ? " run" : " runs");
 
+/**
+ * What the squares under "Why the runs split" are. A figure above worked out from your
+ * starting estimate is not their count, so the note says why the two differ (issue 275).
+ */
+export function squaresNote(choices: { lead: Result["lead"] }[]): string {
+  const squares = "One square per completed simulation. Blue marks the outcome before adjustment.";
+  return choices.some((c) => c.lead.stated)
+    ? squares + " Where a figure above is your starting estimate, these runs draw from it, so their count differs from it by chance."
+    : squares;
+}
+
 /** What the runs that missed the goal had in common. Information only: the ranking never reads it. */
 function WhenItMissed({ m, miss, names }: { m: Missed; miss: string; names?: Record<string, string> }) {
   const listed = m.reasons.reduce((sum, r) => sum + r.runs, 0);
@@ -932,7 +943,7 @@ export function LiveCompare({ id }: { id: string }) {
               <Section id="compare.split" title="Why the runs split">
                 {!shown && <p>{v.withheld ?? "Waiting for runs."}</p>}
                 {shown?.choices.some(c => c.paths.groups.length) && (
-                  <p className="src">One square per completed simulation. Blue marks the outcome before adjustment.</p>
+                  <p className="src">{squaresNote(shown.choices)}</p>
                 )}
                 <ul className="learn">
                   {shown?.choices.map((c) => (

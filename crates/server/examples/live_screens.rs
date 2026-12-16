@@ -316,6 +316,8 @@ fn main() {
         server::screens::routes::<Live>(),
         // 6.2: the inbox on the Sources screen.
         server::inbox_routes::routes(),
+        // #269: Sources reads /local-model on load, as the app's own server serves it.
+        server::local_model::setup::routes(),
         RouteModule {
             name: "test",
             routes: vec![
