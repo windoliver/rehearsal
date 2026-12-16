@@ -830,6 +830,8 @@ test("walkthrough: asks you owe are listed within seconds, and an automatic repl
   try {
     world.cli(["scope", "add", "chat"]);
     world.cli(["scope", "allow", "chat", "all"]);
+    // A hosted endpoint, so the terminal lists the items, not only a count (issue 263).
+    world.cli(["set", "endpoints.default", "hosted"]);
     world.interview("Tomas reviews plans.", "person", "Tomas", "I asked for dates.", "When asked for dates", "Sent two options", TOMAS, "chat");
     world.interview("Maya runs the survey.", "person", "Maya", "I asked Maya for a date.", "When a date was asked for",
       "Replied that afternoon", MAYA, "chat");

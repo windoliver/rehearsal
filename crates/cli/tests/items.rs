@@ -238,6 +238,12 @@ fn a_promise_with_no_date_says_when_it_is_up_for_review() {
     let folder = Folder(scratch("items-undated"));
     let root = folder.0.clone();
     let (theirs, _) = promised_by(&root, None);
+    // Every source goes to a hosted model, so the terminal shows every item (issue 263).
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
 
     let json: serde_json::Value =
         serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
