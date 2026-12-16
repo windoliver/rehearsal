@@ -1,7 +1,7 @@
 //! Settings: `settings.toml` in the data folder (design §09, row "Settings"; §11, `set`).
 //! It holds the daily limit, batch times, the weekly review's time, endpoints per source,
-//! budget, working hours, notifications, and how long each source's records are kept
-//! (package 6.3). There is no settings screen: the file is
+//! budget, working hours, notifications, how long each source's records are kept
+//! (package 6.3), and whether your own guesses are scored (#257). There is no settings screen: the file is
 //! edited by hand or with `rehearsal set <key> <value>`, and the server reads it at start
 //! and whenever it changes.
 //!
@@ -58,6 +58,9 @@ work = "local"
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Settings {
     pub handoff_unattended: bool,
+    /// #257: Compare asks your own guess before it shows the shares, and Ledger scores
+    /// it. Off unless you turn it on.
+    pub own_guesses: bool,
     pub advisor: Advisor,
     pub notifications: Notifications,
     pub working_hours: WorkingHours,
@@ -138,6 +141,7 @@ impl Default for Settings {
         let hm = ClockTime::hm;
         Settings {
             handoff_unattended: false,
+            own_guesses: false,
             advisor: Advisor {
                 daily_limit: 3,
                 batch_times: vec![hm(8, 30), hm(13, 0), hm(17, 30)],
@@ -341,6 +345,7 @@ const KEYS: &[(&str, &str, Kind)] = &[
     ("advisor", "batch_times", Kind::Times),
     ("advisor", "review", Kind::Review),
     ("handoff", "unattended", Kind::Switch),
+    ("ledger", "own_guesses", Kind::Switch),
     ("notifications", "enabled", Kind::Switch),
     ("notifications", "due_within_hours", Kind::Count),
     ("working_hours", "days", Kind::Days),
@@ -440,6 +445,7 @@ fn apply(s: &mut Settings, section: &str, key: &str, kind: Kind, v: &Value) -> R
         ("advisor", "batch_times") => s.advisor.batch_times = times(v)?,
         ("advisor", "review") => s.advisor.review = review(v)?,
         ("handoff", "unattended") => s.handoff_unattended = switch(v)?,
+        ("ledger", "own_guesses") => s.own_guesses = switch(v)?,
         ("notifications", "enabled") => s.notifications.enabled = switch(v)?,
         ("notifications", "due_within_hours") => s.notifications.due_within_hours = count(v)?,
         ("working_hours", "days") => s.working_hours.days = days(v)?,

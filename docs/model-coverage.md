@@ -73,7 +73,7 @@ The [design](design.html) describes four classes in §02. The standard build reg
 | [Order](../packs/delivery/behaviours/lead_time.yaml) or [money](../packs/money/behaviours) | Lead-time assumptions, account rules and amount models. | Dated quotes and receipts or an appropriate statement. These operate only on the fields defined in the pack. |
 | Site, environment or custom entity | A user-defined kind, observations, named links and numeric estimates with units. | Define an observable event, update rule, choices and settlement question for an executable scenario. See the [working Cedar Ridge example](custom-scenario.md) for a four-choice model of a new station type. |
 
-**Review connections** edits an outgoing link on its starting card. [Custom links](../crates/intake/src/files.rs) retain their direction and strength. Effects require a compatible behavior that reads the link. A shared source indicates co-occurrence.
+**Review connections** edits an outgoing link on its starting card. [Custom links](../crates/intake/src/files.rs) retain their direction and strength. Effects require a compatible behavior that reads the link. A shared source indicates co-occurrence. In Compare, **Behind this comparison → Who else this touches** lists up to five confirmed links of the decision's subject. Each says whether a behavior in the run reads it. The list changes no result.
 
 ## How updates work
 

@@ -1,3 +1,6 @@
+# A supplier's quote is three days old and the order is still open. The decision is due
+# in two days, as is one you describe about an order, though its questions look up to 60
+# days on.
 trigger: delivery/quote_unplaced
 about: delivery/order
 text: A supplier sent a quote. The order is still open.
@@ -10,3 +13,4 @@ opens:
   choices: [delivery/place_now, delivery/place_next_week, delivery/ask_supplier, delivery/hold]
 weights:
   delivery/received_by-v1/yes: 1.0
+decide_within: 2d

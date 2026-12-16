@@ -194,6 +194,15 @@ fn key_text(parts: Vec<serde_json::Value>) -> String {
     serde_json::Value::Array(parts).to_string()
 }
 
+/// A content key with one more part after its own: what tells two records with the same
+/// parts apart.
+pub(crate) fn key_with(key: &str, part: &str) -> String {
+    let mut parts: Vec<serde_json::Value> =
+        serde_json::from_str(key).expect("a content key is a JSON array");
+    parts.push(part.into());
+    key_text(parts)
+}
+
 /// A message: sender, recipients, sent time to the minute and normalised body.
 pub fn message_key(sender: &str, recipients: &Recipients, sent: Time, body: &str) -> String {
     let mut to: Vec<String> = recipients

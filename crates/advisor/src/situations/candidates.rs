@@ -259,8 +259,9 @@ impl Advisor<'_> {
         let names: Vec<&str> = candidates.iter().map(EntityId::as_str).collect();
         fields.insert("candidates".to_owned(), Value::Text(names.join(", ")));
         let event = self.append_action(DESCRIBED_EVENT, Vec::new(), fields, now, now)?;
-        // The soonest of their kinds', whoever is named first.
-        let decide_within = candidates
+        // The day your words name, else the soonest of their kinds', whoever is named
+        // first.
+        let stated = candidates
             .iter()
             .filter_map(|c| {
                 self.templates
@@ -269,6 +270,7 @@ impl Advisor<'_> {
                     .find_map(|t| t.decide_within)
             })
             .min_by_key(|within| within.0);
+        let decide_within = self.due_in(words, stated, now);
         self.open(
             Raise {
                 trigger: DESCRIBED,

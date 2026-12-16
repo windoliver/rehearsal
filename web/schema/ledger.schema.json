@@ -30,6 +30,10 @@
         },
         "judge": {
           "$ref": "#/definitions/Panel%3CJudge%3E"
+        },
+        "guesses": {
+          "$ref": "#/definitions/Panel%3CGuesses%3E",
+          "description": "Served live only: the switch writes settings.toml."
         }
       },
       "required": [
@@ -942,6 +946,86 @@
       ],
       "additionalProperties": false,
       "description": "A measured or stated figure: a label and its value."
+    },
+    "Panel<Guesses>": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Loading"
+        },
+        {
+          "$ref": "#/definitions/Failed"
+        },
+        {
+          "$ref": "#/definitions/Ready%3CGuesses%3E"
+        }
+      ],
+      "description": "Every panel is in one of four states: filled or empty (ready), loading, failed."
+    },
+    "Ready<Guesses>": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "ready"
+        },
+        "caveat": {
+          "$ref": "#/definitions/Caveat"
+        },
+        "data": {
+          "$ref": "#/definitions/Guesses"
+        }
+      },
+      "required": [
+        "status",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "A panel with its data. Empty data renders the panel's empty state."
+    },
+    "Guesses": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "scored": {
+          "type": "number",
+          "description": "Guesses whose question settled and was scored.",
+          "minimum": 0
+        },
+        "needed": {
+          "type": "number",
+          "description": "How many scored guesses the side-by-side row needs.",
+          "minimum": 1
+        },
+        "sideBySide": {
+          "type": "object",
+          "properties": {
+            "you": {
+              "$ref": "#/definitions/Text"
+            },
+            "simulation": {
+              "$ref": "#/definitions/Text"
+            },
+            "pastFrequency": {
+              "$ref": "#/definitions/Text"
+            }
+          },
+          "required": [
+            "you",
+            "simulation",
+            "pastFrequency"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "on",
+        "scored",
+        "needed"
+      ],
+      "additionalProperties": false,
+      "description": "Your own guesses (issue 257): whether Compare asks them before it shows the shares, and once enough are scored, your mean score beside the simulation's and your past frequency's on the same questions. Scores are as written, lower is closer."
     }
   },
   "$id": "ledger.schema.json",

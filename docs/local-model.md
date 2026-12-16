@@ -2,9 +2,15 @@
 
 The quickstart, evidence lookup, agent-assisted intake, decision comparisons and all demo launchers work without this setting. This adapter is for a model **you already run locally**. It never installs a model, launches an agent or borrows a connector login.
 
+## Set it up in Sources
+
+Start your local model app and its server first, for example Ollama or LM Studio, with a model loaded. Then open **Sources → Local model** and choose **Find a model**. It checks the usual ports of Ollama (11434), LM Studio (1234) and llama.cpp (8080), and any port you enter under **Another port**. Finding a server only reads its list of models. Pick a model, choose the opt-ins below, and choose **Use this model**. The app writes `local-model.json` for you, under the same rules as a file written by hand. **Turn off** removes it.
+
+With no model, or one that may not read your records, Rehearse is timing practice only. It says so once and links to this panel.
+
 ## Choose what the model can see
 
-In the data folder printed by `./start`, create `local-model.json`. Use the name and port of your own local chat completions server. A minimal example is
+To write the file by hand instead, create `local-model.json` in the data folder printed by `./start`. Use the name and port of your own local chat completions server. A minimal example is
 
 ```json
 {

@@ -59,8 +59,10 @@ subject, so a choice cannot involve a second entity.
 Compare choices you could make by playing each forward many times on a world built from
 your own records, and report, for each choice, the share of runs in which each outcome
 happened. The output is a share of runs, never a chance: one run shows what is
-plausible, not what is probable. The model is a tool for ranking choices, so the order of
-the choices is the result to read, not the size of the gaps between them.
+plausible, not what is probable. When one stated chance alone decides an outcome, the
+figure shown is that starting estimate worked out, the same for every seed, since a share
+of 40 runs would only add sampling noise to it. The model is a tool for ranking choices,
+so the order of the choices is the result to read, not the size of the gaps between them.
 
 ### Entities
 

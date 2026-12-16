@@ -6,6 +6,8 @@
 // own port.
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { existsSync, mkdtempSync, readFileSync, renameSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -446,7 +448,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     const send = page.getByRole("form", { name: /send them the message now/i });
     await send.getByRole("link", { name: "Rehearse" }).click();
     await expect(page.locator("main")).toContainText("Nothing is sent");
-    await expect(page.locator("main")).toContainText("Personal replies are unavailable");
+    await expect(page.locator("main")).toContainText("Timing practice only");
     await page.getByLabel("Your draft").fill("Could you review section two by Friday?");
     await page.getByRole("button", { name: "Ask about Maya" }).click();
     const question = page.getByLabel("Question about past records");
@@ -505,6 +507,85 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(page.locator("main")).toContainText("Minutes per crate · 8 to 32, best 20");
     expect(seen.failed).toEqual([]);
   });
+});
+
+// Issue #269: with nothing connected, Rehearse says once that it is timing practice and
+// leads to Sources, which finds a model server already running on this machine and writes
+// the opt-ins. The model is a loopback stand-in that replays one stored first draft.
+const STORED_DRAFT = "Yes, I can send section two first, by Thursday.";
+async function storedModel() {
+  const drafts: string[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const reply = (status: number, json: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(json));
+      };
+      if (req.method === "GET" && req.url === "/v1/models") return reply(200, { object: "list", data: [{ id: "stored-local", object: "model" }] });
+      if (req.method === "POST" && req.url === "/v1/chat/completions" && body.includes("You write to")) {
+        drafts.push(body);
+        const content = JSON.stringify({ draft: STORED_DRAFT, assumed: ["Thursday still suits you"] });
+        return reply(200, { choices: [{ finish_reason: "stop", message: { content } }] });
+      }
+      // Only a first draft is stored. Any other call fails, as a model with no answer would.
+      reply(503, { error: "no stored reply" });
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as AddressInfo).port;
+  return { port, drafts, close: () => new Promise((done) => server.close(done)) };
+}
+
+test("with no model Rehearse is timing practice with one next step, and Sources sets up a running local model", async ({ page }) => {
+  const model = await storedModel();
+  try {
+    await withLauncher(page, "demo", async () => {
+      const main = page.locator("main");
+      await page.getByRole("article").getByRole("link", { name: "Compare choices" }).click();
+      // The page asks for a first draft once it knows where a draft would go: wait for both.
+      const asked = page.waitForResponse((r) => new URL(r.url()).pathname === "/rehearse/draft");
+      await page.getByRole("form", { name: /send them the message now/i }).getByRole("link", { name: "Rehearse" }).click();
+      await asked;
+      const chat = panel(page, "rehearse", "chat");
+      await expect(chat.getByRole("heading", { name: "Timing practice" })).toBeVisible();
+      await expect(main).toContainText("Timing practice only");
+      // One notice and one next step: no second line about the draft, none about confirming it.
+      await expect(panel(page, "rehearse", "notes")).toContainText("Practise a draft to get wording notes.");
+      await expect(main.getByRole("link", { name: "Set up a local model" })).toHaveCount(1);
+      await expect(main).not.toContainText(/No suggested draft|can’t be confirmed|Personal replies are unavailable/);
+      await expect(page.getByLabel("Your draft")).toHaveValue("");
+      const rehearse = page.url();
+
+      await main.getByRole("link", { name: "Set up a local model" }).click();
+      const setup = panel(page, "sources", "model");
+      await expect(setup).toBeInViewport();
+      await expect(setup).toContainText("Off");
+      await setup.getByLabel("Another port").fill(String(model.port));
+      await setup.getByRole("button", { name: "Find a model" }).click();
+      await setup.getByLabel(new RegExp("stored-local.*port " + model.port)).check();
+      const records = setup.getByLabel("Let it read my records");
+      const voice = setup.getByLabel("Check replies against past messages");
+      await expect(voice).toBeDisabled();
+      await records.check();
+      await expect(voice).toBeEnabled();
+      await setup.getByRole("button", { name: "Use this model" }).click();
+      await expect(setup).toContainText("On · stored-local");
+      await expect(setup.locator(".btn-p")).toHaveCount(0);
+
+      await page.goto(rehearse);
+      await expect(page.getByLabel("Your draft")).toHaveValue(STORED_DRAFT);
+      await expect(chat.getByRole("heading", { name: "Draft practice" })).toBeVisible();
+      await expect(main).toContainText("Thursday still suits you");
+      await expect(main).not.toContainText(/Timing practice only|No suggested draft/);
+      await expect(main.getByRole("link", { name: "Change the local model" })).toHaveCount(1);
+      expect(model.drafts).toHaveLength(1);
+      expect(model.drafts[0]).toContain("Maya");
+    });
+  } finally {
+    await model.close();
+  }
 });
 
 test("the sidebar works by keyboard, holds only screens that work, and a reload keeps the screen", async ({ page, up, seen }) => {
@@ -779,7 +860,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect(map).toContainText("Select a node to show details");
     for (const line of await detail.locator(".km-outcome").all()) {
       await expect(line.locator("small")).toHaveCount(1);
-      await expect(line.getByText(/share of runs/i)).toBeVisible();
+      await expect(line.getByText(/starting estimate/i)).toBeVisible();
       await expect(line.getByText(/80% interval/)).toBeVisible();
       await expect(line).toContainText(/assumed/i);
     }
@@ -925,14 +1006,17 @@ test("changing a decision goal reruns the same choices and shows the selected ou
     const map = page.getByRole("region", { name: "Knowledge map" });
     await map.getByRole("button", {name:/Decision.*section two/}).click();
     await map.getByRole("link", {name:"Compare choices"}).click();
-    await expect(page.locator(".cmp")).toContainText("Yes · share of runs", {timeout:120000});
+    await expect(page.locator(".cmp")).toContainText("Yes · your starting estimate", {timeout:120000});
+    // #267: the assumed 50% less the replies after two days, the same for any seed.
+    await expect(page.locator(".cmp")).toContainText("49%");
+    await expect(page.locator(".cmp")).toContainText("50% reply chance · 2.1% of replies come too late");
     await page.getByText("Change goal", {exact:true}).click({timeout:120000});
     await page.getByLabel("Desired outcome").selectOption("people/replies_within-v1/no");
-    await expect(page.locator(".cmp")).toContainText("Yes · share of runs");
+    await expect(page.locator(".cmp")).toContainText("Yes · your starting estimate");
     await page.getByRole("button", {name:"Run with this goal"}).click();
-    await expect(page.locator(".cmp")).toContainText("No · share of runs", {timeout:120000});
+    await expect(page.locator(".cmp")).toContainText("No · your starting estimate", {timeout:120000});
     await page.reload();
-    await expect(page.locator(".cmp")).toContainText("No · share of runs");
+    await expect(page.locator(".cmp")).toContainText("No · your starting estimate");
     await expect(page.getByRole("button",{name:"I’m taking this"})).toBeVisible();
     expect(seen.failed).toEqual([]);
   });
@@ -1337,11 +1421,27 @@ test("demo explains an exact model tie inline", async({page})=>{
     await expect(page.locator("[data-job=done]")).toBeVisible({timeout:120000});
     const status=page.getByRole("status").filter({hasText:"paired runs"});
     await expect(status).toContainText("Same score in all 40 paired runs");
-    await expect(page.locator(".cmp .cell b")).toHaveText(["45%", "45%", "0%"], {timeout:1500});
+    await expect(page.locator(".cmp .cell b")).toHaveText(["49%", "49%", "0%"], {timeout:1500});
     await expect.soft(status).toContainText("total", {timeout:1000});
     await expect.soft(page.locator("[data-settings] a").first()).toBeHidden({timeout:1000});
     await page.getByText("How to read these numbers").click();
     await expect(page.locator(".comparison-guide[open]")).toContainText("99%");
+  });
+});
+
+// Issue 256: Maya reviews Cedar, a link the demo confirms and no behaviour of a reply reads.
+test("Compare lists who else the decision touches in a closed part", async({page, seen})=>{
+  await withLauncher(page,"demo",async()=>{
+    await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
+    const behind=page.getByRole("region",{name:"Behind this comparison"});
+    const part=behind.locator("details").filter({hasText:"Who else this touches"});
+    await expect(part).toBeVisible({timeout:120000});
+    await expect(part).not.toHaveAttribute("open");
+    expect(seen.asked.filter(p=>p.endsWith("/touches"))).toEqual([]);
+    await part.getByText("Who else this touches").click();
+    await expect(part.getByRole("listitem")).toHaveText(["Maya → Cedar · Reviews · up medium · not modelled"]);
+    await expect(part).toContainText("changes no share, range or ranking");
+    expect(seen.failed).toEqual([]);
   });
 });
 
@@ -1857,8 +1957,9 @@ test("People story reuses the actual comparison, rejects changed storyboards and
   await withLauncher(page,"demo", async folder => {
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     await expect(page.getByRole("button",{name:"I’m taking this"}).first()).toBeEnabled({timeout:120000});
-    // The verdict is read just after the runs finish. A story opened before it closes when it lands.
-    await expect(panel(page,"compare","outcomes")).toContainText("Recommendation held back",{timeout:30000});
+    // The verdict is stored a tick after the runs finish. A story opened before then
+    // changes when it arrives, and the dialog closes: open it on the stored verdict.
+    await expect(page.locator(".comparison-summary")).toContainText("Recommendation held back", {timeout:30000});
     const writes:string[]=[];
     page.on("request", req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname)});
     const launch=page.getByRole("button",{name:"Watch comparison"});
@@ -1867,7 +1968,7 @@ test("People story reuses the actual comparison, rejects changed storyboards and
     const modal=page.getByRole("dialog",{name:"Rehearsal story"});
     await modal.getByRole("button",{name:"Comparison",exact:true}).click();
     await expect(modal).toContainText("80% interval");
-    await expect(modal).toContainText("Share of runs");
+    await expect(modal).toContainText("Your starting estimate");
     await modal.getByRole("button",{name:"Choice",exact:true}).click();
     await expect(modal).toContainText(/held back|No recommendation/i);
     await expect(modal).not.toContainText("Your choice");

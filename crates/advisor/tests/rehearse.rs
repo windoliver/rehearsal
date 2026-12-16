@@ -744,6 +744,7 @@ fn asked_by_ann(db: &Db, sentence: &str, when: Time) -> String {
             &commitments::records::Record::of(1, event),
             sentence,
             "check the launch dates",
+            None,
             0.9,
             "test/ask",
             &OnlyAnn,

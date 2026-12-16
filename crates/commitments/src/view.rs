@@ -2,13 +2,15 @@
 //! items in both directions, the "maybe" list, each owner's record on dated promises,
 //! and extraction's score per source.
 
-use kernel::nouns::{EntityId, Span, Time};
+use kernel::nouns::{EntityId, Event, EventId, Span, Time, Value};
 use scoring::calendar::WorkingHours;
 use serde::Serialize;
+use store::Db;
 
 use crate::extract::People;
 use crate::item::{self, Item, Party, State};
 use crate::kept::KeptRate;
+use crate::records;
 use crate::sources::SourceScore;
 use crate::{AT_RISK_BELOW, AT_RISK_DAYS, Commitments, MAYBE_FOR, Result};
 
@@ -31,9 +33,75 @@ pub struct Shown {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Lists {
     pub you_owe: Vec<Shown>,
+    /// Coding-agent sessions waiting for your answer, listed under "You owe" too.
+    pub waiting_sessions: Vec<WaitingSession>,
     pub owed_to_you: Vec<Shown>,
     pub maybe: Vec<Shown>,
     pub sources: Vec<SourceScore>,
+}
+
+/// A coding-agent session whose latest turn is the agent's question to you (#274). It is
+/// listed under "You owe" until you answer in the session. No item is stored for it: it is
+/// read from the session's records each time.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WaitingSession {
+    /// The record of the question.
+    pub record: EventId,
+    /// The session's thread: `<agent>:<session id>`.
+    pub thread: String,
+    /// The session by its agent, its title or the start of its id, and its project
+    /// folder: "Claude Code session “Kite launch page” in kite".
+    pub name: String,
+    /// What it asks you.
+    pub question: String,
+    /// When it asked.
+    pub asked_at: Time,
+}
+
+/// The coding-agent sessions waiting for your answer, earliest first. They are read from
+/// the records alone, so a data folder that never held an item lists them too.
+pub fn waiting_sessions(db: &Db) -> Result<Vec<WaitingSession>> {
+    Ok(records::waiting(db)?
+        .iter()
+        .map(|r| WaitingSession::of(&r.event))
+        .collect())
+}
+
+impl WaitingSession {
+    fn of(e: &Event) -> WaitingSession {
+        let text = |name: &str| {
+            e.fields
+                .get(name)
+                .and_then(Value::as_text)
+                .filter(|t| !t.is_empty())
+        };
+        let agent = match text("agent") {
+            Some("claude-code") => "Claude Code",
+            Some("codex") => "Codex",
+            Some(other) => other,
+            None => "Agent",
+        };
+        let thread = text("thread_id").unwrap_or_default();
+        let named = match text("subject") {
+            Some(title) => format!("“{title}”"),
+            None => thread
+                .split(':')
+                .nth(1)
+                .map(|id| id.chars().take(8).collect())
+                .unwrap_or_default(),
+        };
+        let project = text("project")
+            .and_then(|p| p.trim_end_matches('/').rsplit('/').next())
+            .map(|p| format!(" in {p}"))
+            .unwrap_or_default();
+        WaitingSession {
+            record: e.id.clone(),
+            thread: thread.to_owned(),
+            name: format!("{agent} session {named}{project}"),
+            question: text("asks").unwrap_or_default().to_owned(),
+            asked_at: e.at,
+        }
+    }
 }
 
 /// Which way a promise goes, from you.
@@ -96,13 +164,15 @@ impl Commitments<'_> {
         })
     }
 
-    /// Open items in both directions, the "maybe" list, and the score per source.
+    /// Open items in both directions, the sessions waiting for your answer, the "maybe"
+    /// list, and the score per source.
     pub fn lists(&self, hours: &WorkingHours, now: Time) -> Result<Lists> {
         let live = self
             .db
             .read_sql(|c| item::query(c, "i.state IN ('maybe', 'open')", &[]))?;
         let mut lists = Lists {
             you_owe: Vec::new(),
+            waiting_sessions: waiting_sessions(self.db)?,
             owed_to_you: Vec::new(),
             maybe: Vec::new(),
             sources: self.sources()?,

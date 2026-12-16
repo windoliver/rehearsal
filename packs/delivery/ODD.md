@@ -64,7 +64,8 @@ orders (`delivery/orders_csv`) and goods receipts (`delivery/receipts_csv`). Eac
 the order and the supplier. No layout reads cancellations yet.
 
 The trigger `delivery/quote_unplaced` raises the decision when a quote is three days old
-and the order has not been placed.
+and the order has not been placed. The decision is due in two days, as is one you describe
+about an order with no day in your words.
 
 ### Submodels
 

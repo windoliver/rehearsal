@@ -21,11 +21,15 @@
 //! - [`Advisor::describe`]: a situation from your own words, through the same templates.
 //!   [`Advisor::describe_candidates`]: one ask, put to two to four candidates, compared
 //!   on whether each replies inside the window, from their own record ([`candidates`]).
+//!   Either is due by the day your words name ([`due`]), else after the `decide_within`
+//!   the pack states for that kind's decisions.
 //! - [`Advisor::take`] and [`Advisor::dismiss`]: your actions, stored as events in the
 //!   observed log from the source "you, in the app". Taking a choice commits its
 //!   forecasts to the ledger and writes the decision record; the other choices'
 //!   forecasts go void (they were never committed). [`Advisor::plan`]: the if-then kept
 //!   with a choice you took.
+//! - [`guess`]: with the Ledger's switch on, your own guess, saved before Compare shows
+//!   the shares and never a row of the ledger (#257).
 //!
 //! Nothing here sends anything. A choice is a description of what you could do; the app
 //! never does it for you.
@@ -36,7 +40,9 @@ pub mod choices;
 mod confirmed;
 mod decide;
 pub mod detect;
+mod due;
 pub mod gate;
+pub mod guess;
 pub mod nudge;
 mod tables;
 pub mod yours;
@@ -44,6 +50,7 @@ pub mod yours;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use jiff::tz::TimeZone;
 use kernel::api::{KernelError, LogId, Row, Store, StoreError, predicate_observers};
 use kernel::engine::World;
 use kernel::ledger::{Resolved, digest};
@@ -61,7 +68,7 @@ use crate::triggers::{self, DESCRIBED, Mode, Past, Stored, Template};
 
 pub use choices::{Candidate, Drafted, Opened, Role};
 pub use confirmed::{CONFIRMED, Confirmed, Goes, WITHDREW};
-pub use decide::{Cue, PlanRecord};
+pub use decide::{Card, ChoiceCard, Cue, PlanRecord};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
 pub use yours::{Predict, Unplayed};
@@ -360,6 +367,8 @@ pub struct Advisor<'a> {
     runs: Runs,
     identifiers: Option<Identifiers<'a>>,
     example_seed: Option<u64>,
+    /// Where you are: the day your words name ends here.
+    zone: TimeZone,
     nothing_at_deadline: bool,
     scored_on_every_close: bool,
 }
@@ -378,6 +387,7 @@ impl<'a> Advisor<'a> {
             runs: Runs::default(),
             identifiers: None,
             example_seed: None,
+            zone: TimeZone::system(),
             nothing_at_deadline: false,
             scored_on_every_close: false,
         })
@@ -406,6 +416,12 @@ impl<'a> Advisor<'a> {
     /// Runs per choice in the run sets it starts.
     pub fn with_runs(mut self, runs: Runs) -> Advisor<'a> {
         self.runs = runs;
+        self
+    }
+
+    /// The time zone a day your words name is read in. Unset, the machine's.
+    pub fn with_zone(mut self, zone: TimeZone) -> Advisor<'a> {
+        self.zone = zone;
         self
     }
 
@@ -658,7 +674,7 @@ impl<'a> Advisor<'a> {
                 .map(|c| c.choice.clone())
                 .collect();
         }
-        let decide_within = templates.iter().find_map(|t| t.decide_within);
+        let decide_within = self.due_in(words, templates.iter().find_map(|t| t.decide_within), now);
         let options = yours::read(self.world, &subject, &ids, words);
         let ids = options.ids(self.world, &ids);
         // Check the choices before your action is stored.
@@ -699,6 +715,15 @@ impl<'a> Advisor<'a> {
                 predict,
             },
         })
+    }
+
+    /// How soon a decision you described is due: by the end of the day your words name,
+    /// else after what its pack states. Unset, `open` takes the longest horizon of the
+    /// questions it opens.
+    fn due_in(&self, words: &str, stated: Option<Span>, now: Time) -> Option<Span> {
+        due::named_day(words, &self.zone, now)
+            .map(|by| Span(by.0 - now.0))
+            .or(stated)
     }
 
     fn raise(&self, r: Raise<'_>) -> Result<Situation> {

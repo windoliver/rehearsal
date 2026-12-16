@@ -73,7 +73,8 @@ the warning level you set with it, and a day on it has not gone under your floor
 raises a situation that opens "under the floor in 90 days" and "its balance 35 days on",
 with cutting back, asking first and doing nothing among the choices. The balance is a
 number: the situation shows its spread for each choice in the money view on Compare, and
-commits no forecast of it.
+commits no forecast of it. The decision is due in two days, as is one you describe about an
+account with no day in your words.
 
 **Sources.** Eight layouts. A statement in OFX or QFX: its lines (`money/ofx_statement`)
 and its ledger balance (`money/ofx_balance`); the account is its ACCTID. A bank's CSV

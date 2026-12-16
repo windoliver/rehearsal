@@ -132,6 +132,26 @@ export interface Judge {
   figures: Figure[];
 }
 
+/** Your own guesses (issue 257): whether Compare asks them before it shows the shares, and
+ * once enough are scored, your mean score beside the simulation's and your past
+ * frequency's on the same questions. Scores are as written, lower is closer. */
+export interface Guesses {
+  on: boolean;
+  /**
+   * Guesses whose question settled and was scored.
+   * @minimum 0
+   * @TJS-type integer
+   */
+  scored: number;
+  /**
+   * How many scored guesses the side-by-side row needs.
+   * @minimum 1
+   * @TJS-type integer
+   */
+  needed: number;
+  sideBySide?: { you: Text; simulation: Text; pastFrequency: Text };
+}
+
 export interface LedgerView extends ScreenBase {
   screen: "ledger";
   panels: {
@@ -140,5 +160,7 @@ export interface LedgerView extends ScreenBase {
     reliability: Panel<Reliability>;
     detection: Panel<Detection>;
     judge: Panel<Judge>;
+    /** Served live only: the switch writes settings.toml. */
+    guesses?: Panel<Guesses>;
   };
 }

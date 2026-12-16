@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result};
 use intake::Intake;
 use intake::packs::map::Tuning;
-use kernel::nouns::{Event, EventType, Time, Value};
+use kernel::nouns::{Event, EventType, RelationTypeId, Time, Value};
 use kernel::questions::read_attribute;
 use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE, is_record_type, record_types};
 use serde::Serialize;
@@ -90,6 +90,9 @@ pub struct Linked {
     pub common: Option<Common>,
     /// The filters in the address keep it.
     pub drawn: bool,
+    /// The relation type of a link a pack declares and the store holds.
+    #[serde(skip)]
+    pub relation_type: Option<RelationTypeId>,
 }
 
 impl Linked {
@@ -324,6 +327,7 @@ impl<'a> Model<'a> {
                 records: l.records,
                 common: l.common.clone(),
                 drawn: l.drawn,
+                relation_type: l.relation_type.clone(),
             }
         };
         let listed = self.map.links.iter();
