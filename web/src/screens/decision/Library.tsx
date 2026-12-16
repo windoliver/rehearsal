@@ -39,9 +39,17 @@ export type Library = {
   kinds: string[];
   templates: Record<string, string[]>;
   people: Record<string, string>;
-  lessons: (Counts & { origin: string; retired: boolean })[];
+  lessons: Lesson[];
 };
 export type Statement = Library["statements"][number];
+/** `too_few`: fewer than ten scored uses, so not yet judged. */
+type Lesson = Counts & { origin: string; retired: boolean; too_few: boolean };
+
+/** A lesson's origin and record, such as "ledger · Helped 0 · harmed 1 · too few to judge". */
+export const lessonRecord = (l: Lesson) =>
+  [l.origin, "Helped " + l.helped, "harmed " + l.harmed, l.too_few && "too few to judge", l.retired && "retired"]
+    .filter(Boolean)
+    .join(" · ");
 
 // Keep the stable id as the form value. Include the pack in the visible
 // label so two templates with the same short name are distinguishable.
@@ -471,10 +479,7 @@ export function Methods() {
               {v.lessons.map((l, i) => (
                 <li key={i}>
                   <b>{l.text}</b>
-                  <span>
-                    {l.origin} · Helped {l.helped} · harmed {l.harmed}
-                    {l.retired && " · retired"}
-                  </span>
+                  <span>{lessonRecord(l)}</span>
                 </li>
               ))}
             </ul>

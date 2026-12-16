@@ -79,8 +79,23 @@ test("a screen says each thing once", async ({ page }) => {
   await expect(chart.locator("h2 span")).toHaveCount(0);
   await open(page, "/world");
   const map = page.getByRole("region", { name: "Knowledge map" });
-  await expect(map).toContainText("Choose a group, then an entity");
-  await expect(map).not.toContainText("Choose a group to see what is inside");
+  await expect(map).toContainText("Choose an entity");
+  await expect(map).not.toContainText("Choose a group");
+});
+
+// #265. The example world holds ten things. It drew six circles marked with a count, and
+// no name of a thing, until you chose a group.
+test("World with twelve things or fewer draws each by name, with no group step", async ({ page }) => {
+  await open(page, "/world");
+  const graph = panel(page, "world", "graph");
+  const map = graph.getByRole("region", { name: "Map", exact: true });
+  await expect(map.getByRole("group", { name: "Map" }).locator("[data-node]")).toHaveCount(10);
+  await expect(map.locator("[data-group]")).toHaveCount(0);
+  for (const name of ["Maya Okafor", "Northwind", "Lease, Elm St", "Storage"])
+    await expect(map.getByRole("link", { name, exact: true })).toBeVisible();
+  await expect(map.locator("svg path[data-known]")).not.toHaveCount(0);
+  await expect(graph.getByRole("navigation", { name: "Breadcrumb" })).toHaveText("Map");
+  await expect(graph.locator(".km-guide")).toHaveText("10 entities");
 });
 
 test.describe("every row of “Where each feature lives” has its panel", () => {
@@ -166,7 +181,6 @@ test.describe("the design choice worth keeping, screen by screen", () => {
 
   test("World: assumed entities are drawn dashed and named so; intake shows a draft before saving", async ({ page }) => {
     await open(page, "/world");
-    await panel(page, "world", "graph").getByRole("link", { name: "vendor, 1 entity" }).click();
     const node = panel(page, "world", "graph").locator("[data-node='northwind']");
     await expect(node).toHaveAttribute("data-scored", "false");
     await expect(node.locator(".ml-dot")).toHaveCSS("border-style", "dashed");

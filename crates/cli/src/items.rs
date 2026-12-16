@@ -170,7 +170,7 @@ fn show(item: &Value, way: &str) {
         Some(d) => line.push_str(&format!(", due {d}")),
         None => {
             if let Some(r) = day(&item["review_at"]) {
-                line.push_str(&format!(", no date (reviewed {r})"));
+                line.push_str(&format!(", no date (review on {r})"));
             }
         }
     }
