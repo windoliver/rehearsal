@@ -145,6 +145,11 @@ h1, h2, h3 { margin: 0; }
 .learn li b { display: block; }
 .learn li span { color: var(--ink-2); }
 .learn li.late { border-left-color: var(--serious); }
+.learn .missed { margin-top: var(--sp-4); }
+.learn .missed small { display: block; color: var(--ink-2); }
+.learn .missed p { margin: var(--sp-1) 0 0; }
+.learn .missed ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-7); }
+.learn .missed li { padding: 0; border: 0; }
 .chip { display: inline-flex; align-items: center; gap: var(--sp-3); font: 400 var(--t-sm)/1.2 var(--f-body); color: var(--ink); border: 1px solid var(--rule-2); border-radius: 5px; padding: var(--sp-2) var(--sp-4); background: var(--surface); }
 button.chip { cursor: pointer; }
 button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-wash); }

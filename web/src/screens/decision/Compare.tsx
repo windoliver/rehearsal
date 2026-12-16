@@ -36,7 +36,9 @@ import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
 
-export type Paths = { groups: { steps: string[]; runs: number; share: number; lead: number }[]; why?: string };
+/** The completed runs that missed the goal, and up to three steps that set them apart. */
+type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
+export type Paths = { groups: { steps: string[]; runs: number; share: number; lead: number }[]; why?: string; missed?: Missed };
 type Shares = Record<string, number>;
 type Question = {
   template: string;
@@ -224,6 +226,39 @@ export function Outcomes({ v }: { v: Comparison }) {
           </>
         ))}
     </Table>
+  );
+}
+
+const runCount = (n: number) => n + (n === 1 ? " run" : " runs");
+
+/** What the runs that missed the goal had in common. Information only: the ranking never reads it. */
+function WhenItMissed({ m, miss, names }: { m: Missed; miss: string; names?: Record<string, string> }) {
+  const listed = m.reasons.reduce((sum, r) => sum + r.runs, 0);
+  const rest = m.runs - m.untold - listed;
+  return (
+    <div className="missed">
+      <small>When it missed · in the simulation</small>
+      {m.reasons.length === 0 ? (
+        <p>
+          {m.runs === m.of
+            ? `${miss} in all ${m.of} runs. No run met the goal, so the runs cannot say why.`
+            : `${miss} in ${m.runs} of ${m.of} runs. This model has no input that says why.`}
+        </p>
+      ) : (
+        <>
+          <p>{miss} in {m.runs} of {m.of} runs. Those runs had:</p>
+          <ul>
+            {m.reasons.map((r) => (
+              <li key={r.step + r.happened}>
+                {pathSummary(r.step, names)}{!r.happened && " does not happen"} · {runCount(r.runs)}
+              </li>
+            ))}
+            {rest > 0 && <li>Other steps · {runCount(rest)}</li>}
+            {m.untold > 0 && <li>Nothing in the run says why · {runCount(m.untold)}</li>}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -648,6 +683,15 @@ export function LiveCompare({ id }: { id: string }) {
                             ? "No split among completed paths."
                             : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}
                       </span>
+                      {c.paths.missed && (
+                        <WhenItMissed
+                          m={c.paths.missed}
+                          names={v.participants}
+                          miss={shown.lead.outcome === "yes" && REPLIES.includes(c.question ?? shown.lead.question)
+                            ? "No reply in time"
+                            : "Missed the goal"}
+                        />
+                      )}
                     </li>
                   ))}
                 </ul>
