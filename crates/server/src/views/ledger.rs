@@ -11,6 +11,10 @@
 //! question's unit, so it shows on its own row and pools with nothing. The calibration
 //! error and the reliability diagram count forecasts with two outcomes only: the tile
 //! those scored in the period, the diagram every current outcome.
+//!
+//! #257: the switch "Score my own guesses too", and from ten scored guesses on, your mean
+//! score beside the simulation's and your past frequency's on the same questions. A
+//! guess is not a forecast of the ledger, so it is never a row of the table.
 
 mod calibration;
 mod guidance;
@@ -54,6 +58,28 @@ pub struct Panels {
     pub reliability: Panel<Reliability>,
     pub detection: Panel<Detection>,
     pub judge: Panel<Judge>,
+    pub guesses: Panel<Guesses>,
+}
+
+/// #257: your own guesses: whether Compare asks them, how many are scored, and from
+/// [`scoring::guesses::ENOUGH`] on, the three mean scores over the same questions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Guesses {
+    pub on: bool,
+    pub scored: usize,
+    pub needed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_by_side: Option<SideBySide>,
+}
+
+/// Mean scores, lower is closer to what happened.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideBySide {
+    pub you: String,
+    pub simulation: String,
+    pub past_frequency: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -848,13 +874,36 @@ impl Cache {
         view.panels.detection = Panel::ready(Detection {
             text: crate::decision::feedback::detection(db, now).map_err(|e| e.to_string())?,
         });
+        view.panels.guesses = Panel::ready(guesses(db, ledger)?);
         Ok(view)
     }
 }
 
+/// Your own guesses, paired with the forecasts committed for their questions and scored
+/// on the rows that stand now.
+fn guesses(db: &Db, ledger: &Ledger) -> Result<Guesses, String> {
+    let on = crate::settings::read(db.root()).is_ok_and(|s| s.own_guesses);
+    let paired = advisor::situations::guess::paired(db, ledger).map_err(|e| e.to_string())?;
+    let tally = scoring::guesses::tally(ledger, &paired);
+    Ok(Guesses {
+        on,
+        scored: tally.scored,
+        needed: scoring::guesses::ENOUGH,
+        side_by_side: tally.side_by_side.map(|row| SideBySide {
+            you: format::score(row.you, 3),
+            simulation: format::score(row.simulation, 3),
+            past_frequency: format::score(row.past_frequency, 3),
+        }),
+    })
+}
+
 fn render(history: &History, forecasts: Forecasts, db: &Db, stale: &[String]) -> LedgerView {
     let settings = std::fs::read_to_string(db.root().join(crate::folder::SETTINGS_FILE))
-        .map(|text| setting_lines(&text, |k| k.starts_with("working_hours.")))
+        .map(|text| {
+            setting_lines(&text, |k| {
+                k.starts_with("working_hours.") || k.starts_with("ledger.")
+            })
+        })
         .unwrap_or_default();
     let caveat = (!stale.is_empty() && !forecasts.rows.is_empty()).then(|| Caveat {
         kind: "stale",
@@ -882,6 +931,7 @@ fn render(history: &History, forecasts: Forecasts, db: &Db, stale: &[String]) ->
             },
             detection: Panel::ready(Detection::default()),
             judge: Panel::ready(Judge::default()),
+            guesses: Panel::ready(Guesses::default()),
         },
     }
 }

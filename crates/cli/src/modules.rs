@@ -57,6 +57,9 @@ pub fn routes() -> Vec<RouteModule> {
         server::decision::routes_with::<server::local_model::Local, server::local_model::Local>(),
         // 5.2 · money pack: the money view on Compare, /view/compare/{situation}/money.
         server::money::routes(),
+        // #257 · your own guess first: the Ledger's switch, /ledger/guesses, and a guess
+        // saved before Compare shows the shares, /situations/{id}/guess.
+        server::guesses::routes(),
         // 6.2 · code packs: /pack/review and /pack/allow, which `pack allow` calls.
         server::code_routes::routes(),
         // 6.2 · the inbox: /inbox, a file, a path, a link or text in, and your answers.

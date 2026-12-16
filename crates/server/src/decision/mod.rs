@@ -283,8 +283,21 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             } else {
                 data["subjectName"] = json!(situations::display_name(s.db(), &w, &sit.subject)?);
             }
+            // #257: with your own guesses on, a yes or no goal is asked about first, and
+            // nothing that carries a share is sent until you answer or skip.
+            let saved = situations::guess::of(s.db(), &id)?;
+            let ask = (crate::guesses::on(s)
+                && sit.state.pending()
+                && now <= sit.deadline
+                && saved.is_none()
+                && situations::guess::shown_at(s.db(), &id)?.is_none())
+            .then(|| situations::guess::question(&w, &shown))
+            .flatten();
             if let Some(why) = runs::withheld::<V>(s, &plan, job)?.or(card.withheld) {
                 data["withheld"] = json!(why);
+            } else if let Some((question, outcome)) = ask {
+                let text = w.schema.questions.get(&question).map(|q| q.text.clone());
+                data["guess"] = json!({"question":question,"outcome":outcome,"text":text});
             } else {
                 data["verdict"] = json!(sit.verdict);
                 data["gaps"] = json!(card.gaps);
@@ -321,6 +334,13 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                         .any(|b| b.behaviour.as_str() == "people/reply_assumed-v1"),
                 });
                 data["questionText"] = json!(questions);
+                if let Some(g) = saved.filter(|g| g.answer.chance().is_some()) {
+                    data["guessed"] = json!({"answer":g.answer,"words":g.answer.words(),
+                        "chance":g.answer.chance(),"question":g.question,"outcome":g.outcome});
+                }
+                if shown.choices.iter().any(|c| c.done > 0) {
+                    situations::guess::mark_shown(s.db(), &id, now)?;
+                }
                 data["shown"] = json!(shown);
             }
         }

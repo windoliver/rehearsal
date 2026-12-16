@@ -689,3 +689,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 }
 .choice-picker label:has(:checked) { background: var(--accent-wash); border-color: var(--accent); }
 .choice-picker input { margin: 0; accent-color: var(--accent); }
+/* Issue 257: your own guess, asked before the shares, and the Ledger's switch for it. */
+.guess-first .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: var(--sp-4) 0; }
+.guess-first small { display: block; color: var(--ink-2); }
+.own-guesses { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; }
+.own-guesses input { margin: 0; accent-color: var(--accent); }

@@ -26,6 +26,8 @@
 //!   forecasts to the ledger and writes the decision record; the other choices'
 //!   forecasts go void (they were never committed). [`Advisor::plan`]: the if-then kept
 //!   with a choice you took.
+//! - [`guess`]: with the Ledger's switch on, your own guess, saved before Compare shows
+//!   the shares and never a row of the ledger (#257).
 //!
 //! Nothing here sends anything. A choice is a description of what you could do; the app
 //! never does it for you.
@@ -37,6 +39,7 @@ mod confirmed;
 mod decide;
 pub mod detect;
 pub mod gate;
+pub mod guess;
 pub mod nudge;
 mod tables;
 
