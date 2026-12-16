@@ -163,10 +163,10 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
   } else if (!focus || !visible.has(focus.id)) {
     drawing = <p role="status">No active entities. Search or show quiet entities to explore the map.</p>;
   } else {
-    const opened = params.has("open"), topic = params.get("topic") ?? undefined;
+    const opened = params.has("open"), topic = params.get("topic") ?? undefined, item = params.get("item") ?? undefined;
     drawing = (
-      <Neighbourhood key={[focus.id, opened, topic].join("|")} focus={focus} visible={visible} showQuiet={showQuiet} caps={graph.caps}
-        visit={visit} onDraw={setDrawn} focusPin={requested !== null && !browsing} opened={opened} topic={topic} above={above?.name ?? "Map"}
+      <Neighbourhood key={[focus.id, opened, topic, item].join("|")} focus={focus} visible={visible} showQuiet={showQuiet} caps={graph.caps}
+        visit={visit} onDraw={setDrawn} focusPin={requested !== null && !browsing} opened={opened} topic={topic} item={item} above={above?.name ?? "Map"}
         up={requested === null ? undefined : () => navigate(to({ group: above?.id, quiet: keepQuiet }))} />
     );
   }
@@ -508,7 +508,7 @@ const linkKey = (link: Connection) => JSON.stringify([link.id, link.label, link.
 const standing = (l: Connection) =>
   l.known === "observed" ? "Shared evidence" : l.known === "assumed" ? "Assumed, not confirmed" : "Model assumption";
 
-function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPin, opened, topic, above, up }: {
+function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPin, opened, topic, item, above, up }: {
   focus: GraphNode;
   visible: Map<string, GraphNode>;
   showQuiet: boolean;
@@ -519,6 +519,8 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   /** It came from its group, so what is attached to it is shown, with this topic chosen. */
   opened: boolean;
   topic?: string;
+  /** Or this open request or promise, by its id, as Today links to it (issue 270). */
+  item?: string;
   /** The name of its group, and how to go back there. */
   above: string;
   up?: () => void;
@@ -527,7 +529,8 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   const board = useRef<HTMLDivElement>(null);
   const state = useView<EntityView>("entity/" + encodeURIComponent(focus.id), undefined, undefined, drawn);
   const topicId = topic && itemId("topics", topic);
-  const [selection, select] = useState(topicId ?? "focus");
+  const askId = item && itemId("promises", item);
+  const [selection, select] = useState(topicId || askId || "focus");
   const [walking, walk] = useState(false);
   // The expanded entity. One at a time: expanding another folds it.
   const [open, expand] = useState<{ pin: string; id: string } | null>(opened ? { pin: "focus", id: focus.id } : null);
@@ -863,7 +866,9 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   const chosen = (id: string) => around && its && attached && attachment(attached, id, its.node.id, caps.page, bodies);
   // A topic that a search found may not be one of the first few. Show it with them all.
   const rest = selection === topicId && !chosen(selection) && around?.id === "focus" ? chosen(allId("topics")) : undefined;
-  const found = rest && { ...rest, title: "Topic", body: <><h3>{topic}</h3><p>A message subject or event title in the records of {name}.</p>{rest.body}</> };
+  // So may an ask Today links to: show it among all the open requests and promises.
+  const asks = selection === askId && !chosen(selection) && around?.id === "focus" ? chosen(allId("promises")) : undefined;
+  const found = (rest && { ...rest, title: "Topic", body: <><h3>{topic}</h3><p>A message subject or event title in the records of {name}.</p>{rest.body}</> }) || asks;
   const shown = chosen(selection) || found || selected;
   const choose = (id: string) => {
     select(id);

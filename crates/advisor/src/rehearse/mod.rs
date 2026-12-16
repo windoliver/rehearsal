@@ -32,6 +32,10 @@
 //!   records behind it, with the rows it used, in the app's own voice ([`Asked`]). It
 //!   asks no model and reads the same with the gate open or closed.
 //!
+//! A rehearsal opened from an ask you owe (issue #270) answers it: the ask is kept with the
+//! rehearsal and its forks, quoted from its record wherever the rehearsal is shown, and
+//! every persona call carries it as that record, ahead of your drafts.
+//!
 //! A situation's choice that sends them a message or asks them can also start from a
 //! first draft ([`first`], issue #132): a suggestion that answers the ask in the record
 //! the situation cites, with what it assumed. It is never a forecast and commits nothing.
@@ -48,11 +52,14 @@ mod timing;
 
 use std::fmt;
 
+use commitments::Commitments;
 use gateway::{Content, Label, Outcome, Request};
 use kernel::api::{KernelError, StoreError};
 use kernel::engine::{Frame, Rng, World};
 use kernel::ledger::{SetupKey, digest};
-use kernel::nouns::{ChoiceTemplateId, EntityId, QuestionTemplateId, Span, Time};
+use kernel::nouns::{
+    ChoiceTemplateId, EntityId, EventId, QuestionTemplateId, SourceId, Span, Time,
+};
 use learn::fidelity::{Behavioural, Fidelity, Gate, Pass};
 use serde::{Deserialize, Serialize};
 use store::Db;
@@ -176,6 +183,10 @@ pub struct Start {
     /// The first turn's draft.
     #[serde(default)]
     pub draft: Option<String>,
+    /// The ask you owe the person that the rehearsal answers: the id of the item Today
+    /// lists under "You owe".
+    #[serde(default)]
+    pub ask: Option<String>,
 }
 
 /// A rehearsal as stored.
@@ -191,6 +202,22 @@ pub struct Rehearsal {
     pub forked_from: Option<String>,
     pub forked_at: Option<u32>,
     pub made_at: Time,
+    /// The ask it answers, by its item's id.
+    pub ask: Option<String>,
+}
+
+/// The ask a rehearsal answers, quoted from the record it came from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Answering {
+    /// The item's id.
+    pub item: String,
+    pub what: String,
+    /// The sentence it came from, as the record has it.
+    pub sentence: String,
+    pub source: String,
+    pub record: EventId,
+    /// When the record was made.
+    pub at: Time,
 }
 
 /// One turn as stored: your draft and the turn's frame.
@@ -344,6 +371,9 @@ pub struct Shown {
     pub choice: Option<ChoiceTemplateId>,
     pub forked_from: Option<String>,
     pub forked_at: Option<u32>,
+    /// The ask it answers, when it was opened from one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Answering>,
     pub turns: Vec<TurnShown>,
     pub variations: Vec<Offer>,
     pub resample: Resample,
@@ -420,6 +450,41 @@ impl<'a> Rehearse<'a> {
         Ok(Advisor::new(self.db, self.world, Vec::new())?.situation(id)?)
     }
 
+    /// The ask you owe `person` that `item` names, quoted from its record. An ask is
+    /// answered to the person who made it, and only one made of you.
+    pub fn answering(&self, item: &str, person: &EntityId) -> Result<Answering> {
+        let found = Commitments::open(self.db)
+            .and_then(|c| c.item(item))
+            .map_err(|e| Error::Store(format!("commitments: {e}")))?
+            .ok_or_else(|| Error::NotFound(format!("ask {item}")))?;
+        if !found.owner.is_you() || found.to.entity() != Some(person) {
+            return Err(Error::Invalid(format!(
+                "{item} is not an ask you owe {person}"
+            )));
+        }
+        Ok(Answering {
+            item: found.id,
+            what: found.what,
+            sentence: found.sentence,
+            source: found.source,
+            record: found.record,
+            at: found.found_at,
+        })
+    }
+
+    /// The ask a rehearsal answers, while it is still one: an ask forgotten since, or
+    /// corrected to someone else, is quoted no more.
+    fn asked(&self, r: &Rehearsal) -> Result<Option<Answering>> {
+        let Some(item) = &r.ask else {
+            return Ok(None);
+        };
+        match self.answering(item, &r.person) {
+            Ok(a) => Ok(Some(a)),
+            Err(Error::NotFound(_) | Error::Invalid(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Start a rehearsal, and play its first turn if a draft is given.
     pub fn start(&self, start: &Start, now: Time) -> Result<Shown> {
         if !is_person(self.world, &start.person) {
@@ -458,6 +523,9 @@ impl<'a> Rehearse<'a> {
         {
             return Err(Error::Invalid(format!("no choice {choice}")));
         }
+        if let Some(item) = &start.ask {
+            self.answering(item, &start.person)?;
+        }
         let mut n = 0u32;
         let id = loop {
             let id = format!(
@@ -482,6 +550,7 @@ impl<'a> Rehearse<'a> {
                 forked_from: None,
                 forked_at: None,
                 made_at: now,
+                ask: start.ask.clone(),
             },
         )?;
         match start.draft.as_deref() {
@@ -555,6 +624,15 @@ impl<'a> Rehearse<'a> {
         };
         let gate = self.gate(&r.person, now)?;
         let mut content = vec![card.content()];
+        // The ask you are answering opens the conversation: their message, carried as the
+        // record it is, so the work-data rule of its source decides where it may go.
+        if let Some(ask) = self.asked(r)? {
+            content.push(Content::record(
+                SourceId::new(ask.source),
+                ask.record.as_str(),
+                format!("{} wrote to you: {}", r.person, ask.sentence),
+            ));
+        }
         let turns = tables::turns(self.db, &r.id)?;
         let draws = tables::draws(self.db, &r.id)?;
         // The conversation so far: your drafts, and only the replies released now.
@@ -765,6 +843,7 @@ impl<'a> Rehearse<'a> {
                 reply: self.reply(&r.person, t, &draws, &gate, now)?,
             });
         }
+        let ask = self.asked(&r)?;
         let someone = self.someone(&r.person);
         let variations = Variation::ALL
             .into_iter()
@@ -819,6 +898,7 @@ impl<'a> Rehearse<'a> {
             choice: r.choice,
             forked_from: r.forked_from,
             forked_at: r.forked_at,
+            ask,
             turns: shown,
             variations,
             resample,

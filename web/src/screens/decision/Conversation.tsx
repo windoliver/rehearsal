@@ -45,7 +45,10 @@ type Chat = Base & {
   variations: { variation: string; label: string }[];
   prefix?: Step[];
   prefixWhy?: string;
+  /** The ask you owe this person that the rehearsal answers (issue 270). */
+  ask?: Answering;
 };
+type Answering = { item: string; what: string; sentence: string; source: string; at: string };
 type Simulation = Base & {
   canRehearse: boolean;
   id: string;
@@ -349,8 +352,11 @@ export function LiveRehearse({ person }: { person: string }) {
   const query = new URLSearchParams(window.location.search);
   const [id, remember] = useState(query.get("id")),
     sit = query.get("situation"),
-    choice = query.get("choice");
-  const { vs, data: v, busy: posting, post, notice, refresh } = useRemote<Chat>("/view/rehearse/" + key(person) + (id ? "/" + key(id) : ""), true);
+    choice = query.get("choice"),
+    // Opened from an ask you owe on Today: the rehearsal answers it. A saved one keeps it.
+    asked = query.get("ask");
+  const { vs, data: v, busy: posting, post, notice, refresh } = useRemote<Chat>(
+    "/view/rehearse/" + key(person) + (id ? "/" + key(id) : asked ? "?ask=" + key(asked) : ""), true);
   // Issue #269: practice says once what it lacks. With no model that may read your records
   // it is timing practice only, and the one next step is setting one up in Sources.
   const local = useRemote<LocalModelState>("/local-model");
@@ -447,7 +453,7 @@ export function LiveRehearse({ person }: { person: string }) {
     let saved = id;
     let completed = false;
     try {
-      const start = { person, channel, situation: sit, choice };
+      const start = { person, channel, situation: sit, choice, ask: asked };
       if (v.mode === "simulated") {
         if (!saved) {
           const made = await post<Rehearsal>("/rehearse", start, false);
@@ -620,6 +626,14 @@ export function LiveRehearse({ person }: { person: string }) {
                 <ConversationScene key={pending ? "live" : last?.n ?? 0} enabled={v.mode === "simulated"}
                   waiting={!!pending} early={!!early} result={p}/>
                 <div ref={thread} className="chat-window">
+                  {v.ask && (
+                    <figure className="msg answering">
+                      <figcaption className="meta">
+                        <b>Answering {sentence(person)}</b> · {v.ask.source} · {day(v.ask.at)}
+                      </figcaption>
+                      <blockquote>{v.ask.sentence}</blockquote>
+                    </figure>
+                  )}
                   {v.prefixWhy && <p>{v.prefixWhy}</p>}
                   {v.prefix && <Timeline steps={v.prefix} />}
                   <Messages

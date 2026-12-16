@@ -8,7 +8,11 @@ mod support;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kernel::nouns::Span;
-use schedule::{JobModule, JobSpec, JobTable, RETRY_AFTER, SeedState, Stage, cadence, snapshot};
+use kernel::schema::Schema;
+use schedule::{
+    Clock, JobModule, JobSpec, JobTable, Jobs, RETRY_AFTER, Scheduler, SeedState, Stage, cadence,
+    scheduled, snapshot,
+};
 use server::Status;
 use store::Db;
 use support::*;
@@ -74,6 +78,52 @@ fn a_job_that_fails_three_times_is_paused_appears_in_status_and_does_not_run_aga
     assert_eq!(RUNS.load(Ordering::SeqCst), 3, "three runs, and no more");
     assert_eq!(status(again.info())["schedule"][0]["state"], "paused");
     again.stop();
+}
+
+/// `revise`'s packs as it read them before #276: a folder with three packs or more did
+/// not load.
+struct PacksBefore276;
+
+impl learn::job::Wire for PacksBefore276 {
+    fn schema(_: &Db) -> Result<Schema, String> {
+        Err("packs/money: the pack does not load:\n  kind _toy/pump is defined twice".into())
+    }
+}
+
+#[test]
+fn a_revise_paused_because_the_packs_did_not_load_together_runs_again_after_the_upgrade() {
+    let root = folder("revise-276");
+    let clock = clock();
+    {
+        let db = Db::open(&root).unwrap();
+        let before =
+            Scheduler::new(Jobs::new(vec![learn::job::module::<PacksBefore276>()]).unwrap());
+        let mut now = clock.now();
+        before.start(&db, now).unwrap();
+        for _ in 0..3 {
+            before.run_due(&db, now).unwrap();
+            now = now.plus(RETRY_AFTER);
+        }
+        let revise = scheduled(&db).unwrap();
+        let revise = revise.iter().find(|j| j.name == "revise").unwrap();
+        assert_eq!((revise.state.as_str(), revise.fails), ("paused", 3));
+    }
+
+    // The upgrade: a day later, the server starts with the fixed loader.
+    clock.advance(Span(86_400));
+    let running =
+        start(options(&root, &clock).jobs(vec![learn::job::module::<learn::job::Packs>()]));
+    let file = running.info().clone();
+    eventually("revise runs again, and passes", || {
+        let report: Status = serde_json::from_value(status(&file)).unwrap();
+        report.schedule.iter().any(|j| {
+            j.name == "revise"
+                && j.state == "waiting"
+                && j.fails == 0
+                && j.last_run_at == Some(clock.now())
+        })
+    });
+    running.stop();
 }
 
 #[test]
