@@ -16,7 +16,7 @@ use kernel::nouns::{
 use kernel::questions::QuestionTemplate;
 use kernel::schema::{ChoiceTemplate, Grounding, Pack};
 pub use pack::decision_templates;
-use scoring::ledger::{Ledger, PAST_FREQUENCY};
+use scoring::ledger::{Ledger, PAST_FREQUENCY, retired};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use store::Db;
@@ -505,17 +505,11 @@ impl<'a> Library<'a> {
                 })
                 .collect::<Vec<_>>();
             scores.sort();
-            let mut last_ten = 0;
-            for (i, (_, _, order)) in scores.iter().enumerate() {
-                row.helped += usize::from(order.is_lt());
-                row.harmed += usize::from(order.is_gt());
-                last_ten += *order as i32;
-                if i >= 10 {
-                    last_ten -= scores[i - 10].2 as i32;
-                }
-                if i >= 9 && last_ten > 0 {
-                    row.state = State::Retired;
-                }
+            let uses = scores.iter().map(|s| s.2).collect::<Vec<_>>();
+            row.helped += uses.iter().filter(|o| o.is_lt()).count();
+            row.harmed += uses.iter().filter(|o| o.is_gt()).count();
+            if retired(&uses) {
+                row.state = State::Retired;
             }
         }
         Ok(history)

@@ -8,11 +8,13 @@ export type Source = {
   at: string;
   record?: string;
   situation?: string;
+  /** A decision's words, which name it in a note's sources in place of its record (#265). */
+  words?: string;
 };
 
 export function sourceLabel(c: Source) {
   const sender = c.from === "me" ? "You" : c.from && sentence(c.from);
-  return [sender, c.source, day(c.at)].filter(Boolean).join(" · ");
+  return [sender, c.source, c.words && "“" + c.words + "”", day(c.at)].filter(Boolean).join(" · ");
 }
 
 /** Only the link target needs the internal key. */
