@@ -6,6 +6,7 @@ use advisor::{
     rehearse::{Rehearse, Start},
     runs::Plan,
 };
+use axum::http::Uri;
 use forms::voice::{Reply, Said};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -86,10 +87,13 @@ pub(super) fn weakest<V: Wire>(s: &Shared, plan: &Plan, job: &str, world: &World
     Ok(ranked.remove(0).3)
 }
 
+/// With `?ask=<item>`, the ask you owe the person that a new rehearsal answers (#270).
 pub(super) async fn begin<V: Wire>(
     State(s): State<Shared>,
     Path(person): Path<String>,
+    uri: Uri,
 ) -> Response {
+    let ask = crate::screens::params(&uri, "ask").into_iter().next();
     super::read(s, move |s| {
         let w = world(s)?;
         let person = EntityId::new(person);
@@ -98,7 +102,11 @@ pub(super) async fn begin<V: Wire>(
         let r = Rehearse::open(s.db(), &w, v.as_deref())?;
         let gate = r.gate(&person, s.now())?;
         let why = if gate.open && v.is_none() { "No model is connected for personal replies".into() } else { gate.why() };
-        Ok(json!({"settings":settings(s),"person":person,"why":why,"turns":[],"variations":[],"mode":if gate.open&&v.is_some(){"simulated"}else{"practice"}}))
+        let mut data = json!({"settings":settings(s),"person":person,"why":why,"turns":[],"variations":[],"mode":if gate.open&&v.is_some(){"simulated"}else{"practice"}});
+        if let Some(item) = &ask {
+            data["ask"] = json!(r.answering(item, &person)?);
+        }
+        Ok(data)
     })
     .await
 }
@@ -334,6 +342,7 @@ pub(super) async fn fork<V: Wire>(
             situation: Some(id.clone()),
             channel: Default::default(),
             draft: None,
+            ask: None,
         };
         let fork = r.start(&start, s.now())?;
         s.db().write_sql(|tx| {

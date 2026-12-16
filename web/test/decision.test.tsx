@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
 import { lessonRecord } from "../src/screens/decision/Library";
 import { ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
-import { Pick, date, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
+import { Pick, date, due, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -48,6 +48,14 @@ test("a date in another year says its year, and one in this year does not", () =
   next.setFullYear(now.getFullYear() + 1);
   expect(date(next.toISOString())).toContain(String(next.getFullYear()));
   expect(date(now.toISOString())).not.toContain(String(now.getFullYear()));
+});
+
+// #264. An ask "before Wednesday" showed "No due date"; its date is read from the message.
+test("a date read from an ask's text says so, and no date says nothing", () => {
+  const wednesday = "2026-12-16T23:59:59Z";
+  expect(due({ due: wednesday, due_from_text: true })).toBe("Due " + date(wednesday) + ", read from the message");
+  expect(due({ due: wednesday, due_from_text: false })).toBe("Due " + date(wednesday));
+  expect(due({})).toBeUndefined();
 });
 
 test("a listed move is an option, not an endorsement", () => {
@@ -237,6 +245,39 @@ test("a choice you described has no filler line, and Today's subtitle counts", (
   expect(todayCounts(0, 1, 1)).toBe("1 held back · 1 open action item.");
   expect(todayCounts(2, 0, 3)).toBe("2 to decide · 3 open action items.");
   expect(todayCounts(0, 0, 0)).toBe("Nothing to decide · 0 open action items.");
+});
+
+// #266. Compare named the pack's choices and question, not the ones you wrote.
+test("Compare heads each choice with your words, and puts your question first when a rule answers it", () => {
+  const lead = "people/replies_within-v1";
+  const choice = (id: string) => ({
+    choice: id,
+    lead: { share: 0.5, low: 0.4, high: 0.6 },
+    questions: [{ template: lead, shares: { yes: 0.5, no: 0.5 }, not_yet: 0, void: 0 }],
+    failed: 0,
+    asked: 40,
+    done: 40,
+    seeds_done: [1],
+    paths: { groups: [] },
+  });
+  const v = {
+    choices: [
+      { choice: "people/person_send_now", about: "send them the message now", said: "Ask today" },
+      { choice: "people/person_do_nothing", about: "do nothing", said: "Wait" },
+      { choice: "people/person_ask_them", about: "ask them what they think before deciding" },
+    ],
+    questionText: { [lead]: "do they reply within two days?" },
+    predict: { text: "Will Dan answer within two days?", answered_by: lead },
+    shown: {
+      choices: ["people/person_send_now", "people/person_do_nothing", "people/person_ask_them"].map(choice),
+      lead: { question: lead, outcome: "yes" },
+      unread: [],
+    },
+  } as unknown as Comparison;
+  const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const [head, body] = renderToStaticMarkup(<Outcomes v={v} />).split("</thead>");
+  expect(text(head)).toMatch(/Ask today .*Wait .*Ask them what they think before deciding/);
+  expect(text(body.split("</tr>")[0])).toMatch(/^ ?Will Dan answer within two days\? Answered as “Do they reply within two days\?” · Yes/);
 });
 
 // #259. One result says almost nothing about a lesson.

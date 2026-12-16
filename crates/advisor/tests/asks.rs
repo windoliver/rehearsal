@@ -227,9 +227,12 @@ fn sentence_1_5_and_6_an_ask_is_owed_at_once_and_raises_a_situation_when_its_win
     let owed = &lists.you_owe[0].item;
     assert_eq!(owed.to.entity(), Some(&EntityId::new("maya")));
     assert!(owed.sentence.contains("survey budget"), "{owed:?}");
+    // Issue #264: the day it names is its date, read from its text. It is still not a
+    // promise of yours, so it carries no kept-by-date forecast.
     assert_eq!(
-        owed.due, None,
-        "an ask is not a promise of yours: no date is kept"
+        (owed.due, owed.due_from_text, owed.p_kept),
+        (Some(t("2026-04-02T23:59:59Z")), true, None),
+        "an ask is not a promise of yours: its date is read from its text"
     );
     assert!(lists.maybe.is_empty(), "{lists:?}");
     // ...but no situation before the two-day window closes.

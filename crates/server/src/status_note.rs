@@ -6,14 +6,15 @@
 //!   unless set), grouped by project, each line citing its record; the rule that orders
 //!   them; how many lines were left out; and the text you edit and copy.
 //!
-//! The screen requests `citations=numbered` for a copyable note, a list of its sources
-//! and, in the same order, the record key behind each.
+//! The screen and `rehearsal note` request `citations=numbered` for a copyable note, a
+//! list of its sources and, in the same order, the record key behind each. A decision's
+//! source also has its words, which name it in place of its key (issue 265).
 //! It reads only, under the situations' lock, since it reads the decisions they write.
 //! Nothing here stores or sends anything.
 
 use std::collections::BTreeMap;
 
-use advisor::situations::Error;
+use advisor::situations::{Advisor, Error};
 use advisor::status_note::{self, LINES, MAX_LINES};
 use axum::Json;
 use axum::extract::{RawQuery, State};
@@ -22,6 +23,7 @@ use axum::response::{IntoResponse, Response};
 use jiff::tz::TimeZone;
 use kernel::engine::World;
 use kernel::nouns::{EntityId, Event};
+use serde_json::Value;
 
 use crate::situations::writing;
 use crate::{Route, RouteModule, Shared, wire};
@@ -99,6 +101,17 @@ pub(crate) fn named<'a>(
     move |e| index.named(e).into_iter().map(EntityId::new).collect()
 }
 
+/// A source as the note lists it: a decision also by its words.
+fn cited(advisor: &Advisor, e: &Event) -> Value {
+    let mut source = crate::decision::citation::observed(e);
+    if let Some(id) = source["situation"].as_str()
+        && let Ok(s) = advisor.situation(id)
+    {
+        source["words"] = serde_json::json!(s.text);
+    }
+    source
+}
+
 /// `GET /status-note`.
 async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Response {
     let numbered = query
@@ -118,6 +131,7 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = shared.now();
         let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
+        let advisor = Advisor::new(db, &world, Vec::new()).map_err(|e| internal(e.to_string()))?;
         let mut numbers = BTreeMap::new();
         let (mut sources, mut keys) = (Vec::new(), Vec::new());
         let note = status_note::draft_with_citations(
@@ -132,7 +146,7 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
                     return id.to_string();
                 }
                 let n = numbers.entry(id.clone()).or_insert_with(|| {
-                    sources.push(record.map(crate::decision::citation::observed));
+                    sources.push(record.map(|e| cited(&advisor, e)));
                     keys.push(id.to_string());
                     sources.len()
                 });

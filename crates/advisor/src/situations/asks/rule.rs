@@ -7,6 +7,14 @@
 //! asks nothing ("please find attached", "please note") are not. Text quoted from an
 //! earlier message is not read: a line that starts with ">", and everything after a line
 //! such as "On Mon, 30 Mar 2026, Sam wrote:".
+//!
+//! An ask that says "by Friday" or "before Wednesday" is due on the next such day after
+//! the message's own day (issue #264), and a chat mention in it, `<@id>`, is written as a
+//! name.
+
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
+use kernel::nouns::Time;
 
 use super::{Ask, By};
 
@@ -181,6 +189,84 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
+/// Words that make the weekday after them, or after "this", the day an ask is due: "by
+/// Friday", "before Wednesday", "until this Monday".
+const BY: &[&str] = &["by", "before", "until", "till", "due"];
+
+/// A weekday, Monday first from 0, by its name or a short form of it.
+fn weekday(word: &str) -> Option<i8> {
+    Some(match word {
+        "monday" | "mon" => 0,
+        "tuesday" | "tue" | "tues" => 1,
+        "wednesday" | "wed" => 2,
+        "thursday" | "thu" | "thur" | "thurs" => 3,
+        "friday" | "fri" => 4,
+        "saturday" | "sat" => 5,
+        "sunday" | "sun" => 6,
+        _ => return None,
+    })
+}
+
+/// When an ask that names a weekday is due: the next such day after the day it was sent
+/// in `zone`, kept until the end of that day as every due date is. None when no weekday
+/// follows a word such as "by" or "before".
+pub fn due_by_weekday(sentence: &str, sent: Time, zone: &TimeZone) -> Option<Time> {
+    let lower = sentence.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let day = words.iter().enumerate().find_map(|(n, w)| {
+        if !BY.contains(w) {
+            return None;
+        }
+        let next = match words.get(n + 1) {
+            Some(&"this") => words.get(n + 2),
+            next => next,
+        };
+        weekday(next?)
+    })?;
+    let on = Timestamp::from_second(sent.0)
+        .ok()?
+        .to_zoned(zone.clone())
+        .date();
+    let ahead = (day - on.weekday().to_monday_zero_offset()).rem_euclid(7);
+    let days = if ahead == 0 { 7 } else { i64::from(ahead) };
+    let due = on.checked_add(days.days()).ok()?;
+    commitments::extract::parse_due(&due.to_string())
+}
+
+/// A chat text with each mention, `<@id>` or `<@id|name>`, written as `name` gives it
+/// from the id and the name the mention carries. A mention that starts the text starts
+/// with a capital, and one cut off where the text was shortened still counts.
+pub fn mentions_named(text: &str, name: &dyn Fn(&str, Option<&str>) -> String) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<@") {
+        let inside = &rest[start + 2..];
+        let end = match inside.find('>') {
+            Some(end) => end,
+            None if !inside.contains(char::is_whitespace) => inside.len(),
+            None => break,
+        };
+        out.push_str(&rest[..start]);
+        let said = match inside[..end].split_once('|') {
+            Some((id, label)) => name(id, Some(label)),
+            None => name(&inside[..end], None),
+        };
+        if out.is_empty() {
+            let mut chars = said.chars();
+            out.extend(chars.next().into_iter().flat_map(char::to_uppercase));
+            out.extend(chars);
+        } else {
+            out.push_str(&said);
+        }
+        rest = inside.get(end + 1..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +287,77 @@ mod tests {
         assert_eq!(sure("Is it ready?"), Some(QUESTION));
         assert_eq!(sure("Please note the change."), None);
         assert_eq!(sure("How are you?"), None);
+    }
+
+    fn t(s: &str) -> Time {
+        Time::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_weekday_after_by_or_before_is_the_next_such_day_after_the_message() {
+        // Tuesday 15 December 2026, at noon.
+        let tuesday = t("2026-12-15T12:00:00Z");
+        let due = |s: &str| due_by_weekday(s, tuesday, &TimeZone::UTC);
+        let end_of = |day: &str| Some(t(&format!("{day}T23:59:59Z")));
+        assert_eq!(
+            due("<@sam> schema review for Kestrel, batch 6: can you look before Wednesday?"),
+            end_of("2026-12-16")
+        );
+        assert_eq!(due("Could you send it by Friday?"), end_of("2026-12-18"));
+        assert_eq!(due("Can you file it by this Fri?"), end_of("2026-12-18"));
+        assert_eq!(due("Can you hold it until Monday?"), end_of("2026-12-21"));
+        // The message's own weekday is a week on.
+        assert_eq!(due("Can you look by Tuesday?"), end_of("2026-12-22"));
+        // A weekday no deadline word comes before gives no date.
+        assert_eq!(due("Can you send Wednesday's notes?"), None);
+        assert_eq!(due("Can you send what we said on Monday?"), None);
+        assert_eq!(due("Can you send the notes by then?"), None);
+    }
+
+    #[test]
+    fn the_messages_own_day_is_the_one_in_your_time_zone() {
+        // Tuesday 23:00 in New York is already Wednesday in UTC.
+        let sent = t("2026-12-16T04:00:00Z");
+        let new_york = TimeZone::get("America/New_York").unwrap();
+        assert_eq!(
+            due_by_weekday("Can you look by Wednesday?", sent, &new_york),
+            Some(t("2026-12-16T23:59:59Z"))
+        );
+        assert_eq!(
+            due_by_weekday("Can you look by Wednesday?", sent, &TimeZone::UTC),
+            Some(t("2026-12-23T23:59:59Z"))
+        );
+    }
+
+    #[test]
+    fn a_mention_reads_as_the_name_it_is_given() {
+        let name = |id: &str, label: Option<&str>| match id {
+            "sam" => "you".to_owned(),
+            "U0INES" => "Ines Vale".to_owned(),
+            _ => format!("@{}", label.unwrap_or(id)),
+        };
+        assert_eq!(
+            mentions_named(
+                "<@sam> schema review for Kestrel, batch 6: can you look before Wednesday?",
+                &name
+            ),
+            "You schema review for Kestrel, batch 6: can you look before Wednesday?"
+        );
+        assert_eq!(
+            mentions_named(
+                "Can you ask <@U0INES|ines> and <@U0DAN|dan>, or <@sam>?",
+                &name
+            ),
+            "Can you ask Ines Vale and @dan, or you?"
+        );
+        assert_eq!(mentions_named("Ping <@U0DAN>", &name), "Ping @U0DAN");
+        // A mention cut off where a long ask was shortened.
+        assert_eq!(
+            mentions_named("Can you ask <@U0INES", &name),
+            "Can you ask Ines Vale"
+        );
+        // Text with no mention is left as it is.
+        assert_eq!(mentions_named("Is 3 < 4 > 2?", &name), "Is 3 < 4 > 2?");
     }
 
     #[test]

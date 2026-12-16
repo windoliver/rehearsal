@@ -8,13 +8,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use kernel::ledger::Forecast;
-use kernel::nouns::{QuestionTemplateId, Value};
+use kernel::nouns::{QuestionTemplateId, Time, Value};
 use kernel::questions::Distribution;
 use kernel::schema::{Grounding, Schema};
 use learn::Learn;
-use learn::job::{Packs, Wire};
+use learn::job::{Packs, Wire, rerun_revise_paused_on_packs};
 use learn::proposal::{Change, PromptReplay, PromptSet, Proposed, Proposer, Trace};
-use schedule::{Jobs, Ran, Scheduler, Stage, cadence};
+use schedule::{Jobs, PAUSE_AFTER, RETRY_AFTER, Ran, Scheduler, Stage, cadence, scheduled};
 use store::Db;
 use support::*;
 
@@ -163,6 +163,108 @@ fn the_app_wire_reads_the_schema_from_the_folders_packs() {
     let schema = Packs::schema(&db).unwrap();
     assert_eq!(schema.kinds.len(), 2);
     assert_eq!(schema.behaviours.len(), 2);
+}
+
+/// #276: every new folder gets the five shipped packs, and `revise` paused on them.
+#[test]
+fn the_shipped_packs_give_one_schema_and_revise_runs_on_them() {
+    let db = folder("jobs-shipped-packs");
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+    let mut names = Vec::new();
+    let mut kind_files = 0;
+    for entry in std::fs::read_dir(&shipped).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        kind_files += std::fs::read_dir(entry.path().join("kinds"))
+            .map(|kinds| kinds.count())
+            .unwrap_or(0);
+        copy(&entry.path(), &db.root().join("packs").join(&name));
+        names.push(name);
+    }
+    assert!(names.len() >= 5, "{names:?}");
+
+    let schema = Packs::schema(&db).unwrap();
+    assert_eq!(schema.kinds.len(), kind_files, "each kind once");
+    for name in &names {
+        assert!(
+            schema
+                .kinds
+                .keys()
+                .any(|k| k.as_str().starts_with(&format!("{name}/"))),
+            "{name}'s kinds are in the schema"
+        );
+    }
+
+    let now = t(START);
+    let scheduler = Scheduler::new(Jobs::new(vec![learn::job::module::<Packs>()]).unwrap());
+    scheduler.start(&db, now).unwrap();
+    let ran = scheduler.run_due(&db, now).unwrap();
+    assert!(
+        ran.contains(&Ran::Done {
+            name: "revise".into()
+        }),
+        "{ran:?}"
+    );
+}
+
+/// The packs as `revise` read them before #276: three or more did not load together.
+struct PacksBefore276;
+
+impl Wire for PacksBefore276 {
+    fn schema(_: &Db) -> Result<Schema, String> {
+        Err("packs/money: the pack does not load:\n  kind _toy/pump is defined twice".into())
+    }
+}
+
+/// Packs that do not load for another reason.
+struct PacksMissing;
+
+impl Wire for PacksMissing {
+    fn schema(_: &Db) -> Result<Schema, String> {
+        Err("these packs use a pack that is not there: packs/work (uses people)".into())
+    }
+}
+
+/// Run the jobs under `W` until `revise` pauses. The time after.
+fn pause_revise<W: Wire>(db: &Db, mut now: Time) -> Time {
+    let scheduler = Scheduler::new(Jobs::new(vec![learn::job::module::<W>()]).unwrap());
+    scheduler.start(db, now).unwrap();
+    for _ in 0..PAUSE_AFTER {
+        scheduler.run_due(db, now).unwrap();
+        now = now.plus(RETRY_AFTER);
+    }
+    assert_eq!(revise(db), ("paused".to_owned(), PAUSE_AFTER));
+    now
+}
+
+fn revise(db: &Db) -> (String, u32) {
+    let job = scheduled(db)
+        .unwrap()
+        .into_iter()
+        .find(|j| j.name == "revise")
+        .unwrap();
+    (job.state, job.fails)
+}
+
+#[test]
+fn only_a_revise_paused_on_the_packs_runs_again_and_only_once() {
+    // Paused for another reason: it stays paused.
+    let other = folder("jobs-rerun-other");
+    let now = pause_revise::<PacksMissing>(&other, t(START));
+    assert!(!rerun_revise_paused_on_packs(&other, now).unwrap());
+    assert_eq!(revise(&other).0, "paused");
+
+    // Paused on the packs: due again at once, its failures cleared.
+    let db = folder("jobs-rerun-packs");
+    let now = pause_revise::<PacksBefore276>(&db, t(START));
+    assert!(rerun_revise_paused_on_packs(&db, now).unwrap());
+    assert_eq!(revise(&db), ("waiting".to_owned(), 0));
+    let fixed = Scheduler::new(Jobs::new(vec![learn::job::module::<Packs>()]).unwrap());
+    assert_eq!(fixed.due(&db, now).unwrap(), vec!["revise"]);
+
+    // Paused that way again later: a later start leaves it paused.
+    let now = pause_revise::<PacksBefore276>(&db, now);
+    assert!(!rerun_revise_paused_on_packs(&db, now).unwrap());
+    assert_eq!(revise(&db).0, "paused");
 }
 
 fn copy(from: &Path, to: &Path) {

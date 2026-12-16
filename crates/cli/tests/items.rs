@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -108,6 +109,11 @@ fn message(id: &str, at: Time, from: &str, to: &str, body: &str) -> Event {
 /// Maya's promise to you and yours to her, found an hour ago in a new source: both in
 /// "maybe". Returns their ids.
 fn promised(root: &Path) -> (String, String) {
+    promised_by(root, Some("2099-01-09"))
+}
+
+/// The same promises, both with this date, or with none.
+fn promised_by(root: &Path, due: Option<&str>) -> (String, String) {
     let db = Db::create(root).unwrap();
     let c = Commitments::open(&db).unwrap();
     let mut ids = Vec::new();
@@ -140,7 +146,7 @@ fn promised(root: &Path) -> (String, String) {
             what: what.into(),
             owner: "author".into(),
             to: "recipient".into(),
-            due: Some("2099-01-09".into()),
+            due: due.map(str::to_owned),
             kind: FoundKind::Other,
             confidence: 0.9,
             same_as: None,
@@ -156,6 +162,44 @@ fn promised(root: &Path) -> (String, String) {
         );
     }
     (ids[0].clone(), ids[1].clone())
+}
+
+/// Issue #264: a date read from an ask's text says so where `items` prints it.
+#[test]
+fn an_asks_date_read_from_its_text_says_so() {
+    let folder = Folder(scratch("ask-date"));
+    let root = folder.0.clone();
+    let asks = "Can you send the floor plan by Friday?";
+    let id = {
+        let db = Db::create(&root).unwrap();
+        let at = now().plus(Span(-3_600));
+        let e = message("q1", at, MAYA, YOU, asks);
+        db.append(LogId::Observed, at, &[Row::Event(e.clone())], None)
+            .unwrap();
+        let seq: i64 = db
+            .read_sql(|c| c.query_row("SELECT seq FROM observed WHERE id = 'q1'", [], |r| r.get(0)))
+            .unwrap();
+        Commitments::open(&db)
+            .unwrap()
+            .asked(
+                &Record::of(seq, e),
+                asks,
+                asks,
+                Some(Time::parse("2099-01-09T23:59:59Z").unwrap()),
+                0.9,
+                "people/asked_you by rule",
+                &NoPeople,
+                at,
+            )
+            .unwrap()
+    };
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains(&format!(
+            "{id}  {asks} to {MAYA}, due 2099-01-09 (read from the message)"
+        )),
+        "{out}"
+    );
 }
 
 #[test]
@@ -220,6 +264,136 @@ fn items_in_both_directions_and_the_maybe_list_from_the_command_line() {
     assert_eq!(bad.status.code(), Some(2), "{}", text(&bad));
     let bad = rehearsal(&root, &["items", "dismiss", &theirs, "--due", "2099-01-01"]);
     assert_eq!(bad.status.code(), Some(2), "{}", text(&bad));
+}
+
+/// `rehearsal` with `input` on standard input.
+fn fed(root: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+        .arg("--data")
+        .arg(root)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    child.wait_with_output().unwrap()
+}
+
+/// Issue #261: asks are read only from people you confirmed, so while people your
+/// records name wait for review, `items` says how many and that their asks are not
+/// listed. Neither a person you confirmed or ignored nor a list you only write to counts.
+#[test]
+fn items_says_how_many_people_in_your_records_are_not_confirmed() {
+    let folder = Folder(scratch("unconfirmed"));
+    let root = folder.0.clone();
+    ok(rehearsal(&root, &["scope", "add", "chat"]));
+    ok(rehearsal(&root, &["scope", "allow", "chat", "all"]));
+    let at = |n: i64| now().plus(Span(-3_600 + 60 * n)).to_string();
+    let message = |n: i64, from: &str, to: &str, body: &str| {
+        json!({"type": "message", "native_id": n.to_string(), "thread_id": format!("t{n}"),
+               "source_ts": at(n), "sender_id": from, "is_from_self": from == YOU,
+               "recipients": {"to": [to]}, "body_text": body})
+    };
+    let (tomas, ann, rae, list) = (
+        "tomas@example.org",
+        "ann@example.org",
+        "rae@example.org",
+        "team@example.org",
+    );
+    let records = [
+        message(
+            1,
+            tomas,
+            YOU,
+            "Can you check the Harbor rollback plan before Thursday?",
+        ),
+        message(2, tomas, YOU, "Thanks for the notes."),
+        message(3, ann, YOU, "The survey is out."),
+        message(4, ann, YOU, "Results next week."),
+        message(5, rae, YOU, "Lunch moved to noon."),
+        message(6, rae, YOU, "See you there."),
+        message(7, YOU, list, "Agenda for Monday."),
+        message(8, YOU, list, "Minutes from Monday."),
+    ];
+    let page = json!({"source": "chat", "account_id": YOU, "records": records}).to_string();
+    ok(fed(&root, &["ingest", "--stdin"], &page));
+
+    let three = "3 people in your records are not confirmed. Asks from them are not listed yet.";
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(out.contains(three), "{out}");
+    assert!(out.contains("rehearsal intake list"), "{out}");
+    assert!(out.contains("You owe (0)"), "{out}");
+    let listed: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
+    assert_eq!(listed["unconfirmed_people"], 3, "{listed}");
+
+    let drafts: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["intake", "list", "--json"]))).unwrap();
+    let draft = |name: &str| {
+        let found = drafts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["name"] == name);
+        found.unwrap_or_else(|| panic!("no draft of {name}: {drafts}"))["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let list_draft = draft(list);
+    ok(rehearsal(&root, &["intake", "confirm", &draft(tomas)]));
+    ok(rehearsal(&root, &["intake", "ignore", &draft(ann)]));
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains(
+            "1 person in your records is not confirmed. Asks from them are not listed yet."
+        ),
+        "{out}"
+    );
+
+    ok(rehearsal(&root, &["intake", "confirm", &draft(rae)]));
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(!out.contains("not confirmed"), "{out}");
+    let listed: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
+    assert_eq!(listed["unconfirmed_people"], 0, "{listed}");
+    // The list still waits as a team, and is not a person.
+    let drafts = ok(rehearsal(&root, &["intake", "list", "--json"]));
+    assert!(drafts.contains(&list_draft), "{drafts}");
+}
+
+#[test]
+fn a_promise_with_no_date_says_when_it_is_up_for_review() {
+    let folder = Folder(scratch("items-undated"));
+    let root = folder.0.clone();
+    let (theirs, _) = promised_by(&root, None);
+
+    let json: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
+    let item = json["maybe"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == theirs.as_str())
+        .expect("the promise is in maybe");
+    assert_eq!(item["due"], serde_json::Value::Null);
+    // Two weeks ahead: not a review that already happened.
+    let review = item["review_at"].as_str().expect("a review date")[..10].to_owned();
+    let today = jiff::Timestamp::now().to_string();
+    assert!(review.as_str() > &today[..10], "{review}");
+
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains(&format!(
+            "{theirs}  send the seating plan from {MAYA}, no date (review on {review})"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("reviewed"), "{out}");
 }
 
 #[test]

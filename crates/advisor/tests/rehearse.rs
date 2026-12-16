@@ -697,3 +697,140 @@ fn standalone_practice_reports_timing_without_predicting_a_reply() {
             .contains("separate timing")
     );
 }
+
+// ---------------------------------------------------------------------------
+// Issue #270: Rehearse opened from an ask you owe answers that ask. It quotes the ask,
+// keeps it with the rehearsal and its forks, and each persona call carries it as a
+// record of its source, ahead of your draft.
+
+/// Ann's address, as her ask names it.
+const ANN: &str = "ann@example.invalid";
+
+/// Only Ann's address is known: it is her.
+struct OnlyAnn;
+
+impl commitments::People for OnlyAnn {
+    fn entity(&self, handle: &str) -> Option<kernel::nouns::EntityId> {
+        (handle == ANN).then(|| e("ann"))
+    }
+}
+
+/// An ask Ann made of you in a record from the fidelity fixture's personal source, as
+/// Today lists it under "You owe". The item's id.
+fn asked_by_ann(db: &Db, sentence: &str, when: Time) -> String {
+    use kernel::nouns::Value;
+    let event = situation_support::record(
+        db,
+        "ann-ask-1",
+        "message",
+        when,
+        &["ann"],
+        &[
+            ("sender_id", Value::Text(ANN.into())),
+            ("thread_id", Value::Text("ann-thread".into())),
+            ("body_text", Value::Text(sentence.into())),
+            (
+                "seen_via",
+                Value::Text(
+                    serde_json::json!([{"source": fidelity_support::SOURCE, "native_id": "ann-ask-1"}])
+                        .to_string(),
+                ),
+            ),
+        ],
+    );
+    commitments::Commitments::open(db)
+        .unwrap()
+        .asked(
+            &commitments::records::Record::of(1, event),
+            sentence,
+            "check the launch dates",
+            0.9,
+            "test/ask",
+            &OnlyAnn,
+            when,
+        )
+        .unwrap()
+}
+
+#[test]
+fn issue_270_a_rehearsal_from_an_ask_quotes_it_keeps_it_and_tells_the_reply() {
+    let fx = Arc::new(fixture("A"));
+    let db = folder("rehearse-ask");
+    let world = world();
+    let wired = Wired::new(fx);
+    let r = Rehearse::open(&db, &world, Some(&wired)).unwrap();
+    let sentence = "Can you check the launch dates before Thursday?";
+    let ask = asked_by_ann(&db, sentence, at(0));
+
+    let first = r
+        .start(
+            &Start {
+                ask: Some(ask.clone()),
+                ..start("ann", DRAFTS[0])
+            },
+            at(1),
+        )
+        .unwrap();
+    assert_eq!(first.mode, Mode::Simulated, "{}", payload(&first));
+    let quoted = first.ask.as_ref().expect("the rehearsal quotes its ask");
+    assert_eq!(quoted.item, ask);
+    assert_eq!(quoted.sentence, sentence);
+    assert_eq!(quoted.what, "check the launch dates");
+    assert_eq!(quoted.source, fidelity_support::SOURCE);
+
+    // Every persona call carries the ask as Ann's record, before your draft.
+    let prompts = wired.replies.prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), SAMPLES);
+    for prompt in &prompts {
+        let record = prompt
+            .find("record=\"ann-ask-1\"")
+            .unwrap_or_else(|| panic!("the ask is not in the prompt: {prompt}"));
+        let quote = prompt.find(sentence).expect("the ask's words");
+        let draft = prompt.find(DRAFTS[0]).expect("your draft");
+        assert!(record < quote && quote < draft, "{prompt}");
+    }
+
+    // A second turn, a re-read and a fork keep it.
+    let id = first.rehearsal.clone();
+    r.turn(&id, DRAFTS[1], None, at(2)).unwrap();
+    for prompt in &wired.replies.prompts.lock().unwrap()[SAMPLES..] {
+        assert!(prompt.contains(sentence), "{prompt}");
+    }
+    assert_eq!(r.show(&id, at(3)).unwrap().ask, first.ask);
+    assert_eq!(r.fork(&id, 1, None, at(4)).unwrap().ask, first.ask);
+
+    // A rehearsal with no ask quotes none, and its calls carry no record.
+    let plain = r.start(&start("ann", DRAFTS[2]), at(5)).unwrap();
+    assert_eq!(plain.ask, None);
+    let last = wired
+        .replies
+        .prompts
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert!(!last.contains(sentence), "{last}");
+
+    // An ask is answered to the person who made it, and only an ask you owe.
+    assert!(matches!(
+        r.start(
+            &Start {
+                ask: Some(ask.clone()),
+                ..start("cal", DRAFTS[0])
+            },
+            at(6)
+        ),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        r.start(
+            &Start {
+                ask: Some("no-such-ask".into()),
+                ..start("ann", DRAFTS[0])
+            },
+            at(6)
+        ),
+        Err(Error::NotFound(_))
+    ));
+}

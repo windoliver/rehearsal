@@ -244,6 +244,19 @@ impl Scheduler {
     }
 }
 
+/// Let a paused job run again: waiting, due at once, its failures cleared. True if it was
+/// paused.
+pub fn unpause(db: &Db, name: &str, now: Time) -> Result<bool, StoreError> {
+    db.write_sql(|tx| {
+        tx.execute(
+            "UPDATE schedule SET state = 'waiting', fails = 0, next_due = min(next_due, ?2)
+             WHERE name = ?1 AND state = 'paused'",
+            params![name, now.0],
+        )
+    })
+    .map(|changed| changed == 1)
+}
+
 /// Every scheduled job stored in this data folder, by name, whether or not a module
 /// registers it now. For `status` when no server runs.
 pub fn scheduled(db: &Db) -> Result<Vec<ScheduledJob>, StoreError> {
