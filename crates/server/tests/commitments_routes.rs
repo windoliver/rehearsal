@@ -138,6 +138,12 @@ fn ids(list: &serde_json::Value) -> Vec<&str> {
 fn items_are_listed_and_answered_through_the_server() {
     let root = folder("commitments-routes");
     let [theirs, yours, unnamed] = <[String; 3]>::try_from(promised(&root)).unwrap();
+    // Every source goes to a hosted model, so the terminal shows every item (issue 263).
+    std::fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
     let running = start_with(&root, vec![server::commitments_routes::routes()], vec![]);
     let file = running.info().clone();
 
@@ -254,7 +260,10 @@ fn a_folder_that_never_held_an_item_lists_none_and_makes_no_tables() {
     let file = running.info().clone();
     assert_eq!(
         items(&file),
-        json!({"you_owe": [], "waiting_sessions": [], "owed_to_you": [], "maybe": [], "sources": [], "unconfirmed_people": 0})
+        json!({"you_owe": [], "waiting_sessions": [], "owed_to_you": [], "maybe": [],
+            "sources": [], "unconfirmed_people": 0,
+            "withheld": {"you_owe": 0, "owed_to_you": 0, "maybe": 0},
+            "address": format!("http://127.0.0.1:{}/today", file.port)})
     );
     let (code, _) = send_json(&file, "POST", "/items/ai-none/confirm", &json!({}));
     assert_eq!(code, 404);

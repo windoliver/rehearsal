@@ -514,8 +514,8 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
     }
     count_statements(s, i, &mut tallies, now)?;
     count_open(s, i, &join, &model, &mut tallies, now)?;
-    let local = access::local(s, i, records, |n| model.names(n).collect())?;
-    model.nodes(i, tallies, &added(s)?, &local, now);
+    let kept = access::Kept::read(s, i, records, |n| model.names(n).collect())?;
+    model.nodes(i, tallies, &added(s)?, &kept, now);
     Ok(model)
 }
 
@@ -775,7 +775,7 @@ impl<'a> Model<'a> {
         i: &Intake,
         mut tallies: BTreeMap<&str, Tally>,
         added: &HashMap<String, Added>,
-        local: &BTreeSet<String>,
+        kept: &access::Kept,
         now: Time,
     ) {
         let mut signals: BTreeMap<&str, rank::Signals> = BTreeMap::new();
@@ -893,7 +893,7 @@ impl<'a> Model<'a> {
                     || i.schema
                         .behaviours_of(&p.entity.kind)
                         .any(|b| b.grounding == Grounding::Rule),
-                local: local.contains(id),
+                local: kept.here([id.as_str()], &[]),
                 state,
                 score: rank::score(&signals),
                 place: 0,

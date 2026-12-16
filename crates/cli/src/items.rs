@@ -203,21 +203,26 @@ fn show(item: &Value, way: &str) {
     println!("      \"{}\"", text(item, "sentence"));
 }
 
-fn section(title: &str, list: &Value, way: &str) {
+/// A list, and how many more of it are kept on this machine (issue 263).
+fn section(title: &str, list: &Value, way: &str, withheld: &Value) {
     let items = list.as_array().cloned().unwrap_or_default();
+    let withheld = withheld.as_u64().unwrap_or(0);
     println!("{title} ({})", items.len());
     for item in &items {
         show(item, way);
     }
-    if items.is_empty() {
+    if withheld > 0 {
+        println!("  {withheld} more kept on this machine, not shown here.");
+    } else if items.is_empty() {
         println!("  none");
     }
     println!();
 }
 
 /// "You owe": the items, then each coding-agent session waiting for your answer (#274),
-/// by its name and how long it has waited, with its question.
-fn you_owe(lists: &Value) {
+/// by its name and how long it has waited, with its question, and how many more are kept
+/// on this machine (issue 263).
+fn you_owe(lists: &Value, withheld: &Value) {
     let items = lists["you_owe"].as_array().cloned().unwrap_or_default();
     let sessions = lists["waiting_sessions"]
         .as_array()
@@ -235,7 +240,10 @@ fn you_owe(lists: &Value) {
         println!("  {}, asked {asked}", text(s, "name"));
         println!("      \"{}\"", text(s, "question"));
     }
-    if items.is_empty() && sessions.is_empty() {
+    let withheld = withheld.as_u64().unwrap_or(0);
+    if withheld > 0 {
+        println!("  {withheld} more kept on this machine, not shown here.");
+    } else if items.is_empty() && sessions.is_empty() {
         println!("  none");
     }
     println!();
@@ -266,9 +274,26 @@ fn list(ctx: &Context, as_json: bool) -> ExitCode {
              Review them in World or with `rehearsal intake list`.\n"
         ),
     }
-    you_owe(&lists);
-    section("Owed to you", &lists["owed_to_you"], "owed");
-    section("Maybe: confirm or dismiss", &lists["maybe"], "maybe");
+    let withheld = &lists["withheld"];
+    you_owe(&lists, &withheld["you_owe"]);
+    section(
+        "Owed to you",
+        &lists["owed_to_you"],
+        "owed",
+        &withheld["owed_to_you"],
+    );
+    section(
+        "Maybe: confirm or dismiss",
+        &lists["maybe"],
+        "maybe",
+        &withheld["maybe"],
+    );
+    let held = ["you_owe", "owed_to_you", "maybe"]
+        .iter()
+        .any(|list| withheld[list].as_u64().unwrap_or(0) > 0);
+    if held {
+        println!("Open them on this machine: {}\n", text(&lists, "address"));
+    }
     let sources = lists["sources"].as_array().cloned().unwrap_or_default();
     if !sources.is_empty() {
         println!("Extraction by source");

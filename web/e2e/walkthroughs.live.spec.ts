@@ -629,7 +629,7 @@ test("walkthrough: Today drafts a status note by project that you edit and copy,
       // A choice taken in the second its situation was saved is stamped one second later, and
       // a note drafted before then cites "Record unavailable" until it is drafted again.
       const cited = () => page.evaluate(() =>
-        fetch("/status-note?citations=numbered").then((r) => r.json()).then((n) => n.sources[0]?.source ?? null));
+        fetch("/view/today/status-note?citations=numbered").then((r) => r.json()).then((n) => n.sources[0]?.source ?? null));
       await expect.poll(cited, { timeout: 5_000 }).toBe("Decision");
     }, { seconds: 4 });
 
@@ -656,7 +656,7 @@ test("walkthrough: Today drafts a status note by project that you edit and copy,
       });
       await page.keyboard.type("Next week: the design review, with a date.\n", { delay: 20 });
       await expect(draft).toHaveValue(edited);
-      const refreshed = page.waitForResponse((r) => new URL(r.url()).pathname === "/status-note");
+      const refreshed = page.waitForResponse((r) => new URL(r.url()).pathname === "/view/today/status-note");
       await page.getByRole("button", { name: "Sync now" }).click();
       await refreshed;
       await expect(draft).toHaveValue(edited);
@@ -831,6 +831,8 @@ test("walkthrough: asks you owe are listed within seconds, and an automatic repl
   try {
     world.cli(["scope", "add", "chat"]);
     world.cli(["scope", "allow", "chat", "all"]);
+    // A hosted endpoint, so the terminal lists the items, not only a count (issue 263).
+    world.cli(["set", "endpoints.default", "hosted"]);
     world.interview("Tomas reviews plans.", "person", "Tomas", "I asked for dates.", "When asked for dates", "Sent two options", TOMAS, "chat");
     world.interview("Maya runs the survey.", "person", "Maya", "I asked Maya for a date.", "When a date was asked for",
       "Replied that afternoon", MAYA, "chat");

@@ -241,6 +241,9 @@ fn waiting(file: &ServerFile) -> Vec<(String, String, String)> {
 #[test]
 fn a_session_ending_on_its_question_is_listed_under_you_owe_until_you_answer() {
     let root = folder("sessions-you-owe");
+    // The source goes to your work endpoint, a hosted one, so `/items` lists its sessions,
+    // not only a count (issue 263).
+    server::settings::set(&root, "endpoints.work", "hosted").unwrap();
     let home = home(&root);
     let log = home.join(".claude/projects/-home-sam-projects-kite/c1a0.jsonl");
     let key = "sk-ant-api03-INVENTEDinventedINVENTED0000000001";
@@ -269,7 +272,7 @@ fn a_session_ending_on_its_question_is_listed_under_you_owe_until_you_answer() {
             "source": "kite-sessions",
             "config": {"kind": "agent_sessions", "account": "sam@example.com",
                        "container": KITE, "address": home.display().to_string()},
-            "work": false, "sensitive": false, "on": "all", "value": "", "endpoint": "local",
+            "work": false, "sensitive": false, "on": "all", "value": "", "endpoint": "work",
         }),
     );
     assert!(waiting(&file).is_empty(), "nothing is read while it is off");
@@ -316,6 +319,9 @@ fn a_session_ending_on_its_question_is_listed_under_you_owe_until_you_answer() {
 #[test]
 fn a_question_turned_away_after_it_was_read_is_no_longer_waited_on() {
     let root = folder("sessions-turned-away");
+    // The source goes to your work endpoint, a hosted one, so `/items` lists its sessions,
+    // not only a count (issue 263).
+    server::settings::set(&root, "endpoints.work", "hosted").unwrap();
     let home = root.join("home");
     let kite = home.join(".claude/projects/-home-sam-projects-kite");
     fs::create_dir_all(&kite).unwrap();
@@ -369,7 +375,7 @@ fn a_question_turned_away_after_it_was_read_is_no_longer_waited_on() {
             "source": "kite-sessions",
             "config": {"kind": "agent_sessions", "account": "sam@example.com",
                        "container": KITE, "address": home.display().to_string()},
-            "work": false, "sensitive": false, "on": "all", "value": "", "endpoint": "local",
+            "work": false, "sensitive": false, "on": "all", "value": "", "endpoint": "work",
         }),
     );
     post(

@@ -227,7 +227,19 @@ fn put_def(schema: &mut Schema, def: KindDef) {
 }
 
 impl<'a> Intake<'a> {
-    pub fn open(db: &'a Db, mut schema: Schema, now: Time) -> Result<Self> {
+    pub fn open(db: &'a Db, schema: Schema, now: Time) -> Result<Self> {
+        let mut i = Self::load(db, schema, now, true)?;
+        i.load_files()?;
+        Ok(i)
+    }
+
+    /// The cards and kinds as last saved, for a read that must change neither: the files
+    /// in `kinds/` are not read, and a card with no saved version is not saved now.
+    pub fn stored(db: &'a Db, schema: Schema, now: Time) -> Result<Self> {
+        Self::load(db, schema, now, false)
+    }
+
+    fn load(db: &'a Db, mut schema: Schema, now: Time, save: bool) -> Result<Self> {
         Identities::open(db)?;
         db.write_sql(|tx| tx.execute_batch(TABLES))?;
         db.write_sql(|tx| tx.execute_batch(crate::things::TABLES))?;
@@ -274,12 +286,13 @@ impl<'a> Intake<'a> {
                 let name = e.keys.get("name").cloned().unwrap_or_else(|| id.clone());
                 let p: Profile =
                     serde_json::from_value(serde_json::json!({"name":name,"entity":e}))?;
-                i.record(&object, None, &p)?;
+                if save {
+                    i.record(&object, None, &p)?;
+                }
                 p
             };
             i.profiles.insert(id, p);
         }
-        i.load_files()?;
         Ok(i)
     }
 

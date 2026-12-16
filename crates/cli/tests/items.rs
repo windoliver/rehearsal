@@ -201,6 +201,25 @@ fn a_session_waiting_for_your_answer_is_listed_under_you_owe() {
     db.append(LogId::Observed, at, &rows, None).unwrap();
     drop(db);
 
+    // Issue 263: while the session's source is kept on this machine, the terminal counts
+    // the session and gives the screen's address, without its question.
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains("You owe (0)\n  1 more kept on this machine, not shown here.\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Open them on this machine: http://127.0.0.1:"),
+        "{out}"
+    );
+    assert!(!out.contains("staging"), "{out}");
+    // Every source goes to a hosted model, so the terminal shows the session.
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
+
     let out = ok(rehearsal(&root, &["items"]));
     assert!(out.contains("You owe (1)"), "{out}");
     assert!(
@@ -250,6 +269,12 @@ fn an_asks_date_read_from_its_text_says_so() {
             )
             .unwrap()
     };
+    // Every source goes to a hosted model, so the terminal shows every item (issue 263).
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
     let out = ok(rehearsal(&root, &["items"]));
     assert!(
         out.contains(&format!(
@@ -264,6 +289,12 @@ fn items_in_both_directions_and_the_maybe_list_from_the_command_line() {
     let folder = Folder(scratch("items"));
     let root = folder.0.clone();
     let (theirs, yours) = promised(&root);
+    // Every source goes to a hosted model, so the terminal shows every item (issue 263).
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
 
     let out = ok(rehearsal(&root, &["items"]));
     assert!(out.contains("You owe (0)"), "{out}");
@@ -428,6 +459,12 @@ fn a_promise_with_no_date_says_when_it_is_up_for_review() {
     let folder = Folder(scratch("items-undated"));
     let root = folder.0.clone();
     let (theirs, _) = promised_by(&root, None);
+    // Every source goes to a hosted model, so the terminal shows every item (issue 263).
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
 
     let json: serde_json::Value =
         serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();

@@ -20,6 +20,8 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
   try {
     cli(["scope", "add", "harbor-test"]);
     cli(["scope", "allow", "harbor-test", "person", sender]);
+    // A hosted endpoint, so the terminal's note shows its lines, not only a count (issue 263).
+    cli(["set", "endpoints.default", "hosted"]);
     cli(["ingest", "--stdin"], JSON.stringify({
       source: "harbor-test", account_id: "sam@example.org",
       records: [

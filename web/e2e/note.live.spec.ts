@@ -57,7 +57,7 @@ test("Today drafts the week's status note by project, and you edit and copy it w
     // Your edit stays when the draft refreshes.
     const edited = (await draft.inputValue()) + "Next week: the design review, with a date.\n";
     await draft.fill(edited);
-    const refreshed = page.waitForResponse((r) => new URL(r.url()).pathname === "/status-note");
+    const refreshed = page.waitForResponse((r) => new URL(r.url()).pathname === "/view/today/status-note");
     await page.getByRole("button", { name: "Sync now" }).click();
     await refreshed;
     await expect(draft).toHaveValue(edited);
@@ -98,7 +98,7 @@ test("a status note keeps record keys out of the editable draft but retains loca
       sources: keys.map(() => ({ from: "You", source: "Decision", at: "2026-12-14T10:00:00Z" })),
       keys,
     });
-    const statusNote = (url: URL) => url.pathname === "/status-note";
+    const statusNote = (url: URL) => url.pathname === "/view/today/status-note";
     await page.route(statusNote, (r) => r.fulfill({ json: note("Done [Source 1]\nAgain [Source 1]\n", [key]) }));
     await page.goto(cli("up").match(/Open the screens: (\S+)/)![1]);
     const draft = page.getByLabel("Draft for someone else");
@@ -106,7 +106,7 @@ test("a status note keeps record keys out of the editable draft but retains loca
     await page.getByText("Order and sources", { exact: true }).click();
     await expect(page.getByText(key, { exact: true })).toBeVisible();
     await draft.fill("Edited [Source 1]");
-    const changed = page.waitForResponse((r) => new URL(r.url()).pathname === "/status-note");
+    const changed = page.waitForResponse((r) => new URL(r.url()).pathname === "/view/today/status-note");
     await page.route(statusNote, (r) => r.fulfill({ json: note("New [Source 1]\n", ["cd".repeat(32)]) }));
     await page.getByRole("button", { name: "Sync now" }).click();
     await changed;

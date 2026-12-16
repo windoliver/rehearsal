@@ -499,6 +499,36 @@ fn a_draft_has_at_most_the_set_number_of_lines_and_says_how_many_it_left_out() {
     assert!(!short.text.contains("\nOther\n"), "{}", short.text);
 }
 
+/// Issue 263: a line a door holds back is counted, not shown, and takes no room under the
+/// limit. With every line held back, the note does not say the week was empty.
+#[test]
+fn a_line_held_back_is_counted_and_takes_no_room_under_the_limit() {
+    let (db, world, _, _) = the_week("held");
+    let whole = draft(&db, &world, status_note::LINES);
+    let first = lines(&whole)[0].3.clone();
+    let held = |hold: &dyn Fn(&[&Event]) -> bool| {
+        let id = |id: &EventId, _: Option<&Event>| id.to_string();
+        status_note::draft_with_citations(
+            &db,
+            &world,
+            &TimeZone::UTC,
+            4,
+            now(),
+            |_| Vec::new(),
+            |_, cited| hold(cited),
+            id,
+        )
+        .unwrap()
+    };
+    let note = held(&|cited| cited.iter().any(|e| first.contains(&e.id.to_string())));
+    assert_eq!(lines(&note), lines(&whole)[1..].to_vec());
+    assert_eq!((note.withheld, note.left_out), (1, 0));
+    let none = held(&|_| true);
+    assert_eq!((none.withheld, none.groups.len()), (5, 0));
+    assert!(none.text.contains("kept on this machine"), "{}", none.text);
+    assert!(!none.text.contains("Nothing landed"), "{}", none.text);
+}
+
 // ---------------------------------------------------------------------------
 // Acceptance 3: no line without a record; no forecast or share.
 
@@ -655,6 +685,7 @@ fn a_choice_taken_in_the_second_it_was_raised_cites_its_record_at_once() {
         status_note::LINES,
         now(),
         |_| Vec::new(),
+        |_, _| false,
         |id, record| {
             read.push((id.as_str().to_owned(), record.map(|e| e.id.clone())));
             id.to_string()

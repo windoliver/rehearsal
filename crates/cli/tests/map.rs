@@ -861,6 +861,118 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
     );
 }
 
+/// #263. One rule at every door. Noor's records come by a source kept on this machine and
+/// Maya's do not. At the terminal and the agent door, `items`, `note`, `map both-ways` and
+/// `context` show Maya, and count Noor without naming her or quoting what she asked. The
+/// screen shows both in all four.
+#[test]
+fn items_note_both_ways_and_context_hold_back_the_same_at_each_door() {
+    let w = World::new();
+    let db = w.running.as_ref().unwrap().shared().db();
+    let items = Commitments::open(db).unwrap();
+    for (from, what, source) in [
+        ("maya", "check the map", "mail"),
+        ("noor", "return the boathouse key", "private"),
+    ] {
+        let e = w.message(db, "2026-11-26", from, &["sam"], what, source, false);
+        let record = Record::of(w.next.get() as i64, e);
+        let asked = items.asked(&record, BODY, what, None, 1., "rule", &NoPeople, t(NOW));
+        asked.unwrap();
+    }
+    let port = client::running_server(&w.root).unwrap().port;
+    let today = format!("http://127.0.0.1:{port}/today");
+    let has = |v: &Value, words: &str| v.to_string().contains(words);
+    let typed = |args: &[&str]| {
+        let out = w.cli(args);
+        assert!(out.status.success(), "{out:?}");
+        let words = |b: Vec<u8>| String::from_utf8(b).unwrap();
+        (words(out.stdout), words(out.stderr))
+    };
+
+    // The terminal and the agent door.
+    let (code, listed) = w.http("GET", "/items", None);
+    assert_eq!(code, 200, "{listed}");
+    let (out, _) = typed(&["items", "--json"]);
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), listed);
+    let tool = w.tool("list_action_items", &json!({}));
+    assert_eq!(tool["structuredContent"], listed);
+    assert!(has(&listed, "check the map"), "{listed}");
+    assert!(
+        !has(&listed, "boathouse") && !has(&listed, "noor"),
+        "{listed}"
+    );
+    assert_eq!(
+        listed["withheld"],
+        json!({"you_owe":1,"owed_to_you":0,"maybe":0})
+    );
+    assert_eq!(listed["address"], today);
+    let (out, _) = typed(&["items"]);
+    assert!(out.contains("check the map"), "{out}");
+    assert!(
+        out.contains("1 more kept on this machine, not shown here."),
+        "{out}"
+    );
+    assert!(out.contains(&today) && !out.contains("boathouse"), "{out}");
+
+    let (out, _) = typed(&["note", "--json"]);
+    let note: Value = serde_json::from_str(&out).unwrap();
+    assert!(has(&note, "check the map"), "{note}");
+    assert!(!has(&note, "boathouse") && !has(&note, "noor"), "{note}");
+    assert_eq!(
+        (&note["withheld"], &note["address"]),
+        (&json!(1), &json!(today))
+    );
+    let (out, err) = typed(&["note"]);
+    assert!(
+        out.contains("check the map") && !out.contains("boathouse"),
+        "{out}"
+    );
+    assert!(
+        err.contains("1 line kept on this machine, not shown here."),
+        "{err}"
+    );
+    assert!(err.contains(&today), "{err}");
+
+    let both = w.ask(&["both-ways"], json!({}));
+    let rows = both["both_ways"].as_array().unwrap();
+    let named: Vec<&Value> = rows.iter().map(|r| &r["entity"]["id"]).collect();
+    assert_eq!(
+        (named, &both["withheld"]),
+        (vec![&json!("maya")], &json!(1))
+    );
+
+    let (maya, _) = typed(&["context", "maya"]);
+    assert!(maya.contains("Maya Lin"), "{maya}");
+    let link = format!("http://127.0.0.1:{port}/world/person/noor");
+    let (noor, _) = typed(&["context", "noor"]);
+    assert_eq!(noor.trim(), link);
+    let tool = w.tool("get_context", &json!({"entity":"noor"}));
+    assert_eq!(tool["structuredContent"], json!({"result":link}));
+
+    // The screen, on this machine, shows both in all four.
+    let (_, view) = w.http("GET", "/view/today", None);
+    let owed = &view["items"]["you_owe"];
+    assert!(
+        has(owed, "check the map") && has(owed, "boathouse"),
+        "{owed}"
+    );
+    let (code, note) = w.http("GET", "/view/today/status-note", None);
+    assert_eq!(code, 200, "{note}");
+    assert!(
+        has(&note, "check the map") && has(&note, "boathouse"),
+        "{note}"
+    );
+    assert_eq!(note["withheld"], 0);
+    let screen = w.open(both["address"].as_str().unwrap());
+    assert!(
+        has(&screen, "Maya Lin") && has(&screen, "Noor Aziz"),
+        "{screen}"
+    );
+    let (code, card) = w.http("GET", "/view/entity/noor", None);
+    assert_eq!(code, 200, "{card}");
+    assert!(has(&card, "Noor Aziz"), "{card}");
+}
+
 /// #189. Repeated exchanges supply evidence for one pair. A direct record closes it.
 #[test]
 fn passes_through_is_a_lead_with_records_on_both_sides() {

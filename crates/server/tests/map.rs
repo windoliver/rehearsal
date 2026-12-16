@@ -2795,7 +2795,7 @@ fn record_identifiers_need_confirmation_and_removal_ungroups_the_asks() {
         let top = &get("/view/map?ask=top&kind=project")["data"]["entities"][0];
         assert_eq!(top["totals"]["records"], records);
         assert_eq!(top["score"].as_u64().unwrap() > 0, records > 0);
-        let note = get("/status-note");
+        let note = get("/view/today/status-note");
         assert_eq!(note["groups"][0]["project"], group, "{note}");
         assert_eq!(note["groups"][0]["lines"].as_array().unwrap().len(), 5);
     };
@@ -2875,7 +2875,12 @@ fn a_team_holds_its_channel_and_gets_the_records_in_it() {
     w.post(json!({"action":"tie","id":channel["id"],"entity":"storage"}));
     assert_eq!(w.page("storage", 1)["total"], 3);
     // A team's channel does not make the team a project in the weekly note.
-    let (code, note) = send_json(w.running.info(), "GET", "/status-note", &Value::Null);
+    let (code, note) = send_json(
+        w.running.info(),
+        "GET",
+        "/view/today/status-note",
+        &Value::Null,
+    );
     assert_eq!(code, 200, "{note}");
     let groups = note["groups"].as_array().unwrap();
     assert!(groups.iter().all(|g| g["project"].is_null()), "{note}");
@@ -2935,7 +2940,12 @@ fn record_identifiers_match_only_their_fields_and_only_one_owner() {
     w.saw("work/landed", LATELY, &["TR-2"], &[("tracker_id", "TR-3")]);
     w.saw("message", LATELY, &["TR-2"], &[]);
     assert_eq!(w.page("pier", 1)["total"], 7);
-    let (code, note) = send_json(w.running.info(), "GET", "/status-note", &Value::Null);
+    let (code, note) = send_json(
+        w.running.info(),
+        "GET",
+        "/view/today/status-note",
+        &Value::Null,
+    );
     assert_eq!(code, 200, "{note}");
     assert_eq!(note["groups"][0]["project"], "pier");
     let draft = w.post(json!({"action":"draft","input":{"mode":"thing","kind":"work/project","name":"Quay",
