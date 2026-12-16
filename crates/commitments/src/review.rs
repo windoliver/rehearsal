@@ -73,10 +73,10 @@ impl Commitments<'_> {
     /// Broken only if it had a date, something could read what its records hold (the
     /// rule, or the judge with a rubric), its source was read past `end`, and every
     /// later record was read. With no date, or nothing to read with, unobserved: no one
-    /// guesses.
+    /// guesses. So is an ask whose date was read from its text: you promised nothing.
     fn outcome(&self, item: &Item, end: Time, reader: Option<Reader<'_>>) -> Result<Option<State>> {
         let readable = item.shows_as == ShowsAs::Reply || reader.is_some();
-        if item.due.is_none() || !readable {
+        if item.due.is_none() || item.due_from_text || !readable {
             return Ok(Some(State::Unobserved));
         }
         let read_past = records::watermark(self.db, &item.source)?.is_some_and(|w| w >= end);

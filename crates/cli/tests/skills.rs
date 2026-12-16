@@ -11,6 +11,8 @@
 //! - no tool an agent can reach erases, installs a pack, allows code or changes a
 //!   setting, and no skill may run any command but `rehearsal up` (done when 4);
 //! - the Codex skills say the same steps as the Claude Code ones.
+//!
+//! And the checkout's own skill names every guided example the launcher plays (issue 265).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -378,4 +380,38 @@ fn the_plugin_runs_its_server_through_its_launcher() {
             .mode();
         assert_eq!(mode & 0o111, 0o111, "the launcher runs");
     }
+}
+
+/// The names `./start replay NAME` takes, from the launcher's own `case`.
+fn launcher_examples() -> BTreeSet<String> {
+    let start = fs::read_to_string(repo().join("start")).unwrap();
+    start
+        .lines()
+        .filter_map(|line| line.trim().split_once(") replay=\""))
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+#[test]
+fn the_checkout_skill_names_every_guided_example_the_launcher_plays() {
+    let examples = launcher_examples();
+    assert!(examples.len() >= 15, "{examples:?}");
+    let (_, body) = skill(&integrations().join("skills/rehearsal/SKILL.md")).unwrap();
+    let row = body
+        .lines()
+        .find(|l| l.starts_with("| `replay <example>` |"))
+        .expect("the skill has a replay row");
+    let (_, names) = row
+        .split_once("`./start replay NAME` for ")
+        .expect("the row names the examples");
+    let (names, _) = names
+        .split_once(" in the source checkout")
+        .expect("the list ends");
+    let named: BTreeSet<String> = names
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(named, examples, "{row}");
 }

@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
+import { lessonRecord } from "../src/screens/decision/Library";
 import { Items, ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
-import { Pick, date, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
+import { Pick, date, due, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -47,6 +48,14 @@ test("a date in another year says its year, and one in this year does not", () =
   next.setFullYear(now.getFullYear() + 1);
   expect(date(next.toISOString())).toContain(String(next.getFullYear()));
   expect(date(now.toISOString())).not.toContain(String(now.getFullYear()));
+});
+
+// #264. An ask "before Wednesday" showed "No due date"; its date is read from the message.
+test("a date read from an ask's text says so, and no date says nothing", () => {
+  const wednesday = "2026-12-16T23:59:59Z";
+  expect(due({ due: wednesday, due_from_text: true })).toBe("Due " + date(wednesday) + ", read from the message");
+  expect(due({ due: wednesday, due_from_text: false })).toBe("Due " + date(wednesday));
+  expect(due({})).toBeUndefined();
 });
 
 test("a listed move is an option, not an endorsement", () => {
@@ -209,4 +218,12 @@ test("a session waiting for your answer is listed under You owe", () => {
   expect(text).toContain("Asked 3 h ago");
   expect(text).not.toContain("Nothing open.");
   expect(renderToStaticMarkup(<Items items={[]} subjects={{}} />)).toContain("Nothing open.");
+});
+
+// #259. One result says almost nothing about a lesson.
+test("a lesson with fewer than ten scored uses shows its counts with too few to judge", () => {
+  const lesson = { text: "When Maya is asked on a Friday, expect the reply on Monday.", origin: "ledger", retired: false };
+  expect(lessonRecord({ ...lesson, helped: 0, harmed: 1, too_few: true })).toBe("ledger · Helped 0 · harmed 1 · too few to judge");
+  expect(lessonRecord({ ...lesson, helped: 9, harmed: 1, too_few: false })).toBe("ledger · Helped 9 · harmed 1");
+  expect(lessonRecord({ ...lesson, helped: 4, harmed: 6, retired: true, too_few: false })).toBe("ledger · Helped 4 · harmed 6 · retired");
 });

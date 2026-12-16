@@ -287,11 +287,12 @@ fn apply_action(
         }
         _ => {}
     }
-    // An open item with a date carries the owner's kept-by-date forecast.
+    // An open item with a date carries the owner's kept-by-date forecast, unless the date
+    // was read from an ask's text.
     let Some(now_item) = item::one(tx, &id)? else {
         return Ok(());
     };
-    if now_item.state == State::Open && now_item.due.is_some() {
+    if now_item.state == State::Open && now_item.due.is_some() && !now_item.due_from_text {
         let changed = owner.is_some() || due.is_some() || now_item.p_kept.is_none();
         if changed {
             let p = kept::probability(tx, &now_item.owner.key(), now)?;

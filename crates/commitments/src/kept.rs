@@ -70,8 +70,8 @@ pub struct KeptRate {
     pub of: u32,
 }
 
-/// Every person's record as of `at`, by key. Only items with a date count; released,
-/// unobserved, dismissed and expired items do not.
+/// Every person's record as of `at`, by key. Only items with a date count, and not a date
+/// read from an ask's text; released, unobserved, dismissed and expired items do not.
 pub(crate) fn rates(c: &Connection, at: Time) -> rusqlite::Result<BTreeMap<String, KeptRate>> {
     let ended = item::query(
         c,
@@ -79,7 +79,7 @@ pub(crate) fn rates(c: &Connection, at: Time) -> rusqlite::Result<BTreeMap<Strin
         &[&at.0],
     )?;
     let mut out: BTreeMap<String, KeptRate> = BTreeMap::new();
-    for i in ended {
+    for i in ended.into_iter().filter(|i| !i.due_from_text) {
         let rate = out.entry(i.owner.key()).or_default();
         rate.of += 1;
         rate.kept += u32::from(i.state == State::Done && i.kept == Some(true));
@@ -104,8 +104,12 @@ pub(crate) fn probability(c: &Connection, key: &str, at: Time) -> rusqlite::Resu
     Ok(stats::shrink::shrink(rate, anchor, own.of as usize))
 }
 
-/// The kept-by-date question of an open item with a date, opened at `opened`.
+/// The kept-by-date question of an open item with a date, opened at `opened`. An ask
+/// whose date was read from its text has none: you promised nothing.
 pub fn question(item: &Item, opened: Time) -> Option<Question> {
+    if item.due_from_text {
+        return None;
+    }
     Some(Question {
         template: QuestionTemplateId::new(TEMPLATE),
         subject: EntityId::new(item.owner.key()),

@@ -21,11 +21,13 @@ use axum::{
 use intake::alike::Choice;
 use intake::{Intake, Interview, Statement};
 use kernel::nouns::{BeliefId, BeliefState, EntityId};
+use kernel::schema::Schema;
 use memory::Memory;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -140,6 +142,8 @@ enum Action {
     /// Your agent's drafts of what stored records name.
     Things(intake::things::Drafting),
     List,
+    /// Mark the model changes so far reviewed, as Today's button does.
+    Reviewed,
     Confirm {
         id: String,
     },
@@ -243,6 +247,10 @@ fn change<D: crate::remember::Door>(
             let mut rows = world::reviewed(i, rows)?;
             rows.extend(world::offered(s, i)?);
             return Ok(json!(rows));
+        }
+        Action::Reviewed => {
+            let n = crate::decision::attention::review_changes(s.db(), s.now())?;
+            out = json!({"reviewed":n});
         }
         Action::Confirm { id } => {
             if let Some(entity) = i.confirm_with_entity(&id)? {
@@ -378,6 +386,48 @@ fn change<D: crate::remember::Door>(
     }
     s.events().publish("intake", json!({}));
     Ok(out)
+}
+
+/// How many people your records name that you have neither confirmed nor ignored, as
+/// World proposes them. Asks are read only from people you confirmed, so none of theirs
+/// is listed yet (issue 261). A list you only write to is not a person. No draft is saved.
+///
+/// Counting reads every record and holds the store's one connection while it does, so a
+/// count is kept until anything is written: `PRAGMA data_version` moves when another
+/// connection commits, `total_changes` when this one writes. `schema` saves reading the
+/// packs again when the caller holds them.
+pub fn unconfirmed_people(s: &Shared, schema: Option<&Schema>) -> Result<usize> {
+    let state = s.db().read_sql(|c| {
+        let version: i64 = c.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+        Ok((version, c.total_changes()))
+    })?;
+    let counted = || COUNTED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(&Counted { at, n }) = counted().get(s.root())
+        && at == state
+    {
+        return Ok(n);
+    }
+    let schema = match schema {
+        Some(schema) => schema.clone(),
+        None => wire::packs(s.root())
+            .and_then(|packs| wire::schema(&packs))
+            .map_err(anyhow::Error::msg)?,
+    };
+    let i = Intake::open(s.db(), schema, s.now())?;
+    let drafts = i.current_counts()?;
+    let n = drafts.iter().filter(|d| d.input.kind == PERSON).count();
+    counted().insert(s.root().to_path_buf(), Counted { at: state, n });
+    Ok(n)
+}
+
+/// The last count of [`unconfirmed_people`] in each data folder.
+static COUNTED: Mutex<BTreeMap<PathBuf, Counted>> = Mutex::new(BTreeMap::new());
+
+/// A count, and the store's `data_version` and `total_changes` when it was made.
+#[derive(Clone, Copy)]
+struct Counted {
+    at: (i64, u64),
+    n: usize,
 }
 
 fn people(i: &Intake<'_>) -> BTreeSet<EntityId> {
