@@ -186,6 +186,14 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .mlist > summary .n { font: 500 var(--t-xs)/1 var(--f-mono); color: var(--ink-2); border: 1px solid var(--rule-2); border-radius: 99px; padding: 2px 6px; }
 .mlist > summary small { font: 400 var(--t-xs)/1.4 var(--f-mono); color: var(--ink-2); margin-left: auto; text-align: right; }
 .mlist > .learn, .mlist > .prop, .mlist > p { margin: var(--sp-5) 0 var(--sp-1) 17px; }
+/* A whole panel folded to its title, opened and closed like a counted list. */
+.fold > summary { cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary > h2 { font: inherit; margin: 0; }
+.fold > summary::after { content: "+"; font: 600 var(--t-sm)/1 var(--f-mono); color: var(--ink-3); }
+.fold[open] > summary::after { content: "\2212"; }
+.fold:not([open]) > summary { border-bottom: 0; border-radius: var(--r-panel); }
+.fold .panel-b > .ai-h:not(:first-child) { margin-top: var(--sp-8); }
 .fid { display: grid; gap: var(--sp-4); font-size: var(--t-sm); }
 .fid > div { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: var(--sp-4); align-items: center; }
 .fid small { display: block; color: var(--ink-2); font-size: var(--t-xs); }

@@ -60,7 +60,8 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
             .into_iter()
             .map(|l| {
                 json!({
-                    "text":l.text,"origin":l.origin.name(),"helped":l.helped,"harmed":l.harmed,"retired":l.retired
+                    "text":l.text,"origin":l.origin.name(),"helped":l.helped,"harmed":l.harmed,"retired":l.retired,
+                    "too_few":(l.scored as usize) < scoring::ledger::JUDGED_USES
                 })
             })
             .collect::<Vec<_>>();
