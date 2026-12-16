@@ -84,9 +84,11 @@ async fn list(State(shared): State<Shared>) -> Response {
                 .and_then(|c| c.lists(&hours, shared.now()))
                 .map_err(error)?
         } else {
-            // A data folder that never held an item has no tables, and a read makes none.
+            // A data folder that never held an item has no tables, and a read makes none. A
+            // session waiting for your answer is read from the records alone (#274).
             Lists {
                 you_owe: Vec::new(),
+                waiting_sessions: commitments::view::waiting_sessions(db).map_err(error)?,
                 owed_to_you: Vec::new(),
                 maybe: Vec::new(),
                 sources: Vec::new(),

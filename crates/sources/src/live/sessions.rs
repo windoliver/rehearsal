@@ -9,9 +9,13 @@
 //!
 //! Each log is read by the importer of [`crate::files::session`], and a session is kept
 //! only when the folder it ran in is the project folder or inside it. The cursor is the
-//! latest time a log was changed, in nanoseconds: the next read opens only logs changed
-//! since. No log is kept whole: it holds the tool calls and their output that are never
-//! imported.
+//! latest time a log was changed, in nanoseconds, after [`CURSOR`]: the next read opens
+//! only logs changed since. No log is kept whole: it holds the tool calls and their output
+//! that are never imported.
+//!
+//! A cursor written before #274 holds the time alone. A source read then kept every
+//! closing message of the agent, so it reads each log once more, and what the agent said
+//! other than the question a session waits on is withdrawn.
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -22,11 +26,18 @@ use super::*;
 use crate::files::session::{self, METHOD};
 use crate::files::{Context, Options, enveloped};
 
+/// What a cursor starts with since #274.
+const CURSOR: &str = "2:";
+
 impl Reader<'_> {
     pub(super) fn agent_sessions(&self, from: &Cursor) -> Result<Batch, String> {
         let home = Path::new(&self.config.address);
         let project = Path::new(&self.config.container);
-        let after: u128 = from.position.parse().unwrap_or(0);
+        let after: u128 = from
+            .position
+            .strip_prefix(CURSOR)
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(0);
         let options = Options {
             me: vec![self.config.account.clone()],
             ..Options::default()
@@ -57,7 +68,7 @@ impl Reader<'_> {
             }
             // A log that cannot be read now is read when it next changes.
             let Ok(bytes) = fs::read(&path) else { continue };
-            let Ok(parsed) = session::parse(&bytes, &cx) else {
+            let Ok((parsed, notes)) = session::read(&bytes, &cx) else {
                 continue;
             };
             if !parsed
@@ -68,7 +79,7 @@ impl Reader<'_> {
                 continue;
             }
             let mut read = enveloped(parsed.records, &origin);
-            session::annotate(&mut read);
+            session::annotate(&mut read, &notes);
             for e in &mut read {
                 e.fields.remove("raw_ref");
                 e.fields.insert("method".into(), Value::Text(METHOD.into()));
@@ -76,7 +87,7 @@ impl Reader<'_> {
             events.extend(read);
             newest = newest.max(changed);
         }
-        Ok((events, newest.to_string()))
+        Ok((events, format!("{CURSOR}{newest}")))
     }
 }
 
