@@ -46,13 +46,19 @@ CREATE TABLE IF NOT EXISTS rehearse_draws (
     PRIMARY KEY (rehearsal, n, draw),
     FOREIGN KEY (rehearsal, n) REFERENCES rehearse_turns (rehearsal, n)
 ) STRICT;
+
+-- The ask a rehearsal answers (issue #270): an item's id, never its words.
+CREATE TABLE IF NOT EXISTS rehearse_asks (
+    rehearsal TEXT PRIMARY KEY REFERENCES rehearse_rehearsals (id),
+    item TEXT NOT NULL
+) STRICT;
 ";
 
 pub(super) fn make(db: &Db) -> Result<(), Error> {
     let have: bool = db.read_sql(|c| {
         c.query_row(
-            "SELECT count(*) = 3 FROM sqlite_schema WHERE type = 'table' AND name IN
-             ('rehearse_rehearsals', 'rehearse_turns', 'rehearse_draws')",
+            "SELECT count(*) = 4 FROM sqlite_schema WHERE type = 'table' AND name IN
+             ('rehearse_rehearsals', 'rehearse_turns', 'rehearse_draws', 'rehearse_asks')",
             [],
             |r| r.get(0),
         )
@@ -94,6 +100,7 @@ fn rehearsal_row(r: &Row) -> rusqlite::Result<Rehearsal> {
         forked_from: r.get(6)?,
         forked_at: r.get::<_, Option<i64>>(7)?.map(|n| n as u32),
         made_at: Time(r.get(8)?),
+        ask: r.get(9)?,
     })
 }
 
@@ -114,7 +121,14 @@ pub(super) fn insert(db: &Db, r: &Rehearsal) -> Result<(), Error> {
                 r.forked_at.map(i64::from),
                 r.made_at.0,
             ],
-        )
+        )?;
+        if let Some(item) = &r.ask {
+            tx.execute(
+                "INSERT INTO rehearse_asks (rehearsal, item) VALUES (?1, ?2)",
+                params![r.id, item],
+            )?;
+        }
+        Ok(())
     })?;
     Ok(())
 }
@@ -122,8 +136,10 @@ pub(super) fn insert(db: &Db, r: &Rehearsal) -> Result<(), Error> {
 pub(super) fn one(db: &Db, id: &str) -> Result<Option<Rehearsal>, Error> {
     Ok(db.read_sql(|c| {
         c.query_row(
-            "SELECT id, person, situation, choice, channel, seed, forked_from, forked_at, made_at
-             FROM rehearse_rehearsals WHERE id = ?1",
+            "SELECT r.id, r.person, r.situation, r.choice, r.channel, r.seed, r.forked_from,
+                    r.forked_at, r.made_at, a.item
+             FROM rehearse_rehearsals r LEFT JOIN rehearse_asks a ON a.rehearsal = r.id
+             WHERE r.id = ?1",
             [id],
             rehearsal_row,
         )

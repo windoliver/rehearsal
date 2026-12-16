@@ -28,11 +28,13 @@ export interface Spot {
   open?: boolean;
   /** The topic to show there. */
   topic?: string;
+  /** The open request or promise to show there, by its id. */
+  item?: string;
   quiet?: boolean;
 }
 
 /** The fields of a `Spot`, as an address has them. A change in one keeps the map mounted. */
-export const SPOT = ["group", "all", "at", "focus", "open", "topic", "quiet"] as const;
+export const SPOT = ["group", "all", "at", "focus", "open", "topic", "item", "quiet"] as const;
 
 /** The address of a spot. The link filters in this one go along (#168). */
 export function spotUrl(search: string, spot: Spot = {}) {
