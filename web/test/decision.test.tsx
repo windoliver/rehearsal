@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
 import { lessonRecord } from "../src/screens/decision/Library";
 import { ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
-import { Pick, date, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
+import { Pick, date, due, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -48,6 +48,14 @@ test("a date in another year says its year, and one in this year does not", () =
   next.setFullYear(now.getFullYear() + 1);
   expect(date(next.toISOString())).toContain(String(next.getFullYear()));
   expect(date(now.toISOString())).not.toContain(String(now.getFullYear()));
+});
+
+// #264. An ask "before Wednesday" showed "No due date"; its date is read from the message.
+test("a date read from an ask's text says so, and no date says nothing", () => {
+  const wednesday = "2026-12-16T23:59:59Z";
+  expect(due({ due: wednesday, due_from_text: true })).toBe("Due " + date(wednesday) + ", read from the message");
+  expect(due({ due: wednesday, due_from_text: false })).toBe("Due " + date(wednesday));
+  expect(due({})).toBeUndefined();
 });
 
 test("a listed move is an option, not an endorsement", () => {

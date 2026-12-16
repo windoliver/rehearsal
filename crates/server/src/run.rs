@@ -201,6 +201,8 @@ pub fn bind(options: Options) -> Result<Bind, StartError> {
     JobTable::new(&db).resume()?;
     let scheduler = Scheduler::new(jobs);
     scheduler.start(&db, options.clock.now())?;
+    // #276: a `revise` paused because the packs did not load together runs again, once.
+    learn::job::rerun_revise_paused_on_packs(&db, options.clock.now())?;
 
     Ok(Bind::Bound(Box::new(Bound {
         root,
