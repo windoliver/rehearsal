@@ -89,9 +89,9 @@ test("an entity's details say if it is active, what is attached and where to rea
 
     // #169. Tomas, a contact, is quiet and not drawn. Cedar has no record, but it was added
     // today: it is drawn.
-    const quiet = map.getByRole("switch", { name: "Show quiet entities" });
+    const quiet = map.getByRole("switch", { name: "Show quiet ones" });
     await expect(quiet).not.toBeChecked();
-    await expect(map).toContainText("1 quiet entity hidden");
+    await expect(map).toContainText("1 quiet hidden");
     await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
 
     const pins = () => map.locator(".km-pin").evaluateAll((all) => all.map((p) => p.getAttribute("aria-label") + (p as HTMLElement).style.cssText));
@@ -159,7 +159,7 @@ test("an entity's details say if it is active, what is attached and where to rea
     // A contact in My connections has the same details.
     await page.goto(new URL("/world?me", page.url()).href);
     const tomas = map.getByRole("button", { name: /Messages · Tomas/ });
-    await expect(map).toContainText("1 quiet entity hidden");
+    await expect(map).toContainText("1 quiet hidden");
     await expect(tomas).toHaveCount(0);
     await quiet.click();
     await expect(tomas).toContainText("Quiet since " + day(90));

@@ -75,8 +75,8 @@ test("an entity expands in place to everything attached to it, by type, and fold
     await expect(maya).toHaveAttribute("aria-expanded", "false", { timeout: 60_000 });
     // #169. The colleagues are quiet. Her links count only the 150 projects, and the server
     // filters before it pages them, until the switch shows the quiet ones.
-    const quiet = map.getByRole("switch", { name: "Show quiet entities" });
-    await expect(map).toContainText("50 quiet entities hidden");
+    const quiet = map.getByRole("switch", { name: "Show quiet ones" });
+    await expect(map).toContainText("50 quiet hidden");
     await maya.click();
     await expect(group("Links").locator("header span")).toHaveText("150");
     // The details count all 200. The card says where the other 50 went, uncut.

@@ -161,7 +161,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         quiet={keepQuiet} came={came} address={address} up={() => navigate(to({ quiet: keepQuiet }))} onDraw={setDrawn} />
     );
   } else if (!focus || !visible.has(focus.id)) {
-    drawing = <p role="status">No active entities. Search or show quiet entities to explore the map.</p>;
+    drawing = <p role="status">Nothing is active. Search, or show quiet ones to explore the map.</p>;
   } else {
     const opened = params.has("open"), topic = params.get("topic") ?? undefined, item = params.get("item") ?? undefined;
     drawing = (
@@ -187,7 +187,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
       >
         <input
           type="search"
-          aria-label="Find an entity, a group or a topic"
+          aria-label="Find a name, a group or a topic"
           placeholder="Find by name, type or topic…"
           value={query}
           onFocus={() => browse(true)}
@@ -204,7 +204,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         {isLive() && (
           <>
             <div className="km-questions">
-              <Link href={otherView}>{mine ? "Show entities" : "My connections"}</Link>
+              <Link href={otherView}>{mine ? "Whole map" : "My connections"}</Link>
               {served("map") && <>
                 <Link href="/world?ask=both_ways" aria-current={question === "both_ways" ? "page" : undefined}>Both ways</Link>
                 <Link href="/world?ask=passes_through" aria-current={question === "passes_through" ? "page" : undefined}>Passes through</Link>
@@ -255,10 +255,10 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         <div className="km-quiet">
           <label>
             <input type="checkbox" role="switch" checked={showQuiet} onChange={toggleQuiet} />
-            Show quiet entities
+            Show quiet ones
           </label>
           <span aria-live="polite">
-            {quiet.length.toLocaleString("en")} quiet {quiet.length === 1 ? "entity" : "entities"} {showQuiet ? "included" : "hidden"}
+            {quiet.length.toLocaleString("en")} quiet {showQuiet ? "included" : "hidden"}
           </span>
           <span>Quiet means no records in 60 days and nothing open.</span>
         </div>
@@ -273,7 +273,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
       {!asks && answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
       {!answer && !mine && !guides && <Stated key={depth + group?.id} links={stated.filter((l) => l.drawn)} byId={visible} most={graph.caps.results} />}
       {keepQuiet && !guides && depth === "entity" && quiet.length > 0 && (
-        <div className="km-links km-quiet-list" role="group" aria-label="Quiet entities">
+        <div className="km-links km-quiet-list" role="group" aria-label="Quiet ones">
           {quiet.map((n) => (
             <button key={n.id} type="button" onClick={() => visit(n.id)}>
               {n.name} <small>{quietLabel(n)}</small>
@@ -441,7 +441,7 @@ function MyConnections({ contacts, caps, hidden, onDraw }: {
           <p>
             {contacts.length
               ? "Choose someone to see the messages you exchanged, then open their card for the original words."
-              : hidden ? "Your contacts are quiet. Show quiet entities to see your conversations."
+              : hidden ? "Your contacts are quiet. Show quiet ones to see your conversations."
               : "No matched conversations yet. Check the sender and recipients in Sources and review suggested contacts in World."}
           </p>
           <small>All visible messages for matched contacts. Counts alone cannot show closeness or influence.</small>

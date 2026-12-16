@@ -56,7 +56,7 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
       await expect(row.getByRole("heading", { name: /^Records · / })).toHaveText("Records · " + count);
       await expect(detail).toContainText(count === 5 ? "0 records" : "5 records");
       await row.getByRole("combobox").selectOption("harbor-billing-migration");
-      await row.getByRole("button", { name: "Confirm identifier" }).click();
+      await row.getByRole("button", { name: /^Confirm (chat channel|meeting series)$/ }).click();
       await expect(row).toHaveCount(0);
     }
     await expect(detail).toContainText("8 records");
@@ -65,7 +65,7 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
     expect(map("top", "--state", "active")).toBe(1);
     expect(note()[0]).toMatchObject({ name: title, lines: [{ part: "next" }] });
     await detail.getByRole("link", { name: /Open .*card/ }).click();
-    const identifiers = page.getByRole("region", { name: "Record identifiers" });
+    const identifiers = page.getByRole("region", { name: "Matched in records by" });
     await expect(identifiers).toContainText("harbor-test");
     await expect(identifiers).toContainText("sam@example.org");
     await identifiers.getByRole("button", { name: "Remove C-harbor" }).click();
@@ -76,12 +76,12 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
 
     // A manually stated thread works even when it has a single message.
     await detail.getByRole("link", { name: /Open .*card/ }).click();
-    await identifiers.getByRole("button", { name: "Add identifier" }).click();
-    await identifiers.getByLabel("Identifier type").selectOption("thread_id");
-    await identifiers.getByLabel("Identifier value").fill("task-0");
-    await identifiers.getByLabel("Identifier source").fill("harbor-test");
+    await identifiers.getByRole("button", { name: "Add a thread, channel or file name" }).click();
+    await identifiers.getByLabel("Matched by").selectOption("thread_id");
+    await identifiers.getByLabel("Exact value").fill("task-0");
+    await identifiers.getByLabel("Seen in").fill("harbor-test");
     await identifiers.getByLabel("Source account").fill("sam@example.org");
-    await identifiers.getByRole("button", { name: "Confirm identifier" }).click();
+    await identifiers.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(identifiers).toContainText("task-0");
     await page.goto(world);
     await expect(detail).toContainText("4 records");

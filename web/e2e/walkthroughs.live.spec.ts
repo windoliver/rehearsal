@@ -111,7 +111,7 @@ test("walkthrough: the whole map opens on its groups and narrows to one entity",
     await world.open(page, "/world");
     await expect(board("Map")).toBeVisible({ timeout: 120_000 });
 
-    await f.step("Every group", "World opens on five groups. A larger bubble holds more entities.", async () => {
+    await f.step("Every group", "World opens on five groups. A larger bubble holds more people and things.", async () => {
       await board("Map").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "smooth" }));
       await page.waitForTimeout(800);
       await expect(map.locator("[data-group]")).toHaveCount(5);
@@ -133,7 +133,7 @@ test("walkthrough: the whole map opens on its groups and narrows to one entity",
     await f.step("One group", "Open the projects. The 24 that matter most right now are drawn first.", async () => {
       await bubble("project").click();
       await expect(crumbs).toHaveText("Map › project");
-      await expect(board("project")).toContainText("24 of 190 entities");
+      await expect(board("project")).toContainText("24 of 190 inside");
       await expect(inside("project")).toHaveCount(24);
       // The 24 drawn have the highest scores in the group.
       const view = await page.evaluate(() => fetch("/view/world").then((r) => r.json()));
@@ -154,7 +154,7 @@ test("walkthrough: the whole map opens on its groups and narrows to one entity",
 
     const first = inside("project").first();
     const called = (await first.getAttribute("aria-label"))!;
-    await f.step("One entity", "Select the first project. Its details and rank open beside the map.", async () => {
+    await f.step("One project", "Select the first project. Its details and rank open beside the map.", async () => {
       await first.click();
       await expect(crumbs).toHaveText("Map › project › " + called);
       await expect(map.getByRole("group", { name: "Attached to " + called })).toBeVisible({ timeout: 30_000 });
@@ -172,7 +172,7 @@ test("walkthrough: the whole map opens on its groups and narrows to one entity",
 
     await f.step("Search", "Search for a topic. It opens at the person with most of its records.", async () => {
       await how.getByText("How importance works", { exact: true }).click();
-      const field = map.getByRole("searchbox", { name: "Find an entity, a group or a topic" });
+      const field = map.getByRole("searchbox", { name: "Find a name, a group or a topic" });
       await field.scrollIntoViewIfNeeded();
       await field.pressSequentially("gauge read", { delay: 60 });
       await map.locator(".km-results").getByRole("button", { name: "Show the topic Gauge readings at Maya Reed", exact: true }).click();
@@ -292,10 +292,10 @@ test("walkthrough: Maya's details say what is active and attached, and expanding
       await expect(page).toHaveURL(/focus=maya/);
     }, { seconds: 4 });
 
-    const quiet = map.getByRole("switch", { name: "Show quiet entities" });
+    const quiet = map.getByRole("switch", { name: "Show quiet ones" });
     await f.step("Quiet", "Tomas last wrote 90 days ago, so he is hidden. Search still finds him.", async () => {
       await page.keyboard.press("Escape");
-      await expect(map).toContainText("1 quiet entity hidden");
+      await expect(map).toContainText("1 quiet hidden");
       await expect(quiet).not.toBeChecked();
       await map.getByRole("searchbox").pressSequentially("Tomas", { delay: 60 });
       await expect(map.getByRole("button", { name: "Show Tomas" })).toContainText("Quiet since " + day(90));
@@ -508,7 +508,7 @@ test("walkthrough: drafted things wait for a yes, and a second name for one proj
     await f.step("The card", "Harbor’s card holds the status and the channel that ties records to it.", async () => {
       await page.goto(card);
       await expect(page.getByRole("region", { name: "Confirmed statements" })).toContainText("Status · blocked");
-      const ids = page.getByRole("region", { name: "Record identifiers" });
+      const ids = page.getByRole("region", { name: "Matched in records by" });
       await expect(ids).toContainText("C-harbor");
       await ids.scrollIntoViewIfNeeded();
     }, { seconds: 4 });
@@ -558,18 +558,18 @@ test("walkthrough: a day in your own words becomes a person, a project, a link a
         { delay: 12 });
     }, { seconds: 4, focus: box });
 
-    await f.step("Sort it", "Sort it. It asks only for what your words leave out.", async () => {
-      await button("Sort it").click();
+    await f.step("Find people and decisions", "Find the people and decisions. It asks only for what your words leave out.", async () => {
+      await button("Find people and decisions").click();
       await expect(ask).toBeVisible();
       // What she did and when is in the text, so it is not asked.
       await expect(ask.getByLabel("What did they do or say?")).toHaveCount(0);
-      await expect(ask.getByLabel("In what situation did this happen?")).toHaveCount(0);
+      await expect(ask.getByLabel("What was going on when this happened?")).toHaveCount(0);
     }, { seconds: 3 });
 
-    await f.step("Fill the gaps", "Add Maya’s address, what to predict, and how the link pushes.", async () => {
-      await ask.getByLabel("Which address or handle identifies them?").pressSequentially("maya@example.org", { delay: 20 });
+    await f.step("Fill the gaps", "Add Maya’s address, what to predict, and whether Maya helps or slows Orchid.", async () => {
+      await ask.getByLabel("Which email address or chat name do their messages come from?").pressSequentially("maya@example.org", { delay: 20 });
       await ask.getByLabel("What do you want to predict?").pressSequentially("Will it land in June?", { delay: 20 });
-      await ask.getByLabel("Which way does it push?").selectOption("up");
+      await ask.getByLabel("Does Maya help or slow Orchid?").selectOption("up");
       await ask.getByLabel("How strongly?").selectOption("medium");
     }, { seconds: 3 });
 
@@ -611,12 +611,12 @@ test("walkthrough: Today drafts a status note by project that you edit and copy,
     world.cli(["intake"], "A design review.\nthing\nCedar\nwork/project\nA milestone slips\nDesign team\nWill it land on time?\nCalendar\nyes\n");
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await world.open(page, "/");
-    await expect(page.getByRole("button", { name: "Describe a situation" })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "Describe what happened" })).toBeVisible({ timeout: 60_000 });
 
     await f.step("A decision", "Describe a decision about Cedar this week, in one line.", async () => {
-      await page.getByRole("button", { name: "Describe a situation" }).click();
+      await page.getByRole("button", { name: "Describe what happened" }).click();
       await page.getByLabel(/in your words/).pressSequentially("Check on the Cedar milestone?", { delay: 30 });
-      await page.getByRole("button", { name: "Sort it" }).click();
+      await page.getByRole("button", { name: "Find people and decisions" }).click();
       await page.getByRole("button", { name: "Confirm and save" }).click();
       await expect(page.getByRole("article").filter({ hasText: "Cedar milestone" })).toBeVisible();
     }, { seconds: 3 });

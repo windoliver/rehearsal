@@ -57,10 +57,10 @@ test("two names for one project wait for a choice, and a merge can be undone", a
     await expect(found).toContainText("Harbor billing migration and Harbor billing");
     expect(await nodes()).toEqual(["Harbor billing", "Kestrel", "Kestrel dashboard"]);
     // Only the other name says "migration".
-    await page.getByRole("searchbox", { name: "Find an entity" }).fill("migration");
+    await page.getByRole("searchbox", { name: "Find a name" }).fill("migration");
     await expect(page.getByRole("button", { name: "Show Harbor billing", exact: true })).toContainText("also called Harbor billing migration");
     await page.goto(new URL("/world/project/harbor-billing", page.url()).href);
-    const identifiers = page.getByRole("region", { name: "Record identifiers" });
+    const identifiers = page.getByRole("region", { name: "Matched in records by" });
     await expect(identifiers).toContainText("Also called · Harbor billing migration");
     await expect(identifiers).toContainText("No record joins by a name");
     await expect(identifiers.getByRole("button", { name: /^Remove/ })).toHaveCount(0);

@@ -29,7 +29,7 @@ test("a two-way exchange becomes a reviewable contact, a relationship and a comp
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   try {
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
-    await expect(page.locator("main .btn-p")).toHaveText("Sort it");
+    await expect(page.locator("main .btn-p")).toHaveText("Find people and decisions");
     await capture("first-today", "main");
     await link("Add a source").click();
     cli(["scope", "add", "demo-mail"]);

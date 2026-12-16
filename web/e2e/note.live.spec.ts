@@ -24,9 +24,9 @@ test("Today drafts the week's status note by project, and you edit and copy it w
     await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
 
     // A choice you take on the project this week.
-    await page.getByRole("button", { name: "Describe a situation" }).click();
+    await page.getByRole("button", { name: "Describe what happened" }).click();
     await page.getByLabel(/in your words/).fill("Check on the Cedar milestone?");
-    await page.getByRole("button", { name: "Sort it" }).click();
+    await page.getByRole("button", { name: "Find people and decisions" }).click();
     await page.getByRole("button", { name: "Confirm and save" }).click();
     await page.getByRole("article").filter({ hasText: "Cedar milestone" }).getByRole("link", { name: "Compare choices" }).click();
     await page.getByRole("button", { name: "I’m taking this" }).first().click();

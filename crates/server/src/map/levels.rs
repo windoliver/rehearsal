@@ -156,18 +156,18 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The first level in words.
+/// The first level in words, which say what a group holds without the word "entity"
+/// (issue 273).
 pub(super) fn words(groups: &[Group]) -> String {
     if groups.is_empty() {
-        return "No entities".into();
+        return "Nothing yet".into();
     }
     let each = groups.iter().map(|g| {
         let quiet = match g.quiet {
             0 => String::new(),
             n => format!(", {n} quiet"),
         };
-        let entities = count(g.entities, "entity", "entities");
-        format!(" {}, {entities}{quiet}.", g.name)
+        format!(" {}, {} inside{quiet}.", g.name, g.entities)
     });
     let all = count(groups.len(), "group", "groups");
     format!("{all}.{}", each.collect::<String>())

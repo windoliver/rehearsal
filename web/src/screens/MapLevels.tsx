@@ -162,7 +162,8 @@ function useArrival(board: RefObject<HTMLElement | null>, came: Came, marks: str
 }
 
 const counted = (n: number, one: string, many: string) => n.toLocaleString("en") + " " + (n === 1 ? one : many);
-const entities = (n: number) => counted(n, "entity", "entities");
+/** How many people, projects and things a group holds (issue 273: never "entities"). */
+const entities = (n: number) => n.toLocaleString("en") + " inside";
 
 /** `Map › Group › Entity`. Each part but the last goes back to its level. */
 export function Crumbs({ group, entity, quiet }: { group?: GraphGroup; entity?: GraphNode; quiet: boolean }) {
@@ -225,7 +226,7 @@ export function AllGroups({ graph, quiet, came }: { graph: Graph; quiet: boolean
       words={graph.description}
       height={Math.ceil(graph.groups.length / shape.columns) * shape.row}
       board={board}
-      foot={<span>{counted(graph.groups.length, "group", "groups")} · {entities(graph.nodes.length)}.</span>}
+      foot={<span>{counted(graph.groups.length, "group", "groups")} · {graph.nodes.length.toLocaleString("en")} in all.</span>}
     >
       {drawn.map(({ g, x, y }) => (
         <Link
@@ -352,7 +353,7 @@ export function OneGroup({ graph, group, top, visible, all, at, quiet, came, add
       foot={
         <>
           <span>
-            {some(here.length, inside.length, hidden > 0 ? "active" : inside.length === 1 ? "entity" : "entities")}
+            {some(here.length, inside.length, hidden > 0 ? "active" : "inside")}
             {hidden > 0 && ` · ${hidden.toLocaleString("en")} quiet and hidden`}
             {outside.length > 0 && ` · ${some(around.length, outside.length, "from other groups")}`}
           </span>
@@ -369,7 +370,7 @@ export function OneGroup({ graph, group, top, visible, all, at, quiet, came, add
           <path key={known} data-known={known} data-tone={known === "observed" ? "fact" : "model"} d={paths[known]} vectorEffect="non-scaling-stroke" />
         ))}
       </svg>
-      {!here.length && <p className="ml-none" role="status">Nothing here is active. Show quiet entities to see what is inside.</p>}
+      {!here.length && <p className="ml-none" role="status">Nothing here is active. Show quiet ones to see what is inside.</p>}
       <div role="group" aria-label={group.name}>{here.sort(across).map((s) => node(s, false))}</div>
       {around.length > 0 && <div role="group" aria-label="From other groups">{around.sort(across).map((s) => node(s, true))}</div>}
     </Board>

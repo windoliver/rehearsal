@@ -18,9 +18,9 @@ const commands = [
   ["theme", "Switch between Ark night and daylight", ""],
   ["ledger", "Check past outcomes", "/ledger"],
   ["kind", "Define a type", "/world?add=kind"],
-  ["entity", "Describe an entity", "/world?add=thing"],
+  ["entity", "Describe a project or thing", "/world?add=thing"],
   ["person", "Describe a person", "/world?add=person"],
-  ["link", "Connect two entities", "/world?add=link"],
+  ["link", "Link two people or things", "/world?add=link"],
   ["hypothesis", "Draft a testable claim", "/world?add=hypothesis"],
 ] as const;
 
@@ -103,7 +103,7 @@ export function Commands() {
             {choices.map(row => <button type="button" key={row[0]} onClick={() => select(row)}>
               <code>/{row[0]}</code><span>{row[0] === "chat" && id ? "Practise privately with " + id : row[1]}</span>
             </button>)}
-            {choices.length === 0 && <p role="status">No matching command. Try /world or /context followed by an entity ID.</p>}
+            {choices.length === 0 && <p role="status">No matching command. Try /world or /context followed by an ID.</p>}
           </div>
         </>}
       </dialog>

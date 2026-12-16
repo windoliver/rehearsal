@@ -4,7 +4,7 @@
 // not serve. An unknown situation or person explains once and leads
 // back. Each test starts its own server with `up` and stops it with `down`, over its
 // own port.
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -178,7 +178,7 @@ test("add a person by keyboard, review the draft and describe the first decision
   await intake.getByLabel(/Describe it/).fill("Maya reviews the river survey.");
   await intake.getByLabel("Name", { exact: true }).fill("Maya");
   await intake.getByLabel(/recent exchange/).fill("I asked for a review.");
-  await intake.getByLabel(/situation/).fill("When the draft was ready");
+  await intake.getByLabel(/going on/).fill("When the draft was ready");
   await intake.getByLabel(/What did they do/).fill("Replied that afternoon");
   await intake.getByLabel(/address/).fill("maya@example.org");
   await intake.getByLabel(/evidence/).fill("mail");
@@ -192,7 +192,7 @@ test("add a person by keyboard, review the draft and describe the first decision
   await expect(page.getByLabel(/in your words/)).toBeFocused();
   await expect(page.getByLabel("About whom")).toHaveValue("maya");
   await page.getByLabel(/in your words/).fill("Should I ask for a review today?");
-  await page.getByRole("button", { name: "Sort it" }).press("Enter");
+  await page.getByRole("button", { name: "Find people and decisions" }).press("Enter");
   await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Maya");
   await page.getByRole("button", { name: "Confirm and save" }).press("Enter");
   await expect(page.getByRole("article").getByRole("link", { name: "Compare choices" })).toBeVisible({ timeout: 15_000 });
@@ -252,7 +252,7 @@ async function withLauncher(page: Page, mode: "personal" | "demo" | "map" | "cal
 test("the agent opens a personal folder without importing examples and leaves a proposed person for review", async ({ page, seen }) => {
   await withLauncher(page, "personal", async (folder) => {
     await firstScreen(page);
-    await page.getByText("Start intake with an agent", { exact: true }).click({ timeout: 2500 });
+    await page.getByText("Start with an agent", { exact: true }).click({ timeout: 2500 });
     await checkAgentLinks(page, /first decision.*Ask before importing/);
     await expect(page.getByLabel("Copy this request to your agent")).toHaveValue(/this chat.*user messages.*preview/i);
     await page.getByRole("link", { name: "Sources", exact: true }).click();
@@ -433,7 +433,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(page.getByRole("button", { name: "I’m taking this" }).first()).toBeEnabled({ timeout: 120_000 });
     await page.getByRole("link", { name: "Today", exact: true }).first().click();
     await expect(page.locator("main")).toContainText("Recommendation held back");
-    await expect(page.locator("main")).not.toContainText("No situation needs a decision");
+    await expect(page.locator("main")).not.toContainText("No decision is waiting");
     await compare.click();
     const reasoning = page.getByRole("region",{name:"Behind this comparison"});
     await expect(reasoning).toContainText(/50%.*starting/i);
@@ -817,8 +817,8 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect.soft(detail).not.toContainText("What the model believes");
     await expect(detail).toContainText("When the draft was ready");
     await expect(detail).toContainText("Your statement");
-    const quiet = map.getByRole("switch", { name: "Show quiet entities" });
-    await expect(map).toContainText("2 quiet entities hidden");
+    const quiet = map.getByRole("switch", { name: "Show quiet ones" });
+    await expect(map).toContainText("2 quiet hidden");
     await expect(map.locator(".relation-list")).toContainText("Maya → Cedar");
     await expect(map.locator(".relation-list")).not.toContainText("Cedar Mill");
     await quiet.check();
@@ -1324,7 +1324,7 @@ test("For you separates my sent activity from incoming evidence and remembers my
 test("map search selects a suggestion on pointer click", async ({page,browserName}) => {
   console.log("Search engine",browserName);
   await withLauncher(page,"map",async()=>{
-    const search=page.getByRole("searchbox",{name:"Find an entity"});
+    const search=page.getByRole("searchbox",{name:"Find a name"});
     await search.fill("Packing");
     await page.locator(".km-results button").filter({hasText:"Packing time"}).click({timeout:4000});
     await expect(page.getByRole("region",{name:"Selected context"})).toContainText("Minutes per crate");
@@ -1336,7 +1336,7 @@ test("map hops keep World mounted and keyboard focus follows the target", async 
     const settings=page.getByRole("button",{name:/Model settings/});
     await settings.click();
     await page.locator(".km").evaluate(el=>el.setAttribute("data-mounted","yes"));
-    const search=page.getByRole("searchbox",{name:"Find an entity"});
+    const search=page.getByRole("searchbox",{name:"Find a name"});
     await search.fill("Packing");
     await search.press("Enter");
     await expect(page.getByRole("region",{name:"Selected context"})).toContainText("Minutes per crate");
@@ -1672,7 +1672,7 @@ test("a late card response cannot steal focus while searching the map", async ({
     const started = page.waitForRequest("**/view/entity/maya",{timeout:5000});
     await page.goto(new URL("/world?focus=maya",page.url()).href);
     await started;
-    const search = page.getByRole("searchbox",{name:"Find an entity"});
+    const search = page.getByRole("searchbox",{name:"Find a name"});
     await search.fill("Packing");
     await expect(page.locator(".km-results")).toContainText("Packing time");
     release();
@@ -2134,5 +2134,90 @@ test("a finished comparison with no successful runs shows a failure rather than 
     await expect(page.getByRole("button", { name: "I’m taking this" })).toBeEnabled();
     await expect(page.locator('[data-panel="compare.take"]')).toContainText("without a forecast");
     await expect(page.getByRole("button", { name: "Watch comparison" })).toHaveCount(0);
+  });
+});
+
+// Issue 273. Words a newcomer will not know, on the four main screens and in the day
+// form. Settings keep them.
+const JARGON = /\b(?:entit(?:y|ies)|identifiers?|intake|kinds|packs|handles?|situations?|sort it)\b|which way does it push/i;
+
+/** The lines outside Settings that use one of those words: the text, closed parts and
+ * options included, and the labels a screen reader reads. */
+async function jargon(scope: Locator) {
+  await expect(scope.locator('[data-state="loading"]')).toHaveCount(0);
+  const text = await scope.evaluate((root) => {
+    const copy = root.cloneNode(true) as Element;
+    copy.querySelectorAll("[data-settings]").forEach((e) => e.remove());
+    const labels = [...copy.querySelectorAll("[aria-label],[placeholder],[title]")]
+      .flatMap((e) => ["aria-label", "placeholder", "title"].map((a) => e.getAttribute(a) ?? ""));
+    copy.querySelectorAll("*").forEach((e) => e.append("\n"));
+    return [copy.textContent ?? "", ...labels].join("\n");
+  });
+  return [...new Set(text.split("\n").map((l) => l.trim()).filter((l) => JARGON.test(l)))];
+}
+
+/** Each main screen from the sidebar, and World's form for each thing it adds. */
+async function plainScreens(page: Page) {
+  for (const screen of ["Today", "World", "Ledger", "Sources"]) {
+    await nav(page).filter({ hasText: screen }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(screen);
+    await ready(page);
+    expect.soft(await jargon(page.locator("main")), screen).toEqual([]);
+    if (screen !== "World") continue;
+    await page.getByRole("button", { name: "Add something" }).click();
+    const what = page.getByLabel("What are you adding?");
+    for (const option of await what.locator("option:not([disabled])").allTextContents()) {
+      await what.selectOption({ label: option });
+      // A person's later questions show once the first is answered.
+      const first = page.locator('input[name="answer0"]');
+      if (await first.count()) await first.fill("We met at the office.");
+      expect.soft(await jargon(page.locator("main")), "World, adding " + option).toEqual([]);
+    }
+    await page.getByRole("button", { name: "Cancel" }).click();
+  }
+}
+
+/** The day form, with a new person and a link between two people. */
+async function plainDayForm(page: Page) {
+  await nav(page).filter({ hasText: "Today" }).click();
+  await ready(page);
+  const more = page.getByRole("button", { name: "Describe what happened" });
+  if (await more.count()) await more.click();
+  await page.getByLabel(/in your words/).fill("I met Dan at the survey office. Dan manages Maya. Should I ask Dan for the dates?");
+  await page.getByRole("button", { name: "Find people and decisions", exact: true }).click();
+  const ask = page.getByRole("dialog");
+  for (const name of ["Dan", "Maya"]) {
+    const what = ask.getByLabel(`What is ${name}?`);
+    if (await what.count()) await what.selectOption(PERSON);
+  }
+  expect.soft(await jargon(ask), "the questions the day form asks").toEqual([]);
+  await expect(ask.getByLabel("Does Dan help or slow Maya’s work?").locator("option:not([disabled])")).toHaveText(["Helps", "Slows"]);
+  await ask.getByRole("button", { name: "Back to my words" }).click();
+  expect.soft(await jargon(page.locator("main")), "the day form").toEqual([]);
+}
+const PERSON = "people/person";
+
+test("a new folder says person, project, thread and decision outside Settings", async ({ page, seen }) => {
+  await withLauncher(page, "personal", async () => {
+    await firstScreen(page);
+    await plainScreens(page);
+    await plainDayForm(page);
+    expect(seen.failed).toEqual([]);
+  });
+});
+
+test("the demo says person, project, thread and decision outside Settings", async ({ page, seen }) => {
+  await withLauncher(page, "demo", async () => {
+    await expect(page.getByRole("article").getByRole("link", { name: "Compare choices" })).toBeVisible();
+    // 3. Today lists decisions, Compare compares one and Ledger records them.
+    await expect(panel(page, "today", "situations").getByRole("heading", { level: 2 })).toHaveText("Decisions");
+    await expect(panel(page, "today", "more").getByRole("heading", { level: 2 })).toContainText("More decisions");
+    await plainScreens(page);
+    await plainDayForm(page);
+    await nav(page).filter({ hasText: "Today" }).click();
+    await page.getByRole("article").getByRole("link", { name: "Compare choices" }).click();
+    await ready(page);
+    expect.soft(await jargon(page.locator("main")), "Compare").toEqual([]);
+    expect(seen.failed).toEqual([]);
   });
 });

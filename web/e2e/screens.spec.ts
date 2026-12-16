@@ -79,7 +79,7 @@ test("a screen says each thing once", async ({ page }) => {
   await expect(chart.locator("h2 span")).toHaveCount(0);
   await open(page, "/world");
   const map = page.getByRole("region", { name: "Knowledge map" });
-  await expect(map).toContainText("Choose an entity");
+  await expect(map).toContainText("Choose a person, project or thing");
   await expect(map).not.toContainText("Choose a group");
 });
 
@@ -95,7 +95,7 @@ test("World with twelve things or fewer draws each by name, with no group step",
     await expect(map.getByRole("link", { name, exact: true })).toBeVisible();
   await expect(map.locator("svg path[data-known]")).not.toHaveCount(0);
   await expect(graph.getByRole("navigation", { name: "Breadcrumb" })).toHaveText("Map");
-  await expect(graph.locator(".km-guide")).toHaveText("10 entities");
+  await expect(graph.locator(".km-guide")).toHaveText("10 inside");
 });
 
 test.describe("every row of “Where each feature lives” has its panel", () => {

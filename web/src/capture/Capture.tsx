@@ -279,7 +279,7 @@ export function Capture({
                 set((b) => ({ ...b, sorted, asking: gaps(sorted).length > 0 }));
               }}
             >
-              Sort it
+              Find people and decisions
             </button>
             {onClose && (
               <button type="button" className="btn" onClick={onClose}>
