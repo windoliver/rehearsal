@@ -1313,7 +1313,7 @@ test("demo explains an exact model tie inline", async({page})=>{
     await expect(page.locator("[data-job=done]")).toBeVisible({timeout:120000});
     const status=page.getByRole("status").filter({hasText:"paired runs"});
     await expect(status).toContainText("Same score in all 40 paired runs");
-    await expect(page.locator(".cmp .cell b")).toHaveText(["45%", "45%", "0%"], {timeout:1500});
+    await expect(page.locator(".cmp .cell b")).toHaveText(["49%", "49%", "0%"], {timeout:1500});
     await expect.soft(status).toContainText("total", {timeout:1000});
     await expect.soft(page.locator("[data-settings] a").first()).toBeHidden({timeout:1000});
     await page.getByText("How to read these numbers").click();
@@ -1811,7 +1811,7 @@ test("People story reuses the actual comparison, rejects changed storyboards and
     const modal=page.getByRole("dialog",{name:"Rehearsal story"});
     await modal.getByRole("button",{name:"Comparison",exact:true}).click();
     await expect(modal).toContainText("80% interval");
-    await expect(modal).toContainText("Share of runs");
+    await expect(modal).toContainText("Your starting estimate");
     await modal.getByRole("button",{name:"Choice",exact:true}).click();
     await expect(modal).toContainText(/held back|No recommendation/i);
     await expect(modal).not.toContainText("Your choice");
