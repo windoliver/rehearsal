@@ -161,7 +161,12 @@ fn rehearsal<V: Wire>(
     data["settings"] = json!(settings(s));
     if let Some(ref sit) = parent.situation {
         let a = advisor(s, &w)?;
-        data["planned"] = json!(a.plans()?.iter().any(|p| &p.situation == sit));
+        // A stop line kept with the choice (#255) is not this rehearsal's if-then.
+        data["planned"] = json!(
+            a.plans()?
+                .iter()
+                .any(|p| &p.situation == sit && !p.is_stop())
+        );
     }
     if let Some((run, n)) = history {
         data["prefix"] = json!(

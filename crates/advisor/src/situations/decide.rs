@@ -14,6 +14,10 @@
 //!   clock predicate), the question to ask, and an expiry.
 //! - For ten minutes a choice you took in the app can be undone, as if it had not been
 //!   taken (#268). After that it stands.
+//! - A stop line is one optional line you may keep with the choice you take: what would
+//!   make you stop or change course, and the day to ask (#255). It is a plan record kept
+//!   with the decision, so the plan check-in asks it that day and undoing the choice
+//!   removes it.
 //! - The nudge settles as the decision closes (#272): the ledger's own settle of its
 //!   predicate, run at once over the situation's events, so the Ledger shows it closed
 //!   when you take or dismiss, not at the next scheduled settle. A choice undone that
@@ -44,6 +48,18 @@ use crate::runs::{LeadShown, Runner, Shown};
 
 /// The note a choice taken leaves when some of its forecasts could not be committed.
 const NOT_COMMITTED: &str = "not committed: ";
+
+/// The id of a plan record that holds a stop line starts with this.
+const STOP: &str = "stop-";
+
+/// What would make you stop or change course, and when to ask (#255).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    /// In your words, on one line.
+    pub line: String,
+    /// When to ask: the start of the day you named.
+    pub on: Time,
+}
 
 /// Until when a choice you took in the app can be undone: [`UNDO_FOR`] after you took
 /// it. None for a situation with no such choice.
@@ -89,6 +105,14 @@ pub struct PlanRecord {
     pub made_at: Time,
 }
 
+impl PlanRecord {
+    /// Whether it holds the stop line kept with the choice (#255), not an if-then from a
+    /// rehearsal.
+    pub fn is_stop(&self) -> bool {
+        self.id.starts_with(STOP)
+    }
+}
+
 /// A decision record: the situation, the choice, what was shown, and when.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Decision {
@@ -104,6 +128,8 @@ pub struct Decision {
     /// The beliefs the choices passed over cited.
     pub passed_over: Vec<BeliefId>,
     pub at: Time,
+    /// The stop line kept with it, if you wrote one.
+    pub stop: Option<Stop>,
 }
 
 /// One choice as a screen shows it.
@@ -148,6 +174,19 @@ impl Advisor<'_> {
     /// something not listed. Stored as your action; the choice's forecasts are committed
     /// and the decision record is written.
     pub fn take(&self, id: &str, choice: &str, now: Time) -> Result<Situation> {
+        self.take_with(id, choice, None, now)
+    }
+
+    /// Take a choice, and keep a stop line with it if you wrote one (#255). A stop line
+    /// refused leaves the choice untaken.
+    pub fn take_with(
+        &self,
+        id: &str,
+        choice: &str,
+        stop: Option<&Stop>,
+        now: Time,
+    ) -> Result<Situation> {
+        let stop = stop.map(|s| checked(s, now)).transpose()?;
         let mut s = self.situation(id)?;
         if !s.state.pending() {
             return Err(Error::Refused(format!(
@@ -175,7 +214,35 @@ impl Advisor<'_> {
             })?)
         };
         self.take_now(&mut s, index, By::You, None, now)?;
+        if let Some(stop) = stop {
+            self.keep_stop(&s, choice, &stop, now)?;
+        }
         Ok(s)
+    }
+
+    /// The stop line as a plan record kept with the choice: asked on its day, and not
+    /// while the choice can still be undone, with as long to answer as any question.
+    fn keep_stop(&self, s: &Situation, choice: &str, stop: &Stop, now: Time) -> Result<()> {
+        let cue = Cue::At(stop.on);
+        let expires = stop
+            .on
+            .max(now.plus(UNDO_FOR))
+            .plus(crate::delivery::UNANSWERED_AFTER);
+        tables::plan(
+            self.db,
+            &tables::PlanRow {
+                id: &format!(
+                    "{STOP}{}",
+                    &digest(&(&s.id, &stop.line, stop.on, now))[..16]
+                ),
+                situation: &s.id,
+                choice,
+                cue: serde_json::to_string(&cue).expect("a cue serializes"),
+                ask: &stop.line,
+                expires,
+                made_at: now,
+            },
+        )
     }
 
     /// Dismiss a situation: closed without a choice. Stored as your action, it ends the
@@ -756,15 +823,21 @@ impl Advisor<'_> {
         Ok(plan)
     }
 
-    /// Every plan record, oldest first.
+    /// Every plan record, oldest first. A stop line is not asked while its choice can
+    /// still be undone.
     pub fn plans(&self) -> Result<Vec<PlanRecord>> {
         let mut out = Vec::new();
         for (id, situation, choice, cue, ask, expires, made_at) in tables::plans(self.db)? {
             let cue: Cue = serde_json::from_str(&cue)
                 .map_err(|e| Error::Store(format!("a plan's cue does not read back: {e}")))?;
             let taken = self.situation(&situation)?.taken.map_or(made_at, |t| t.at);
+            let when = if id.starts_with(STOP) {
+                cue.when(taken).max(taken.plus(UNDO_FOR))
+            } else {
+                cue.when(taken)
+            };
             out.push(PlanRecord {
-                when: cue.when(taken),
+                when,
                 id,
                 situation,
                 choice,
@@ -887,13 +960,47 @@ impl Advisor<'_> {
     }
 }
 
-/// Every decision record, oldest first.
+/// A stop line as kept: your words trimmed, on one line, its day not long past.
+fn checked(stop: &Stop, now: Time) -> Result<Stop> {
+    let line = stop.line.trim();
+    if line.is_empty() {
+        return Err(Error::Invalid(
+            "a stop line says what would make you stop or change course".into(),
+        ));
+    }
+    if line.contains(['\n', '\r']) {
+        return Err(Error::Invalid("a stop line is one line".into()));
+    }
+    if stop.on.plus(crate::delivery::UNANSWERED_AFTER) <= now {
+        return Err(Error::Invalid(
+            "the day to ask about your stop line has passed: pick today or a later day".into(),
+        ));
+    }
+    Ok(Stop {
+        line: line.to_owned(),
+        on: stop.on,
+    })
+}
+
+/// Every decision record, oldest first, each with the stop line kept with it.
 pub fn decisions(db: &Db) -> Result<Vec<Decision>> {
+    let mut stops = BTreeMap::new();
+    for (id, situation, _, cue, line, _, _) in tables::plans(db)? {
+        if !id.starts_with(STOP) {
+            continue;
+        }
+        let on = match serde_json::from_str(&cue) {
+            Ok(Cue::At(on)) => on,
+            _ => return Err(Error::Store(format!("stop line {id} has no day to ask"))),
+        };
+        stops.insert(situation, Stop { line, on });
+    }
     let mut out = Vec::new();
     for (situation, choice, by, record, shown, forecasts, passed_over, at) in tables::decisions(db)?
     {
         let bad =
             |e: serde_json::Error| Error::Store(format!("a decision does not read back: {e}"));
+        let stop = stops.remove(&situation);
         out.push(Decision {
             situation,
             choice,
@@ -903,6 +1010,7 @@ pub fn decisions(db: &Db) -> Result<Vec<Decision>> {
             forecasts: serde_json::from_str(&forecasts).map_err(bad)?,
             passed_over: serde_json::from_str(&passed_over).map_err(bad)?,
             at,
+            stop,
         });
     }
     Ok(out)

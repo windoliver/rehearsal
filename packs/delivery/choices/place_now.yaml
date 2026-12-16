@@ -4,4 +4,5 @@ about: place the quoted order with its supplier today
 change:
   inject:
     - {event: delivery/ordered, after: 0s}
+undo: hard
 opens: [delivery/received_by-v1, delivery/lead_days-v1, delivery/fate-v1]

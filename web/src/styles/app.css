@@ -536,6 +536,10 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .taken-note { margin-bottom: var(--sp-6); padding-bottom: var(--sp-6); border-bottom: 1px solid var(--rule); font-size: var(--t-sm); }
 .taken-note p { margin: 0 0 var(--sp-4); }
 .taken-note small { display: block; margin-top: var(--sp-3); color: var(--ink-2); }
+/* Compare · the optional stop line kept with a choice you take (issue 255). */
+.decision-line .stop-line { margin-top: var(--sp-5); }
+.decision-line .stop-line label { display: grid; }
+.stop-line small { color: var(--ink-2); font-weight: 400; }
 .method .interview { margin: var(--sp-5) 0; }
 
 .decision-screen { overflow-wrap: anywhere; }
@@ -715,6 +719,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 }
 .choice-picker label:has(:checked) { background: var(--accent-wash); border-color: var(--accent); }
 .choice-picker input { margin: 0; accent-color: var(--accent); }
+/* A tag beside a choice moves whole to the next line rather than breaking its words. */
+.choice-picker .tag { white-space: nowrap; }
 /* Issue 257: your own guess, asked before the shares, and the Ledger's switch for it. */
 .guess-first .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: var(--sp-4) 0; }
 .guess-first small { display: block; color: var(--ink-2); }

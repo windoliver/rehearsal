@@ -2,4 +2,5 @@ choice: delivery/ask_supplier
 for: delivery/order
 about: ask the supplier to confirm the lead time without placing the order
 change: {inject: [{event: delivery/question, after: 0s}]}
+undo: easy
 opens: [delivery/received_by-v1, delivery/fate-v1]

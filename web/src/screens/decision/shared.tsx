@@ -19,6 +19,8 @@ export type Choice = {
   not_forecast: string[];
   /** The person this choice asks, when the choices ask different people. */
   candidate?: { subject: string; asks: number; replied: number; held_back?: string };
+  /** How hard it is to take back, when its pack says (issue 255). The ranking does not read it. */
+  undo?: "easy" | "hard";
 };
 export type Verdict = { shown: string; choice?: string; why: string };
 export const percent = (value: number) => Math.round(value * 1000) / 10;

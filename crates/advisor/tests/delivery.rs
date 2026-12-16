@@ -13,7 +13,7 @@ use advisor::delivery::{
     CheckIn, CheckInKind, CheckInState, Config, Delivery, Note, Notify, NudgeKind, NudgeState,
     Silent, clock,
 };
-use advisor::situations::{APP_SOURCE, Advisor, Cue, Situation, State, UNDO_FOR};
+use advisor::situations::{APP_SOURCE, Advisor, Cue, Situation, State, Stop, UNDO_FOR};
 use commitments::extract::FoundKind;
 use commitments::records::{Author, Record};
 use commitments::{Commitments, Extraction, Found, Party, People, State as ItemState};
@@ -556,6 +556,104 @@ fn a_plan_fires_at_its_cue_and_lapses_at_its_expiry() {
 
     d.tick(&[], &Silent, expires.plus(Span(60))).unwrap();
     assert_eq!(d.check_in(&c.id).unwrap().state, CheckInState::Lapsed);
+}
+
+/// Issue #255, sentences 2 and 5: on the day a stop line names, the plan check-in asks it
+/// once, and none is asked before. Your answer is saved on that check-in, which names the
+/// decision and the stop line it asks.
+#[test]
+fn a_stop_line_is_asked_once_on_its_day_and_not_before() {
+    let db = shown("stop");
+    let world = world();
+    let advisor = Advisor::new(&db, &world, templates()).unwrap();
+    let s = the_situation(&advisor);
+    let took = raised().plus(HOUR);
+    let on =
+        clock::start_of(&TimeZone::UTC, clock::date(&TimeZone::UTC, took)).plus(Span(2 * 86_400));
+    let stop = Stop {
+        line: "Tomas has not replied by Friday".into(),
+        on,
+    };
+    advisor
+        .take_with(&s.id, "people/person_ask_them", Some(&stop), took)
+        .unwrap();
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+
+    d.tick(&[], &Silent, took.plus(HOUR)).unwrap();
+    d.tick(&[], &Silent, Time(on.0 - 60)).unwrap();
+    assert!(
+        of_kind(&d, CheckInKind::Plan).is_empty(),
+        "none before its day"
+    );
+    d.tick(&[], &Silent, on.plus(Span(60))).unwrap();
+    d.tick(&[], &Silent, on.plus(HOUR)).unwrap();
+    let [c] = of_kind(&d, CheckInKind::Plan).try_into().unwrap();
+    assert_eq!(c.fires_at, on);
+    assert_eq!(c.situation.as_deref(), Some(s.id.as_str()));
+    let q = c.question.clone().unwrap();
+    assert!(
+        q.text.contains("Tomas has not replied by Friday"),
+        "{}",
+        q.text
+    );
+    assert_eq!(q.answers, ["yes", "no"]);
+    assert!(d.questions(on.plus(HOUR)).unwrap().contains(&c), "asked");
+
+    let done = d.answer(&c.id, "yes", on.plus(HOUR)).unwrap();
+    assert_eq!(
+        (done.state, done.answer.as_deref()),
+        (CheckInState::Answered, Some("yes"))
+    );
+    let [kept] = advisor.plans().unwrap().try_into().unwrap();
+    assert!(kept.is_stop());
+    assert_eq!(done.plan.as_deref(), Some(kept.id.as_str()));
+    assert_eq!(advisor.decisions().unwrap()[0].stop, Some(stop));
+    let event = observed(&db, on.plus(HOUR))
+        .into_iter()
+        .find(|e| Some(&e.id) == done.answer_event.as_ref())
+        .expect("the answer is in the observed log");
+    assert_eq!(event.fields["answer"], Value::Text("yes".into()));
+}
+
+/// Issue #255: a stop line is not asked in the ten minutes its choice can be undone, and
+/// it goes with the choice when undone.
+#[test]
+fn a_stop_line_waits_out_the_undo_window_and_goes_with_an_undone_choice() {
+    let db = shown("stop-undo");
+    let world = world();
+    let advisor = Advisor::new(&db, &world, templates()).unwrap();
+    let s = the_situation(&advisor);
+    let took = raised().plus(HOUR);
+    let today = clock::start_of(&TimeZone::UTC, clock::date(&TimeZone::UTC, took));
+    let stop = Stop {
+        line: "Tomas has not replied by tonight".into(),
+        on: today,
+    };
+    let d = Delivery::new(&db, &world, utc()).unwrap();
+    advisor
+        .take_with(&s.id, "people/person_ask_them", Some(&stop), took)
+        .unwrap();
+    d.tick(&[], &Silent, took.plus(Span(5 * 60))).unwrap();
+    assert!(
+        of_kind(&d, CheckInKind::Plan).is_empty(),
+        "it can still be undone"
+    );
+    advisor.undo(&s.id, took.plus(Span(9 * 60))).unwrap();
+    d.tick(&[], &Silent, took.plus(UNDO_FOR).plus(HOUR))
+        .unwrap();
+    assert!(
+        of_kind(&d, CheckInKind::Plan).is_empty(),
+        "undone with its choice"
+    );
+
+    let again = took.plus(HOUR).plus(HOUR);
+    advisor
+        .take_with(&s.id, "people/person_ask_them", Some(&stop), again)
+        .unwrap();
+    d.tick(&[], &Silent, again.plus(UNDO_FOR).plus(Span(60)))
+        .unwrap();
+    let [c] = of_kind(&d, CheckInKind::Plan).try_into().unwrap();
+    assert_eq!(c.fires_at, again.plus(UNDO_FOR));
 }
 
 /// Build 7. The weekly review runs Monday at 09:00 unless moved or switched off, in a

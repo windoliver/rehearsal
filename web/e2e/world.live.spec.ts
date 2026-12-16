@@ -42,7 +42,8 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     for (const choice of await choices.all()) {
       await choice.check();
       await expect(take.getByRole("button", { name: "I’m taking this" })).toHaveCount(1);
-      await expect(take.getByRole("form")).toHaveAccessibleName((await choice.locator("..").innerText()).trim());
+      // The form is named after the choice; a tag beside it is not part of the name.
+      await expect(take.getByRole("form")).toHaveAccessibleName((await choice.locator("..").innerText()).replace("Hard to undo", "").trim());
       await expect(take.getByRole("link", { name: "Rehearse" })).toHaveCount(0);
     }
     await expect(take).toContainText(/ask the supplier/i);
@@ -52,6 +53,29 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect(page.locator("main")).toContainText(/where the runs went/i);
     await expect(page.locator("[data-state-line]").first()).toContainText("Box shipment", {timeout:2500});
     await expect(take.getByRole("link", { name: "Rehearse" })).toHaveCount(0);
+
+    // #255: the pack marks placing the order hard to undo; the ranking says nothing new.
+    await page.goBack();
+    const hard = take.locator(".choice-picker label").filter({ hasText: "Hard to undo" });
+    await expect(hard).toHaveCount(1);
+    await expect(hard).toContainText(/place the quoted order with its supplier today/i);
+    // Held back, taking it says so once, and only for the choice hard to undo.
+    await expect(page.locator(".comparison-summary")).toContainText("Recommendation held back");
+    const warning = take.getByText("This is hard to undo, and the comparison recommends no choice yet.");
+    await take.getByRole("radio", { name: /ask the supplier/i }).check();
+    await expect(warning).toHaveCount(0);
+    await hard.getByRole("radio").check();
+    await expect(warning).toHaveCount(1);
+    // One optional stop line and a day to ask it, kept with the choice.
+    const day = new Date(Date.now() + 2 * 86_400_000);
+    const iso = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    await take.getByLabel("What would make you stop or change course?").fill("The boxes have not shipped by Friday");
+    await take.getByLabel("Ask me on").fill(iso);
+    await take.getByRole("button", { name: "I’m taking this" }).click();
+    const taken = take.getByRole("status");
+    await expect(taken).toContainText("Recorded · Place the quoted order with its supplier today.");
+    await expect(taken).toContainText(/Rehearsal asks on .+: “The boxes have not shipped by Friday”\./);
+    await expect(warning).toHaveCount(0);
   } finally {
     cli(["down"]);
     rmSync(data, { recursive: true, force: true, maxRetries: 5 });

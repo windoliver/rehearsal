@@ -60,6 +60,40 @@ fn a_pack_without_a_do_nothing_choice_fails() {
     );
 }
 
+/// Issue #255, sentence 3: a choice may say how hard it is to undo, `easy` or `hard`.
+/// One that says nothing has no undo cost; any other word fails, naming its file.
+#[test]
+fn a_choice_may_say_it_is_easy_or_hard_to_undo() {
+    use kernel::nouns::ChoiceTemplateId;
+    use kernel::schema::Undo;
+    let dir = toy_copy("undo");
+    edit(&dir, "choices/boost.yaml", "opens:", "undo: hard\nopens:");
+    edit(
+        &dir,
+        "choices/request_fill.yaml",
+        "opens:",
+        "undo: easy\nopens:",
+    );
+    let pack = load_pack(&dir, &[]).expect("a choice with an undo cost loads");
+    let undo = |id: &str| pack.schema.choices[&ChoiceTemplateId::from(id)].undo;
+    assert_eq!(undo("_toy/boost"), Some(Undo::Hard));
+    assert_eq!(undo("_toy/request_fill"), Some(Undo::Easy));
+    assert_eq!(undo("_toy/wait"), None, "it says nothing");
+
+    let dir = toy_copy("undo-unknown");
+    edit(
+        &dir,
+        "choices/boost.yaml",
+        "opens:",
+        "undo: sometimes\nopens:",
+    );
+    let why = reasons(&dir);
+    assert!(
+        why.contains("boost.yaml") && why.contains("sometimes"),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_loose_kind_file_loads_into_the_implicit_pack_yours() {
     use kernel::schema::load_kind_file;

@@ -396,6 +396,78 @@ fn a_choice_undone_within_ten_minutes_leaves_no_forecast_in_the_ledger() {
     );
 }
 
+/// Issue #255, sentence 1: either take route keeps one optional stop line and the day to
+/// ask it, read in the machine's time zone, with the decision record; Compare reads it
+/// back. A day already past is refused, and the choice is not taken.
+#[test]
+fn a_stop_line_is_taken_with_the_choice_and_shown_with_it() {
+    use advisor::delivery::clock;
+    use jiff::tz::TimeZone;
+    let clock = clock();
+    let root = people_folder("stop", clock.now());
+    synced_at(&root, clock.now());
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::situations::routes::<ingest::Unwired>(),
+        server::screens::routes::<ingest::Unwired>(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
+    let file = running.info().clone();
+    let (code, reply) = post(
+        &file,
+        "/recommend",
+        &json!({"text": "Maya asked me to move our Thursday call", "wait_ms": 0}),
+    );
+    assert_eq!(code, 200, "{reply}");
+    let id = reply["described"].as_str().unwrap().to_owned();
+    shown(&file, &id);
+    let zone = TimeZone::system();
+    let today = clock::date(&zone, clock.now());
+    let day = today.tomorrow().unwrap().tomorrow().unwrap();
+    let line = "Maya has not confirmed the new time by Friday";
+    let compare = || {
+        let (code, view) = read(&file, &format!("/view/compare/{id}"));
+        assert_eq!(code, 200, "{view}");
+        view
+    };
+
+    let past = today.yesterday().unwrap().to_string();
+    let (code, refused) = post(
+        &file,
+        &format!("/situations/{id}/take"),
+        &json!({"choice": "people/person_ask_them", "stop": {"line": line, "on": past}}),
+    );
+    assert_eq!(code, 400, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("passed"),
+        "{refused}"
+    );
+    assert_eq!(compare()["taken"], Value::Null, "not taken");
+
+    let (code, taken) = post(
+        &file,
+        &format!("/situations/{id}/take"),
+        &json!({"choice": "people/person_ask_them", "stop": {"line": line, "on": day.to_string()}}),
+    );
+    assert_eq!(code, 200, "{taken}");
+    let on = clock::start_of(&zone, day).to_string();
+    assert_eq!(
+        compare()["taken"]["stop"],
+        json!({"line": line, "on": on}),
+        "kept with the record"
+    );
+
+    let (code, undone) = post(&file, &format!("/situations/{id}/undo"), &json!({}));
+    assert_eq!(code, 200, "{undone}");
+    let (code, taken) = post(
+        &file,
+        &format!("/decision/{id}/take"),
+        &json!({"choice": "people/person_ask_them", "methods": [], "stop": {"line": line, "on": day.to_string()}}),
+    );
+    assert_eq!(code, 200, "{taken}");
+    assert_eq!(compare()["taken"]["stop"], json!({"line": line, "on": on}));
+}
+
 /// Issue #272, sentences 4 and 5: the Ledger's forecast that you will act is marked as
 /// about you, apart from forecasts about the world, and it is no longer open once you take
 /// or dismiss the decision, with no wait for the scheduled settle.

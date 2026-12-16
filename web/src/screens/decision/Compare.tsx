@@ -37,6 +37,9 @@ import { MoneyPaths, type Money } from "./Money";
 import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
+/** Today's date on this machine, as a date field reads it. */
+const today = (at = new Date()) =>
+  [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 
 /** The completed runs that missed the goal, and up to three steps that set them apart. */
 type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
@@ -84,6 +87,8 @@ export type Comparison = Base & {
     forecasts?: number;
     checksBack?: string | null;
     undoUntil?: string | null;
+    /** What would make you stop or change course, and the day Rehearsal asks (issue 255). */
+    stop?: { line: string; on: string } | null;
   } | null;
   choices: Choice[];
   verdict?: Verdict;
@@ -512,6 +517,8 @@ export function LiveCompare({ id }: { id: string }) {
   // scoped to this situation and choice, and submit only still-applicable IDs.
   const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
   const [exploring, explore] = useState<{ id: string; choice: string }>();
+  // The optional stop line (issue 255), kept here so a refresh does not lose what you typed.
+  const [stopLine, writeStop] = useState<{ for: string; line: string; on: string }>();
   // What you just did here. Focus moves once to what the screen says about it, not
   // again when a refresh draws it anew.
   const [did, mark] = useState<{ id: string; what: "took" | "undid" }>();
@@ -548,6 +555,9 @@ export function LiveCompare({ id }: { id: string }) {
   for (const { question, anchor } of shown?.choices ?? [])
     if (question && !records.some(([id]) => id === question)) records.push([question, anchor]);
   const played = v?.choices.filter((c) => c.opens.length > 0 && !c.candidate?.held_back) ?? [];
+  // Held back, no pick, or nothing shown: taking a choice hard to undo says so once.
+  const unbacked = !v?.guess && v?.verdict?.shown !== "recommended";
+  const stop = stopLine?.for === id ? stopLine : { for: id, line: "", on: "" };
   const failed = p?.state === "done" && p.runs.failed > 0 && !shown?.choices.some(c => c.done > 0);
   const pair = !failed && !p?.partial && p?.state === "done" ? shown?.order : undefined;
   const name = (id: string) => {
@@ -712,6 +722,9 @@ export function LiveCompare({ id }: { id: string }) {
                     : "No forecast. "}
                   Nothing was sent.{" "}
                   {v.taken.checksBack ? <>Rehearsal checks back on <span className="whole">{day(v.taken.checksBack)}</span>.</> : "There is nothing to check back on."}
+                  {v.taken.stop && (
+                    <> Rehearsal asks on <span className="whole">{day(v.taken.stop.on)}</span>: “{v.taken.stop.line}”.</>
+                  )}
                 </p>
                 <div className="actions">
                   {v.taken.undoUntil && (
@@ -754,6 +767,7 @@ export function LiveCompare({ id }: { id: string }) {
                     {c.said && <small> · Played as {c.about}</small>}
                     {!c.opens.length && <> <b className="tag">Not forecast</b></>}
                     {c.candidate && <small> · {sentence(c.why)}</small>}
+                    {c.undo === "hard" && <> <b className="tag">Hard to undo</b></>}
                   </span>
                   {v.taken?.choice === c.choice && (
                     <b className="tag">
@@ -779,13 +793,17 @@ export function LiveCompare({ id }: { id: string }) {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     const methods = new FormData(e.currentTarget).getAll("method");
+                    // Left empty, no stop line is sent.
+                    const kept = stop.line.trim() ? { stop: { line: stop.line, on: stop.on } } : {};
                     if (
                       await post(
                         methods.length ? "/decision/" + key(id) + "/take" : "/situations/" + key(id) + "/take",
-                        methods.length ? { choice: c.choice, methods } : { choice: c.choice },
+                        methods.length ? { choice: c.choice, methods, ...kept } : { choice: c.choice, ...kept },
                       )
-                    )
+                    ) {
+                      writeStop(undefined);
                       mark({ id, what: "took" });
+                    }
                   }}
                 >
                   <div>
@@ -851,6 +869,36 @@ export function LiveCompare({ id }: { id: string }) {
                           </button>
                         )}
                       </details>
+                    )}
+                    {v.open && (
+                      <div className="interview stop-line">
+                        <div className="interview-fields">
+                          <label>
+                            <span>
+                              What would make you stop or change course? <small>Optional</small>
+                            </span>
+                            <input
+                              name="stop"
+                              value={stop.line}
+                              onChange={(e) => writeStop({ ...stop, line: e.target.value })}
+                            />
+                          </label>
+                          <label>
+                            Ask me on
+                            <input
+                              type="date"
+                              name="on"
+                              min={today()}
+                              required={stop.line.trim() !== ""}
+                              value={stop.on}
+                              onChange={(e) => writeStop({ ...stop, on: e.target.value })}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                    {v.open && c.undo === "hard" && unbacked && (
+                      <p>This is hard to undo, and the comparison recommends no choice yet.</p>
                     )}
                   </div>
                   <div className="actions">
