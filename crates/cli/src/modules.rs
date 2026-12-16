@@ -63,6 +63,9 @@ pub fn routes() -> Vec<RouteModule> {
         // #256 · who else a choice touches: /view/compare/{situation}/touches for Compare,
         // /situations/{situation}/touches for the CLI and the agent tools.
         server::touches::routes(),
+        // #258 · futures that differ in kind: /view/compare/{situation}/futures for
+        // Compare, name or remove one of yours, and play a decision's choices under them.
+        server::futures::routes::<server::local_model::Local>(),
         // 6.2 · code packs: /pack/review and /pack/allow, which `pack allow` calls.
         server::code_routes::routes(),
         // 6.2 · the inbox: /inbox, a file, a path, a link or text in, and your answers.

@@ -34,6 +34,7 @@ import {
 } from "./shared";
 import type { ViewState } from "../../data/source";
 import { MoneyPaths, type Money } from "./Money";
+import { Futures } from "./Futures";
 import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
@@ -1002,6 +1003,7 @@ export function LiveCompare({ id }: { id: string }) {
               </Section>
             </div>
           )}
+          {outcomes && !failed && v.job && !v.guess && <Futures id={id} name={name} />}
         </div>
       )}
     </Screen>
