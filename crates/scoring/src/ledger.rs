@@ -149,6 +149,13 @@ impl Ledger {
         self.settlements(f).last()
     }
 
+    /// Void as not taken: the choice it was committed for was taken back (#268). It stays
+    /// in the log, out of every view and every settle.
+    pub fn taken_back(&self, f: &ForecastId) -> bool {
+        self.current(f)
+            .is_some_and(|s| s.found == Resolved::Void(VoidReason::NotTaken))
+    }
+
     /// The row that stood just before `t`.
     pub fn current_before(&self, f: &ForecastId, t: Time) -> Option<&Settlement> {
         self.settlements(f).iter().rev().find(|s| s.recorded_at < t)

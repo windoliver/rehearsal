@@ -68,7 +68,7 @@ use crate::triggers::{self, DESCRIBED, Mode, Past, Stored, Template};
 
 pub use choices::{Candidate, Drafted, Opened, Role};
 pub use confirmed::{CONFIRMED, Confirmed, Goes, WITHDREW};
-pub use decide::{Card, ChoiceCard, Cue, PlanRecord};
+pub use decide::{Card, ChoiceCard, Cue, PlanRecord, undo_until};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
 pub use yours::{Predict, Unplayed};
@@ -128,6 +128,9 @@ pub const SWITCHED_ON: &str = "advisor/switched_on";
 pub const SURE: f64 = 0.8;
 /// How long a held-back situation is kept before it is dropped.
 pub const HELD_FOR: Span = Span(14 * 86_400);
+/// How long a choice you took in the app can be undone (#268). After it, the choice
+/// stands.
+pub const UNDO_FOR: Span = Span(10 * 60);
 /// What you take when you did something not listed.
 pub const OTHER: &str = "other";
 
@@ -1326,8 +1329,23 @@ impl<'a> Advisor<'a> {
         &self,
         s: &mut Situation,
         kind: &str,
+        fields: BTreeMap<String, Value>,
+        source: &str,
+        at: Time,
+        now: Time,
+    ) -> Result<Event> {
+        self.situation_version(s, kind, fields, source, None, at, now)
+    }
+
+    /// The same, as a later version of `replaces`: a tombstone when `replaces` is given.
+    #[allow(clippy::too_many_arguments)]
+    fn situation_version(
+        &self,
+        s: &mut Situation,
+        kind: &str,
         mut fields: BTreeMap<String, Value>,
         source: &str,
+        replaces: Option<&EventId>,
         at: Time,
         now: Time,
     ) -> Result<Event> {
@@ -1343,8 +1361,8 @@ impl<'a> Advisor<'a> {
             entities: vec![EntityId::new(&s.id)],
             fields,
             content_key: None,
-            supersedes: None,
-            deleted: false,
+            supersedes: replaces.cloned(),
+            deleted: replaces.is_some(),
             erased: false,
         };
         s.last_event_at = Some(at);

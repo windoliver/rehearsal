@@ -530,6 +530,10 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .decision-line > div:first-child { flex: 1 1 240px; min-width: 0; }
 .decision-line label { display: block; }
 .method p, .decision-line p { margin: var(--sp-2) 0; }
+/* Compare · a choice you took: what was recorded, and Undo for ten minutes. */
+.taken-note { margin-bottom: var(--sp-6); padding-bottom: var(--sp-6); border-bottom: 1px solid var(--rule); font-size: var(--t-sm); }
+.taken-note p { margin: 0 0 var(--sp-4); }
+.taken-note small { display: block; margin-top: var(--sp-3); color: var(--ink-2); }
 .method .interview { margin: var(--sp-5) 0; }
 
 .decision-screen { overflow-wrap: anywhere; }

@@ -37,13 +37,14 @@ impl History {
     }
 }
 
-/// Where each live forecast is in the append order, oldest commit first.
+/// Where each live forecast is in the append order, oldest commit first. A forecast of
+/// a choice taken back is not shown.
 pub(super) fn live(ledger: &Ledger) -> Vec<usize> {
     let mut live: Vec<_> = ledger
         .forecasts()
         .iter()
         .enumerate()
-        .filter_map(|(i, f)| is_live(f).then_some(i))
+        .filter_map(|(i, f)| (is_live(f) && !ledger.taken_back(&f.id)).then_some(i))
         .collect();
     // Stable sort preserves append order for ties, as in Ledger::rows.
     live.sort_by_key(|&i| ledger.forecasts()[i].committed_at);

@@ -301,6 +301,101 @@ fn take_and_dismiss_answer_a_situation_and_your_words_open_one() {
     assert_eq!(unanswered["dismissed"], 1, "{unanswered}");
 }
 
+/// Issue #268: after a choice is taken, the compare view carries what the screen confirms
+/// (the forecasts recorded and the date the app checks back) and, for ten minutes, the
+/// time Undo is offered until. A choice undone leaves no forecast in the Ledger. Undo after
+/// the window is refused with the reason.
+#[test]
+fn a_choice_undone_within_ten_minutes_leaves_no_forecast_in_the_ledger() {
+    let clock = clock();
+    let root = people_folder("undo", clock.now());
+    synced_at(&root, clock.now());
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::situations::routes::<ingest::Unwired>(),
+        server::screens::routes::<ingest::Unwired>(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
+    let file = running.info().clone();
+    let (code, reply) = post(
+        &file,
+        "/recommend",
+        &json!({"text": "Maya asked me to move our Thursday call", "wait_ms": 0}),
+    );
+    assert_eq!(code, 200, "{reply}");
+    let id = reply["described"].as_str().unwrap().to_owned();
+    shown(&file, &id);
+    let forecasts = || {
+        let (code, view) = read(&file, "/view/ledger");
+        assert_eq!(code, 200, "{view}");
+        let data = &view["panels"]["forecasts"]["data"];
+        let reasons: Vec<&Value> = data["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.get("reason"))
+            .collect();
+        assert!(!reasons.contains(&&json!("not taken")), "{reasons:?}");
+        data["page"]["total"].as_u64().unwrap()
+    };
+    let compare = || {
+        let (code, view) = read(&file, &format!("/view/compare/{id}"));
+        assert_eq!(code, 200, "{view}");
+        view
+    };
+    let before = forecasts();
+
+    let (code, taken) = post(
+        &file,
+        &format!("/situations/{id}/take"),
+        &json!({"choice": "people/person_ask_them"}),
+    );
+    assert_eq!(code, 200, "{taken}");
+    let committed = taken["situation"]["committed"].as_array().unwrap().len() as u64;
+    assert!(committed > 0, "{taken}");
+    assert_eq!(forecasts(), before + committed);
+    let view = compare();
+    let shown_taken = &view["taken"];
+    assert_eq!(shown_taken["forecasts"], json!(committed), "{view}");
+    assert_eq!(
+        shown_taken["undoUntil"],
+        json!(clock.now().plus(Span(600)).to_string())
+    );
+    let checks_back = shown_taken["checksBack"].as_str().unwrap();
+    assert!(t(checks_back) > clock.now(), "{checks_back}");
+
+    clock.advance(Span(9 * 60));
+    let (code, undone) = post(&file, &format!("/situations/{id}/undo"), &json!({}));
+    assert_eq!(code, 200, "{undone}");
+    assert_eq!(undone["situation"]["state"], "shown");
+    assert_eq!(forecasts(), before, "no forecast of the undone choice");
+    let view = compare();
+    assert_eq!(
+        (&view["open"], &view["taken"]),
+        (&json!(true), &Value::Null)
+    );
+
+    let (code, taken) = post(
+        &file,
+        &format!("/situations/{id}/take"),
+        &json!({"choice": "other"}),
+    );
+    assert_eq!(code, 200, "{taken}");
+    assert_eq!(
+        compare()["taken"]["checksBack"],
+        Value::Null,
+        "nothing forecast"
+    );
+    clock.advance(Span(601));
+    assert_eq!(compare()["taken"]["undoUntil"], Value::Null, "it stands");
+    let (code, refused) = post(&file, &format!("/situations/{id}/undo"), &json!({}));
+    assert_eq!(code, 409, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("ten minutes"),
+        "{refused}"
+    );
+}
+
 /// Issue #134: one ask put to candidates, each shown with their share of runs, and
 /// taking one commits forecasts about that one only.
 #[test]

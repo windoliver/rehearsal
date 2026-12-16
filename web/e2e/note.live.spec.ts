@@ -30,6 +30,7 @@ test("Today drafts the week's status note by project, and you edit and copy it w
     await page.getByRole("button", { name: "Confirm and save" }).click();
     await page.getByRole("article").filter({ hasText: "Cedar milestone" }).getByRole("link", { name: "Compare choices" }).click();
     await page.getByRole("button", { name: "I’m taking this" }).first().click();
+    await page.locator('[data-panel="compare.take"]').getByRole("link", { name: "Open Ledger" }).click();
     await expect(page.getByRole("heading", { name: "Ledger", level: 1 })).toBeVisible();
     await page.getByRole("link", { name: "Today", exact: true }).first().click();
 

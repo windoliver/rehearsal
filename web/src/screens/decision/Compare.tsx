@@ -1,8 +1,8 @@
 import { StoryButton } from "../../stage/Stage";
 import { comparisonStory } from "../../stage/story";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link } from "../../app/Link";
-import { navigate } from "../../app/router";
+import { date, day } from "../../time";
 import { SourceHint } from "../../parts/SourceHint";
 import { Reasoning } from "../../parts/Reasoning";
 import { IntervalBar } from "../../parts/IntervalBar";
@@ -77,7 +77,14 @@ export type Comparison = Base & {
   participants?: Record<string, string>;
   text: string;
   open: boolean;
-  taken?: { choice?: string | null; by: "you" | "message" | "deadline" } | null;
+  taken?: {
+    choice?: string | null;
+    by: "you" | "message" | "deadline";
+    /** How many forecasts it recorded, when the app checks back, and until when it can be undone. */
+    forecasts?: number;
+    checksBack?: string | null;
+    undoUntil?: string | null;
+  } | null;
   choices: Choice[];
   verdict?: Verdict;
   withheld?: string;
@@ -505,6 +512,20 @@ export function LiveCompare({ id }: { id: string }) {
   // scoped to this situation and choice, and submit only still-applicable IDs.
   const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
   const [exploring, explore] = useState<{ id: string; choice: string }>();
+  // What you just did here. Focus moves once to what the screen says about it, not
+  // again when a refresh draws it anew.
+  const [did, mark] = useState<{ id: string; what: "took" | "undid" }>();
+  const done = did?.id === id ? did.what : undefined;
+  const focused = useRef<object>(undefined);
+  const focus = useCallback(
+    (el: HTMLElement | null) => {
+      if (el && did && focused.current !== did) {
+        focused.current = did;
+        el.focus();
+      }
+    },
+    [did],
+  );
   // Who else this touches, read when opened and kept here for the same reason.
   const [touching, touch] = useState<Touching>();
   const toggleTouches = (open: boolean) => {
@@ -682,6 +703,39 @@ export function LiveCompare({ id }: { id: string }) {
                 : "Taking a choice records your decision without a forecast.")
             }
           >
+            {v.taken?.by === "you" && (
+              <div className="taken-note" role="status" tabIndex={-1} ref={done === "took" ? focus : undefined}>
+                <p>
+                  <b>Recorded · {sentence(v.taken.choice ? name(v.taken.choice) : "something not listed")}</b>.{" "}
+                  {v.taken.forecasts
+                    ? v.taken.forecasts + (v.taken.forecasts === 1 ? " forecast" : " forecasts") + " in the Ledger. "
+                    : "No forecast. "}
+                  Nothing was sent.{" "}
+                  {v.taken.checksBack ? <>Rehearsal checks back on <span className="whole">{day(v.taken.checksBack)}</span>.</> : "There is nothing to check back on."}
+                </p>
+                <div className="actions">
+                  {v.taken.undoUntil && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={async () => {
+                        if (await post("/situations/" + key(id) + "/undo")) mark({ id, what: "undid" });
+                      }}
+                    >
+                      Undo
+                    </button>
+                  )}
+                  <Link href="/ledger">Open Ledger</Link>
+                </div>
+                {v.taken.undoUntil && <small>You can undo it until <span className="whole">{date(v.taken.undoUntil)}</span>.</small>}
+              </div>
+            )}
+            {done === "undid" && v.open && (
+              <p className="done-note" role="status" tabIndex={-1} ref={focus}>
+                Undone. The choice and its forecasts are removed, as if it had not been taken.
+              </p>
+            )}
             {v.unplayed?.map((u) => (
               <p key={u.said}>{u.why}</p>
             ))}
@@ -729,10 +783,9 @@ export function LiveCompare({ id }: { id: string }) {
                       await post(
                         methods.length ? "/decision/" + key(id) + "/take" : "/situations/" + key(id) + "/take",
                         methods.length ? { choice: c.choice, methods } : { choice: c.choice },
-                        false,
                       )
                     )
-                      navigate("/ledger");
+                      mark({ id, what: "took" });
                   }}
                 >
                   <div>
@@ -820,7 +873,7 @@ export function LiveCompare({ id }: { id: string }) {
                 </form>
               );
             })}
-            {!v.open && <Link href="/ledger">Open Ledger</Link>}
+            {!v.open && v.taken?.by !== "you" && <Link href="/ledger">Open Ledger</Link>}
           </Section>
           {outcomes && !failed && (
             <ComparisonBasis v={v} touching={touching?.id === id ? touching : undefined} toggle={toggleTouches} />

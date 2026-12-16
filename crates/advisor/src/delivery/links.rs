@@ -2,7 +2,8 @@
 //!
 //! - The first step of a choice you took becomes an action item (package 4.4): yours,
 //!   to the situation's subject, due by the situation's deadline. "Do nothing" has no
-//!   first step. You said so in the app, so the item is confirmed.
+//!   first step. You said so in the app, so the item is confirmed. It waits until the
+//!   choice can no longer be undone.
 //! - An item that is late or at risk raises a situation, once: the app's reading of it
 //!   is stored as one observed event that names the person it is with, and a trigger
 //!   template per kind of entity raises the situation from it through the advisor's own
@@ -21,7 +22,7 @@ use scoring::calendar::WorkingHours;
 use serde::Serialize;
 
 use super::{Delivery, clock, tables};
-use crate::situations::{APP_READING, APP_SOURCE, Advisor, Error, Passed, Result, TOOK};
+use crate::situations::{APP_READING, APP_SOURCE, Advisor, Error, Passed, Result, TOOK, UNDO_FOR};
 use crate::triggers::{self, Raises, Template};
 
 /// The app's reading that an item is late or at risk.
@@ -113,12 +114,13 @@ impl Delivery<'_> {
         Ok(out)
     }
 
-    /// The first step of each choice you took, as an action item, once.
+    /// The first step of each choice you took, as an action item, once, after the ten
+    /// minutes in which it can be undone (#268).
     fn first_steps(&self, advisor: &Advisor<'_>, now: Time, out: &mut Linked) -> Result<()> {
         let decisions: Vec<_> = advisor
             .decisions()?
             .into_iter()
-            .filter(|d| d.by == "you" && d.choice.is_some())
+            .filter(|d| d.by == "you" && d.choice.is_some() && d.at.plus(UNDO_FOR) < now)
             .collect();
         if decisions.is_empty() {
             return Ok(());

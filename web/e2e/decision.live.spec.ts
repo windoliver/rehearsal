@@ -111,7 +111,7 @@ async function capture(page: Page, name: string) {
       await expect(page.locator(".tl .glyph").last()).toBeVisible();
       await expect(page.locator('[data-panel="runs.tree"]')).not.toContainText("people/replied");
     }
-    if (width === 390 && ["today", "compare", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft", "guess", "guesses"].includes(name)) await shot("phone");
+    if (width === 390 && ["today", "compare", "taken", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft", "guess", "guesses"].includes(name)) await shot("phone");
   }
   await page.setViewportSize(desktop);
 }
@@ -319,7 +319,22 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page.locator("main")).toContainText("The later date works.");
   await page.goBack();
   await page.goBack();
+  // #268: the same screen confirms the choice, and offers Undo for ten minutes.
+  const take = page.locator('[data-panel="compare.take"]');
   await button(page, "I’m taking this").first().click();
+  const taken = take.getByRole("status");
+  await expect(taken).toContainText(/Recorded · Send them the message now\. \d+ forecasts? in the Ledger\./);
+  await expect(taken).toContainText("Nothing was sent. Rehearsal checks back on ");
+  await expect(taken).toBeFocused();
+  await expect(page).not.toHaveURL(/\/ledger$/);
+  await capture(page, "taken");
+  await button(page, "Undo").click();
+  await expect(take.getByRole("status")).toHaveText(/^Undone\. The choice and its forecasts are removed/);
+  await expect(take.getByRole("status")).toBeFocused();
+  await expect(button(page, "Undo")).toHaveCount(0);
+  await button(page, "I’m taking this").first().click();
+  await expect(taken).toContainText("Recorded · Send them the message now.");
+  await take.getByRole("link", { name: "Open Ledger" }).click();
   await expect(page).toHaveURL(/\/ledger$/);
   await expect(page.locator('[data-panel="ledger.forecasts"] tbody')).toContainText(/ann/i);
   await expect(page.locator('[data-panel="ledger.detection"]')).toContainText("in the app");

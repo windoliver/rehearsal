@@ -13,7 +13,7 @@ use advisor::delivery::{
     CheckIn, CheckInKind, CheckInState, Config, Delivery, Note, Notify, NudgeKind, NudgeState,
     Silent, clock,
 };
-use advisor::situations::{APP_SOURCE, Advisor, Cue, Situation, State};
+use advisor::situations::{APP_SOURCE, Advisor, Cue, Situation, State, UNDO_FOR};
 use commitments::extract::FoundKind;
 use commitments::records::{Author, Record};
 use commitments::{Commitments, Extraction, Found, Party, People, State as ItemState};
@@ -658,7 +658,7 @@ impl People for Known {
 }
 
 /// Build 8. The first step of a choice you took becomes an action item; "do nothing"
-/// has none.
+/// has none. Issue #268: not while the choice can still be undone.
 #[test]
 fn the_first_step_of_a_choice_you_took_becomes_an_action_item() {
     for (choice, makes) in [
@@ -669,7 +669,9 @@ fn the_first_step_of_a_choice_you_took_becomes_an_action_item() {
         let world = world();
         let d = Delivery::new(&db, &world, utc()).unwrap();
         let hours = WorkingHours::office(TimeZone::UTC);
-        let now = took.plus(Span(60));
+        let early = d.link(&templates(), &hours, took.plus(Span(60))).unwrap();
+        assert!(early.items.is_empty(), "{choice} can still be undone");
+        let now = took.plus(UNDO_FOR).plus(Span(60));
         let linked = d.link(&templates(), &hours, now).unwrap();
         assert_eq!(linked.items.len(), usize::from(makes), "{choice}");
         let again = d.link(&templates(), &hours, now.plus(Span(300))).unwrap();
