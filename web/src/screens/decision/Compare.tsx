@@ -48,6 +48,8 @@ type Question = {
   not_yet: number;
   void: number;
   spread?: { unit: string; low: number; median: number; high: number };
+  /** One stated chance alone decides it: worked out, not counted over runs. */
+  stated?: boolean;
 };
 type Anchor = { shares: Shares; scored: number };
 type Result = {
@@ -55,7 +57,8 @@ type Result = {
   /** The question it is ranked on, and your record for it, when not the lead's: a team beside a person. */
   question?: string;
   anchor?: Anchor;
-  lead: { raw?: number; share: number; low: number; high: number };
+  /** `stated`: worked out from your starting estimate, not a share of runs (#267). */
+  lead: { raw?: number; share: number; low: number; high: number; stated?: { follows: number; inside: number } };
   questions: Question[];
   failed: number;
   asked: number;
@@ -148,6 +151,35 @@ export function Outcomes({ v }: { v: Comparison }) {
     ["people/person_send_now", "people/person_ask_them"].every(id => shown.choices.some(c => c.choice === id));
   const failures = shown.choices.some((c) => c.failed);
   const pending = v.progress?.state === "done" ? "No successful runs" : "Waiting";
+  // One stated chance alone decides a figure: it is your starting estimate worked out,
+  // the same for any seed. Label each cell only when the row mixes the two kinds.
+  const played = shown.choices.filter((c) => c.done);
+  const stated = played.length > 0 && played.every((c) => c.lead.stated);
+  const mixed = !stated && played.some((c) => c.lead.stated);
+  const reply = REPLIES.includes(shown.lead.question);
+  const basis = shown.anchor?.scored
+    ? " · adjusted for past outcomes"
+    : stated
+      ? " · your starting estimate"
+      : mixed
+        ? ""
+        : " · share of runs";
+  const from = (c: Result) => {
+    const s = c.lead.stated;
+    if (!s) return mixed && !shown.anchor?.scored ? <small>Share of runs</small> : null;
+    const before = shown.anchor?.scored && c.lead.raw != null ? " before adjustment · " + percent(c.lead.raw) + "%" : "";
+    const late = s.follows > 0 && percent(1 - s.inside) > 0
+      ? (reply
+          ? percent(s.follows) + "% reply chance · " + percent(1 - s.inside) + "% of replies come too late"
+          : percent(s.follows) + "% starting chance · " + percent(1 - s.inside) + "% come too late")
+      : "";
+    return (
+      <>
+        {(mixed || before) && <small>Your starting estimate{before}</small>}
+        {late && <small>{late}</small>}
+      </>
+    );
+  };
   const label = (c: Result, i: number) => (
     <span className="oh">
       <Swatch series={series(i)} />
@@ -182,7 +214,7 @@ export function Outcomes({ v }: { v: Comparison }) {
         "lead",
         yours ?? question(shown.lead.question),
         (yours ? "Answered as “" + question(shown.lead.question) + "” · " : "") +
-          sentence(shown.lead.outcome) + (shown.anchor?.scored ? " · adjusted for past outcomes" : " · share of runs") +
+          sentence(shown.lead.outcome) + basis +
           (sharedReply ? ". Sending now and asking first use the same reply model. It gives both the same chance of a reply." : ""),
         (c, i) =>
           c.done ? (
@@ -198,9 +230,11 @@ export function Outcomes({ v }: { v: Comparison }) {
                 />
                 <b>{percent(c.lead.share)}%</b>
               </div>
-              {shown.anchor?.scored && c.lead.raw != null ? <small>Before adjustment · {percent(c.lead.raw)}%</small> : null}
+              {!c.lead.stated && shown.anchor?.scored && c.lead.raw != null ? <small>Before adjustment · {percent(c.lead.raw)}%</small> : null}
+              {from(c)}
               <small>
-                80% interval · {percent(c.lead.low)}–{percent(c.lead.high)}%
+                80% interval{c.lead.stated ? " for a share of " + c.done + " runs" : ""} ·{" "}
+                <span className="whole">{percent(c.lead.low)}–{percent(c.lead.high)}%</span>
               </small>
               {c.questions
                 .filter((q) => q.template === ranked(c))
@@ -221,7 +255,9 @@ export function Outcomes({ v }: { v: Comparison }) {
       )}
       {other.map((id) => {
         const timing = shown.choices.some((c) => c.questions.some((q) => q.template === id && q.spread));
-        const note = id === "people/reply_after-v1" ? "Median among replies" : timing ? "Median across answered runs" : "Share of runs";
+        const asked = shown.choices.flatMap((c) => c.questions.filter((q) => q.template === id));
+        const note = id === "people/reply_after-v1" ? "Median among replies" : timing ? "Median across answered runs"
+          : asked.every((q) => q.stated) ? "Your starting estimate" : "Share of runs";
         return row(id, question(id), note, (c) => {
           const q = c.questions.find((q) => q.template === id);
           if (!q) return "Not forecast";

@@ -415,7 +415,7 @@ fn a_scored_record_about_people_alone_does_not_open_the_gate_for_a_mixed_ask() {
 // ---------------------------------------------------------------------------
 // 8. A described situation about a team, with no candidates, offers the same choices and
 //    shows the same shares as before. The figures are those of ff8d612, the commit before
-//    this one.
+//    this one, except the one #267 works out from the stated chance.
 
 #[test]
 fn a_described_team_situation_offers_the_same_choices_and_shares_as_before() {
@@ -447,7 +447,9 @@ fn a_described_team_situation_offers_the_same_choices_and_shares_as_before() {
         [
             ("people/team_ask_them", 0.0, 0.0, none),
             ("people/team_do_nothing", 0.0, 0.0, none),
-            ("people/team_propose", 0.475, 0.375, 0.575),
+            // #267: one assumed chance decides the team, so its figure is worked out from
+            // it, not 19 of 40 runs; the range is where a share of 40 runs falls.
+            ("people/team_propose", 0.5, 0.4, 0.6),
         ]
     );
     for c in &card.choices {

@@ -121,6 +121,52 @@ test("Compare writes a shared unit once, and leaves a number that is not a time 
   expect(answer("toy/level-v1", { unit: "litres", low: 1.25, median: 2.5, high: 4 })).toMatch(/2\.5 litres\s+80% interval · 1\.25–4/);
 });
 
+// #267. One assumed 50% read 45% in one folder and 55% in another: shares of 40 runs.
+function lead(stated: (number | null)[]) {
+  const question = "people/replies_within-v1";
+  const v = {
+    choices: [],
+    shown: {
+      choices: stated.map((inside, i) => ({
+        choice: "fx/c" + i,
+        lead: { share: 0.4896, low: 0.4, high: 0.6, ...(inside == null ? {} : { stated: { follows: 0.5, inside } }) },
+        questions: [{ template: question, shares: { yes: 0.4896, no: 0.5104 }, not_yet: 0, void: 0, stated: inside != null }],
+        failed: 0,
+        asked: 40,
+        done: 40,
+        seeds_done: [1],
+        paths: { groups: [] },
+      })),
+      lead: { question, outcome: "yes" },
+      unread: [],
+    },
+  } as unknown as Comparison;
+  return renderToStaticMarkup(<Outcomes v={v} />)
+    .split("</thead>")[1]
+    .split("<tr")[1]
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+test("a figure one stated chance decides is labelled as your starting estimate, with its range", () => {
+  const all = lead([0.979, 0.979]);
+  expect(all).toContain("Yes · your starting estimate");
+  expect(all).not.toMatch(/share of runs/i);
+  expect(all).toContain("49%");
+  expect(all).toContain("50% reply chance · 2.1% of replies come too late");
+  expect(all).toContain("80% interval for a share of 40 runs · 40–60%");
+  // No reply is late: nothing to say beyond the label.
+  expect(lead([1, 1])).not.toContain("too late");
+  // A row with both kinds labels each cell, and no longer calls the row a share of runs.
+  const mixed = lead([1, null]);
+  expect(mixed).not.toContain("Yes · share of runs");
+  expect(mixed).toContain("Your starting estimate");
+  expect(mixed).toContain("Share of runs");
+  expect(mixed).toContain("80% interval · 40–60%");
+  // None worked out: as before.
+  expect(lead([null, null])).toContain("Yes · share of runs");
+});
+
 // QA of the four-way demos: the fourth choice was drawn in the first choice's blue.
 test("each of four choices in Compare has its own colour, and each colour is a token", () => {
   const lead = "people/replies_within-v1";

@@ -1074,3 +1074,181 @@ fn a_worker_with_a_stale_world_leaves_a_new_subjects_runs_available() {
     assert_eq!(result.choices[0].done, 4);
     assert_eq!(result.runs.failed, 0);
 }
+
+// ---------------------------------------------------------------------------
+// #267: one stated chance alone shows as itself, not as a share of runs.
+
+fn behaviour<'w>(
+    world: &'w mut kernel::engine::World,
+    id: &str,
+) -> &'w mut kernel::schema::BehaviourDef {
+    world
+        .schema
+        .behaviours
+        .get_mut(&kernel::nouns::BehaviourId::new(id))
+        .unwrap()
+}
+
+/// Sentences 1 and 3: an assumed 50% chance of a reply and no other input (the reply's
+/// time is certain) shows 50% for every seed, labelled as your starting estimate, while
+/// the runs alone come to other shares. Sentence 2: the range still shows.
+#[test]
+fn one_assumed_chance_alone_shows_as_itself_for_any_seed() {
+    let (mut world, _) = people();
+    let reply = behaviour(&mut world, "people/reply_assumed-v1");
+    assert_eq!(reply.params["chance"], Value::Number(0.5));
+    reply.assumed = Some(kernel::schema::AssumedRange {
+        param: "delay".into(),
+        low: 1.0,
+        best: 1.0,
+        high: 1.0,
+        sure: 0.8,
+    });
+    let db = folder("stated-chance");
+    let runner = Runner::new(&db, &world).unwrap();
+    let mut counted = BTreeSet::new();
+    for seed in 1..=8 {
+        let mut a = ask(&["person_send_now", "person_do_nothing"]);
+        a.runs = runs(40, 40);
+        a.seed = seed;
+        let job = format!("seed-{seed}");
+        runner.create(&job, &a, now()).unwrap();
+        let shown = finish(&runner, &job);
+        let send = &shown.choices[0];
+        assert_eq!((send.lead.raw, send.lead.share), (0.5, 0.5), "seed {seed}");
+        let asked = send.questions.iter().find(|q| q.template == replies());
+        assert_eq!(
+            asked.unwrap().shares,
+            BTreeMap::from([("no".to_owned(), 0.5), ("yes".to_owned(), 0.5)]),
+            "what the ledger commits, seed {seed}"
+        );
+        assert!(
+            send.lead.low < 0.5 && 0.5 < send.lead.high,
+            "{:?}",
+            send.lead
+        );
+        let from = send
+            .lead
+            .stated
+            .as_ref()
+            .expect("labelled as your estimate");
+        assert_eq!((from.follows, from.inside), (0.5, 1.0));
+        let line = shown
+            .words
+            .iter()
+            .find(|w| w.starts_with("people/person_send_now:"))
+            .unwrap();
+        assert!(line.contains("your starting estimate"), "{line}");
+        assert_eq!(shown.choices[1].lead.share, 0.0);
+        // What the runs alone came to.
+        let groups = &send.paths.groups;
+        assert_eq!(groups.iter().map(|g| g.runs).sum::<u32>(), 40);
+        let yes: f64 = groups.iter().map(|g| f64::from(g.runs) * g.lead).sum();
+        counted.insert(yes.round() as u32);
+    }
+    assert!(
+        counted.iter().any(|yes| *yes != 20),
+        "the runs alone came to {counted:?} of 40"
+    );
+}
+
+/// Sentence 2: a fitted reply keeps the share of runs as its figure.
+#[test]
+fn a_fitted_reply_still_shows_its_share_of_runs() {
+    let (mut world, _) = people();
+    behaviour(&mut world, "people/reply_assumed-v1").active = false;
+    behaviour(&mut world, "people/reply_timing-v1").active = true;
+    let db = folder("fitted-share");
+    let runner = Runner::new(&db, &world).unwrap();
+    let mut a = ask(&["person_send_now"]);
+    a.runs = runs(40, 40);
+    runner.create("job", &a, now()).unwrap();
+    let shown = finish(&runner, "job");
+    let send = &shown.choices[0];
+    assert!(send.lead.stated.is_none(), "{:?}", send.lead);
+    let yes: f64 = send
+        .paths
+        .groups
+        .iter()
+        .map(|g| f64::from(g.runs) * g.lead)
+        .sum();
+    assert!(
+        (send.lead.raw - yes / 40.0).abs() < 1e-12,
+        "{:?}",
+        send.lead
+    );
+}
+
+/// Each figure worked out from what you stated is what the engine's own runs of that
+/// choice come to: which choices and questions qualify, when the trigger lands, the
+/// question's window, and the outcome its event settles. Replies are slow here, so the
+/// window cuts some off, and the team rarely decides, so its drawn chance is held at 0.
+#[test]
+fn a_worked_out_figure_is_what_the_runs_come_to() {
+    use advisor::runs::{Plan, Variant};
+    use kernel::api::Observer;
+    use kernel::questions::Reading;
+    const RUNS: u64 = 4_000;
+    let (mut world, events) = people();
+    behaviour(&mut world, "people/reply_assumed-v1")
+        .params
+        .insert("delay".into(), Value::Number(24.0));
+    behaviour(&mut world, "people/team_decides-v1")
+        .params
+        .insert("chance".into(), Value::Number(0.2));
+    let history = engine::history(&events, as_of(), now());
+    let forms = forms::all();
+    let mut checked = Vec::new();
+    for (subject, choices) in [
+        (
+            "maya",
+            ["person_send_now", "person_ask_them", "person_do_nothing"],
+        ),
+        (
+            "storage",
+            ["team_propose", "team_ask_them", "team_do_nothing"],
+        ),
+    ] {
+        let mut a = ask(&choices);
+        a.subject = EntityId::new(subject);
+        let plan = Plan::new(&world, &a, None, now()).unwrap();
+        let played = plan.world(&world, Variant::Base);
+        for (i, choice) in plan.choices.iter().enumerate() {
+            let ranked = plan.ranked(i);
+            let question = plan.questions[i]
+                .iter()
+                .find(|q| q.template == *ranked)
+                .unwrap();
+            let stated = plan
+                .stated(i, ranked)
+                .unwrap_or_else(|| panic!("{} on {ranked} is worked out", choice.template));
+            let observer = question.predicate_observer().unwrap();
+            let hits = (0..RUNS)
+                .filter(|run| {
+                    let r =
+                        engine::simulate_run(&played, &forms, &history, &plan.frame, choice, *run)
+                            .unwrap();
+                    matches!(
+                        observer.read(&r.log(&history, &plan.frame)),
+                        Reading::Value { value: Value::Text(t), .. } if t == stated.hit
+                    )
+                })
+                .count();
+            let worked = stated.share(&stated.hit);
+            let share = hits as f64 / RUNS as f64;
+            let error = (worked * (1.0 - worked) / RUNS as f64).sqrt();
+            assert!(
+                (share - worked).abs() <= 4.0 * error + 1e-9,
+                "{}: worked out {worked}, the runs {share}",
+                choice.template
+            );
+            checked.push((choice.template.to_string(), worked > 0.0));
+        }
+    }
+    // Every choice that sends something has a figure above none, and every other none.
+    assert_eq!(
+        checked.iter().filter(|(_, some)| *some).count(),
+        3,
+        "{checked:?}"
+    );
+}

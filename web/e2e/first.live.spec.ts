@@ -779,7 +779,7 @@ test("the knowledge map walks from a dated message to a statement, model link an
     await expect(map).toContainText("Select a node to show details");
     for (const line of await detail.locator(".km-outcome").all()) {
       await expect(line.locator("small")).toHaveCount(1);
-      await expect(line.getByText(/share of runs/i)).toBeVisible();
+      await expect(line.getByText(/starting estimate/i)).toBeVisible();
       await expect(line.getByText(/80% interval/)).toBeVisible();
       await expect(line).toContainText(/assumed/i);
     }
@@ -925,14 +925,17 @@ test("changing a decision goal reruns the same choices and shows the selected ou
     const map = page.getByRole("region", { name: "Knowledge map" });
     await map.getByRole("button", {name:/Decision.*section two/}).click();
     await map.getByRole("link", {name:"Compare choices"}).click();
-    await expect(page.locator(".cmp")).toContainText("Yes · share of runs", {timeout:120000});
+    await expect(page.locator(".cmp")).toContainText("Yes · your starting estimate", {timeout:120000});
+    // #267: the assumed 50% less the replies after two days, the same for any seed.
+    await expect(page.locator(".cmp")).toContainText("49%");
+    await expect(page.locator(".cmp")).toContainText("50% reply chance · 2.1% of replies come too late");
     await page.getByText("Change goal", {exact:true}).click({timeout:120000});
     await page.getByLabel("Desired outcome").selectOption("people/replies_within-v1/no");
-    await expect(page.locator(".cmp")).toContainText("Yes · share of runs");
+    await expect(page.locator(".cmp")).toContainText("Yes · your starting estimate");
     await page.getByRole("button", {name:"Run with this goal"}).click();
-    await expect(page.locator(".cmp")).toContainText("No · share of runs", {timeout:120000});
+    await expect(page.locator(".cmp")).toContainText("No · your starting estimate", {timeout:120000});
     await page.reload();
-    await expect(page.locator(".cmp")).toContainText("No · share of runs");
+    await expect(page.locator(".cmp")).toContainText("No · your starting estimate");
     await expect(page.getByRole("button",{name:"I’m taking this"})).toBeVisible();
     expect(seen.failed).toEqual([]);
   });
@@ -1337,7 +1340,7 @@ test("demo explains an exact model tie inline", async({page})=>{
     await expect(page.locator("[data-job=done]")).toBeVisible({timeout:120000});
     const status=page.getByRole("status").filter({hasText:"paired runs"});
     await expect(status).toContainText("Same score in all 40 paired runs");
-    await expect(page.locator(".cmp .cell b")).toHaveText(["45%", "45%", "0%"], {timeout:1500});
+    await expect(page.locator(".cmp .cell b")).toHaveText(["49%", "49%", "0%"], {timeout:1500});
     await expect.soft(status).toContainText("total", {timeout:1000});
     await expect.soft(page.locator("[data-settings] a").first()).toBeHidden({timeout:1000});
     await page.getByText("How to read these numbers").click();
@@ -1843,6 +1846,9 @@ test("People story reuses the actual comparison, rejects changed storyboards and
   await withLauncher(page,"demo", async folder => {
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     await expect(page.getByRole("button",{name:"I’m taking this"}).first()).toBeEnabled({timeout:120000});
+    // The verdict is stored a tick after the runs finish. A story opened before then
+    // changes when it arrives, and the dialog closes: open it on the stored verdict.
+    await expect(page.locator(".comparison-summary")).toContainText("Recommendation held back", {timeout:30000});
     const writes:string[]=[];
     page.on("request", req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname)});
     const launch=page.getByRole("button",{name:"Watch comparison"});
@@ -1851,7 +1857,7 @@ test("People story reuses the actual comparison, rejects changed storyboards and
     const modal=page.getByRole("dialog",{name:"Rehearsal story"});
     await modal.getByRole("button",{name:"Comparison",exact:true}).click();
     await expect(modal).toContainText("80% interval");
-    await expect(modal).toContainText("Share of runs");
+    await expect(modal).toContainText("Your starting estimate");
     await modal.getByRole("button",{name:"Choice",exact:true}).click();
     await expect(modal).toContainText(/held back|No recommendation/i);
     await expect(modal).not.toContainText("Your choice");

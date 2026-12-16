@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 
 use kernel::api::Behaviour;
 use kernel::engine::{Declared, Rng, View};
-use kernel::nouns::{Event, EventType, Value};
+use kernel::nouns::{Event, EventType, Time, Value};
 use kernel::schema::{AssumedRange, BehaviourDef, Grounding};
-use statrs::distribution::{ContinuousCDF, Normal};
+use statrs::distribution::{Continuous, ContinuousCDF, Normal};
 
 use crate::spec::{
     Args, Built, Governs, Kind, Operand, Param, React, Spec, UNITS, after, emit, governed_event,
@@ -49,6 +49,110 @@ impl StatedRange {
         let z = Normal::standard().inverse_cdf(u);
         centre + z * if z < 0.0 { self.below } else { self.above }
     }
+
+    /// The share of draws around `centre` below `x`. Half the draws fall on each side.
+    pub fn share_below(&self, centre: f64, x: f64) -> f64 {
+        let n = Normal::standard();
+        let lower = match self.below {
+            s if s > 0.0 => n.cdf(((x - centre) / s).min(0.0)),
+            _ if centre < x => 0.5,
+            _ => 0.0,
+        };
+        let upper = match self.above {
+            _ if x <= centre => 0.0,
+            s if s > 0.0 => n.cdf((x - centre) / s) - 0.5,
+            _ => 0.5,
+        };
+        lower + upper
+    }
+
+    /// The mean of a draw around `centre` held to 0..=1: the share of triggers a chance
+    /// drawn from the range lets through, since a draw under 0 lets none and one over 1
+    /// lets all.
+    pub fn held_mean(&self, centre: f64) -> f64 {
+        held_part(centre, self.below, f64::NEG_INFINITY, 0.0)
+            + held_part(centre, self.above, 0.0, f64::INFINITY)
+    }
+}
+
+/// The part of the held mean from standard normal draws `z` in `from..to`, each giving
+/// `centre + spread × z` held to 0..=1.
+fn held_part(centre: f64, spread: f64, from: f64, to: f64) -> f64 {
+    let n = Normal::standard();
+    let mass = |l: f64, u: f64| if u > l { n.cdf(u) - n.cdf(l) } else { 0.0 };
+    if spread <= 0.0 {
+        return centre.clamp(0.0, 1.0) * mass(from, to);
+    }
+    // Below `zero` the draw is held at 0, above `one` at 1, and between it is itself.
+    let (zero, one) = (-centre / spread, (1.0 - centre) / spread);
+    let (l, u) = (from.max(zero), to.min(one));
+    let between = if u > l {
+        centre * mass(l, u) + spread * (n.pdf(l) - n.pdf(u))
+    } else {
+        0.0
+    };
+    between + mass(from.max(one), to)
+}
+
+/// What a stated range gives one trigger, worked out rather than drawn (#267).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorkedOut {
+    /// The share of triggers its event follows at all.
+    pub follows: f64,
+    /// The share of those events that land in the window.
+    pub inside: f64,
+}
+
+/// What a stated range with these parameters gives one trigger at `at`, for a question
+/// whose window is `(opened, due]`, worked out from the draws [`STATED_RANGE`] makes when
+/// it reacts. `None` when a number it reads is not written in the parameters (an
+/// attribute or a field of the trigger), since that can differ from run to run.
+pub fn worked_out(
+    def: &BehaviourDef,
+    params: &BTreeMap<String, Value>,
+    at: Time,
+    opened: Time,
+    due: Time,
+) -> Option<WorkedOut> {
+    if def.form != STATED_RANGE.form || def.form_version != STATED_RANGE.version {
+        return None;
+    }
+    let assumed = def.assumed.as_ref()?;
+    let range = StatedRange::new(assumed).ok()?;
+    let written = |name: &str, default: f64| match params.get(name) {
+        None => Some(default),
+        Some(v) => Operand::parse(name, v).ok()?.constant(),
+    };
+    let chance = written("chance", 1.0)?;
+    let delay = written("delay", 0.0)?;
+    // A value it cannot read leaves it silent.
+    written("value", 0.0)?;
+    let unit = Args(params).unit_seconds();
+    // Seconds from the trigger to each end of the window: an event lands at the delay in
+    // whole seconds, rounded half away from zero, and counts in `(open, close]`.
+    let (open, close) = (opened.since(at).0, due.since(at).0);
+    let fixed = |delay: f64| {
+        let second = (delay * unit).round() as i64;
+        f64::from(u8::from(delay >= 0.0 && open < second && second <= close))
+    };
+    let held = |chance: f64| chance.clamp(0.0, 1.0);
+    let (follows, inside) = match assumed.param.as_str() {
+        "chance" => (range.held_mean(chance), fixed(delay)),
+        "value" => (held(chance), fixed(delay)),
+        "delay" => {
+            // The drawn delay is never under one second, so it lands at second 1 or later.
+            let until = |second: i64| {
+                if second < 1 {
+                    0.0
+                } else {
+                    range.share_below(delay, (second as f64 + 0.5) / unit)
+                }
+            };
+            (held(chance), (until(close) - until(open)).max(0.0))
+        }
+        _ => return None,
+    };
+    Some(WorkedOut { follows, inside })
 }
 
 /// Stated range: the event it governs follows its trigger with probability `chance`
