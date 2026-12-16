@@ -48,6 +48,8 @@ type Situation = {
   choices: Choice[];
   note?: string;
   asked?: string;
+  /** The futures the trigger that raised it is an early sign of (issue 258). */
+  signs?: { future: string; about: string }[];
 };
 type Party = { kind: string; label?: string; handle?: string; entity?: string };
 type Item = {
@@ -446,6 +448,9 @@ export function LiveToday() {
         {v?.starters.subjects[s.subject]?.name ?? sentence(s.subject)} · {s.trigger === "advisor/described" ? "Described by you" : "Surfaced by " + pretty(s.trigger)}
         {s.quote && s.quote !== s.text && <> · <q className="ev">{s.quote}</q></>}
         {s.citation && <> · <Citation source={s.citation} /></>}
+        {s.signs?.map((f) => (
+          <span key={f.future}> · An early sign of “{f.about}”</span>
+        ))}
       </p>
       <div className="choices">
         {s.choices.map((c, i) => (

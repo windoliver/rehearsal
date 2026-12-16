@@ -30,6 +30,9 @@
 //!   with a choice you took.
 //! - [`guess`]: with the Ledger's switch on, your own guess, saved before Compare shows
 //!   the shares and never a row of the ledger (#257).
+//! - [`Advisor::run_futures`]: the choices played again under each future named for the
+//!   subject's kind, only when you ask, and [`Advisor::future_rows`]: whether the lead
+//!   holds under each (issue 258, [`crate::futures`]).
 //!
 //! Nothing here sends anything. A choice is a description of what you could do; the app
 //! never does it for you.
@@ -45,6 +48,7 @@ pub mod gate;
 pub mod guess;
 pub mod nudge;
 mod tables;
+mod under;
 pub mod yours;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -318,6 +322,21 @@ pub struct Situation {
     /// What you wrote you want to predict, and the question that answers it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predict: Option<Predict>,
+    /// Its choices played under futures you asked for (issue 258), oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub futures: Vec<FutureRun>,
+}
+
+/// The choices of a situation played under one future, beside one of its run sets.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FutureRun {
+    /// The future as it was when asked for: one removed or changed later keeps its row.
+    pub future: crate::futures::Future,
+    /// The run set it is played in.
+    pub job: String,
+    /// The situation's run set it was asked beside.
+    pub of: String,
+    pub at: Time,
 }
 
 impl Situation {
@@ -798,6 +817,7 @@ impl<'a> Advisor<'a> {
             last_event_at: None,
             unplayed: r.own.unplayed,
             predict: r.own.predict,
+            futures: Vec::new(),
         };
         // The nudge: "you will act on this inside its window", at the trigger's past act
         // rate.

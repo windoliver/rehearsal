@@ -15,6 +15,7 @@ use kernel::schema::{AssumedRange, Grounding, Target};
 use serde::{Deserialize, Serialize};
 
 use super::{Ask, Error, Lead};
+use crate::futures::Future;
 
 /// Which world a run plays in: the one the pack declares, or one with the weakest input
 /// at an end of its range.
@@ -161,6 +162,11 @@ pub struct Plan {
     /// none, and keep their shares of runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stated: Vec<Stated>,
+    /// The future these choices are played under (issue 258), when they are: its settings
+    /// are in the world, and its events in every choice. Such a plan plays no sensitivity
+    /// runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub future: Option<Future>,
     /// Wordings of the voice prompt, and the model tiers, each run draws from.
     pub wordings: usize,
     pub tiers: Vec<Tier>,
@@ -334,6 +340,7 @@ impl Plan {
             weakest,
             subject_input,
             stated: Vec::new(),
+            future: None,
             wordings,
             tiers,
         };
@@ -349,25 +356,86 @@ impl Plan {
             .find(|s| s.choice == i && s.question == *template)
     }
 
-    /// The world a variant plays in.
+    /// The world a variant plays in: under the plan's future, with its settings.
     pub fn world(&self, base: &World, variant: Variant) -> World {
         let mut world = base.clone();
         if let Some(w) = &self.weakest {
             let value = match variant {
-                Variant::Base if self.subject_input.is_some() => w.best,
-                Variant::Base => return world,
-                Variant::WeakestLow => w.low,
-                Variant::WeakestHigh => w.high,
+                Variant::Base if self.subject_input.is_some() => Some(w.best),
+                Variant::Base => None,
+                Variant::WeakestLow => Some(w.low),
+                Variant::WeakestHigh => Some(w.high),
             };
-            if let Some(attr) = &self.subject_input {
-                if let Some(entity) = world.entities.get_mut(&self.ask.subject) {
-                    entity.stated.insert(attr.clone(), Value::Number(value));
+            if let Some(value) = value {
+                if let Some(attr) = &self.subject_input {
+                    if let Some(entity) = world.entities.get_mut(&self.ask.subject) {
+                        entity.stated.insert(attr.clone(), Value::Number(value));
+                    }
+                } else if let Some(def) = world.schema.behaviours.get_mut(&w.behaviour) {
+                    def.params.insert(w.param.clone(), Value::Number(value));
                 }
-            } else if let Some(def) = world.schema.behaviours.get_mut(&w.behaviour) {
-                def.params.insert(w.param.clone(), Value::Number(value));
             }
         }
+        self.settle_future(&mut world);
         world
+    }
+
+    /// Put the future's settings in a world, for every entity of its kind. Last, so a
+    /// fitted record of one's own does not take them back.
+    pub(super) fn settle_future(&self, world: &mut World) {
+        for s in self.future.iter().flat_map(Future::settings) {
+            if let Some(def) = world.schema.behaviours.get_mut(&s.behaviour) {
+                def.params.insert(s.input.to_string(), s.value.clone());
+            }
+        }
+    }
+
+    /// These choices played under a future (issue 258): the same frame, seed, inputs and
+    /// run counts, with the future's settings in the world and its events put in after
+    /// each choice's own. Refused, with the reason, when the future is not for the
+    /// subject's kind or names a change its pack does not allow.
+    pub fn under(&self, world: &World, future: &Future) -> Result<Plan, Error> {
+        let bad = |why: String| Err(Error::Invalid(why));
+        if self.future.is_some() {
+            return bad("choices played under a future are not played under another".into());
+        }
+        if !self.ask.candidates.is_empty() {
+            return bad(
+                "choices that ask different people or teams are not played under a future".into(),
+            );
+        }
+        let Some(subject) = world.entities.get(&self.ask.subject) else {
+            return bad(format!("{} is not in the world", self.ask.subject));
+        };
+        if future.for_kind != subject.kind {
+            return bad(format!(
+                "{} is a future for one {}, and {} is a {}",
+                future.future, future.for_kind, subject.id, subject.kind
+            ));
+        }
+        crate::futures::allowed(future, &world.schema).map_err(Error::Invalid)?;
+        let mut plan = self.clone();
+        let events: Vec<Inject> = future.injects().cloned().collect();
+        if !events.is_empty() {
+            for choice in &mut plan.choices {
+                choice.change = match std::mem::replace(&mut choice.change, Change::Nothing) {
+                    Change::Nothing => Change::Inject(events.clone()),
+                    Change::Inject(mut own) => {
+                        own.extend(events.iter().cloned());
+                        Change::Inject(own)
+                    }
+                    Change::Set(_) => {
+                        return bad(format!(
+                            "{} sets an input, so the events of {} cannot be put in beside it",
+                            choice.template, future.future
+                        ));
+                    }
+                };
+            }
+        }
+        plan.future = Some(future.clone());
+        plan.stated = stated(world, &plan);
+        Ok(plan)
     }
 
     /// The set-up of every question the choices are ranked on, the lead's first.
@@ -419,11 +487,14 @@ impl Plan {
         }
     }
 
-    /// The variants this plan plays: the base, and both ends of the weakest input.
+    /// The variants this plan plays: the base, and both ends of the weakest input. Under
+    /// a future, the base alone.
     pub fn variants(&self) -> Vec<Variant> {
         match self.weakest {
-            Some(_) => vec![Variant::Base, Variant::WeakestLow, Variant::WeakestHigh],
-            None => vec![Variant::Base],
+            Some(_) if self.future.is_none() => {
+                vec![Variant::Base, Variant::WeakestLow, Variant::WeakestHigh]
+            }
+            _ => vec![Variant::Base],
         }
     }
 

@@ -177,4 +177,14 @@ The behavior’s `measure` names its estimate on the card, in Compare and in the
 
 The sample intake starts at 2.5–7.5 hours with a best estimate of four. Intake pads each end by 10% of the width. This gives the same 2–8 bounds as the pack’s initial assumptions. Correcting the best estimate moves the simulated center. The spread still comes from the behavior file. Changing that spread requires an updated pack and replay.
 
+A pack can also name up to three futures for a kind, each in its own file in `futures/`. A future lists up to four changes the pack already allows. Each change sets an input a behavior declares `settable`, or puts a declared event on the clock. Rehearsal leaves out a future that names anything else and says why under **Other futures** in Compare. An optional `sign` names a trigger about the same kind. When that trigger raises a decision, Today says which future it points to.
+
+```yaml
+future: fieldsite/storm
+for: fieldsite/station
+about: A storm keeps the operator checking the signal
+changes:
+  - inject: {event: fieldsite/question, after: 2h}
+```
+
 Update the [invented events and expected readings](../integrations/examples/fieldsite/fixtures/) and regenerate the expected run using the kernel’s `run_set` and `log_bytes`. The [fixture builder in the forms tests](../crates/forms/tests/pack.rs) shows how to compute the log for a chosen pack. Check that **World → Model settings → Packs** shows **Runs**, meaning the seeded run reproduced and the fixture checks passed. A real installation needs its own evidence before it earns a measured track record.

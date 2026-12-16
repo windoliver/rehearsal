@@ -192,6 +192,9 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             let gate = fidelity.decide(&status.person, None, now)?;
             health.push(json!({"name":status.person,"replies":gate.status.replies,"why":gate.why()}));
         }
+        // The futures a trigger is an early sign of (issue 258), read once a card was
+        // raised by a trigger: a decision you described is a sign of none.
+        let mut futures = None;
         // A situation can surface before the memory job has stored its episode.
         // Use only visible observed text for that fallback, never a method document.
         let mut observed = None;
@@ -225,10 +228,19 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
                     verdict = Some(situations::Verdict::NoPick { why });
                 }
             }
+            let signs = if sit.trigger == triggers::DESCRIBED {
+                Vec::new()
+            } else {
+                if futures.is_none() {
+                    futures = Some(crate::futures::named(s)?.0);
+                }
+                crate::futures::signs(futures.as_deref().unwrap_or_default(), &w, sit)
+            };
             cards.push(json!({"id":sit.id,"text":sit.text,"subject":sit.subject,
                 "canRehearse":is_person(&w,&sit.subject),
                 "deadline":sit.deadline,"trigger":sit.trigger,"quote":quote,"citation":citation,"record":sit.raised_by,
-                "choices":sit.choices,"verdict":verdict,"note":sit.note,"asked":sit.asked}));
+                "choices":sit.choices,"verdict":verdict,"note":sit.note,"asked":sit.asked,
+                "signs":signs}));
         }
         let titles = all.iter().map(|s| (s.id.as_str(), s.text.as_str())).collect::<std::collections::BTreeMap<_, _>>();
         let ledger = Ledger::read(db, now)?;

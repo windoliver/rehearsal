@@ -111,7 +111,7 @@ async function capture(page: Page, name: string) {
       await expect(page.locator(".tl .glyph").last()).toBeVisible();
       await expect(page.locator('[data-panel="runs.tree"]')).not.toContainText("people/replied");
     }
-    if (width === 390 && ["today", "compare", "taken", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft", "guess", "guesses"].includes(name)) await shot("phone");
+    if (width === 390 && ["today", "compare", "taken", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft", "guess", "guesses", "future-named", "future-played", "future-sign"].includes(name)) await shot("phone");
   }
   await page.setViewportSize(desktop);
 }
@@ -402,6 +402,53 @@ test("with the Ledger's switch on, Compare asks your guess before it shows any s
   expect(again.status()).toBe(409);
   await page.reload();
   await expect(outcomes).toContainText("Likely · 70%");
+});
+
+// Issue 258: a future you name in Compare is played only when you ask, gets one row
+// that says whether the lead holds, and its early sign shows on Today.
+test("a future named in Compare is played when asked and its early sign shows on Today", async ({ page, change }) => {
+  await button(page, "Describe a situation").click();
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Sort it").click();
+  await button(page, "Confirm and save").click();
+  await link(page, "Compare choices").first().click();
+  await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
+  const futures = page.locator('[data-panel="compare.futures"]');
+  await expect(futures).toContainText("No future is named for this kind yet.");
+  await expect(futures).toContainText("played only when you ask");
+  await futures.getByText("Name a future", { exact: true }).click();
+  const form = page.getByRole("form", { name: "Name a future" });
+  await form.getByLabel("What is different?").fill("Ann is away all week");
+  const pick = form.getByLabel("Change 1");
+  const chance = await pick.locator("option", { hasText: "answered with the chance you state" }).getAttribute("value");
+  await pick.selectOption(chance!);
+  await expect(form.getByLabel("To", { exact: true })).toHaveAttribute("placeholder", "Now 0.5");
+  await form.getByLabel("To", { exact: true }).fill("0");
+  await form.getByLabel(/Early sign/).selectOption({ label: "A request is waiting for your reply." });
+  await capture(page, "future-named");
+  await button(page, "Save future").click();
+  const line = futures.locator(".future-line");
+  await expect(line).toHaveCount(1);
+  await expect(line).toContainText("Ann is away all week");
+  await expect(line).toContainText("Yours");
+  await expect(line).toContainText("Sets chance to 0");
+  await expect(line).toContainText("Early sign · A request is waiting for your reply.");
+  // Saved, not played: nothing runs until you ask.
+  await expect(line.getByRole("status")).toHaveText("Not played yet");
+  await button(page, "Play under this future").click();
+  await expect(line.getByRole("status")).toHaveText(/^(The lead holds|The lead changes to|No single choice leads)/, {
+    timeout: 180000,
+  });
+  await expect(line).toContainText("each a share of 40 runs");
+  await expect(button(page, "Play under this future")).toHaveCount(0);
+  await capture(page, "future-played");
+  // Ann's ask by mail fires the unanswered-ask trigger, which this future names.
+  await change("ask");
+  await link(page, "Today").first().click();
+  const raised = page.getByRole("article").filter({ hasText: "An early sign of" });
+  await expect(raised).toHaveCount(1, { timeout: 30000 });
+  await expect(raised).toContainText("An early sign of “Ann is away all week”");
+  await capture(page, "future-sign");
 });
 test("World reviews recalled statements as drafts before use", async ({ page, change }) => {
   void change;
