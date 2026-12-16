@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use anyhow::{Context, Result, bail, ensure};
 use intake::Intake;
-use kernel::nouns::{BeliefState, Event, Time};
+use kernel::nouns::{BeliefState, Event, RelationTypeId, Time};
 use memory::{BeliefOrigin, BeliefView, Memory};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -330,6 +330,9 @@ pub struct Tie {
     pub records: usize,
     /// What other records of the two both hold.
     pub common: Option<Common>,
+    /// The relation type of a link a pack declares and the store holds.
+    #[serde(skip)]
+    pub relation_type: Option<RelationTypeId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -438,6 +441,37 @@ pub fn answer(
         }
     };
     Ok(json!(answer))
+}
+
+/// The confirmed links of one entity, as `links` with `known` confirmed lists them at
+/// this door: the first `limit`, with every one counted. `None` when the entity stays on
+/// this machine and this door may not name it, where `answer` gives only an address.
+pub fn confirmed_links(
+    s: &Shared,
+    i: &Intake<'_>,
+    model: &Model<'_>,
+    id: &str,
+    limit: usize,
+    door: Door,
+) -> Result<Option<Answer>> {
+    let ask: Ask = serde_json::from_value(json!({"entity":id,"known":"confirmed","limit":limit}))?;
+    let asked = Asked {
+        s,
+        i,
+        nodes: model.map.nodes.iter().map(|n| (n.id.as_str(), n)).collect(),
+        model,
+        question: Question::Links,
+        ask: &ask,
+        door,
+    };
+    if asked.kept(id) {
+        return Ok(None);
+    }
+    Ok(Some(if asked.nodes.contains_key(id) {
+        asked.links(id)
+    } else {
+        asked.blank(String::new(), None, None)
+    }))
 }
 
 struct Asked<'m, 'a> {
@@ -970,6 +1004,7 @@ impl<'m> Asked<'m, '_> {
                 since: l.since,
                 records: l.records,
                 common: l.common,
+                relation_type: l.relation_type,
             }
         };
         out.links = links.into_iter().map(tie).collect();
@@ -1002,6 +1037,7 @@ impl<'m> Asked<'m, '_> {
             since: l.since.clone(),
             records: l.records,
             common: l.common.clone(),
+            relation_type: l.relation_type.clone(),
         };
         out.paths = open
             .into_iter()

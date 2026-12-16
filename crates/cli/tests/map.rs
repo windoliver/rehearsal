@@ -1138,3 +1138,133 @@ fn a_question_only_reads() {
         assert_eq!(before.get(name).unwrap_or(&0), n, "{name}");
     }
 }
+
+/// Issue 256: Compare lists who else a decision touches, the confirmed links of its
+/// subject. Dan has two, one each way. A draft is not one of them. Noor is kept on this
+/// machine: the screen names her, and the terminal and the agent tool count her only, as
+/// `map links` does.
+#[test]
+fn compare_lists_the_confirmed_links_of_its_subject_and_keeps_what_the_map_keeps() {
+    let w = World::new();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = w.http("POST", path, Some(&body));
+        assert_eq!(code, 200, "{path} {body} → {reply}");
+        reply
+    };
+    let draft = |from: &str| {
+        post(
+            "/intake",
+            json!({"action":"draft","input":{"mode":"link","name":"asks for","from":from,
+                "to":"dan","sentence":"An invented tie.","answers":["up","weak"]}}),
+        )["id"]
+            .clone()
+    };
+    let confirm = |id: Value| post("/intake", json!({"action":"confirm","id":id}));
+    let asked = json!({"text":"Ask Dan about the order date?","about":"dan","wait_ms":0});
+    let id = post("/recommend", asked)["described"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let touches = |path: String| {
+        let (code, v) = w.http("GET", &path, None);
+        assert_eq!(code, 200, "{v}");
+        v
+    };
+    let screen = || touches(format!("/view/compare/{id}/touches"));
+    let agent = || touches(format!("/situations/{id}/touches"));
+    // Each row as its ends, its label and whether the run plays it, in a fixed order.
+    let rows = |v: &Value| {
+        let mut rows: Vec<(String, String, String, bool)> = v["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                let text = |v: &Value| v.as_str().unwrap().to_owned();
+                let ends = (text(&l["from"]["name"]), text(&l["to"]["name"]));
+                (ends.0, ends.1, text(&l["label"]), l["played"] == true)
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let row = |from: &str, to: &str, label: &str| (from.into(), to.into(), label.into(), false);
+    let two = vec![
+        row("Dan Ortiz", "Kestrel Paper", "buys from · up weak"),
+        row("Maya Lin", "Dan Ortiz", "works with · up medium"),
+    ];
+    let v = screen();
+    assert_eq!(rows(&v), two, "{v}");
+    assert_eq!((&v["matched"], &v["withheld"]), (&json!(2), &json!(0)));
+    // A draft waits for you, and Dan and Pia only share records: neither is listed.
+    let pia = draft("pia");
+    assert_eq!(rows(&screen()), two);
+    assert_eq!(rows(&agent()), two);
+
+    // Noor's records stay here. The screen names her. The other doors count her.
+    confirm(draft("noor"));
+    let noor = row("Noor Aziz", "Dan Ortiz", "asks for · up weak");
+    let v = screen();
+    assert_eq!(rows(&v), [two.clone(), vec![noor]].concat(), "{v}");
+    let v = agent();
+    assert_eq!(rows(&v), two, "{v}");
+    assert_eq!((&v["matched"], &v["withheld"]), (&json!(3), &json!(1)));
+    assert!(!v.to_string().contains("Noor"), "{v}");
+    // The agent tool carries the same rows on the situation's card.
+    let listed = w.tool("list_situations", &json!({}));
+    let card = listed["structuredContent"]["situations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(card["touches"], v, "{card}");
+    // The terminal prints them under the situation.
+    let block = |out: &Output| {
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout.clone()).unwrap();
+        let block = text.split("\n\n").find(|b| b.starts_with(&id)).unwrap();
+        block.to_owned()
+    };
+    let printed = block(&w.cli(&["recommend", "--wait", "0"]));
+    for line in [
+        "  Who else this touches:\n",
+        "    Maya Lin → Dan Ortiz · works with · up medium · not modelled\n",
+        "    Dan Ortiz → Kestrel Paper · buys from · up weak · not modelled\n",
+    ] {
+        assert!(printed.contains(line), "{line}: {printed}");
+    }
+    assert!(
+        printed.contains("    1 kept on this machine, not shown here."),
+        "{printed}"
+    );
+    assert!(!printed.contains("Noor"), "{printed}");
+
+    // Up to five rows. Every confirmed link is counted.
+    confirm(pia);
+    confirm(draft("rowan-1"));
+    confirm(draft("rowan-2"));
+    let v = screen();
+    assert_eq!(v["links"].as_array().unwrap().len(), 5, "{v}");
+    assert_eq!((&v["matched"], &v["withheld"]), (&json!(6), &json!(0)));
+    let v = agent();
+    assert_eq!(v["links"].as_array().unwrap().len(), 5, "{v}");
+    assert_eq!((&v["matched"], &v["withheld"]), (&json!(6), &json!(1)));
+
+    // With every source kept here, Dan is too: the other doors name and count nothing.
+    fs::write(
+        w.root.join("settings.toml"),
+        "[endpoints]\ndefault = \"local\"\nwork = \"local\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        agent(),
+        json!({"kept":true,"matched":0,"withheld":0,"links":[]})
+    );
+    assert_eq!(screen()["matched"], 6);
+    let printed = block(&w.cli(&["recommend", "--wait", "0"]));
+    assert!(
+        printed.contains("  Who else this touches: kept on this machine, not shown here."),
+        "{printed}"
+    );
+}
