@@ -5,6 +5,7 @@ import { Thinking } from "./Thinking";
 import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
+import { spotUrl } from "../MapLevels";
 import { useRef, useState } from "react";
 import { Frame } from "../../app/App";
 import { Head, SettingsLinks } from "../../app/common";
@@ -240,8 +241,11 @@ function before(m: Meeting) {
     ...(m.to_raise.length ? [`To raise here: ${m.to_raise.map((r) => `"${r.text}"`).join("; ")}.`] : []),
   ].join(" ");
 }
-/** Open items, and under "You owe" the coding-agent sessions waiting for your answer:
- * each by its name, its question and how long it has waited. */
+/** Each open ask in either direction. The name of someone you confirmed opens their card
+ * at that ask, and an ask you owe a person can be rehearsed (issue 270). Nothing is ticked
+ * here: an ask closes when a record answers it. Under "You owe" come the coding-agent
+ * sessions waiting for your answer: each by its name, its question and how long it has
+ * waited. */
 export function Items({ items, subjects, incoming = false, waiting = [] }: {
   items: Item[];
   subjects: TodayData["starters"]["subjects"];
@@ -253,18 +257,24 @@ export function Items({ items, subjects, incoming = false, waiting = [] }: {
     <p className="src">Nothing open.</p>
   ) : (
     <ul className="learn">
-      {items.map((i) => (
-        <li key={i.id}>
-          <b>
-            {party(incoming ? i.owner : i.to)} · {i.what}
-          </b>
-          {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
-          <span>
-            {due(i) ?? (i.review_at ? "Review " + date(i.review_at) : "No date")}
-            {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
-          </span>
-        </li>
-      ))}
+      {items.map((i) => {
+        const them = incoming ? i.owner : i.to;
+        const known = them.entity ? subjects[them.entity] : undefined;
+        const person = known?.kind.split("/").pop() === "person";
+        return (
+          <li key={i.id}>
+            <b>
+              {known ? <Link href={spotUrl("", { focus: them.entity, open: true, item: i.id })}>{party(them)}</Link> : party(them)} · {i.what}
+            </b>
+            {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
+            <span>
+              {due(i) ?? (i.review_at ? "Review " + date(i.review_at) : "No date")}
+              {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
+              {!incoming && person && <> · <Link href={"/chat/" + key(them.entity!) + "?ask=" + key(i.id)}>Rehearse a reply</Link></>}
+            </span>
+          </li>
+        );
+      })}
       {waiting.map((w) => (
         <li key={w.record}>
           <b>{w.name}</b>

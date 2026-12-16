@@ -220,6 +220,39 @@ test("a session waiting for your answer is listed under You owe", () => {
   expect(renderToStaticMarkup(<Items items={[]} subjects={{}} />)).toContain("Nothing open.");
 });
 
+// #266. Compare named the pack's choices and question, not the ones you wrote.
+test("Compare heads each choice with your words, and puts your question first when a rule answers it", () => {
+  const lead = "people/replies_within-v1";
+  const choice = (id: string) => ({
+    choice: id,
+    lead: { share: 0.5, low: 0.4, high: 0.6 },
+    questions: [{ template: lead, shares: { yes: 0.5, no: 0.5 }, not_yet: 0, void: 0 }],
+    failed: 0,
+    asked: 40,
+    done: 40,
+    seeds_done: [1],
+    paths: { groups: [] },
+  });
+  const v = {
+    choices: [
+      { choice: "people/person_send_now", about: "send them the message now", said: "Ask today" },
+      { choice: "people/person_do_nothing", about: "do nothing", said: "Wait" },
+      { choice: "people/person_ask_them", about: "ask them what they think before deciding" },
+    ],
+    questionText: { [lead]: "do they reply within two days?" },
+    predict: { text: "Will Dan answer within two days?", answered_by: lead },
+    shown: {
+      choices: ["people/person_send_now", "people/person_do_nothing", "people/person_ask_them"].map(choice),
+      lead: { question: lead, outcome: "yes" },
+      unread: [],
+    },
+  } as unknown as Comparison;
+  const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const [head, body] = renderToStaticMarkup(<Outcomes v={v} />).split("</thead>");
+  expect(text(head)).toMatch(/Ask today .*Wait .*Ask them what they think before deciding/);
+  expect(text(body.split("</tr>")[0])).toMatch(/^ ?Will Dan answer within two days\? Answered as “Do they reply within two days\?” · Yes/);
+});
+
 // #259. One result says almost nothing about a lesson.
 test("a lesson with fewer than ten scored uses shows its counts with too few to judge", () => {
   const lesson = { text: "When Maya is asked on a Friday, expect the reply on Monday.", origin: "ledger", retired: false };
