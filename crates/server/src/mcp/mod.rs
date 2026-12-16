@@ -43,6 +43,7 @@ async fn gated<V: Wire + 'static>(s: Shared, job: String, run: Option<(String, u
         let progress = json!({
             "job":job, "state":shown.state, "partial":shown.partial
         });
+        let whole = run.is_none();
         let data = match run {
             Some((sit, seed)) => {
                 crate::decision::runs::simulation::<V>(&s, &sit, seed, Some(&job))?
@@ -69,6 +70,10 @@ async fn gated<V: Wire + 'static>(s: Shared, job: String, run: Option<(String, u
             let mut withheld = progress;
             withheld["withheld"] = json!(why);
             return Ok(withheld);
+        }
+        // #257: the shares wait for your own guess, as on Compare.
+        if whole && let Some(held) = crate::guesses::result(&s, &shown)? {
+            return Ok(held);
         }
         Ok(data)
     })

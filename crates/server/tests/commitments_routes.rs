@@ -260,8 +260,8 @@ fn a_folder_that_never_held_an_item_lists_none_and_makes_no_tables() {
     let file = running.info().clone();
     assert_eq!(
         items(&file),
-        json!({"you_owe": [], "owed_to_you": [], "maybe": [], "sources": [],
-            "unconfirmed_people": 0,
+        json!({"you_owe": [], "waiting_sessions": [], "owed_to_you": [], "maybe": [],
+            "sources": [], "unconfirmed_people": 0,
             "withheld": {"you_owe": 0, "owed_to_you": 0, "maybe": 0},
             "address": format!("http://127.0.0.1:{}/today", file.port)})
     );

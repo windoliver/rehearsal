@@ -3,19 +3,17 @@
 //! work source, so it starts off and stores nothing until you turn it on. A single
 //! transcript can also be added as a file. Either way, ingest masks the credentials in
 //! what is kept (sentence 5, #129). Every transcript is invented. Issue #236: a question
-//! you turn away after it was read is no longer one the session waits on.
+//! you turn away after it was read is no longer one the session waits on. Issue #274: a
+//! session whose last turn is the agent's question is listed under "You owe" until you
+//! answer it there, and of the agent's words only that question is kept.
 
 mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use advisor::delivery::{Note, Notify};
-use kernel::nouns::Time;
-use schedule::JobContext;
 use serde_json::{Value, json};
 use server::ServerFile;
-use store::Db;
 use support::*;
 
 const KITE: &str = "/home/sam/projects/kite";
@@ -100,7 +98,7 @@ fn a_sessions_source_starts_off_and_then_reads_only_the_project_folder_you_chose
     assert_eq!(report["off"], json!(["kite-sessions"]), "{report}");
     assert_eq!(report["sources"], json!([]));
 
-    // On: what you typed and each closing message of the kite sessions, nothing else.
+    // On: what you typed in the kite sessions, and the one question a session waits on.
     let (code, _) = send(
         &file,
         "POST",
@@ -111,8 +109,8 @@ fn a_sessions_source_starts_off_and_then_reads_only_the_project_folder_you_chose
     let (code, report) = send(&file, "POST", "/sync", &json!({}));
     assert_eq!(code, 200, "{report}");
     assert_eq!(
-        report["sources"][0]["counts"]["added"], 10,
-        "six from Claude Code, four from Codex: {report}"
+        report["sources"][0]["counts"]["added"], 6,
+        "four from Claude Code, two from Codex: {report}"
     );
     let (code, report) = send(&file, "POST", "/sync", &json!({}));
     assert_eq!(code, 200, "{report}");
@@ -192,7 +190,7 @@ fn one_transcript_can_be_added_as_a_file() {
                 "source": "sessions", "me": ["sam@example.com"]}),
     );
     assert_eq!(code, 200, "{added}");
-    assert_eq!(added["counts"]["added"], 4, "{added}");
+    assert_eq!(added["counts"]["added"], 2, "what you typed: {added}");
     assert!(
         !holds(&root.join("blobs"), "never imported"),
         "the transcript is not kept whole: it holds tool calls and their output"
@@ -220,41 +218,110 @@ fn holds(dir: &Path, text: &str) -> bool {
     })
 }
 
-/// Shows nothing.
-#[derive(Default)]
-struct Quiet;
-
-impl Notify for Quiet {
-    fn send(&self, _: &Note) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// The session check-ins after the scheduled delivery job runs at `now`: state and note.
-fn checked(root: &Path, file: &ServerFile, now: Time) -> Vec<(String, String)> {
-    let db = Db::open(root).unwrap();
-    let deliver = server::delivery::jobs::<Quiet>().jobs.remove(0);
-    (deliver.run)(&JobContext::new(&db, now)).unwrap();
-    let (code, all) = send(file, "GET", "/checkins", &Value::Null);
-    assert_eq!(code, 200, "{all}");
-    all["check_ins"]
+/// The sessions `GET /items` lists as waiting for your answer: name, question and when it
+/// was asked.
+fn waiting(file: &ServerFile) -> Vec<(String, String, String)> {
+    let (code, lists) = send(file, "GET", "/items", &Value::Null);
+    assert_eq!(code, 200, "{lists}");
+    lists["waiting_sessions"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|c| c["kind"] == "session")
-        .map(|c| {
-            let word = |name: &str| c[name].as_str().unwrap_or_default().to_owned();
-            (word("state"), word("note"))
+        .map(|w| {
+            let word = |name: &str| w[name].as_str().unwrap_or_default().to_owned();
+            (word("name"), word("question"), word("asked_at"))
         })
         .collect()
 }
 
-/// Issue #236, sentences 1 and 2: the source reads a question while it is pending. Turned
-/// away before a check-in is raised, it raises none; turned away after, it closes the one it
-/// raised.
+/// Issue #274, sentences 2 and 4: of two sessions, the one whose last turn is the agent's
+/// question is listed, with the session's title, the question and when it asked; the one
+/// that ends on your answer is not. A key inside the question is masked. Your answer in the
+/// session ends it.
+#[test]
+fn a_session_ending_on_its_question_is_listed_under_you_owe_until_you_answer() {
+    let root = folder("sessions-you-owe");
+    // The source goes to your work endpoint, a hosted one, so `/items` lists its sessions,
+    // not only a count (issue 263).
+    server::settings::set(&root, "endpoints.work", "hosted").unwrap();
+    let home = home(&root);
+    let log = home.join(".claude/projects/-home-sam-projects-kite/c1a0.jsonl");
+    let key = "sk-ant-api03-INVENTEDinventedINVENTED0000000001";
+    let asking = fs::read_to_string(&log).unwrap().replace(
+        "Should I deploy it to staging now, or wait for Maya's review?",
+        &format!("Should I put {key} in the staging config?"),
+    );
+    fs::write(&log, &asking).unwrap();
+    let running = start_with(
+        &root,
+        vec![
+            server::live::routes(),
+            server::ingest_routes::routes::<server::live::Live>(),
+            server::commitments_routes::routes(),
+        ],
+        vec![],
+    );
+    let file = running.info().clone();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = send(&file, "POST", path, &body);
+        assert_eq!(code, 200, "{path}: {reply}");
+    };
+    post(
+        "/live/connect",
+        json!({
+            "source": "kite-sessions",
+            "config": {"kind": "agent_sessions", "account": "sam@example.com",
+                       "container": KITE, "address": home.display().to_string()},
+            "work": false, "sensitive": false, "on": "all", "value": "", "endpoint": "work",
+        }),
+    );
+    assert!(waiting(&file).is_empty(), "nothing is read while it is off");
+    post(
+        "/scope",
+        json!({"action": "enable", "source": "kite-sessions"}),
+    );
+    post("/sync", json!({}));
+
+    let listed = waiting(&file);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let (name, question, asked_at) = &listed[0];
+    assert_eq!(name, "Claude Code session “Kite launch page” in kite");
+    assert_eq!(
+        question,
+        &format!(
+            "Should I put {} in the staging config?",
+            ingest::credentials::MARKER
+        ),
+        "the key in the question is masked"
+    );
+    assert_eq!(asked_at, "2026-12-08T10:20:00Z");
+    let kept = texts(&root);
+    assert!(!kept.contains(key), "nowhere is the key kept");
+    assert!(
+        !kept.contains("Signups now go to the mail list"),
+        "nor the rest of the agent's closing message"
+    );
+
+    // You answer in the session.
+    let answer = json!({
+        "type": "user", "uuid": "u11", "timestamp": "2026-12-08T11:00:00.000Z",
+        "sessionId": "5f0c1d2e-0000-4000-8000-00000000c1a0", "cwd": KITE,
+        "isSidechain": false, "origin": {"kind": "human"},
+        "message": {"role": "user", "content": "Leave it out of the config."}
+    });
+    fs::write(&log, format!("{asking}{answer}\n")).unwrap();
+    post("/sync", json!({}));
+    assert!(waiting(&file).is_empty(), "{:?}", waiting(&file));
+}
+
+/// Issue #236, sentences 1 and 2: the source reads a question while it is pending, and the
+/// session is listed as waiting for your answer (#274). Turned away, it is no longer.
 #[test]
 fn a_question_turned_away_after_it_was_read_is_no_longer_waited_on() {
     let root = folder("sessions-turned-away");
+    // The source goes to your work endpoint, a hosted one, so `/items` lists its sessions,
+    // not only a count (issue 263).
+    server::settings::set(&root, "endpoints.work", "hosted").unwrap();
     let home = root.join("home");
     let kite = home.join(".claude/projects/-home-sam-projects-kite");
     fs::create_dir_all(&kite).unwrap();
@@ -287,14 +354,15 @@ fn a_question_turned_away_after_it_was_read_is_no_longer_waited_on() {
     write("c1a5", "");
     write("c1a6", "");
 
-    let clock = clock();
-    clock.set(t("2026-12-10T10:06:00Z"));
-    let running = start(options(&root, &clock).routes(vec![
-        server::core_routes(),
-        server::live::routes(),
-        server::ingest_routes::routes::<server::live::Live>(),
-        server::delivery::routes(),
-    ]));
+    let running = start_with(
+        &root,
+        vec![
+            server::live::routes(),
+            server::ingest_routes::routes::<server::live::Live>(),
+            server::commitments_routes::routes(),
+        ],
+        vec![],
+    );
     let file = running.info().clone();
     let post = |path: &str, body: Value| {
         let (code, reply) = send(&file, "POST", path, &body);
@@ -307,7 +375,7 @@ fn a_question_turned_away_after_it_was_read_is_no_longer_waited_on() {
             "source": "kite-sessions",
             "config": {"kind": "agent_sessions", "account": "sam@example.com",
                        "container": KITE, "address": home.display().to_string()},
-            "work": false, "sensitive": false, "on": "all", "value": "", "endpoint": "local",
+            "work": false, "sensitive": false, "on": "all", "value": "", "endpoint": "work",
         }),
     );
     post(
@@ -315,22 +383,22 @@ fn a_question_turned_away_after_it_was_read_is_no_longer_waited_on() {
         json!({"action": "enable", "source": "kite-sessions"}),
     );
     post("/sync", json!({}));
+    let asked = "Where should sign-ups go? Pick a colour for the button".to_owned();
+    let questions = || -> Vec<String> { waiting(&file).into_iter().map(|(_, q, _)| q).collect() };
+    assert_eq!(questions(), vec![asked.clone(), asked.clone()]);
 
-    // One is turned away before the next pass: only the other raises a check-in.
+    // One is turned away: only the other waits.
     write("c1a6", &turned_away("2026-12-10T10:10:00.000Z"));
-    clock.set(t("2026-12-10T10:11:00Z"));
     post("/sync", json!({}));
+    let listed = waiting(&file);
+    assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(
-        checked(&root, &file, t("2026-12-10T11:10:00Z")),
-        vec![("open".to_owned(), String::new())]
+        listed[0].2, "2026-12-10T10:05:00Z",
+        "the one asked on the day"
     );
 
-    // The other is turned away once its check-in is open: that closes it.
+    // The other is turned away too.
     write("c1a5", &turned_away("2026-12-10T11:20:00.000Z"));
-    clock.set(t("2026-12-10T11:21:00Z"));
     post("/sync", json!({}));
-    assert_eq!(
-        checked(&root, &file, t("2026-12-10T11:25:00Z")),
-        vec![("closed".to_owned(), "closed by itself".to_owned())]
-    );
+    assert!(questions().is_empty(), "{:?}", questions());
 }

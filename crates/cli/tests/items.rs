@@ -1,7 +1,8 @@
 //! End to end, with the real `rehearsal` binary: `items` lists what you owe, what is owed
 //! to you and the "maybe" list, and `items confirm`, `correct` and `dismiss` answer them,
 //! through the server it starts (package 4.4, Builds 3, 8 and 11); and the items section
-//! of `context`, read through the slot 3.4 renders (Build 12).
+//! of `context`, read through the slot 3.4 renders (Build 12). A coding-agent session
+//! waiting for your answer is listed under "You owe" too (#274).
 //!
 //! The test runs on its own data folder and stops its server through `rehearsal down`,
 //! even when it fails. Every name and text here is invented.
@@ -162,6 +163,81 @@ fn promised_by(root: &Path, due: Option<&str>) -> (String, String) {
         );
     }
     (ids[0].clone(), ids[1].clone())
+}
+
+/// Issue #274, sentence 2: a folder that holds no item, and a Claude Code session whose last
+/// turn is its question to you. `items` lists the session under "You owe": its name, how
+/// long it has waited, and the question.
+#[test]
+fn a_session_waiting_for_your_answer_is_listed_under_you_owe() {
+    let folder = Folder(scratch("items-session"));
+    let root = folder.0.clone();
+    let db = Db::create(&root).unwrap();
+    let log = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sources/tests/fixtures/sessions/claude-code.jsonl");
+    let events = sources::files::FileSource::new(
+        kernel::nouns::SourceId::new("sessions"),
+        log,
+        sources::files::Format::AgentSession,
+        now(),
+    )
+    .with_options(sources::files::Options {
+        me: vec![YOU.into()],
+        ..sources::files::Options::default()
+    })
+    .import()
+    .unwrap_or_else(|r| panic!("{r}"))
+    .events;
+    let at = now();
+    let rows: Vec<Row> = events
+        .into_iter()
+        .map(|e| {
+            Row::Event(Event {
+                recorded_at: at,
+                ..e
+            })
+        })
+        .collect();
+    db.append(LogId::Observed, at, &rows, None).unwrap();
+    drop(db);
+
+    // Issue 263: while the session's source is kept on this machine, the terminal counts
+    // the session and gives the screen's address, without its question.
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains("You owe (0)\n  1 more kept on this machine, not shown here.\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Open them on this machine: http://127.0.0.1:"),
+        "{out}"
+    );
+    assert!(!out.contains("staging"), "{out}");
+    // Every source goes to a hosted model, so the terminal shows the session.
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
+
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(out.contains("You owe (1)"), "{out}");
+    assert!(
+        out.contains("  Claude Code session “Kite launch page” in kite, asked "),
+        "{out}"
+    );
+    assert!(out.contains(" days ago\n"), "{out}");
+    assert!(
+        out.contains("      \"Should I deploy it to staging now, or wait for Maya's review?\""),
+        "{out}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
+    assert_eq!(json["you_owe"], json!([]), "no item is stored for it");
+    assert_eq!(
+        json["waiting_sessions"][0]["asked_at"],
+        "2026-12-08T10:20:00Z"
+    );
 }
 
 /// Issue #264: a date read from an ask's text says so where `items` prints it.

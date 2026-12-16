@@ -10,7 +10,7 @@ import { useRef, useState } from "react";
 import { Frame } from "../../app/App";
 import { Head, SettingsLinks } from "../../app/common";
 import { Link } from "../../app/Link";
-import { date, day } from "../../time";
+import { ago, date, day } from "../../time";
 import { Card } from "../../parts/Panel";
 import { CountedList } from "../../parts/CountedList";
 import { AgentRequest } from "../../parts/AgentRequest";
@@ -65,6 +65,9 @@ type Item = {
   unnamed_speaker: boolean;
   source: string;
 };
+/** A coding-agent session whose last turn is its question to you (issue 274): listed under
+ * "You owe" until you answer in the session. */
+type WaitingSession = { record: string; thread: string; name: string; question: string; asked_at: string };
 type Nudge = { eligible: boolean; of: string; kind: string; due: string };
 type ReviewLine = { subject: string; question: string; said: string; found?: string };
 type Promised = { what: string; due?: string };
@@ -124,7 +127,7 @@ export type TodayData = Base & {
     next_batch?: string;
     review_at?: string;
   };
-  items: { you_owe: Item[]; owed_to_you: Item[]; maybe: Item[] };
+  items: { you_owe: Item[]; waiting_sessions?: WaitingSession[]; owed_to_you: Item[]; maybe: Item[] };
   triggers: { trigger: string; mode: string; note?: string; of: number; dismissed: number }[];
   health: { name: string; replies: number; why: string }[];
   scored: number;
@@ -240,14 +243,17 @@ function before(m: Meeting) {
 }
 /** Each open ask in either direction. The name of someone you confirmed opens their card
  * at that ask, and an ask you owe a person can be rehearsed (issue 270). Nothing is ticked
- * here: an ask closes when a record answers it. */
-function Items({ items, subjects, incoming = false }: {
+ * here: an ask closes when a record answers it. Under "You owe" come the coding-agent
+ * sessions waiting for your answer: each by its name, its question and how long it has
+ * waited. */
+export function Items({ items, subjects, incoming = false, waiting = [] }: {
   items: Item[];
   subjects: TodayData["starters"]["subjects"];
   incoming?: boolean;
+  waiting?: WaitingSession[];
 }) {
   const party = (p: Party) => (p.entity && subjects[p.entity]?.name) || p.handle || p.label || p.entity || "You";
-  return !items.length ? (
+  return !items.length && !waiting.length ? (
     <p className="src">Nothing open.</p>
   ) : (
     <ul className="learn">
@@ -269,6 +275,13 @@ function Items({ items, subjects, incoming = false }: {
           </li>
         );
       })}
+      {waiting.map((w) => (
+        <li key={w.record}>
+          <b>{w.name}</b>
+          <q className="ev">{w.question}</q>
+          <span>Asked {ago(w.asked_at)}</span>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -344,7 +357,7 @@ export function LiveToday() {
   const missed = board?.missed ?? [];
   const held = v?.cards.filter((c) => c.verdict?.shown === "held_back") ?? [];
   const cards = v?.cards.filter((c) => !held.includes(c) && ![...later, ...missed, ...grouped].some((n) => n.of === c.id)) ?? [];
-  const items = v ? v.items.you_owe.length + v.items.owed_to_you.length : 0;
+  const items = v ? v.items.you_owe.length + (v.items.waiting_sessions?.length ?? 0) + v.items.owed_to_you.length : 0;
   const capture = v && {
     box,
     set: setBox,
@@ -549,7 +562,7 @@ export function LiveToday() {
               <div id="my-actions" className="ai2">
                 <div>
                   <h3 className="ai-h">You owe</h3>
-                  <Items items={v.items.you_owe} subjects={v.starters.subjects} />
+                  <Items items={v.items.you_owe} subjects={v.starters.subjects} waiting={v.items.waiting_sessions} />
                 </div>
                 <div>
                   <h3 className="ai-h">Owed to you</h3>

@@ -2,6 +2,8 @@
 # you set with it, and a day on it has not gone under your floor. It raises a situation
 # with cutting back, asking first and doing nothing among the choices (§02 "Proactive by
 # default"). Its balance 35 days on is a number: shown as a spread of runs, not committed.
+# The decision is due in two days, as is one you describe about an account, though its
+# questions look 35 and 90 days on.
 trigger: money/running_low-v1
 about: money/account
 text: The bank flagged a low balance. No drop below your floor has been reported.
@@ -12,3 +14,4 @@ raises: situation
 opens:
   questions: [money/under_floor_by-v1, money/balance_on-v1]
   choices: [money/cut_back, money/ask_first, money/wait]
+decide_within: 2d

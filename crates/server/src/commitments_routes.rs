@@ -86,22 +86,24 @@ async fn list(State(shared): State<Shared>) -> Response {
         let db = shared.db();
         let unconfirmed = crate::intake_routes::unconfirmed_people(shared, None)
             .map_err(|e| refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-        let mut lists = Lists {
-            you_owe: Vec::new(),
-            owed_to_you: Vec::new(),
-            maybe: Vec::new(),
-            sources: Vec::new(),
-        };
-        let mut withheld = [0; 3];
-        // A data folder that never held an item has no tables, and a read makes none.
-        if commitments::present(db).map_err(error)? {
+        let mut lists = if commitments::present(db).map_err(error)? {
             let hours = crate::wire::yours(&shared.settings());
-            lists = Commitments::open(db)
+            Commitments::open(db)
                 .and_then(|c| c.lists(&hours, shared.now()))
-                .map_err(error)?;
-            withheld = hold_back(shared, &mut lists)
-                .map_err(|e| refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-        }
+                .map_err(error)?
+        } else {
+            // A data folder that never held an item has no tables, and a read makes none. A
+            // session waiting for your answer is read from the records alone (#274).
+            Lists {
+                you_owe: Vec::new(),
+                waiting_sessions: commitments::view::waiting_sessions(db).map_err(error)?,
+                owed_to_you: Vec::new(),
+                maybe: Vec::new(),
+                sources: Vec::new(),
+            }
+        };
+        let withheld = hold_back(shared, &mut lists)
+            .map_err(|e| refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
         let [you_owe, owed_to_you, maybe] = withheld;
         let mut body = serde_json::json!(lists);
         body["unconfirmed_people"] = unconfirmed.into();
@@ -113,10 +115,15 @@ async fn list(State(shared): State<Shared>) -> Response {
     .await
 }
 
-/// Take each item kept on this machine out of `lists`, and count them by list. An item
+/// Take each item kept on this machine out of `lists`, and count them by list. A session
+/// waiting for your answer (#274) is counted under "You owe", where it is listed. An item
 /// whose record the log no longer holds is kept: what it came by cannot be told.
 fn hold_back(shared: &Shared, lists: &mut Lists) -> anyhow::Result<[usize; 3]> {
-    if lists.you_owe.is_empty() && lists.owed_to_you.is_empty() && lists.maybe.is_empty() {
+    if lists.you_owe.is_empty()
+        && lists.waiting_sessions.is_empty()
+        && lists.owed_to_you.is_empty()
+        && lists.maybe.is_empty()
+    {
         return Ok([0; 3]);
     }
     let db = shared.db();
@@ -157,8 +164,15 @@ fn hold_back(shared: &Shared, lists: &mut Lists) -> anyhow::Result<[usize; 3]> {
         list.retain(|s| !here(s));
         all - list.len()
     };
+    let sessions = lists.waiting_sessions.len();
+    lists.waiting_sessions.retain(|w| {
+        records
+            .get(w.record.as_str())
+            .is_some_and(|record| !kept.here([], &[*record]))
+    });
+    let sessions = sessions - lists.waiting_sessions.len();
     Ok([
-        count(&mut lists.you_owe),
+        count(&mut lists.you_owe) + sessions,
         count(&mut lists.owed_to_you),
         count(&mut lists.maybe),
     ])

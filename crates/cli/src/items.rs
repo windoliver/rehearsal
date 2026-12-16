@@ -16,17 +16,18 @@
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::process::{Command as Process, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use commitments::view::Way;
 use commitments::{Commitments, State};
 use kernel::api::StoreError;
-use kernel::nouns::EntityId;
+use kernel::nouns::{EntityId, Time};
 use serde_json::Value;
 use server::ServerFile;
 use server::client;
 use server::commands::{Command, CommandModule, Context};
 use server::context_items as context;
+use server::views::format;
 use store::Db;
 
 pub fn module() -> CommandModule {
@@ -218,6 +219,36 @@ fn section(title: &str, list: &Value, way: &str, withheld: &Value) {
     println!();
 }
 
+/// "You owe": the items, then each coding-agent session waiting for your answer (#274),
+/// by its name and how long it has waited, with its question, and how many more are kept
+/// on this machine (issue 263).
+fn you_owe(lists: &Value, withheld: &Value) {
+    let items = lists["you_owe"].as_array().cloned().unwrap_or_default();
+    let sessions = lists["waiting_sessions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    println!("You owe ({})", items.len() + sessions.len());
+    for item in &items {
+        show(item, "owe");
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = Time(now.map_or(0, |d| d.as_secs() as i64));
+    for s in &sessions {
+        let at = text(s, "asked_at");
+        let asked = Time::parse(at).map_or_else(|_| at.to_owned(), |t| format::ago(t, now));
+        println!("  {}, asked {asked}", text(s, "name"));
+        println!("      \"{}\"", text(s, "question"));
+    }
+    let withheld = withheld.as_u64().unwrap_or(0);
+    if withheld > 0 {
+        println!("  {withheld} more kept on this machine, not shown here.");
+    } else if items.is_empty() && sessions.is_empty() {
+        println!("  none");
+    }
+    println!();
+}
+
 /// `rehearsal items [--json]`.
 fn list(ctx: &Context, as_json: bool) -> ExitCode {
     let lists = match route(ctx, "GET", "/items", &Value::Null) {
@@ -244,7 +275,7 @@ fn list(ctx: &Context, as_json: bool) -> ExitCode {
         ),
     }
     let withheld = &lists["withheld"];
-    section("You owe", &lists["you_owe"], "owe", &withheld["you_owe"]);
+    you_owe(&lists, &withheld["you_owe"]);
     section(
         "Owed to you",
         &lists["owed_to_you"],

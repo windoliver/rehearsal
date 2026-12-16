@@ -29,8 +29,10 @@ import {
   worded,
   Screen,
   Section,
+  request,
   useRemote,
 } from "./shared";
+import type { ViewState } from "../../data/source";
 import { MoneyPaths, type Money } from "./Money";
 import { RunMatrix } from "./StoryScene";
 
@@ -46,6 +48,8 @@ type Question = {
   not_yet: number;
   void: number;
   spread?: { unit: string; low: number; median: number; high: number };
+  /** One stated chance alone decides it: worked out, not counted over runs. */
+  stated?: boolean;
 };
 type Anchor = { shares: Shares; scored: number };
 type Result = {
@@ -53,7 +57,8 @@ type Result = {
   /** The question it is ranked on, and your record for it, when not the lead's: a team beside a person. */
   question?: string;
   anchor?: Anchor;
-  lead: { raw?: number; share: number; low: number; high: number };
+  /** `stated`: worked out from your starting estimate, not a share of runs (#267). */
+  lead: { raw?: number; share: number; low: number; high: number; stated?: { follows: number; inside: number } };
   questions: Question[];
   failed: number;
   asked: number;
@@ -95,6 +100,10 @@ export type Comparison = Base & {
   sensitivity?: string;
   questionText?: Record<string, string>;
   goals?: { question: string; outcome: string }[];
+  /** Issue 257: your guess is asked before any share is sent. */
+  guess?: { question: string; outcome: string; text?: string | null };
+  /** Your guess, saved before the shares were shown. */
+  guessed?: { answer: string; words: string; chance: number };
   shown?: {
     choices: Result[];
     lead: { question: string; outcome: string };
@@ -142,6 +151,35 @@ export function Outcomes({ v }: { v: Comparison }) {
     ["people/person_send_now", "people/person_ask_them"].every(id => shown.choices.some(c => c.choice === id));
   const failures = shown.choices.some((c) => c.failed);
   const pending = v.progress?.state === "done" ? "No successful runs" : "Waiting";
+  // One stated chance alone decides a figure: it is your starting estimate worked out,
+  // the same for any seed. Label each cell only when the row mixes the two kinds.
+  const played = shown.choices.filter((c) => c.done);
+  const stated = played.length > 0 && played.every((c) => c.lead.stated);
+  const mixed = !stated && played.some((c) => c.lead.stated);
+  const reply = REPLIES.includes(shown.lead.question);
+  const basis = shown.anchor?.scored
+    ? " · adjusted for past outcomes"
+    : stated
+      ? " · your starting estimate"
+      : mixed
+        ? ""
+        : " · share of runs";
+  const from = (c: Result) => {
+    const s = c.lead.stated;
+    if (!s) return mixed && !shown.anchor?.scored ? <small>Share of runs</small> : null;
+    const before = shown.anchor?.scored && c.lead.raw != null ? " before adjustment · " + percent(c.lead.raw) + "%" : "";
+    const late = s.follows > 0 && percent(1 - s.inside) > 0
+      ? (reply
+          ? percent(s.follows) + "% reply chance · " + percent(1 - s.inside) + "% of replies come too late"
+          : percent(s.follows) + "% starting chance · " + percent(1 - s.inside) + "% come too late")
+      : "";
+    return (
+      <>
+        {(mixed || before) && <small>Your starting estimate{before}</small>}
+        {late && <small>{late}</small>}
+      </>
+    );
+  };
   const label = (c: Result, i: number) => (
     <span className="oh">
       <Swatch series={series(i)} />
@@ -176,7 +214,7 @@ export function Outcomes({ v }: { v: Comparison }) {
         "lead",
         yours ?? question(shown.lead.question),
         (yours ? "Answered as “" + question(shown.lead.question) + "” · " : "") +
-          sentence(shown.lead.outcome) + (shown.anchor?.scored ? " · adjusted for past outcomes" : " · share of runs") +
+          sentence(shown.lead.outcome) + basis +
           (sharedReply ? ". Sending now and asking first use the same reply model. It gives both the same chance of a reply." : ""),
         (c, i) =>
           c.done ? (
@@ -192,9 +230,11 @@ export function Outcomes({ v }: { v: Comparison }) {
                 />
                 <b>{percent(c.lead.share)}%</b>
               </div>
-              {shown.anchor?.scored && c.lead.raw != null ? <small>Before adjustment · {percent(c.lead.raw)}%</small> : null}
+              {!c.lead.stated && shown.anchor?.scored && c.lead.raw != null ? <small>Before adjustment · {percent(c.lead.raw)}%</small> : null}
+              {from(c)}
               <small>
-                80% interval · {percent(c.lead.low)}–{percent(c.lead.high)}%
+                80% interval{c.lead.stated ? " for a share of " + c.done + " runs" : ""} ·{" "}
+                <span className="whole">{percent(c.lead.low)}–{percent(c.lead.high)}%</span>
               </small>
               {c.questions
                 .filter((q) => q.template === ranked(c))
@@ -215,7 +255,9 @@ export function Outcomes({ v }: { v: Comparison }) {
       )}
       {other.map((id) => {
         const timing = shown.choices.some((c) => c.questions.some((q) => q.template === id && q.spread));
-        const note = id === "people/reply_after-v1" ? "Median among replies" : timing ? "Median across answered runs" : "Share of runs";
+        const asked = shown.choices.flatMap((c) => c.questions.filter((q) => q.template === id));
+        const note = id === "people/reply_after-v1" ? "Median among replies" : timing ? "Median across answered runs"
+          : asked.every((q) => q.stated) ? "Your starting estimate" : "Share of runs";
         return row(id, question(id), note, (c) => {
           const q = c.questions.find((q) => q.template === id);
           if (!q) return "Not forecast";
@@ -236,6 +278,43 @@ export function Outcomes({ v }: { v: Comparison }) {
           </>
         ))}
     </Table>
+  );
+}
+
+const GUESSES = [
+  ["very_unlikely", "Very unlikely"],
+  ["unlikely", "Unlikely"],
+  ["even", "About even"],
+  ["likely", "Likely"],
+  ["very_likely", "Very likely"],
+] as const;
+
+/** Issue 257: one question before the shares, so your own estimate is not anchored on them. */
+function GuessFirst({ v, busy, answer }: { v: Comparison; busy: boolean; answer: (a: string) => void }) {
+  const g = v.guess!;
+  const question = sentence(g.text || v.questionText?.[g.question] || pretty(g.question));
+  return (
+    <div className="panel-b guess-first" role="group" aria-labelledby="guess-first-q">
+      <p id="guess-first-q">
+        <b>Before you see the runs: how likely do you think this is, with the choice you mean to take?</b>
+        <br />
+        {question} · {sentence(pretty(g.outcome))}
+      </p>
+      <div className="actions">
+        {GUESSES.map(([id, words]) => (
+          <button key={id} type="button" className="btn" disabled={busy} onClick={() => answer(id)}>
+            {words}
+          </button>
+        ))}
+        <button type="button" className="btn btn-s" disabled={busy} onClick={() => answer("skip")}>
+          Skip
+        </button>
+      </div>
+      <small>
+        Your answer is saved before the shares appear and cannot be changed. Ledger scores it beside the simulation when the
+        question settles. It never changes the simulation.
+      </small>
+    </div>
   );
 }
 
@@ -308,7 +387,7 @@ function GoalPicker({ v, busy, run }: { v: Comparison; busy: boolean; run: (key:
   );
 }
 
-function ComparisonBasis({ v }: { v: Comparison }) {
+function ComparisonBasis({ v, touching, toggle }: { v: Comparison; touching?: Touching; toggle: (open: boolean) => void }) {
   const shown = v.shown;
   if (!shown || v.withheld) return null;
   const timing = v.basis?.timing;
@@ -373,7 +452,50 @@ function ComparisonBasis({ v }: { v: Comparison }) {
         check={check}
         next={next}
       />
+      <WhoElse touching={touching} toggle={toggle} />
     </section>
+  );
+}
+
+type Named = { id: string; name: string; kind: string };
+/** The confirmed links of a decision's subject, the first five, and whether the run reads each. */
+type Touches = { matched: number; links: { from: Named; to: Named; label: string; played: boolean }[] };
+
+type Touching = { id: string; view: ViewState<Touches> };
+
+/** Closed, it asks the server for nothing. Compare keeps what it read once opened. */
+function WhoElse({ touching, toggle }: { touching?: Touching; toggle: (open: boolean) => void }) {
+  return (
+    <details className="comparison-guide" open={!!touching} onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary>Who else this touches</summary>
+      {touching && <Touched vs={touching.view} />}
+    </details>
+  );
+}
+
+function Touched({ vs }: { vs: ViewState<Touches> }) {
+  if (vs.status === "loading") return <p>Reading the map…</p>;
+  if (vs.status === "failed") return <p>{vs.error}</p>;
+  const { links, matched } = vs.view;
+  return (
+    <>
+      <p>
+        Confirmed links one step from this subject. A link changes these results only when the run plays it. This list
+        changes no share, range or ranking.
+      </p>
+      {links.length ? (
+        <ul>
+          {links.map((l, n) => (
+            <li key={n}>
+              {l.from.name} → {l.to.name} · {l.label} · {l.played ? "played in this comparison" : "not modelled"}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No confirmed links yet. Add one in Open map.</p>
+      )}
+      {matched > links.length && <p>{matched - links.length} more in Open map.</p>}
+    </>
   );
 }
 
@@ -383,6 +505,18 @@ export function LiveCompare({ id }: { id: string }) {
   // scoped to this situation and choice, and submit only still-applicable IDs.
   const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
   const [exploring, explore] = useState<{ id: string; choice: string }>();
+  // Who else this touches, read when opened and kept here for the same reason.
+  const [touching, touch] = useState<Touching>();
+  const toggleTouches = (open: boolean) => {
+    if (!open) return touch(undefined);
+    if (touching?.id === id) return;
+    const read = (view: ViewState<Touches>) => touch((t) => (t?.id === id ? { id, view } : t));
+    touch({ id, view: { status: "loading" } });
+    request<Touches>("/view/compare/" + key(id) + "/touches", {}).then(
+      (view) => read({ status: "ready", view }),
+      (e: Error) => read({ status: "failed", error: e.message }),
+    );
+  };
   const selected =
     exploring?.id === id && v?.choices.some((c) => c.choice === exploring.choice) ? exploring.choice
       : v?.taken?.choice ?? v?.choices[0]?.choice;
@@ -442,11 +576,11 @@ export function LiveCompare({ id }: { id: string }) {
               <i style={{ width: Math.min(100, (100 * p.runs.done) / p.runs.asked) + "%" }} />
             </div>
           )}
-          {paths && <MoneyPaths m={paths} />}
-          {outcomes && (
+          {paths && !v.guess && <MoneyPaths m={paths} />}
+          {(outcomes || v.guess) && (
             <Section
               id="compare.outcomes"
-              title={v.job ? "Outcomes across runs" : "No simulation"}
+              title={v.guess ? "Your guess first" : v.job ? "Outcomes across runs" : "No simulation"}
               empty={nothingRan && [unanswered, nothingRan].filter(Boolean).join(" ")}
               note={
                 p && (
@@ -466,8 +600,9 @@ export function LiveCompare({ id }: { id: string }) {
             >
               {unanswered && <p className="caveat">{unanswered}</p>}
               {p?.budget && <p className="caveat">Needs budget · {p.budget}</p>}
+              {v.guess && <GuessFirst v={v} busy={busy} answer={(a) => void post("/situations/" + key(id) + "/guess", { answer: a })} />}
               {shown && <Outcomes v={v} />}
-              <div className="panel-b comparison-summary">
+              {!v.guess && <div className="panel-b comparison-summary">
                 <div>
                   {v.withheld ?? <Pick verdict={v.verdict} choices={v.choices} complete={p?.state === "done"} scored={v.record?.scored} />}
                   {v.note && <p>{v.note}</p>}
@@ -484,6 +619,12 @@ export function LiveCompare({ id }: { id: string }) {
                     </small>
                   )}
                 </div>
+                {v.guessed && (
+                  <div>
+                    <b>Your guess before the runs</b>
+                    <small>{v.guessed.words} · {percent(v.guessed.chance)}%</small>
+                  </div>
+                )}
                 {shown && (
                   <div>
                     <b>Your own record</b>
@@ -528,7 +669,7 @@ export function LiveCompare({ id }: { id: string }) {
                     )}
                   </details>
                 )}
-              </div>
+              </div>}
             </Section>
           )}
           <Section
@@ -681,8 +822,10 @@ export function LiveCompare({ id }: { id: string }) {
             })}
             {!v.open && <Link href="/ledger">Open Ledger</Link>}
           </Section>
-          {outcomes && !failed && <ComparisonBasis v={v} />}
-          {outcomes && !failed && v.job && (
+          {outcomes && !failed && (
+            <ComparisonBasis v={v} touching={touching?.id === id ? touching : undefined} toggle={toggleTouches} />
+          )}
+          {outcomes && !failed && v.job && !v.guess && (
             <div className="three">
               <Section id="compare.split" title="Why the runs split">
                 {!shown && <p>{v.withheld ?? "Waiting for runs."}</p>}

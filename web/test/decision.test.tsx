@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Comparison, Outcomes } from "../src/screens/decision/Compare";
 import { lessonRecord } from "../src/screens/decision/Library";
-import { ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
+import { Items, ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
 import { Pick, date, due, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
@@ -121,6 +121,52 @@ test("Compare writes a shared unit once, and leaves a number that is not a time 
   expect(answer("toy/level-v1", { unit: "litres", low: 1.25, median: 2.5, high: 4 })).toMatch(/2\.5 litres\s+80% interval · 1\.25–4/);
 });
 
+// #267. One assumed 50% read 45% in one folder and 55% in another: shares of 40 runs.
+function lead(stated: (number | null)[]) {
+  const question = "people/replies_within-v1";
+  const v = {
+    choices: [],
+    shown: {
+      choices: stated.map((inside, i) => ({
+        choice: "fx/c" + i,
+        lead: { share: 0.4896, low: 0.4, high: 0.6, ...(inside == null ? {} : { stated: { follows: 0.5, inside } }) },
+        questions: [{ template: question, shares: { yes: 0.4896, no: 0.5104 }, not_yet: 0, void: 0, stated: inside != null }],
+        failed: 0,
+        asked: 40,
+        done: 40,
+        seeds_done: [1],
+        paths: { groups: [] },
+      })),
+      lead: { question, outcome: "yes" },
+      unread: [],
+    },
+  } as unknown as Comparison;
+  return renderToStaticMarkup(<Outcomes v={v} />)
+    .split("</thead>")[1]
+    .split("<tr")[1]
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+test("a figure one stated chance decides is labelled as your starting estimate, with its range", () => {
+  const all = lead([0.979, 0.979]);
+  expect(all).toContain("Yes · your starting estimate");
+  expect(all).not.toMatch(/share of runs/i);
+  expect(all).toContain("49%");
+  expect(all).toContain("50% reply chance · 2.1% of replies come too late");
+  expect(all).toContain("80% interval for a share of 40 runs · 40–60%");
+  // No reply is late: nothing to say beyond the label.
+  expect(lead([1, 1])).not.toContain("too late");
+  // A row with both kinds labels each cell, and no longer calls the row a share of runs.
+  const mixed = lead([1, null]);
+  expect(mixed).not.toContain("Yes · share of runs");
+  expect(mixed).toContain("Your starting estimate");
+  expect(mixed).toContain("Share of runs");
+  expect(mixed).toContain("80% interval · 40–60%");
+  // None worked out: as before.
+  expect(lead([null, null])).toContain("Yes · share of runs");
+});
+
 // QA of the four-way demos: the fourth choice was drawn in the first choice's blue.
 test("each of four choices in Compare has its own colour, and each colour is a token", () => {
   const lead = "people/replies_within-v1";
@@ -199,6 +245,25 @@ test("a choice you described has no filler line, and Today's subtitle counts", (
   expect(todayCounts(0, 1, 1)).toBe("1 held back · 1 open action item.");
   expect(todayCounts(2, 0, 3)).toBe("2 to decide · 3 open action items.");
   expect(todayCounts(0, 0, 0)).toBe("Nothing to decide · 0 open action items.");
+});
+
+// #274: a coding-agent session waiting for your answer is listed under "You owe", with
+// its name, its question and how long it has waited, though you owe no item.
+test("a session waiting for your answer is listed under You owe", () => {
+  const asked = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  const waiting = [{
+    record: "e1",
+    thread: "claude-code:5f0c1d2e",
+    name: "Claude Code session “Kite launch page” in kite",
+    question: "Should I deploy it to staging now, or wait for Maya's review?",
+    asked_at: asked,
+  }];
+  const text = renderToStaticMarkup(<Items items={[]} subjects={{}} waiting={waiting} />).replace(/<[^>]+>/g, " ");
+  expect(text).toContain("Claude Code session “Kite launch page” in kite");
+  expect(text).toContain("Should I deploy it to staging now, or wait for Maya&#x27;s review?");
+  expect(text).toContain("Asked 3 h ago");
+  expect(text).not.toContain("Nothing open.");
+  expect(renderToStaticMarkup(<Items items={[]} subjects={{}} />)).toContain("Nothing open.");
 });
 
 // #266. Compare named the pack's choices and question, not the ones you wrote.

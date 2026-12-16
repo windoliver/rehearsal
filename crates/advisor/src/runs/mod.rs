@@ -22,11 +22,11 @@ mod runner;
 mod shown;
 mod tables;
 
-pub use plan::{Plan, Variant, Weakest};
+pub use plan::{Plan, Stated, Variant, Weakest};
 pub use runner::{Played, Replayed, Runner, Step};
 pub(crate) use shown::scheduled;
 pub use shown::{
-    Anchor, Answer, ChoiceShown, FlipShown, LeadShown, PairedOrder, PathGroup, Paths,
+    Anchor, Answer, ChoiceShown, FlipShown, FromStated, LeadShown, PairedOrder, PathGroup, Paths,
     QuestionShown, RunCount, Sensitivity, Shown, Spread, WeightShown,
 };
 
