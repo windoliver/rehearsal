@@ -286,18 +286,15 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             // #257: with your own guesses on, a yes or no goal is asked about first, and
             // nothing that carries a share is sent until you answer or skip.
             let saved = situations::guess::of(s.db(), &id)?;
-            let ask = (crate::guesses::on(s)
-                && sit.state.pending()
-                && now <= sit.deadline
-                && saved.is_none()
-                && situations::guess::shown_at(s.db(), &id)?.is_none())
-            .then(|| situations::guess::question(&w, &shown))
-            .flatten();
+            let ask = if crate::guesses::waits(s, sit)? {
+                crate::guesses::asked(&w, &shown)
+            } else {
+                None
+            };
             if let Some(why) = runs::withheld::<V>(s, &plan, job)?.or(card.withheld) {
                 data["withheld"] = json!(why);
-            } else if let Some((question, outcome)) = ask {
-                let text = w.schema.questions.get(&question).map(|q| q.text.clone());
-                data["guess"] = json!({"question":question,"outcome":outcome,"text":text});
+            } else if let Some(ask) = ask {
+                data["guess"] = ask;
             } else {
                 data["verdict"] = json!(sit.verdict);
                 data["gaps"] = json!(card.gaps);

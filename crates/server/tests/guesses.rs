@@ -6,6 +6,10 @@
 //!   shares until you answer or skip.
 //! - The guess is saved before the shares appear and cannot be changed. A guess after the
 //!   shares were shown is refused. It is never a row of the ledger.
+//! - Every other route that sends a decision's shares holds them back the same way: its
+//!   card (`/recommend`, `/situations`, `/situations/{id}`) and its runs' result
+//!   (`/mcp/jobs/{job}` for agents, `/simulate/{job}`). Shares sent there close the
+//!   question as Compare's do.
 //!
 //! The world is the people pack with its invented people and fortnight. Its reply
 //! behaviour is assumed, so no run calls a model.
@@ -91,6 +95,8 @@ fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {
         server::screens::routes::<ingest::Unwired>(),
         server::situations::routes::<ingest::Unwired>(),
         server::decision::routes::<advisor::rehearse::Unwired>(),
+        server::simulate::routes::<ingest::Unwired>(),
+        server::mcp::routes::<advisor::rehearse::Unwired>(),
         server::guesses::routes(),
     ]))
 }
@@ -116,6 +122,7 @@ fn describe(file: &ServerFile, text: &str, about: &str) -> String {
 }
 
 /// Wait until the situation's runs are done, reading only the situation, never Compare.
+/// With the switch off its card sends the shares, which closes the question.
 fn played(file: &ServerFile, id: &str) {
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {
@@ -178,9 +185,7 @@ fn compare_asks_for_your_guess_only_when_the_switch_is_on_and_never_after_the_sh
     let running = serve(&root, &clock);
     let file = running.info().clone();
     let seen = describe(&file, "Maya asked me to move our Thursday call", "maya");
-    let fresh = describe(&file, "Ask Tomas about the venue", "tomas");
     played(&file, &seen);
-    played(&file, &fresh);
 
     // Off by default: Compare asks nothing and shows the shares.
     let (code, ledger) = read(&file, "/view/ledger");
@@ -189,14 +194,17 @@ fn compare_asks_for_your_guess_only_when_the_switch_is_on_and_never_after_the_sh
     let view = compare(&file, &seen);
     assert!(view.get("guess").is_none(), "{view}");
     assert!(shows_shares(&view), "{view}");
-    let (code, off) = guess(&file, &fresh, "likely");
+    let (code, off) = guess(&file, &seen, "likely");
     assert_eq!(code, 409, "with the switch off a guess is refused: {off}");
+    assert!(off["error"].as_str().unwrap().contains("off"), "{off}");
 
     // The Ledger's switch.
     let (code, on) = post(&file, "/ledger/guesses", &json!({"on": true}));
     assert_eq!(code, 200, "{on}");
     let (_, ledger) = read(&file, "/view/ledger");
     assert_eq!(ledger["panels"]["guesses"]["data"]["on"], true, "{ledger}");
+    let fresh = describe(&file, "Ask Tomas about the venue", "tomas");
+    played(&file, &fresh);
 
     // The first comparison's shares were shown: it asks nothing, and a guess is refused.
     let view = compare(&file, &seen);
@@ -265,4 +273,143 @@ fn a_skip_shows_the_shares_and_closes_the_question() {
     assert!(view.get("guessed").is_none(), "a skip is no guess: {view}");
     let (code, late) = guess(&file, &id, "likely");
     assert_eq!(code, 409, "{late}");
+}
+
+/// A card that holds back every share while your guess is owed, and says why.
+fn holds_back(card: &Value) {
+    assert!(
+        card["withheld"]
+            .as_str()
+            .is_some_and(|w| w.contains("guess")),
+        "{card}"
+    );
+    assert!(card["guess"]["outcome"].is_string(), "{card}");
+    assert!(card["sensitivity"].is_null(), "{card}");
+    assert_eq!(card["gaps"], json!([]), "{card}");
+    for c in card["choices"].as_array().unwrap() {
+        assert!(c["lead"].is_null(), "{card}");
+        assert_eq!(c["questions"], json!({}), "{card}");
+    }
+}
+
+fn card_shares(card: &Value) -> bool {
+    card["choices"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|c| c["lead"].is_object()))
+}
+
+fn card_in<'a>(reply: &'a Value, id: &str) -> &'a Value {
+    reply["situations"]
+        .as_array()
+        .and_then(|all| all.iter().find(|c| c["situation"]["id"] == id))
+        .unwrap_or_else(|| panic!("{id} is not listed: {reply}"))
+}
+
+/// A job's result that holds back every share while your guess is owed, and says why.
+fn result_holds_back(result: &Value) {
+    assert_eq!(result["state"], "done", "{result}");
+    assert!(
+        result["withheld"]
+            .as_str()
+            .is_some_and(|w| w.contains("guess")),
+        "{result}"
+    );
+    for key in [
+        "choices",
+        "lead",
+        "leader",
+        "anchor",
+        "order",
+        "sensitivity",
+    ] {
+        assert!(
+            result.get(key).is_none(),
+            "{key} before the guess: {result}"
+        );
+    }
+    for line in result["words"].as_array().into_iter().flatten() {
+        assert!(!line.as_str().unwrap().contains('%'), "{result}");
+    }
+}
+
+fn result_shares(result: &Value) -> bool {
+    result["choices"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|c| c["done"].as_u64() > Some(0)))
+}
+
+#[test]
+fn every_door_to_the_shares_waits_for_your_guess() {
+    let clock = clock();
+    let root = people_folder("guess-doors", clock.now());
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let (code, on) = post(&file, "/ledger/guesses", &json!({"on": true}));
+    assert_eq!(code, 200, "{on}");
+    let id = describe(&file, "Maya asked me to move our Thursday call", "maya");
+    played(&file, &id);
+    let view = compare(&file, &id);
+    assert!(view["guess"].is_object(), "{view}");
+    let job = view["job"].as_str().unwrap().to_owned();
+
+    let (code, card) = read(&file, &format!("/situations/{id}"));
+    assert_eq!(code, 200, "{card}");
+    holds_back(&card);
+    let (code, all) = read(&file, "/situations");
+    assert_eq!(code, 200, "{all}");
+    holds_back(card_in(&all, &id));
+    let (code, recommended) = post(&file, "/recommend", &json!({"wait_ms": 0}));
+    assert_eq!(code, 200, "{recommended}");
+    holds_back(card_in(&recommended, &id));
+    for door in [format!("/mcp/jobs/{job}"), format!("/simulate/{job}")] {
+        let (code, result) = read(&file, &door);
+        assert_eq!(code, 200, "{door}: {result}");
+        result_holds_back(&result);
+    }
+
+    // None of them showed a share, so the guess is still taken; then they all send them.
+    let (code, saved) = guess(&file, &id, "likely");
+    assert_eq!(code, 200, "{saved}");
+    let (_, card) = read(&file, &format!("/situations/{id}"));
+    assert!(card_shares(&card), "{card}");
+    assert!(card.get("guess").is_none(), "{card}");
+    let (_, all) = read(&file, "/situations");
+    assert!(card_shares(card_in(&all, &id)), "{all}");
+    for door in [format!("/mcp/jobs/{job}"), format!("/simulate/{job}")] {
+        let (_, result) = read(&file, &door);
+        assert!(result_shares(&result), "{door}: {result}");
+    }
+}
+
+#[test]
+fn shares_sent_by_another_door_close_the_question() {
+    let clock = clock();
+    let root = people_folder("guess-seen-elsewhere", clock.now());
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let (code, on) = post(&file, "/ledger/guesses", &json!({"on": true}));
+    assert_eq!(code, 200, "{on}");
+    let card = describe(&file, "Maya asked me to move our Thursday call", "maya");
+    let agent = describe(&file, "Ask Tomas about the venue", "tomas");
+    played(&file, &card);
+    played(&file, &agent);
+    assert!(compare(&file, &card)["guess"].is_object());
+    let job = compare(&file, &agent)["job"].as_str().unwrap().to_owned();
+
+    // With the switch off, the situation's card and the agent's result send the shares.
+    let (code, off) = post(&file, "/ledger/guesses", &json!({"on": false}));
+    assert_eq!(code, 200, "{off}");
+    let (_, sent) = read(&file, &format!("/situations/{card}"));
+    assert!(card_shares(&sent), "{sent}");
+    let (_, sent) = read(&file, &format!("/mcp/jobs/{job}"));
+    assert!(result_shares(&sent), "{sent}");
+
+    let (code, on) = post(&file, "/ledger/guesses", &json!({"on": true}));
+    assert_eq!(code, 200, "{on}");
+    for id in [&card, &agent] {
+        assert!(compare(&file, id).get("guess").is_none(), "{id}");
+        let (code, late) = guess(&file, id, "likely");
+        assert_eq!(code, 409, "{id}: {late}");
+        assert!(late["error"].as_str().unwrap().contains("shown"), "{late}");
+    }
 }
