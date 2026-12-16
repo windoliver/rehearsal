@@ -11,6 +11,8 @@ export type Base = { settings: SettingLine[] };
 export type Choice = {
   choice: string;
   about: string;
+  /** Your words for it, when the decision you described named it as an option. */
+  said?: string;
   why: string;
   role: string;
   opens: { template: string; forecast: boolean; why_not?: string }[];
@@ -307,7 +309,7 @@ export function Pick({ verdict, choices, complete, scored }: {
   const picked = choices.find((c) => c.choice === verdict.choice);
   return (
     <>
-      <b>{picked ? "Pick · " + sentence(picked.about) : verdict.shown === "held_back" ? "Recommendation held back" : "No recommendation"}</b> ·{" "}
+      <b>{picked ? "Pick · " + sentence(picked.said ?? picked.about) : verdict.shown === "held_back" ? "Recommendation held back" : "No recommendation"}</b> ·{" "}
       {verdictReason(verdict.why)}
     </>
   );

@@ -117,6 +117,10 @@ export async function save(x: Sorted, confirm: boolean, post: Post): Promise<Res
     else links.push(l);
   }
 
+  // What you wrote you want to predict goes with the decision: its subject's, or else the
+  // first in the description (issue 266).
+  const predicted = (about: string) =>
+    [items.find((i) => i.key === about || i.known === about), ...items].map((i) => i?.prediction.trim()).find(Boolean);
   const decisions = [];
   for (const d of x.decisions) {
     const about = entity(d.about);
@@ -126,7 +130,8 @@ export async function save(x: Sorted, confirm: boolean, post: Post): Promise<Res
       continue;
     }
     const saved = await attempt(d.key, async () => {
-      const { described } = await post<{ described: string }>("/recommend", { wait_ms: 0, text: d.text.trim(), about });
+      const predict = predicted(d.about);
+      const { described } = await post<{ described: string }>("/recommend", { wait_ms: 0, text: d.text.trim(), about, ...(predict && { predict }) });
       done.push({ text: "Compare choices about " + name(d.about), href: "/s/" + encodeURIComponent(described) });
     });
     if (!saved) decisions.push(d);
