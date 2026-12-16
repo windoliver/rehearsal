@@ -106,3 +106,79 @@ fn approving_the_weekly_review_changes_the_set_and_closes_the_old_activation() {
     );
     assert_ne!(old.n, fidelity.current().unwrap().unwrap().n);
 }
+
+// #259. A lesson with fewer than ten scored uses shows its counts with "too few to judge".
+#[test]
+fn the_methods_list_says_which_lessons_have_too_few_scored_uses_to_judge() {
+    use kernel::nouns::Span;
+    use learn::playbook::Origin;
+    use scoring::ledger::PAST_FREQUENCY;
+
+    let root = support::folder("lessons-too-few");
+    let now = t("2026-11-02T09:00:00Z");
+    {
+        let db = store::Db::open(&root).unwrap();
+        let learn = learn::Learn::open(&db).unwrap();
+        let once = learn
+            .add_lesson(
+                "When Maya is asked on a Friday, expect the reply on Monday.",
+                Origin::Ledger,
+                now,
+            )
+            .unwrap();
+        let ten = learn
+            .add_lesson(
+                "When a date slips, tell Maya the same day.",
+                Origin::Text,
+                now,
+            )
+            .unwrap();
+        for i in 0..10 {
+            let at = now.plus(days(1)).plus(Span(i));
+            let f = forecast(REPLY, MAYA, now, at, yes_no(0.5), vec![]);
+            let value = if i == 0 { 0.45 } else { 0.1 };
+            append(
+                &db,
+                at,
+                scored(&f, yes(), at, value, &[(PAST_FREQUENCY, 0.4)]),
+            );
+            learn.used(&ten, &f.id, now).unwrap();
+            if i == 0 {
+                learn.used(&once, &f.id, now).unwrap();
+            }
+        }
+        let at = now.plus(days(2));
+        learn.credit(&ledger(&db, at), at).unwrap();
+    }
+    let running = support::start_with(
+        &root,
+        vec![server::decision::routes::<advisor::rehearse::Unwired>()],
+        vec![],
+    );
+    let (code, body) = support::get(running.info(), "/methods");
+    assert_eq!(code, 200, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let record = |origin: &str| {
+        let l = v["lessons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["origin"] == origin)
+            .unwrap();
+        (
+            l["helped"].clone(),
+            l["harmed"].clone(),
+            l["retired"].clone(),
+            l["too_few"].clone(),
+        )
+    };
+    use serde_json::json;
+    assert_eq!(
+        record("ledger"),
+        (json!(0), json!(1), json!(false), json!(true))
+    );
+    assert_eq!(
+        record("text"),
+        (json!(9), json!(1), json!(false), json!(false))
+    );
+}

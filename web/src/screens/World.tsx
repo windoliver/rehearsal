@@ -1,5 +1,6 @@
 import { SuggestIdentifier } from "./RecordIdentifiers";
 import { KnowledgeMap } from "./KnowledgeMap";
+import { FEW } from "./MapLevels";
 import { shortLabel } from "./Connections";
 import { useDrawn } from "./links";
 import { Methods } from "./decision/Library";
@@ -254,7 +255,8 @@ export function World({ which }: { which: string }) {
         {live && !guided && hasProposals && proposals}
         {live && (guided || start || intake.status !== "ready" || !!intake.data.pending?.length) && interview}
         <Panel id="world.graph" title="Knowledge map"
-          note={/[?&](focus|me|ask|guides)\b/.test(location.search) ? "Select a node to show details" : "Choose a group, then an entity"}
+          note={/[?&](focus|me|ask|guides)\b/.test(location.search) ? "Select a node to show details"
+            : graph.status === "ready" && graph.data.nodes.length <= FEW ? "Choose an entity" : "Choose a group, then an entity"}
           panel={graph} isEmpty={(d) => d.nodes.length === 0}
           empty={live && /[?&](focus|group)=/.test(location.search) ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No entities yet. Add a source or describe something to add."}>
           {(d) => <KnowledgeMap graph={d} />}

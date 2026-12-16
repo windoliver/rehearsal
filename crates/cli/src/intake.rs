@@ -18,7 +18,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "intake",
-                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | draft <things.json> [--json] | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]   Describe a kind, entity or link",
+                about: "intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | draft <things.json> [--json] | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json] | reviewed [--json]]   Describe a kind, entity or link",
                 hidden: false,
                 run: |ctx, args| finish(interview(ctx, args)),
             },
@@ -295,6 +295,17 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
             }
             return Ok(());
         }
+        [cmd] if cmd == "reviewed" => {
+            let result = call(json!({"action":"reviewed"}))?;
+            if as_json {
+                println!("{result}");
+            } else {
+                let n = result["reviewed"].as_u64().context("Invalid response")?;
+                let changes = if n == 1 { "change" } else { "changes" };
+                println!("Marked {n} model {changes} reviewed. Today lists only later ones.");
+            }
+            return Ok(());
+        }
         [cmd, id] if chosen(cmd).is_some() => {
             let result = call(json!({"action":"settle","id":id,"choice":chosen(cmd)}))?;
             if as_json {
@@ -315,7 +326,7 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
         }
         [] if !as_json => {}
         _ => anyhow::bail!(
-            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | draft <things.json> [--json] | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json]]"
+            "usage: rehearsal intake [list [--json] | confirm <draft-id> [--json] | ignore <draft-id> | draft <things.json> [--json] | same <pair-id> | part-of <pair-id> | different <pair-id> | import <world.json> [--apply] [--json] | reviewed [--json]]"
         ),
     }
     let sentence = ask("Describe it in one sentence.")?;
