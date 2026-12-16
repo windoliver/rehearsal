@@ -166,6 +166,9 @@ fn show(item: &Value, way: &str) {
     };
     let mut line = format!("  {}  {} {who}", text(item, "id"), text(item, "what"));
     match day(&item["due"]) {
+        Some(d) if item["due_from_text"] == true => {
+            line.push_str(&format!(", due {d} (read from the message)"));
+        }
         Some(d) => line.push_str(&format!(", due {d}")),
         None => {
             if let Some(r) = day(&item["review_at"]) {

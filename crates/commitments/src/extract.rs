@@ -472,17 +472,20 @@ impl Commitments<'_> {
         })?)
     }
 
-    /// Keep an ask made of you (issue #127): one item you owe the record's author, with
-    /// no date, closed by your reply in its thread. Your answer to an ask is not a
+    /// Keep an ask made of you (issue #127): one item you owe the record's author, closed
+    /// by your reply in its thread. Its date is `due`, the day the ask names (issue #264),
+    /// marked as read from its text; else it has none. Your answer to an ask is not a
     /// promise kept or broken, so it carries no kept-by-date forecast and never counts in
-    /// a kept rate. It is measured by the trigger it starts, through your dismissals, not
-    /// by the source: it shows as open at 0.8 or more, else in "maybe". The item's id.
+    /// a kept rate, unless you correct its date. It is measured by the trigger it starts,
+    /// through your dismissals, not by the source: it shows as open at 0.8 or more, else
+    /// in "maybe". The item's id.
     #[allow(clippy::too_many_arguments)]
     pub fn asked(
         &self,
         record: &Record,
         sentence: &str,
         what: &str,
+        due: Option<Time>,
         confidence: f64,
         label: &str,
         people: &dyn People,
@@ -506,8 +509,8 @@ impl Commitments<'_> {
         let to = party(&f.to, record, people);
         let key = match_key(&owner, &to, record.thread.as_deref(), &f.what);
         Ok(self.db.write_sql(|tx| {
-            if let Some(id) = restated(tx, &f, &key, record, None)? {
-                mention(tx, &id, record, &f, None)?;
+            if let Some(id) = restated(tx, &f, &key, record, due)? {
+                mention(tx, &id, record, &f, due)?;
                 return Ok(id);
             }
             let id = create(
@@ -517,12 +520,17 @@ impl Commitments<'_> {
                 &f,
                 0,
                 (&owner, &to),
-                None,
+                due,
                 &key,
                 Gate::Ask,
                 now,
             )?;
-            mention(tx, &id, record, &f, None)?;
+            mention(tx, &id, record, &f, due)?;
+            if due.is_some() {
+                let mark =
+                    Mark::new(item::DATED, record.at(), Some(record.id()), "rule").with_due(due);
+                item::put_mark(tx, &id, &mark, now)?;
+            }
             Ok(id)
         })?)
     }
@@ -654,8 +662,8 @@ fn create(
     };
     let open = !unnamed && sure && measured;
     let state = if open { State::Open } else { State::Maybe };
-    let p_kept = match (open, due) {
-        (true, Some(_)) => Some(kept::probability(tx, &owner.key(), now)?),
+    let p_kept = match (open, due, gate) {
+        (true, Some(_), Gate::Source) => Some(kept::probability(tx, &owner.key(), now)?),
         _ => None,
     };
     let review_at = due.is_none().then(|| record.at().plus(REVIEW_AFTER));
