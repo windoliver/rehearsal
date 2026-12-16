@@ -29,8 +29,10 @@ import {
   worded,
   Screen,
   Section,
+  request,
   useRemote,
 } from "./shared";
+import type { ViewState } from "../../data/source";
 import { MoneyPaths, type Money } from "./Money";
 import { RunMatrix } from "./StoryScene";
 
@@ -308,7 +310,7 @@ function GoalPicker({ v, busy, run }: { v: Comparison; busy: boolean; run: (key:
   );
 }
 
-function ComparisonBasis({ v }: { v: Comparison }) {
+function ComparisonBasis({ v, touching, toggle }: { v: Comparison; touching?: Touching; toggle: (open: boolean) => void }) {
   const shown = v.shown;
   if (!shown || v.withheld) return null;
   const timing = v.basis?.timing;
@@ -373,7 +375,50 @@ function ComparisonBasis({ v }: { v: Comparison }) {
         check={check}
         next={next}
       />
+      <WhoElse touching={touching} toggle={toggle} />
     </section>
+  );
+}
+
+type Named = { id: string; name: string; kind: string };
+/** The confirmed links of a decision's subject, the first five, and whether the run reads each. */
+type Touches = { matched: number; links: { from: Named; to: Named; label: string; played: boolean }[] };
+
+type Touching = { id: string; view: ViewState<Touches> };
+
+/** Closed, it asks the server for nothing. Compare keeps what it read once opened. */
+function WhoElse({ touching, toggle }: { touching?: Touching; toggle: (open: boolean) => void }) {
+  return (
+    <details className="comparison-guide" open={!!touching} onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary>Who else this touches</summary>
+      {touching && <Touched vs={touching.view} />}
+    </details>
+  );
+}
+
+function Touched({ vs }: { vs: ViewState<Touches> }) {
+  if (vs.status === "loading") return <p>Reading the map…</p>;
+  if (vs.status === "failed") return <p>{vs.error}</p>;
+  const { links, matched } = vs.view;
+  return (
+    <>
+      <p>
+        Confirmed links one step from this subject. A link changes these results only when the run plays it. This list
+        changes no share, range or ranking.
+      </p>
+      {links.length ? (
+        <ul>
+          {links.map((l, n) => (
+            <li key={n}>
+              {l.from.name} → {l.to.name} · {l.label} · {l.played ? "played in this comparison" : "not modelled"}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No confirmed links yet. Add one in Open map.</p>
+      )}
+      {matched > links.length && <p>{matched - links.length} more in Open map.</p>}
+    </>
   );
 }
 
@@ -383,6 +428,18 @@ export function LiveCompare({ id }: { id: string }) {
   // scoped to this situation and choice, and submit only still-applicable IDs.
   const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
   const [exploring, explore] = useState<{ id: string; choice: string }>();
+  // Who else this touches, read when opened and kept here for the same reason.
+  const [touching, touch] = useState<Touching>();
+  const toggleTouches = (open: boolean) => {
+    if (!open) return touch(undefined);
+    if (touching?.id === id) return;
+    const read = (view: ViewState<Touches>) => touch((t) => (t?.id === id ? { id, view } : t));
+    touch({ id, view: { status: "loading" } });
+    request<Touches>("/view/compare/" + key(id) + "/touches", {}).then(
+      (view) => read({ status: "ready", view }),
+      (e: Error) => read({ status: "failed", error: e.message }),
+    );
+  };
   const selected =
     exploring?.id === id && v?.choices.some((c) => c.choice === exploring.choice) ? exploring.choice
       : v?.taken?.choice ?? v?.choices[0]?.choice;
@@ -681,7 +738,9 @@ export function LiveCompare({ id }: { id: string }) {
             })}
             {!v.open && <Link href="/ledger">Open Ledger</Link>}
           </Section>
-          {outcomes && !failed && <ComparisonBasis v={v} />}
+          {outcomes && !failed && (
+            <ComparisonBasis v={v} touching={touching?.id === id ? touching : undefined} toggle={toggleTouches} />
+          )}
           {outcomes && !failed && v.job && (
             <div className="three">
               <Section id="compare.split" title="Why the runs split">

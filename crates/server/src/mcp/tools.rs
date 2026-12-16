@@ -287,7 +287,15 @@ impl Door {
                 } else {
                     Value::Null
                 };
-                let v = get("/view/today")?;
+                let mut v = get("/view/today")?;
+                // Who else each touches, by the map's rule for what stays on this machine.
+                // It is information only: a card whose answer cannot be read goes without.
+                for card in v["cards"].as_array_mut().into_iter().flatten() {
+                    let path = format!("/situations/{}/touches", key(&card["id"])?);
+                    if let Ok(touches) = get(&path) {
+                        card["touches"] = touches;
+                    }
+                }
                 Ok(json!({"described":described,"situations":v["cards"],"board":v["board"]}))
             }
             "get_context" => post("/context", &a),

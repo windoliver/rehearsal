@@ -6,7 +6,9 @@
 //!   first when the last sync is over 30 minutes old, runs the triggers, opens a situation
 //!   from your words if you give them, and shows every open situation: its choices, each
 //!   with why it is there and its share of runs, the pick only when it is earned, and the
-//!   line that says what would flip the lead.
+//!   line that says what would flip the lead. Under each, who else it touches: the
+//!   confirmed links of its subject, each played by its run or not modelled (issue 256),
+//!   leaving out what stays on this machine as `map links` does.
 //! - `recommend "<your ask>" --candidate <entity> --candidate <entity> …`: whom to ask
 //!   (issues #134 and #197). The ask is put to two to four candidates, each a person or
 //!   a team, one choice each, compared
@@ -234,10 +236,19 @@ fn recommend(ctx: &Context, args: &[String]) -> ExitCode {
     }
     // The server waits for the runs, and a sync may come first.
     let wait = Duration::from_secs(asked.wait + 120);
-    let reply = match route(ctx, "recommend", "POST", "/recommend", &body, wait) {
+    let mut reply = match route(ctx, "recommend", "POST", "/recommend", &body, wait) {
         Ok(r) => r,
         Err(code) => return code,
     };
+    // Who else each touches. It is information only: a server that cannot say leaves it out.
+    if let Ok(file) = server(ctx) {
+        for card in reply["situations"].as_array_mut().into_iter().flatten() {
+            let path = format!("/situations/{}/touches", text(&card["situation"], "id"));
+            if let Ok((200, touches)) = call(&file, "GET", &path, &Value::Null, wait) {
+                card["touches"] = touches;
+            }
+        }
+    }
     if asked.json {
         println!("{reply}");
         return ExitCode::SUCCESS;
@@ -397,12 +408,50 @@ fn print_card(card: &Value) {
     if !untested.is_empty() {
         println!("  Untested beliefs: {}", untested.join(", "));
     }
+    print!("{}", touches(&card["touches"]));
     if let Some(message) = card["ask_which"].as_str() {
         println!(
             "  Which choice did your message {message} carry out? rehearsal take {} <choice>",
             text(s, "id")
         );
     }
+}
+
+/// Who else a situation touches, as the map's rule lets the terminal say it.
+fn touches(t: &Value) -> String {
+    if t["kept"] == true {
+        return "  Who else this touches: kept on this machine, not shown here.\n".into();
+    }
+    let count = |name: &str| t[name].as_u64().unwrap_or_default() as usize;
+    let (matched, withheld) = (count("matched"), count("withheld"));
+    if matched == 0 {
+        return String::new();
+    }
+    let rows = t["links"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut out = "  Who else this touches:\n".to_owned();
+    for l in rows {
+        let played = if l["played"] == true {
+            "played in this comparison"
+        } else {
+            "not modelled"
+        };
+        out.push_str(&format!(
+            "    {} → {} · {} · {played}\n",
+            text(&l["from"], "name"),
+            text(&l["to"], "name"),
+            text(l, "label")
+        ));
+    }
+    let more = matched.saturating_sub(withheld + rows.len());
+    if more > 0 {
+        out.push_str(&format!("    {more} more on the map.\n"));
+    }
+    if withheld > 0 {
+        out.push_str(&format!(
+            "    {withheld} kept on this machine, not shown here.\n"
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
