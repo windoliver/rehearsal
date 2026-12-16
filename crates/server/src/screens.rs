@@ -329,7 +329,7 @@ async fn settings_file(State(shared): State<Shared>) -> Response {
 }
 
 /// The values of `key` in a query, decoded.
-fn params(uri: &Uri, key: &str) -> Vec<String> {
+pub(crate) fn params(uri: &Uri, key: &str) -> Vec<String> {
     uri.query()
         .unwrap_or("")
         .split('&')

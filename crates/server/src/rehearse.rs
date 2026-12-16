@@ -2,9 +2,10 @@
 //! the conversation with one person, one turn at a time.
 //!
 //! - `POST /rehearse`: `{"person": "<entity>", "draft": "…", "situation": "<id>",
-//!   "choice": "<choice template>", "channel": "message" | "email"}`. Syncs first when
-//!   the last sync is over 30 minutes old (Build 9), starts a rehearsal and plays the
-//!   first turn when a draft is given.
+//!   "choice": "<choice template>", "channel": "message" | "email", "ask": "<item>"}`.
+//!   Syncs first when the last sync is over 30 minutes old (Build 9), starts a rehearsal
+//!   and plays the first turn when a draft is given. With `ask`, the rehearsal answers
+//!   that ask you owe the person (issue #270).
 //! - `GET /rehearse/{id}`: the rehearsal as it stands, every turn checked against the gate
 //!   now. `GET /rehearse/{id}/turns/{n}`: one saved turn, by its direct link.
 //! - `POST /rehearse/{id}/turn`: `{"draft": "…", "channel": …}`, the next turn.
@@ -225,6 +226,8 @@ struct Begin {
     #[serde(default)]
     draft: Option<String>,
     #[serde(default)]
+    ask: Option<String>,
+    #[serde(default)]
     door: Door,
 }
 
@@ -248,6 +251,7 @@ async fn start<W: SyncWire + 'static, V: Wire + 'static>(
             choice: asked.choice,
             channel: asked.channel,
             draft: asked.draft,
+            ask: asked.ask,
         };
         let now = shared.now();
         let mut shown = rehearse::<V, _>(shared, |r| r.start(&start, now))?;

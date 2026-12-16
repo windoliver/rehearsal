@@ -252,6 +252,7 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,
             "pendingRecords":s.handoffs().pending(),
+            "unconfirmedPeople":crate::intake_routes::unconfirmed_people(s, Some(&w.schema))?,
             "sync":crate::simulate::last_sync(db).map_err(|e|anyhow!(e))?.map(|t|format::ago(t,now))}))
     })
     .await
@@ -271,6 +272,8 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 .map(|c| &c.choice).collect::<Vec<_>>(),
             "taken":sit.taken.as_ref().map(|t| json!({"choice":t.choice,"by":t.by})),
             "choices":sit.choices,"open":sit.state.pending() && now<=sit.deadline,
+            // Your options that could not be played, and your question (issue #266).
+            "unplayed":sit.unplayed,"predict":sit.predict,
             "record":card.record,"note":sit.note,"methods":methods::applicable(s,&w,sit)?});
         if let Some(job) = &sit.job {
             let runner = Runner::new(s.db(), &w)?;

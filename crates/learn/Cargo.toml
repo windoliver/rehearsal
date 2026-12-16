@@ -25,6 +25,8 @@ gateway = { path = "../gateway" }
 evals = { path = "../../evals" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
+# `revise` reads each pack's manifest for the packs it uses.
+serde-saphyr = "3.0.0"
 # The proposal's reply is typed: its schema comes from the output type.
 schemars = "1.2.3"
 

@@ -1,6 +1,6 @@
 import { Link } from "../../app/Link";
 import { Pixel } from "../../parts/Pixel";
-import { date, key, sentence } from "./shared";
+import { date, due, key, sentence } from "./shared";
 import type { TodayData } from "./Today";
 import "../../styles/insights.css";
 
@@ -41,7 +41,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
     return {
       label,
       step: promise.late ? "Confirm a new date for this overdue commitment." : "Check that you can still meet this commitment.",
-      why: promise.what + (promise.due ? " · Due " + date(promise.due) : " · No due date"),
+      why: promise.what + " · " + (due(promise) ?? "No due date"),
       link: "Review action items",
       href: "#my-actions",
     };
