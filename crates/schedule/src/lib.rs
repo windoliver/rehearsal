@@ -30,7 +30,7 @@ mod table;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use registry::{Duplicate, JobContext, JobFn, JobModule, JobSpec, Jobs, Stage, unique};
-pub use scheduler::{PAUSE_AFTER, RETRY_AFTER, Ran, ScheduledJob, Scheduler, scheduled};
+pub use scheduler::{PAUSE_AFTER, RETRY_AFTER, Ran, ScheduledJob, Scheduler, scheduled, unpause};
 #[cfg(feature = "first-wording")]
 pub use table::FirstWording;
 pub use table::{JobTable, Lease, QueuedJob, Report, Seed, SeedRow, SeedState, TRIES_PER_SEED};

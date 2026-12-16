@@ -414,6 +414,83 @@ fn sentence_2_a_hand_off_raises_both_triggers_end_to_end() {
     running.stop();
 }
 
+/// Issue #264, sentence 3: Tomas's chat ask "before Wednesday", sent on a Tuesday, is due
+/// the next day, read from its text. A mention reads as "you", or as the name of a person
+/// you confirmed, and never as `<@…>`. `items` prints `/items`; Today lists the same.
+#[test]
+fn issue_264_an_ask_before_wednesday_is_due_the_next_day_and_its_mentions_read_as_names() {
+    let root = people("asks-weekday");
+    // Tuesday 15 December 2026 at noon UTC: a Tuesday in every zone from UTC-11 to UTC+11.
+    let sent = "2026-12-15T12:00:00Z";
+    let now = t("2026-12-15T13:00:00Z");
+    let running = serve(&root, &Arc::new(ManualClock::new(now)));
+    let file = running.info().clone();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = send_json(&file, "POST", path, &body);
+        assert_eq!(code, 200, "{body} → {reply}");
+        reply
+    };
+    post("/scope", json!({"action":"add","source":"chat"}));
+    post(
+        "/scope",
+        json!({"action":"allow","source":"chat","on":"all"}),
+    );
+    // Ines is a person you confirmed, known in chat by her user ID.
+    let draft = post(
+        "/intake",
+        json!({"action":"draft", "input":{
+        "mode":"person", "name":"Ines Vale", "kind":"person", "sentence":"Ines runs the Kestrel exports.",
+        "answers":["I asked for an export.", "When a batch was late", "Sent it", "U0INES", "chat"],
+        "from":"", "to":""}}),
+    );
+    post("/intake", json!({"action":"confirm","id":draft["id"]}));
+    let said = |id: &str, thread: &str, to: Value, text: &str| {
+        json!({"type":"message", "native_id":id, "source_ts":sent, "thread_id":thread,
+            "sender_id":"tomas", "recipients":{"to":to, "cc":[]}, "body_text":text})
+    };
+    post(
+        "/ingest",
+        json!({"source":"chat", "account_id":"sam", "records":[
+            said("k1", "kestrel", json!(["sam", "U0DAN"]),
+                "<@sam> schema review for Kestrel, batch 6: can you look before Wednesday?"),
+            said("k2", "dm-tomas", json!(["sam"]), "Could you send <@U0INES> the batch 6 export?"),
+        ]}),
+    );
+    tick(&root, now);
+
+    let items = read(&file, "/items");
+    let owed = items["you_owe"].as_array().unwrap();
+    let shown: Vec<(&str, &str, &Value, &Value)> = owed
+        .iter()
+        .map(|i| {
+            assert_eq!(i["to"]["entity"], "tomas", "{i}");
+            (
+                i["what"].as_str().unwrap(),
+                i["sentence"].as_str().unwrap(),
+                &i["due"],
+                &i["due_from_text"],
+            )
+        })
+        .collect();
+    let wednesday = json!("2026-12-16T23:59:59Z");
+    let schema = "You schema review for Kestrel, batch 6: can you look before Wednesday?";
+    let export = "Could you send Ines Vale the batch 6 export?";
+    assert_eq!(
+        shown,
+        [
+            (schema, schema, &wednesday, &json!(true)),
+            (export, export, &Value::Null, &json!(false)),
+        ]
+    );
+    assert!(!items.to_string().contains("<@"), "{items}");
+    assert_eq!(
+        read(&file, "/view/today")["items"]["you_owe"],
+        items["you_owe"]
+    );
+
+    running.stop();
+}
+
 /// Issue #197: a hand-off of a channel that a confirmed identifier says is the storage
 /// team's. The scheduled situations and delivery jobs both run a pass, and both must know
 /// the channel, or one takes back what the other read. Compare then shows a person and the

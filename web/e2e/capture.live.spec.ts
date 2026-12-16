@@ -113,6 +113,35 @@ test("a first day in your own words becomes a person, a project, a link and a co
   await expect(words(page)).toBeFocused();
 });
 
+// Issue 266. Compare showed the pack's three choices and its own question, not the two
+// options and the question written here.
+test("Compare shows the options and the question you wrote, in your words", async ({ page, app }) => {
+  await app.open();
+  await words(page).fill("I met Dan about the Kestrel launch. He promised the test report by Friday. Should I ask him for it today or wait?");
+  await button(page, "Sort it").click();
+  const ask = page.getByRole("dialog", { name: "A few things it does not say" });
+  await ask.getByLabel("Which address or handle identifies them?").fill("dan@example.org");
+  await ask.getByLabel("What do you want to predict?").fill("Will the test report arrive by Friday?");
+  await ask.getByRole("button", { name: "Continue" }).click();
+  await button(page, "Confirm and save").click();
+  await box(page).getByRole("status").getByRole("link", { name: "Compare choices about Dan" }).click();
+
+  // 3. The header is the decision as you wrote it.
+  await expect(page.locator("main .head")).toContainText("Should I ask him for it today or wait?");
+  // 1. Your two options, each beside the pack choice it is played as. Asking what they
+  // think is always listed, in the pack's words.
+  const picker = page.getByRole("radiogroup", { name: "Explore a choice" });
+  await expect(picker.getByRole("radio")).toHaveCount(3);
+  await expect(picker.getByRole("radio", { name: /^Ask today · Played as send them the message now/ })).toBeVisible();
+  await expect(picker.getByRole("radio", { name: /^Wait · Played as do nothing/ })).toBeVisible();
+  await expect(picker.getByRole("radio", { name: /^Ask them what they think before deciding/ })).toBeVisible();
+  // 2. Your question first: no rule can answer it, and the nearest that one can.
+  await expect(page.locator('[data-panel="compare.outcomes"] p').first()).toHaveText(
+    "No rule can answer “Will the test report arrive by Friday?” The nearest question it can answer is “Do they reply within two days?”",
+  );
+  await shot(page, "compare-your-words");
+});
+
 test("drafts wait in World, and confirming them later adds the decision that needed them", async ({ page, app }) => {
   await app.open();
   await words(page).fill("I met Maya, she promised the notes by Friday. Should I ask her to look at section two?");

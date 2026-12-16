@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS commitments_mentions (
 ) STRICT;
 
 -- What happened to an item, and the record or action that shows it: moved, done,
--- released, confirmed, dismissed, corrected, expired, broken, unobserved.
+-- released, confirmed, dismissed, corrected, expired, broken, unobserved, and dated (a
+-- date read from an ask's text).
 CREATE TABLE IF NOT EXISTS commitments_marks (
     seq INTEGER PRIMARY KEY,
     item TEXT NOT NULL REFERENCES commitments_items (id),

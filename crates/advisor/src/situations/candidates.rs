@@ -281,6 +281,7 @@ impl Advisor<'_> {
                 subject: first,
                 raised_by: Some(&event),
                 now,
+                own: Default::default(),
             },
             drafted,
         )

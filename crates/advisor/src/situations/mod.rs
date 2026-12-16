@@ -42,6 +42,7 @@ mod due;
 pub mod gate;
 pub mod nudge;
 mod tables;
+pub mod yours;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -67,6 +68,7 @@ pub use confirmed::{CONFIRMED, Confirmed, Goes, WITHDREW};
 pub use decide::{Cue, PlanRecord};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
+pub use yours::{Predict, Unplayed};
 
 /// A card's reviewed name takes precedence over a pack name or local ID.
 /// Look up just this subject on comparison refreshes and practice turns.
@@ -304,6 +306,12 @@ pub struct Situation {
     /// Events written about it, and the time of the last: their ids and times follow on.
     pub events: u32,
     pub last_event_at: Option<Time>,
+    /// Options your words named that are not among the choices, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unplayed: Vec<Unplayed>,
+    /// What you wrote you want to predict, and the question that answers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predict: Option<Predict>,
 }
 
 impl Situation {
@@ -589,6 +597,7 @@ impl<'a> Advisor<'a> {
             subject: &f.subject,
             raised_by: Some(&f.raised_by),
             now,
+            own: Own::default(),
         })
     }
 
@@ -596,16 +605,22 @@ impl<'a> Advisor<'a> {
     /// `about`; its choices come from the trigger templates for that entity's kind, or
     /// every choice for the kind when none raises a situation.
     pub fn describe(&self, words: &str, about: Option<&EntityId>, now: Time) -> Result<Situation> {
-        self.describe_in_project(words, about, None, now)
+        self.describe_in_project(words, about, None, None, now)
     }
 
     /// A confirmed project groups the description in a status note. It does
     /// not replace the person or thing whose behaviour is being compared.
+    ///
+    /// Options your words name ("ask him today or wait?") are the choices, each matched
+    /// to the pack choice that does it, beside the two always listed. `predict`, what you
+    /// wrote you want to predict, ranks the choices when a rule can answer it; when none
+    /// can, the nearest question one can is named (issue #266).
     pub fn describe_in_project(
         &self,
         words: &str,
         about: Option<&EntityId>,
         project: Option<&EntityId>,
+        predict: Option<&str>,
         now: Time,
     ) -> Result<Situation> {
         if let Some(id) = project
@@ -657,9 +672,18 @@ impl<'a> Advisor<'a> {
                 .collect();
         }
         let decide_within = self.due_in(words, templates.iter().find_map(|t| t.decide_within), now);
+        let options = yours::read(self.world, &subject, &ids, words);
+        let ids = options.ids(self.world, &ids);
         // Check the choices before your action is stored.
-        choices::draft(self.world, DESCRIBED, &ids, &subject, &weights, now, &[])
+        let drafted = choices::draft(self.world, DESCRIBED, &ids, &subject, &weights, now, &[])
             .map_err(Error::Invalid)?;
+        let predict = predict.map(str::trim).filter(|p| !p.is_empty()).map(|p| {
+            let (read, ranked) = yours::predict(self.world, &subject, &drafted, p);
+            if let Some(ranked) = ranked {
+                weights = ranked;
+            }
+            read
+        });
         let mut fields = BTreeMap::new();
         fields.insert("words".to_owned(), Value::Text(words.to_owned()));
         fields.insert(
@@ -682,6 +706,11 @@ impl<'a> Advisor<'a> {
             subject: &subject,
             raised_by: Some(&event),
             now,
+            own: Own {
+                said: options.said(),
+                unplayed: options.unplayed,
+                predict,
+            },
         })
     }
 
@@ -705,8 +734,11 @@ impl<'a> Advisor<'a> {
 
     /// Open a situation with its drafted choices: its nudge, and the run set its choices
     /// are played in.
-    fn open(&self, r: Raise<'_>, drafted: Vec<Drafted>) -> Result<Situation> {
+    fn open(&self, r: Raise<'_>, mut drafted: Vec<Drafted>) -> Result<Situation> {
         let now = r.now;
+        for c in &mut drafted {
+            c.said = r.own.said.get(&c.choice).cloned();
+        }
         let horizon = drafted
             .iter()
             .flat_map(|c| &c.opens)
@@ -758,6 +790,8 @@ impl<'a> Advisor<'a> {
             note: None,
             events: 0,
             last_event_at: None,
+            unplayed: r.own.unplayed,
+            predict: r.own.predict,
         };
         // The nudge: "you will act on this inside its window", at the trigger's past act
         // rate.
@@ -1344,6 +1378,17 @@ struct Raise<'r> {
     subject: &'r EntityId,
     raised_by: Option<&'r Event>,
     now: Time,
+    /// Your labels for the choices, the options that could not be played, and what you
+    /// want to predict, when the situation is from your words.
+    own: Own,
+}
+
+/// What a situation from your own words keeps of them beyond its text (issue #266).
+#[derive(Default)]
+struct Own {
+    said: BTreeMap<ChoiceTemplateId, String>,
+    unplayed: Vec<Unplayed>,
+    predict: Option<Predict>,
 }
 
 /// The weights the runs rank on: those on an outcome that some choice forecasts and a

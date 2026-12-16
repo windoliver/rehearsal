@@ -5,6 +5,7 @@ import { Thinking } from "./Thinking";
 import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
+import { spotUrl } from "../MapLevels";
 import { useRef, useState } from "react";
 import { Frame } from "../../app/App";
 import { Head, SettingsLinks } from "../../app/common";
@@ -20,6 +21,7 @@ import {
   type Base,
   type Choice,
   type Verdict,
+  due,
   key,
   pretty,
   series,
@@ -53,6 +55,7 @@ type Item = {
   sentence: string;
   what: string;
   due?: string;
+  due_from_text?: boolean;
   review_at?: string;
   owner: Party;
   to: Party;
@@ -108,6 +111,9 @@ export type TodayData = Base & {
   };
   sync?: string;
   pendingRecords: number;
+  /** People your records name that you have not confirmed. Asks are read only from
+   * people you confirmed (issue 261). */
+  unconfirmedPeople: number;
   board: {
     daily_limit: number;
     today: Nudge[];
@@ -139,6 +145,12 @@ export const todayCounts = (decide: number, held: number, items: number) =>
     decide || held ? "" : "Nothing to decide",
     `${items} open action ${items === 1 ? "item" : "items"}`,
   ].filter(Boolean).join(" · ") + ".";
+/** Why "You owe" may be empty: asks from people you have not confirmed are not read.
+ * `rehearsal items` prints the same line. */
+export const unconfirmedLine = (n: number) =>
+  n === 1
+    ? "1 person in your records is not confirmed. Asks from them are not listed yet."
+    : `${n} people in your records are not confirmed. Asks from them are not listed yet.`;
 /** The panel says "Due now" only above a check-in that is. */
 export const checkInNote = (due: number) => (due > 0 ? "Due now" : undefined);
 /** The weekly review line says whether it is ahead or already due. */
@@ -226,6 +238,9 @@ function before(m: Meeting) {
     ...(m.to_raise.length ? [`To raise here: ${m.to_raise.map((r) => `"${r.text}"`).join("; ")}.`] : []),
   ].join(" ");
 }
+/** Each open ask in either direction. The name of someone you confirmed opens their card
+ * at that ask, and an ask you owe a person can be rehearsed (issue 270). Nothing is ticked
+ * here: an ask closes when a record answers it. */
 function Items({ items, subjects, incoming = false }: {
   items: Item[];
   subjects: TodayData["starters"]["subjects"];
@@ -236,18 +251,24 @@ function Items({ items, subjects, incoming = false }: {
     <p className="src">Nothing open.</p>
   ) : (
     <ul className="learn">
-      {items.map((i) => (
-        <li key={i.id}>
-          <b>
-            {party(incoming ? i.owner : i.to)} · {i.what}
-          </b>
-          {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
-          <span>
-            {i.due ? "Due " + date(i.due) : i.review_at ? "Review " + date(i.review_at) : "No date"}
-            {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
-          </span>
-        </li>
-      ))}
+      {items.map((i) => {
+        const them = incoming ? i.owner : i.to;
+        const known = them.entity ? subjects[them.entity] : undefined;
+        const person = known?.kind.split("/").pop() === "person";
+        return (
+          <li key={i.id}>
+            <b>
+              {known ? <Link href={spotUrl("", { focus: them.entity, open: true, item: i.id })}>{party(them)}</Link> : party(them)} · {i.what}
+            </b>
+            {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
+            <span>
+              {due(i) ?? (i.review_at ? "Review " + date(i.review_at) : "No date")}
+              {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
+              {!incoming && person && <> · <Link href={"/chat/" + key(them.entity!) + "?ask=" + key(i.id)}>Rehearse a reply</Link></>}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -520,6 +541,11 @@ export function LiveToday() {
               </CountedList>
             </Section>
             <Section id="today.actions" title="Action items" note="From your records">
+              {v.unconfirmedPeople > 0 && (
+                <p className="src" role="note">
+                  {unconfirmedLine(v.unconfirmedPeople)} <Link href="/world">Review in World</Link>
+                </p>
+              )}
               <div id="my-actions" className="ai2">
                 <div>
                   <h3 className="ai-h">You owe</h3>
