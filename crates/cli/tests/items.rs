@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -263,6 +264,106 @@ fn items_in_both_directions_and_the_maybe_list_from_the_command_line() {
     assert_eq!(bad.status.code(), Some(2), "{}", text(&bad));
     let bad = rehearsal(&root, &["items", "dismiss", &theirs, "--due", "2099-01-01"]);
     assert_eq!(bad.status.code(), Some(2), "{}", text(&bad));
+}
+
+/// `rehearsal` with `input` on standard input.
+fn fed(root: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+        .arg("--data")
+        .arg(root)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    child.wait_with_output().unwrap()
+}
+
+/// Issue #261: asks are read only from people you confirmed, so while people your
+/// records name wait for review, `items` says how many and that their asks are not
+/// listed. Neither a person you confirmed or ignored nor a list you only write to counts.
+#[test]
+fn items_says_how_many_people_in_your_records_are_not_confirmed() {
+    let folder = Folder(scratch("unconfirmed"));
+    let root = folder.0.clone();
+    ok(rehearsal(&root, &["scope", "add", "chat"]));
+    ok(rehearsal(&root, &["scope", "allow", "chat", "all"]));
+    let at = |n: i64| now().plus(Span(-3_600 + 60 * n)).to_string();
+    let message = |n: i64, from: &str, to: &str, body: &str| {
+        json!({"type": "message", "native_id": n.to_string(), "thread_id": format!("t{n}"),
+               "source_ts": at(n), "sender_id": from, "is_from_self": from == YOU,
+               "recipients": {"to": [to]}, "body_text": body})
+    };
+    let (tomas, ann, rae, list) = (
+        "tomas@example.org",
+        "ann@example.org",
+        "rae@example.org",
+        "team@example.org",
+    );
+    let records = [
+        message(
+            1,
+            tomas,
+            YOU,
+            "Can you check the Harbor rollback plan before Thursday?",
+        ),
+        message(2, tomas, YOU, "Thanks for the notes."),
+        message(3, ann, YOU, "The survey is out."),
+        message(4, ann, YOU, "Results next week."),
+        message(5, rae, YOU, "Lunch moved to noon."),
+        message(6, rae, YOU, "See you there."),
+        message(7, YOU, list, "Agenda for Monday."),
+        message(8, YOU, list, "Minutes from Monday."),
+    ];
+    let page = json!({"source": "chat", "account_id": YOU, "records": records}).to_string();
+    ok(fed(&root, &["ingest", "--stdin"], &page));
+
+    let three = "3 people in your records are not confirmed. Asks from them are not listed yet.";
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(out.contains(three), "{out}");
+    assert!(out.contains("rehearsal intake list"), "{out}");
+    assert!(out.contains("You owe (0)"), "{out}");
+    let listed: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
+    assert_eq!(listed["unconfirmed_people"], 3, "{listed}");
+
+    let drafts: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["intake", "list", "--json"]))).unwrap();
+    let draft = |name: &str| {
+        let found = drafts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["name"] == name);
+        found.unwrap_or_else(|| panic!("no draft of {name}: {drafts}"))["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let list_draft = draft(list);
+    ok(rehearsal(&root, &["intake", "confirm", &draft(tomas)]));
+    ok(rehearsal(&root, &["intake", "ignore", &draft(ann)]));
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains(
+            "1 person in your records is not confirmed. Asks from them are not listed yet."
+        ),
+        "{out}"
+    );
+
+    ok(rehearsal(&root, &["intake", "confirm", &draft(rae)]));
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(!out.contains("not confirmed"), "{out}");
+    let listed: serde_json::Value =
+        serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
+    assert_eq!(listed["unconfirmed_people"], 0, "{listed}");
+    // The list still waits as a team, and is not a person.
+    let drafts = ok(rehearsal(&root, &["intake", "list", "--json"]));
+    assert!(drafts.contains(&list_draft), "{drafts}");
 }
 
 #[test]
