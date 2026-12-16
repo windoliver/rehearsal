@@ -1857,6 +1857,8 @@ test("People story reuses the actual comparison, rejects changed storyboards and
   await withLauncher(page,"demo", async folder => {
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     await expect(page.getByRole("button",{name:"I’m taking this"}).first()).toBeEnabled({timeout:120000});
+    // The verdict is read just after the runs finish. A story opened before it closes when it lands.
+    await expect(panel(page,"compare","outcomes")).toContainText("Recommendation held back",{timeout:30000});
     const writes:string[]=[];
     page.on("request", req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname)});
     const launch=page.getByRole("button",{name:"Watch comparison"});
