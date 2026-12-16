@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Section, useRemote } from "./shared";
 import { Citation, type Source } from "./Citation";
 
-/** What `GET /status-note` returns (issue 137). */
+/** What `GET /view/today/status-note` returns (issue 137). */
 type Note = {
   limit: number;
   order: string;
@@ -22,7 +22,7 @@ const rows = (text: string) =>
  * and the rule that orders its lines. Your edits stay while the draft refreshes. Nothing
  * is sent. */
 export function StatusNote() {
-  const { data } = useRemote<Note>("/status-note?citations=numbered");
+  const { data } = useRemote<Note>("/view/today/status-note?citations=numbered");
   // An edit keeps the source numbers it started with, even if a sync reorders the week.
   const [edited, edit] = useState<Note | null>(null);
   const [copied, copy] = useState("");

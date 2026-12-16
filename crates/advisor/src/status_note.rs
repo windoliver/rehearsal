@@ -22,6 +22,9 @@
 //! it. A line with no one project goes under "Other". Promises in "maybe" are not listed.
 //! No forecast or share appears: the note is words from records, and you add the rest.
 //!
+//! A door that holds back what is kept on this machine (issue 263) says which lines to
+//! leave out before the limit is applied; they are counted, not shown.
+//!
 //! Drafting reads only. It stores nothing and sends nothing: you edit and copy the text.
 
 use std::collections::BTreeMap;
@@ -117,6 +120,8 @@ pub struct StatusNote {
     pub groups: Vec<Group>,
     /// Lines past the limit, left out.
     pub left_out: usize,
+    /// Lines kept on this machine, not shown at this door and not counted in the limit.
+    pub withheld: usize,
     /// The note as you edit and copy it, each line with its citation.
     pub text: String,
 }
@@ -154,13 +159,23 @@ pub fn draft_with_bindings(
     now: Time,
     bindings: impl Fn(&Event) -> Vec<EntityId>,
 ) -> Result<StatusNote> {
-    draft_with_citations(db, world, zone, lines, now, bindings, |id, _| {
-        id.to_string()
-    })
+    draft_with_citations(
+        db,
+        world,
+        zone,
+        lines,
+        now,
+        bindings,
+        |_, _| false,
+        |id, _| id.to_string(),
+    )
 }
 
 /// Format citations only after ordering and truncation, using the same visible
 /// records as the draft. The structured lines always retain their record IDs.
+/// `held` is given the entities a line is about and the records it cites, and says
+/// whether to leave it out.
+#[allow(clippy::too_many_arguments)]
 pub fn draft_with_citations(
     db: &Db,
     world: &World,
@@ -168,6 +183,7 @@ pub fn draft_with_citations(
     lines: usize,
     now: Time,
     bindings: impl Fn(&Event) -> Vec<EntityId>,
+    mut held: impl FnMut(&[&EntityId], &[&Event]) -> bool,
     mut cite: impl FnMut(&EventId, Option<&Event>) -> String,
 ) -> Result<StatusNote> {
     let limit = lines.clamp(1, MAX_LINES);
@@ -209,7 +225,8 @@ pub fn draft_with_citations(
         project(world, event, bindings(source))
     };
 
-    let mut found: Vec<(Option<EntityId>, Line)> = Vec::new();
+    // Each line, under its project, with the other entities it is about.
+    let mut found: Vec<(Option<EntityId>, Line, Vec<EntityId>)> = Vec::new();
 
     // Landed: the projects the tracker shows landed this week.
     for e in events
@@ -229,6 +246,7 @@ pub fn draft_with_citations(
                 e,
                 None,
             ),
+            e.entities.clone(),
         ));
     }
 
@@ -242,6 +260,12 @@ pub fn draft_with_citations(
             let Some(record) = current(db, &by_id, &i.record)? else {
                 continue;
             };
+            let parties = [&i.owner, &i.to].into_iter().filter_map(|p| match p {
+                Party::Person {
+                    entity: Some(e), ..
+                } => Some(e.clone()),
+                _ => None,
+            });
             found.push((
                 project_of(&record),
                 Line {
@@ -255,6 +279,7 @@ pub fn draft_with_citations(
                     },
                     due: i.due,
                 },
+                parties.collect(),
             ));
         }
     }
@@ -301,14 +326,34 @@ pub fn draft_with_citations(
                 at: d.at,
                 due: None,
             },
+            vec![s.subject.clone()],
         ));
     }
 
-    let mut groups = group(db, world, found)?;
+    let mut shown = Vec::new();
+    let mut withheld = 0;
+    for (p, l, about) in found {
+        let about: Vec<&EntityId> = p.iter().chain(&about).collect();
+        let cited: Vec<&Event> = l
+            .cites
+            .iter()
+            .filter_map(|id| by_id.get(id.as_str()).copied())
+            .collect();
+        if held(&about, &cited) {
+            withheld += 1;
+        } else {
+            shown.push((p, l));
+        }
+    }
+    let mut groups = group(db, world, shown)?;
     let left_out = keep(&mut groups, limit);
-    let text = text(&groups, &day(from), &date_with_year(zone, now), |id| {
-        cite(id, by_id.get(id.as_str()).copied())
-    });
+    let text = text(
+        &groups,
+        withheld,
+        &day(from),
+        &date_with_year(zone, now),
+        |id| cite(id, by_id.get(id.as_str()).copied()),
+    );
     Ok(StatusNote {
         from,
         to: now,
@@ -316,6 +361,7 @@ pub fn draft_with_citations(
         order: order(limit),
         groups,
         left_out,
+        withheld,
         text,
     })
 }
@@ -504,12 +550,15 @@ fn keep(groups: &mut Vec<Group>, limit: usize) -> usize {
 /// The note as you edit and copy it.
 fn text(
     groups: &[Group],
+    withheld: usize,
     from: &str,
     to: &str,
     mut cite: impl FnMut(&EventId) -> String,
 ) -> String {
     let mut out = format!("Status, {from} to {to}\n");
-    if groups.is_empty() {
+    if groups.is_empty() && withheld > 0 {
+        out.push_str("\nThis week's lines are kept on this machine and not shown here.\n");
+    } else if groups.is_empty() {
         out.push_str(
             "\nNothing landed, waits, was decided or comes next in this week's records.\n",
         );

@@ -51,10 +51,10 @@ fn access(s: &Shared, i: &Intake, p: &Profile) -> Result<Access> {
     let id = &p.entity.id;
     let records = i.records()?;
     let index = i.record_index();
-    let local = super::access::local(s, i, &records, |n| {
+    let kept = super::access::Kept::read(s, i, &records, |n| {
         index.named(&records[n]).into_iter().collect()
     })?;
-    if !local.contains(id.as_str()) {
+    if !kept.here([id.as_str()], &[]) {
         return Ok(Access::Text);
     }
     let url = format!(

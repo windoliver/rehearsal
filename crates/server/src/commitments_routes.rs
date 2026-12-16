@@ -1,7 +1,9 @@
 //! The routes the `items` command calls (package 4.4, Builds 3, 8 and 11):
 //!
 //! - `GET /items`: open items in both directions, the "maybe" list, each owner's record
-//!   on dated promises, and extraction's score per source.
+//!   on dated promises, and extraction's score per source. It is for the terminal and the
+//!   agent door; the screen reads the lists on Today. An item kept on this machine is
+//!   counted in `withheld`, by list, and not shown, and `address` opens Today (issue 263).
 //! - `POST /items/{id}/confirm`: `{}`, or `{"owner": "<name>"}` to say who owes an item
 //!   whose owner has no name. The item is open.
 //! - `POST /items/{id}/dismiss`: `{}`. It was not a promise.
@@ -11,17 +13,22 @@
 //! Each answer is stored as your action, an observed event from "you, in the app", and
 //! returns the item as it now stands. Nothing here sends anything to anyone.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use commitments::extract::{NoPeople, People};
-use commitments::view::Lists;
-use commitments::{Commitments, CommitmentsError, Correction};
+use commitments::view::{Lists, Shown};
+use commitments::{Commitments, CommitmentsError, Correction, Party};
+use kernel::api::{Cut, LogId, Row, Rows, Store};
+use kernel::nouns::{EntityId, Event};
 use scoring::observe::Handles;
 use serde::Deserialize;
 use store::Db;
 
+use crate::intake_routes::access;
 use crate::{Route, RouteModule, Shared};
 
 /// The largest body an answer route reads.
@@ -74,23 +81,81 @@ pub fn people(db: &Db) -> Box<dyn People> {
 async fn list(State(shared): State<Shared>) -> Response {
     blocking(shared, |shared| {
         let db = shared.db();
-        let none = || Lists {
+        let mut lists = Lists {
             you_owe: Vec::new(),
             owed_to_you: Vec::new(),
             maybe: Vec::new(),
             sources: Vec::new(),
         };
+        let mut withheld = [0; 3];
         // A data folder that never held an item has no tables, and a read makes none.
-        if !commitments::present(db).map_err(error)? {
-            return Ok(Json(none()).into_response());
+        if commitments::present(db).map_err(error)? {
+            let hours = crate::wire::yours(&shared.settings());
+            lists = Commitments::open(db)
+                .and_then(|c| c.lists(&hours, shared.now()))
+                .map_err(error)?;
+            withheld = hold_back(shared, &mut lists)
+                .map_err(|e| refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
         }
-        let hours = crate::wire::yours(&shared.settings());
-        let lists = Commitments::open(db)
-            .and_then(|c| c.lists(&hours, shared.now()))
-            .map_err(error)?;
-        Ok(Json(lists).into_response())
+        let [you_owe, owed_to_you, maybe] = withheld;
+        let mut body = serde_json::json!(lists);
+        body["withheld"] =
+            serde_json::json!({"you_owe":you_owe,"owed_to_you":owed_to_you,"maybe":maybe});
+        body["address"] = format!("http://127.0.0.1:{}/today", shared.info().port).into();
+        Ok(Json(body).into_response())
     })
     .await
+}
+
+/// Take each item kept on this machine out of `lists`, and count them by list. An item
+/// whose record the log no longer holds is kept: what it came by cannot be told.
+fn hold_back(shared: &Shared, lists: &mut Lists) -> anyhow::Result<[usize; 3]> {
+    if lists.you_owe.is_empty() && lists.owed_to_you.is_empty() && lists.maybe.is_empty() {
+        return Ok([0; 3]);
+    }
+    let db = shared.db();
+    let world = crate::wire::world(db).map_err(anyhow::Error::msg)?;
+    let kept = access::Kept::stored(shared, world.schema.clone())?;
+    let Rows { rows, .. } = db.read(
+        LogId::Observed,
+        &Cut {
+            recorded_at: shared.now(),
+        },
+    )?;
+    let records: HashMap<&str, &Event> = rows
+        .iter()
+        .filter_map(|r| match r {
+            Row::Event(e) if !e.erased => Some((e.id.as_str(), e)),
+            _ => None,
+        })
+        .collect();
+    let people = Handles::of_world(&world);
+    let here = |shown: &Shown| {
+        let item = &shown.item;
+        let Some(record) = records.get(item.record.as_str()) else {
+            return true;
+        };
+        let parties: Vec<EntityId> = [&item.owner, &item.to]
+            .into_iter()
+            .filter_map(|p| match p {
+                Party::Person { entity, handle } => {
+                    entity.clone().or_else(|| people.entity(handle))
+                }
+                _ => None,
+            })
+            .collect();
+        kept.here(parties.iter().map(EntityId::as_str), &[*record])
+    };
+    let count = |list: &mut Vec<Shown>| {
+        let all = list.len();
+        list.retain(|s| !here(s));
+        all - list.len()
+    };
+    Ok([
+        count(&mut lists.you_owe),
+        count(&mut lists.owed_to_you),
+        count(&mut lists.maybe),
+    ])
 }
 
 #[derive(Default, Deserialize)]

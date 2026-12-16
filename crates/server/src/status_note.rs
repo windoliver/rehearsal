@@ -8,6 +8,12 @@
 //!
 //! The screen requests `citations=numbered` for a copyable note, a list of its sources
 //! and, in the same order, the record key behind each.
+//!
+//! `GET /status-note` is for the terminal and the agent door: a line kept on this machine
+//! is counted in `withheld` and not shown, and `address` opens Today (issue 263).
+//! `GET /view/today/status-note` is for the screen, which is on this machine. It is under
+//! Today's path, so the page's list of served views names no screen that is not one.
+//!
 //! It reads only, under the situations' lock, since it reads the decisions they write.
 //! Nothing here stores or sends anything.
 
@@ -23,14 +29,31 @@ use jiff::tz::TimeZone;
 use kernel::engine::World;
 use kernel::nouns::{EntityId, Event};
 
+use crate::intake_routes::access;
 use crate::situations::writing;
 use crate::{Route, RouteModule, Shared, wire};
 
 pub fn routes() -> RouteModule {
     RouteModule {
         name: "status note",
-        routes: vec![Route::get("/status-note", note)],
+        routes: vec![
+            Route::get(
+                "/status-note",
+                |State(s): State<Shared>, RawQuery(q): RawQuery| note(s, q, Door::Terminal),
+            ),
+            Route::get(
+                "/view/today/status-note",
+                |State(s): State<Shared>, RawQuery(q): RawQuery| note(s, q, Door::Screen),
+            ),
+        ],
     }
+}
+
+/// Who asks: the screen on this machine, or the terminal and the agent door.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Door {
+    Screen,
+    Terminal,
 }
 
 fn refused(status: StatusCode, why: impl Into<String>) -> Response {
@@ -99,8 +122,8 @@ pub(crate) fn named<'a>(
     move |e| index.named(e).into_iter().map(EntityId::new).collect()
 }
 
-/// `GET /status-note`.
-async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Response {
+/// `GET /status-note` and `GET /view/today/status-note`.
+async fn note(shared: Shared, query: Option<String>, door: Door) -> Response {
     let numbered = query
         .as_deref()
         .unwrap_or_default()
@@ -120,6 +143,8 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
         let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
         let mut numbers = BTreeMap::new();
         let (mut sources, mut keys) = (Vec::new(), Vec::new());
+        // Read when the first line is weighed, so a week with none reads nothing more.
+        let mut rule: Option<anyhow::Result<access::Kept>> = None;
         let note = status_note::draft_with_citations(
             db,
             &world,
@@ -127,6 +152,18 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
             lines,
             now,
             named(&world, &confirmed),
+            |about, cited| {
+                if door == Door::Screen {
+                    return false;
+                }
+                let kept =
+                    rule.get_or_insert_with(|| access::Kept::stored(&shared, world.schema.clone()));
+                // A rule that cannot be read holds every line back.
+                match kept {
+                    Ok(k) => k.here(about.iter().map(|e| e.as_str()), cited),
+                    Err(_) => true,
+                }
+            },
             |id, record| {
                 if !numbered {
                     return id.to_string();
@@ -140,7 +177,13 @@ async fn note(State(shared): State<Shared>, RawQuery(query): RawQuery) -> Respon
             },
         )
         .map_err(|e: Error| internal(e.to_string()))?;
+        if let Some(Err(e)) = rule {
+            return Err(internal(format!("{e:#}")));
+        }
         let mut body = serde_json::json!(note);
+        if door == Door::Terminal {
+            body["address"] = format!("http://127.0.0.1:{}/today", shared.info().port).into();
+        }
         if numbered {
             body["sources"] = serde_json::json!(sources);
             body["keys"] = serde_json::json!(keys);

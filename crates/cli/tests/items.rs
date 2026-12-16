@@ -163,6 +163,12 @@ fn items_in_both_directions_and_the_maybe_list_from_the_command_line() {
     let folder = Folder(scratch("items"));
     let root = folder.0.clone();
     let (theirs, yours) = promised(&root);
+    // Every source goes to a hosted model, so the terminal shows every item (issue 263).
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
 
     let out = ok(rehearsal(&root, &["items"]));
     assert!(out.contains("You owe (0)"), "{out}");

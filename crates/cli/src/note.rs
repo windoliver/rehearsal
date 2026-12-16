@@ -6,7 +6,8 @@
 //!   unless set), grouped by project, each line citing its record.
 //!
 //! The note goes to standard output, to edit and copy; the rule that orders its lines,
-//! and how many were left out, go to standard error beside it. Nothing is sent.
+//! how many were left out, and how many are kept on this machine with the address that
+//! shows them, go to standard error beside it. Nothing is sent.
 
 use std::process::{Command as Process, ExitCode, Stdio};
 use std::time::Duration;
@@ -111,6 +112,15 @@ fn note(ctx: &Context, args: &[String]) -> ExitCode {
         0 => {}
         1 => eprintln!("1 more line is left out, past the limit."),
         n => eprintln!("{n} more lines are left out, past the limit."),
+    }
+    let lines = match body["withheld"].as_u64().unwrap_or(0) {
+        0 => None,
+        1 => Some("1 line".to_owned()),
+        n => Some(format!("{n} lines")),
+    };
+    if let Some(lines) = lines {
+        let address = body["address"].as_str().unwrap_or_default();
+        eprintln!("{lines} kept on this machine, not shown here. Open the note at {address}");
     }
     eprintln!("A draft: edit it and copy it. Nothing is sent.");
     ExitCode::SUCCESS

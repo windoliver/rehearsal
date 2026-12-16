@@ -205,6 +205,8 @@ fn sync_finds_asks_even_when_no_source_reads_by_itself() {
         &["add", path.to_str().unwrap(), "--me", "sam@example.invalid"],
         None,
     ));
+    // Every source goes to a hosted model, so the terminal shows the ask (issue 263).
+    server::settings::set(root, "endpoints.default", "hosted").unwrap();
     let items = || ok(rehearsal(root, &["items", "--json"], None));
     let ask = "Could you send me the cedar survey notes before Thursday?";
     assert!(!items().contains(ask));

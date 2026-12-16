@@ -198,13 +198,17 @@ fn show(item: &Value, way: &str) {
     println!("      \"{}\"", text(item, "sentence"));
 }
 
-fn section(title: &str, list: &Value, way: &str) {
+/// A list, and how many more of it are kept on this machine (issue 263).
+fn section(title: &str, list: &Value, way: &str, withheld: &Value) {
     let items = list.as_array().cloned().unwrap_or_default();
+    let withheld = withheld.as_u64().unwrap_or(0);
     println!("{title} ({})", items.len());
     for item in &items {
         show(item, way);
     }
-    if items.is_empty() {
+    if withheld > 0 {
+        println!("  {withheld} more kept on this machine, not shown here.");
+    } else if items.is_empty() {
         println!("  none");
     }
     println!();
@@ -223,9 +227,26 @@ fn list(ctx: &Context, as_json: bool) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    section("You owe", &lists["you_owe"], "owe");
-    section("Owed to you", &lists["owed_to_you"], "owed");
-    section("Maybe: confirm or dismiss", &lists["maybe"], "maybe");
+    let withheld = &lists["withheld"];
+    section("You owe", &lists["you_owe"], "owe", &withheld["you_owe"]);
+    section(
+        "Owed to you",
+        &lists["owed_to_you"],
+        "owed",
+        &withheld["owed_to_you"],
+    );
+    section(
+        "Maybe: confirm or dismiss",
+        &lists["maybe"],
+        "maybe",
+        &withheld["maybe"],
+    );
+    let held = ["you_owe", "owed_to_you", "maybe"]
+        .iter()
+        .any(|list| withheld[list].as_u64().unwrap_or(0) > 0);
+    if held {
+        println!("Open them on this machine: {}\n", text(&lists, "address"));
+    }
     let sources = lists["sources"].as_array().cloned().unwrap_or_default();
     if !sources.is_empty() {
         println!("Extraction by source");

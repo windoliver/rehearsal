@@ -160,6 +160,12 @@ fn note_prints_the_weeks_draft_by_project_with_its_order_and_sends_nothing() {
     let folder = Folder(scratch("note"));
     let root = folder.0.clone();
     work_folder(&root);
+    // Every source goes to a hosted model, so the terminal shows every line (issue 263).
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
 
     let (out, err) = ok(rehearsal(&root, &["note"]));
     // Grouped by project, the latest record first: your choice on Atlas yesterday.

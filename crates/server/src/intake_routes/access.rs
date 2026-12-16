@@ -1,37 +1,88 @@
 //! What may leave this machine. Every entity is judged by where the records about it
-//! came from, before any of their text is read. The card and the map use this one rule.
+//! came from, before any of their text is read. The card, `context`, the map, `items` and
+//! `note` ask this one rule, [`Kept::here`] (issue 263).
 use crate::{Shared, settings};
 use anyhow::Result;
 use intake::Intake;
 use kernel::nouns::Event;
+use kernel::schema::Schema;
 use memory::Memory;
 use privacy::SourceScope;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// The entities kept on this machine. `also` gives the entities a record names in ways
-/// the handles of its people do not show, such as a key a pack declares.
-pub(crate) fn local<'a>(
-    s: &Shared,
-    i: &'a Intake<'_>,
-    records: &[Event],
-    also: impl Fn(usize) -> Vec<&'a str>,
-) -> Result<BTreeSet<String>> {
-    let sources = sources(s, i, records, also)?;
-    let rules = Rules::read(s)?;
-    Ok(sources
-        .into_iter()
-        .filter(|(_, from)| rules.keep(from))
-        .map(|(id, _)| id.to_owned())
-        .collect())
+/// What is kept on this machine: the screen shows it, and the terminal and the agent
+/// door count it without its words and give the screen's address.
+pub(crate) struct Kept {
+    entities: BTreeSet<String>,
+    /// The records that name a kept entity.
+    naming: HashSet<String>,
+    stay: Stay,
 }
 
-/// Every source with something about each entity. A merged entity has those of both.
-fn sources<'a>(
+impl Kept {
+    /// The rule over these records. `also` gives the entities a record names in ways the
+    /// handles of its people do not show, such as a key a pack declares.
+    pub(crate) fn read<'a>(
+        s: &Shared,
+        i: &'a Intake<'_>,
+        records: &[Event],
+        also: impl Fn(usize) -> Vec<&'a str>,
+    ) -> Result<Kept> {
+        let stay = Stay::read(s)?;
+        let (from, named) = sources(s, i, records, &stay.via, also)?;
+        let entities: BTreeSet<String> = from
+            .into_iter()
+            .filter(|(_, from)| stay.rules.keep(from))
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        let naming = named
+            .into_iter()
+            .filter(|(_, ids)| ids.iter().any(|id| entities.contains(*id)))
+            .map(|(record, _)| record.to_owned())
+            .collect();
+        Ok(Kept {
+            entities,
+            naming,
+            stay,
+        })
+    }
+
+    /// The rule over every record as last saved, for a route that only reads: no card or
+    /// kind is changed and no file in `kinds/` is read.
+    pub(crate) fn stored(s: &Shared, schema: Schema) -> Result<Kept> {
+        let i = Intake::stored(s.db(), schema, s.now())?;
+        let records = i.records()?;
+        let index = i.record_index();
+        Kept::read(s, &i, &records, |n| {
+            index.named(&records[n]).into_iter().collect()
+        })
+    }
+
+    /// Whether a piece of an answer stays here: one entity it names stays, or one record
+    /// behind it came by a source that stays or names an entity that stays.
+    pub(crate) fn here<'e>(
+        &self,
+        entities: impl IntoIterator<Item = &'e str>,
+        records: &[&Event],
+    ) -> bool {
+        entities.into_iter().any(|id| self.entities.contains(id))
+            || records.iter().any(|e| self.naming.contains(e.id.as_str()))
+            || !records.is_empty() && self.stay.here(records)
+    }
+}
+
+/// The entities each record names.
+type Named<'r, 'a> = Vec<(&'r str, BTreeSet<&'a str>)>;
+
+/// Every source with something about each entity, and the entities each record names. A
+/// merged entity has the sources of both.
+fn sources<'r, 'a>(
     s: &Shared,
     i: &'a Intake<'_>,
-    records: &[Event],
+    records: &'r [Event],
+    seen_via: &HashMap<String, BTreeSet<String>>,
     also: impl Fn(usize) -> Vec<&'a str>,
-) -> Result<BTreeMap<&'a str, BTreeSet<String>>> {
+) -> Result<(BTreeMap<&'a str, BTreeSet<String>>, Named<'r, 'a>)> {
     let db = s.db();
     // Each of these makes its tables if this folder has none yet.
     Memory::open(db)?;
@@ -75,7 +126,7 @@ fn sources<'a>(
             from.entry(id).or_default().insert(source);
         }
     }
-    let seen_via = seen_via(s)?;
+    let mut each = Vec::new();
     for (n, e) in records.iter().enumerate() {
         let people = privacy::author(e).into_iter().chain(privacy::others(e));
         let named: BTreeSet<&str> = people
@@ -90,11 +141,12 @@ fn sources<'a>(
         }
         let mut via = intake::sources(e);
         via.extend(seen_via.get(e.id.as_str()).into_iter().flatten().cloned());
-        for id in named {
-            from.entry(id).or_default().extend(via.iter().cloned());
+        for id in &named {
+            from.entry(*id).or_default().extend(via.iter().cloned());
         }
+        each.push((e.id.as_str(), named));
     }
-    Ok(from)
+    Ok((from, each))
 }
 
 /// Every source each record came by.
