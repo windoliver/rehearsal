@@ -26,6 +26,18 @@ pub const PAST_FREQUENCY: &str = "past_frequency";
 pub const LAST_OUTCOME: &str = "last_outcome";
 pub const BASELINES: [&str; 3] = [GLOBAL_BASE_RATE, PAST_FREQUENCY, LAST_OUTCOME];
 
+/// How many scored uses guidance needs before it is judged. Fewer are too few to judge.
+pub const JUDGED_USES: usize = 10;
+
+/// Whether guidance used in forecasts, a guide point or a playbook lesson, is retired.
+/// Each use is how its forecast scored against the person's past frequency, oldest
+/// first: `Less` helped, `Greater` harmed, `Equal` even. It is retired once, among some
+/// ten uses in a row, harmed outnumber helped, and stays retired.
+pub fn retired(uses: &[std::cmp::Ordering]) -> bool {
+    uses.windows(JUDGED_USES)
+        .any(|last| last.iter().map(|o| *o as i32).sum::<i32>() > 0)
+}
+
 /// A resolution or a correction row: what a forecast was found to be.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settlement {
