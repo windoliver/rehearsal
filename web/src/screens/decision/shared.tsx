@@ -4,12 +4,15 @@ import { Head } from "../../app/common";
 import { Link } from "../../app/Link";
 import { onChange, type ViewState } from "../../data/source";
 import { Panel } from "../../parts/Panel";
+import { date as when } from "../../time";
 import type { SettingLine, Series } from "../../view";
 
 export type Base = { settings: SettingLine[] };
 export type Choice = {
   choice: string;
   about: string;
+  /** Your words for it, when the decision you described named it as an option. */
+  said?: string;
   why: string;
   role: string;
   opens: { template: string; forecast: boolean; why_not?: string }[];
@@ -66,6 +69,10 @@ export function rationale(c: Choice) {
   return sentence(c.why);
 }
 export { date } from "../../time";
+
+/** An item's date, said as read from the message when an ask named it (issue 264); none when it has no date. */
+export const due = (i: { due?: string | null; due_from_text?: boolean }) =>
+  i.due ? "Due " + when(i.due) + (i.due_from_text ? ", read from the message" : "") : undefined;
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 // Keep subunits on delivery times and interval endpoints. Rounding both
@@ -304,7 +311,7 @@ export function Pick({ verdict, choices, complete, scored }: {
   const picked = choices.find((c) => c.choice === verdict.choice);
   return (
     <>
-      <b>{picked ? "Pick · " + sentence(picked.about) : verdict.shown === "held_back" ? "Recommendation held back" : "No recommendation"}</b> ·{" "}
+      <b>{picked ? "Pick · " + sentence(picked.said ?? picked.about) : verdict.shown === "held_back" ? "Recommendation held back" : "No recommendation"}</b> ·{" "}
       {verdictReason(verdict.why)}
     </>
   );

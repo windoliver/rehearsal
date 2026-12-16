@@ -18,11 +18,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use kernel::api::StoreError;
 use kernel::nouns::{EntityId, Time};
-use kernel::schema::{Pack, Schema, load_pack};
-use schedule::{JobContext, JobModule, JobSpec, Stage, cadence};
+use kernel::schema::{Manifest, Pack, Schema, load_pack};
+use schedule::{JobContext, JobModule, JobSpec, Stage, cadence, scheduled, unpause};
 use scoring::ledger::Ledger;
 use store::Db;
+use store::rusqlite::params;
 
 use crate::Learn;
 use crate::edit::CardReplay;
@@ -69,37 +71,46 @@ impl Wire for Packs {
     }
 }
 
-/// Every pack in `dir`, each loaded once the packs it uses are, merged into one schema.
+/// Every pack in `dir`, each loaded after the packs its manifest uses and with only those,
+/// as the server loads them, merged into one schema.
 fn schema_of(dir: &Path) -> Result<Schema, String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Ok(Schema::default());
     };
-    let mut waiting: Vec<_> = entries
+    let mut folders: Vec<_> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.join("pack.yaml").is_file())
         .collect();
-    waiting.sort();
+    folders.sort();
+    let mut waiting = Vec::new();
+    for folder in folders {
+        let uses = manifest_uses(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        waiting.push((folder, uses));
+    }
     let mut loaded: Vec<Pack> = Vec::new();
     while !waiting.is_empty() {
-        let mut errors = Vec::new();
-        let before = waiting.len();
-        waiting.retain(|folder| {
-            let uses: Vec<&Pack> = loaded.iter().collect();
-            match load_pack(folder, &uses) {
-                Ok(pack) => {
-                    loaded.push(pack);
-                    false
-                }
-                Err(e) => {
-                    errors.push(format!("{}: {e}", folder.display()));
-                    true
-                }
-            }
+        let ready = waiting.iter().position(|(_, uses)| {
+            uses.iter()
+                .all(|u| loaded.iter().any(|p| p.manifest.pack == *u))
         });
-        if waiting.len() == before {
-            return Err(errors.join("; "));
-        }
+        let Some(i) = ready else {
+            let names: Vec<String> = waiting
+                .iter()
+                .map(|(f, uses)| format!("{} (uses {})", f.display(), uses.join(", ")))
+                .collect();
+            return Err(format!(
+                "these packs use a pack that is not there: {}",
+                names.join("; ")
+            ));
+        };
+        let (folder, uses) = waiting.remove(i);
+        let used: Vec<&Pack> = loaded
+            .iter()
+            .filter(|p| uses.contains(&p.manifest.pack))
+            .collect();
+        let pack = load_pack(&folder, &used).map_err(|e| format!("{}: {e}", folder.display()))?;
+        loaded.push(pack);
     }
     let mut schema = Schema::default();
     for pack in &loaded {
@@ -113,6 +124,55 @@ fn schema_of(dir: &Path) -> Result<Schema, String> {
         }
     }
     Ok(schema)
+}
+
+fn manifest_uses(folder: &Path) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(folder.join("pack.yaml")).map_err(|e| e.to_string())?;
+    let manifest: Manifest =
+        serde_saphyr::from_str(&text).map_err(|e| format!("pack.yaml: {e}"))?;
+    Ok(manifest.uses)
+}
+
+/// The once-only passes learn has run in this data folder.
+const PASSES: &str = "CREATE TABLE IF NOT EXISTS learn_passes (
+    name TEXT PRIMARY KEY,
+    done_at INTEGER NOT NULL
+) STRICT";
+
+const PACKS_PASS: &str = "revise-packs-276";
+
+/// #276: before the fix, `revise` handed every pack loaded so far to the next, so a folder
+/// with three packs or more failed with "defined twice" and the job paused. Once per data
+/// folder, at the server's start: a `revise` paused that way runs again. Any other paused
+/// job, or a `revise` paused for another reason or later, stays paused. True if it was let
+/// run again.
+pub fn rerun_revise_paused_on_packs(db: &Db, now: Time) -> Result<bool, StoreError> {
+    db.write_sql(|tx| tx.execute(PASSES, []))?;
+    let done: bool = db.read_sql(|c| {
+        c.query_row(
+            "SELECT count(*) > 0 FROM learn_passes WHERE name = ?1",
+            [PACKS_PASS],
+            |r| r.get(0),
+        )
+    })?;
+    if done {
+        return Ok(false);
+    }
+    let on_packs = scheduled(db)?.into_iter().any(|job| {
+        job.name == "revise"
+            && job.state == "paused"
+            && job.last_error.is_some_and(|e| {
+                e.starts_with("learn: the packs: ") && e.contains("is defined twice")
+            })
+    });
+    let rerun = on_packs && unpause(db, "revise", now)?;
+    db.write_sql(|tx| {
+        tx.execute(
+            "INSERT INTO learn_passes (name, done_at) VALUES (?1, ?2)",
+            params![PACKS_PASS, now.0],
+        )
+    })?;
+    Ok(rerun)
 }
 
 pub fn module<W: Wire>() -> JobModule {

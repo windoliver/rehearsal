@@ -29,6 +29,10 @@
 //! A message older than an item's review date when it is first read is not read for an ask
 //! either (issue #235): a first import of old mail lists and raises nothing.
 //!
+//! An ask that names a weekday, "before Wednesday", is due on it, and the item marks the
+//! date as read from the text; a chat mention in it reads as "you" or as the name of a
+//! person you confirmed (issue #264).
+//!
 //! An ask is found by the rule in [`rule`], or, in a message the rule found none in, by a
 //! model through the gateway ([`Recognise`]). The pass never calls a model: the server's
 //! scheduled job does, before the pass. How the ask was found and how sure is kept with
@@ -54,6 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use commitments::Commitments;
 use commitments::extract::Failed;
 use commitments::records::Record;
+use jiff::tz::TimeZone;
 use kernel::api::{LogId, Row, Store};
 use kernel::ledger::digest;
 use kernel::nouns::{EntityId, Event, EventId, EventType, KindId, Time, Value};
@@ -351,6 +356,26 @@ impl Advisor<'_> {
         out
     }
 
+    /// An ask with each chat mention in it written as a name: "you" for you, the name of
+    /// someone you confirmed, else "@" and the name the mention carries.
+    fn named(&self, ask: Ask, you: &You, handles: &Handles) -> Ask {
+        let name = |id: &str, label: Option<&str>| {
+            if you.is(id) {
+                return "you".to_owned();
+            }
+            handles
+                .owner(id)
+                .filter(|e| self.world.entities.contains_key(*e))
+                .and_then(|e| super::display_name(self.db, self.world, e).ok())
+                .unwrap_or_else(|| format!("@{}", label.unwrap_or(id)))
+        };
+        Ask {
+            sentence: rule::mentions_named(&ask.sentence, &name),
+            what: rule::mentions_named(&ask.what, &name),
+            ..ask
+        }
+    }
+
     /// Whether the pass can read asks to teams: it can tell whose channel a record is in,
     /// and the folder's pack states the events. A folder keeps the pack it was set up with.
     fn reads_teams(&self) -> bool {
@@ -429,6 +454,7 @@ impl Advisor<'_> {
             .map_err(|e| super::Error::Store(e.to_string()))?;
         let mut model = model;
         let mut read = Read::default();
+        let zone = TimeZone::system();
         for e in messages {
             if automated.is(e) || self.person_sending(e, &handles).is_none() {
                 continue;
@@ -480,6 +506,11 @@ impl Advisor<'_> {
                     }
                 }
             }
+            // Its date and its mentions are read from the ask as it was written.
+            let due = found
+                .as_ref()
+                .and_then(|a| rule::due_by_weekday(&a.sentence, e.at, &zone));
+            let found = found.map(|a| self.named(a, &you, &handles));
             let item = match &found {
                 Some(a) => Some(
                     Commitments::open(self.db)
@@ -488,6 +519,7 @@ impl Advisor<'_> {
                                 &record,
                                 &a.sentence,
                                 &a.what,
+                                due,
                                 a.confidence,
                                 &format!("{ASKED_YOU} by {}", a.by.name()),
                                 &handles,

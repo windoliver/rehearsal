@@ -81,7 +81,7 @@ export function comparisonStory(v: Comparison, explore?: string): Story | null {
   const key = s.lead.question.split("/")[0];
   const pack = packs["../../../packs/" + key + "/storyboard.json"];
   if (!pack || !skinOK(pack.defaultSkin) || !allowed(pack.scenes) || !pack.props) return null;
-  const labels = new Map(v.choices.map((c) => [c.choice, sentence(c.about)]));
+  const labels = new Map(v.choices.map((c) => [c.choice, sentence(c.said ?? c.about)]));
   const bars: Bar[] = [];
   for (const c of s.choices) {
     const label = labels.get(c.choice);

@@ -3,7 +3,8 @@
 //! running server's route, starting the server first if none runs.
 //!
 //! - `items [--json]`: what you owe, what is owed to you, the "maybe" list, and how
-//!   extraction does on each source.
+//!   extraction does on each source. First, how many people your records name that you
+//!   have not confirmed, whose asks are not listed yet.
 //! - `items confirm <id> [--owner <name>]`: it is a promise; `--owner` says who owes it
 //!   when the record does not name them.
 //! - `items dismiss <id>`: it is not a promise.
@@ -166,6 +167,9 @@ fn show(item: &Value, way: &str) {
     };
     let mut line = format!("  {}  {} {who}", text(item, "id"), text(item, "what"));
     match day(&item["due"]) {
+        Some(d) if item["due_from_text"] == true => {
+            line.push_str(&format!(", due {d} (read from the message)"));
+        }
         Some(d) => line.push_str(&format!(", due {d}")),
         None => {
             if let Some(r) = day(&item["review_at"]) {
@@ -222,6 +226,18 @@ fn list(ctx: &Context, as_json: bool) -> ExitCode {
             serde_json::to_string_pretty(&lists).expect("JSON prints")
         );
         return ExitCode::SUCCESS;
+    }
+    // Asks are read only from people you confirmed (#261). Today says the same.
+    match lists["unconfirmed_people"].as_u64().unwrap_or(0) {
+        0 => {}
+        1 => println!(
+            "1 person in your records is not confirmed. Asks from them are not listed yet. \
+             Review them in World or with `rehearsal intake list`.\n"
+        ),
+        n => println!(
+            "{n} people in your records are not confirmed. Asks from them are not listed yet. \
+             Review them in World or with `rehearsal intake list`.\n"
+        ),
     }
     section("You owe", &lists["you_owe"], "owe");
     section("Owed to you", &lists["owed_to_you"], "owed");
