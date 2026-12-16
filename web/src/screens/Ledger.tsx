@@ -2,8 +2,8 @@ import { StoryButton } from "../stage/Stage";
 import { ledgerStory } from "../stage/story";
 import { Calibration } from "./Calibration";
 import { SpotCheck } from "./decision/Library";
-import { Component, useCallback, useRef, useState, type ReactNode } from "react";
-import type { ForecastGuidance, ForecastPage, Forecasts, LedgerRow, LedgerView, Panel as PanelState, Said } from "../view";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { ForecastGuidance, ForecastPage, Forecasts, Guesses, LedgerRow, LedgerView, Panel as PanelState, Said } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { useLocation } from "../app/router";
@@ -14,7 +14,7 @@ import { Table } from "../parts/Table";
 import { Figures } from "../parts/Lists";
 import { Rich } from "../parts/Rich";
 import { moneyRange } from "../parts/money";
-import { isTime, range } from "./decision/shared";
+import { isTime, range, request } from "./decision/shared";
 import { Result, settled } from "./Outcome";
 
 /** What a forecast said, in its answer shape: a probability, or a range. A time is in words. */
@@ -173,6 +173,56 @@ export function ForecastTable({ data, through, row, go }: { data: Forecasts; thr
   );
 }
 
+/** Issue 257: the one switch, and your guesses beside the simulation once enough are scored. */
+function OwnGuesses({ d }: { d: Guesses }) {
+  const [busy, mark] = useState(false);
+  const [error, report] = useState("");
+  // Show the new state at once; the view catches up when the server says settings changed.
+  const [wanted, want] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (wanted !== null && d.on === wanted) want(null);
+  }, [d.on, wanted]);
+  async function turn(on: boolean) {
+    mark(true);
+    report("");
+    want(on);
+    try {
+      await request("/ledger/guesses", { method: "POST", body: JSON.stringify({ on }) });
+    } catch (e) {
+      want(null);
+      report(e instanceof Error ? e.message : String(e));
+    } finally {
+      mark(false);
+    }
+  }
+  const row = d.sideBySide;
+  return (
+    <>
+      <label className="own-guesses">
+        <input type="checkbox" role="switch" checked={wanted ?? d.on} disabled={busy} onChange={(e) => void turn(e.target.checked)} />
+        Score my own guesses too
+      </label>
+      <p className="src">
+        Compare asks how likely you think a yes or no goal is before it shows the shares. Your guess is saved first, cannot be
+        changed, and never changes the simulation.
+      </p>
+      {error && <p role="alert" className="caveat">{error}</p>}
+      {row ? (
+        <>
+          <Figures figures={[
+            { label: "You", value: row.you },
+            { label: "The simulation", value: row.simulation },
+            { label: "Your past frequency", value: row.pastFrequency },
+          ]} />
+          <small>Mean score on the same {d.scored} questions · lower is closer to what happened</small>
+        </>
+      ) : ((wanted ?? d.on) || d.scored > 0) && (
+        <small>{d.scored} of {d.needed} guesses scored. You, the simulation and your past frequency appear side by side from {d.needed}.</small>
+      )}
+    </>
+  );
+}
+
 export function Ledger({ which }: { which: string }) {
   const asked = new URLSearchParams(useLocation().search);
   const [request, setRequest] = useState<{ through?: number }>(() => {
@@ -194,6 +244,7 @@ export function Ledger({ which }: { which: string }) {
   const guide = forecasts.status === "ready" ? forecasts.data.guidance : undefined;
   const needsSetup = guide?.state === "empty" && (guide.setup === "noPack" || guide.setup === "noRecipient");
   const reliability = p((v) => v.panels.reliability);
+  const guesses = vs.status === "ready" && vs.view.panels.guesses ? p((v) => v.panels.guesses!) : undefined;
   const overTime = reliability.status === "ready" && reliability.data.tracks?.some((t) => t.months.length > 1);
   const chart = (
     <Panel id="ledger.reliability" title={overTime ? "Calibration over time" : "Said versus happened"}
@@ -261,6 +312,11 @@ export function Ledger({ which }: { which: string }) {
             <Panel id="ledger.detection" title="How your choice was detected" panel={p((v) => v.panels.detection)} isEmpty={(d) => !d.text} empty="No choice has been detected from your messages yet.">
               {(d) => <p style={{ fontSize: "var(--t-sm)", margin: 0 }}><Rich value={d.text} /></p>}
             </Panel>
+            {guesses && (
+              <Panel id="ledger.guesses" title="Your own guesses" panel={guesses} isEmpty={() => false} empty="">
+                {(d) => <OwnGuesses d={d} />}
+              </Panel>
+            )}
             {isLive() && served("today") ? <SpotCheck /> : <Panel id="ledger.judge" title="Review a reply" note="Check 1 in 20 automatically interpreted replies" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No replies need a review.">
               {(d) => (
                 <>

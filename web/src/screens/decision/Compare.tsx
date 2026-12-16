@@ -97,6 +97,10 @@ export type Comparison = Base & {
   sensitivity?: string;
   questionText?: Record<string, string>;
   goals?: { question: string; outcome: string }[];
+  /** Issue 257: your guess is asked before any share is sent. */
+  guess?: { question: string; outcome: string; text?: string | null };
+  /** Your guess, saved before the shares were shown. */
+  guessed?: { answer: string; words: string; chance: number };
   shown?: {
     choices: Result[];
     lead: { question: string; outcome: string };
@@ -238,6 +242,43 @@ export function Outcomes({ v }: { v: Comparison }) {
           </>
         ))}
     </Table>
+  );
+}
+
+const GUESSES = [
+  ["very_unlikely", "Very unlikely"],
+  ["unlikely", "Unlikely"],
+  ["even", "About even"],
+  ["likely", "Likely"],
+  ["very_likely", "Very likely"],
+] as const;
+
+/** Issue 257: one question before the shares, so your own estimate is not anchored on them. */
+function GuessFirst({ v, busy, answer }: { v: Comparison; busy: boolean; answer: (a: string) => void }) {
+  const g = v.guess!;
+  const question = sentence(g.text || v.questionText?.[g.question] || pretty(g.question));
+  return (
+    <div className="panel-b guess-first" role="group" aria-labelledby="guess-first-q">
+      <p id="guess-first-q">
+        <b>Before you see the runs: how likely do you think this is, with the choice you mean to take?</b>
+        <br />
+        {question} · {sentence(pretty(g.outcome))}
+      </p>
+      <div className="actions">
+        {GUESSES.map(([id, words]) => (
+          <button key={id} type="button" className="btn" disabled={busy} onClick={() => answer(id)}>
+            {words}
+          </button>
+        ))}
+        <button type="button" className="btn btn-s" disabled={busy} onClick={() => answer("skip")}>
+          Skip
+        </button>
+      </div>
+      <small>
+        Your answer is saved before the shares appear and cannot be changed. Ledger scores it beside the simulation when the
+        question settles. It never changes the simulation.
+      </small>
+    </div>
   );
 }
 
@@ -499,11 +540,11 @@ export function LiveCompare({ id }: { id: string }) {
               <i style={{ width: Math.min(100, (100 * p.runs.done) / p.runs.asked) + "%" }} />
             </div>
           )}
-          {paths && <MoneyPaths m={paths} />}
-          {outcomes && (
+          {paths && !v.guess && <MoneyPaths m={paths} />}
+          {(outcomes || v.guess) && (
             <Section
               id="compare.outcomes"
-              title={v.job ? "Outcomes across runs" : "No simulation"}
+              title={v.guess ? "Your guess first" : v.job ? "Outcomes across runs" : "No simulation"}
               empty={nothingRan && [unanswered, nothingRan].filter(Boolean).join(" ")}
               note={
                 p && (
@@ -523,8 +564,9 @@ export function LiveCompare({ id }: { id: string }) {
             >
               {unanswered && <p className="caveat">{unanswered}</p>}
               {p?.budget && <p className="caveat">Needs budget · {p.budget}</p>}
+              {v.guess && <GuessFirst v={v} busy={busy} answer={(a) => void post("/situations/" + key(id) + "/guess", { answer: a })} />}
               {shown && <Outcomes v={v} />}
-              <div className="panel-b comparison-summary">
+              {!v.guess && <div className="panel-b comparison-summary">
                 <div>
                   {v.withheld ?? <Pick verdict={v.verdict} choices={v.choices} complete={p?.state === "done"} scored={v.record?.scored} />}
                   {v.note && <p>{v.note}</p>}
@@ -541,6 +583,12 @@ export function LiveCompare({ id }: { id: string }) {
                     </small>
                   )}
                 </div>
+                {v.guessed && (
+                  <div>
+                    <b>Your guess before the runs</b>
+                    <small>{v.guessed.words} · {percent(v.guessed.chance)}%</small>
+                  </div>
+                )}
                 {shown && (
                   <div>
                     <b>Your own record</b>
@@ -585,7 +633,7 @@ export function LiveCompare({ id }: { id: string }) {
                     )}
                   </details>
                 )}
-              </div>
+              </div>}
             </Section>
           )}
           <Section
@@ -741,7 +789,7 @@ export function LiveCompare({ id }: { id: string }) {
           {outcomes && !failed && (
             <ComparisonBasis v={v} touching={touching?.id === id ? touching : undefined} toggle={toggleTouches} />
           )}
-          {outcomes && !failed && v.job && (
+          {outcomes && !failed && v.job && !v.guess && (
             <div className="three">
               <Section id="compare.split" title="Why the runs split">
                 {!shown && <p>{v.withheld ?? "Waiting for runs."}</p>}

@@ -26,6 +26,8 @@
 //!   forecasts to the ledger and writes the decision record; the other choices'
 //!   forecasts go void (they were never committed). [`Advisor::plan`]: the if-then kept
 //!   with a choice you took.
+//! - [`guess`]: with the Ledger's switch on, your own guess, saved before Compare shows
+//!   the shares and never a row of the ledger (#257).
 //!
 //! Nothing here sends anything. A choice is a description of what you could do; the app
 //! never does it for you.
@@ -37,6 +39,7 @@ mod confirmed;
 mod decide;
 pub mod detect;
 pub mod gate;
+pub mod guess;
 pub mod nudge;
 mod tables;
 pub mod yours;
@@ -61,7 +64,7 @@ use crate::triggers::{self, DESCRIBED, Mode, Past, Stored, Template};
 
 pub use choices::{Candidate, Drafted, Opened, Role};
 pub use confirmed::{CONFIRMED, Confirmed, Goes, WITHDREW};
-pub use decide::{Cue, PlanRecord};
+pub use decide::{Card, ChoiceCard, Cue, PlanRecord};
 pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
 pub use yours::{Predict, Unplayed};

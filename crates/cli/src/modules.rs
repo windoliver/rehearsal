@@ -57,6 +57,9 @@ pub fn routes() -> Vec<RouteModule> {
         server::decision::routes_with::<server::local_model::Local, server::local_model::Local>(),
         // 5.2 · money pack: the money view on Compare, /view/compare/{situation}/money.
         server::money::routes(),
+        // #257 · your own guess first: the Ledger's switch, /ledger/guesses, and a guess
+        // saved before Compare shows the shares, /situations/{id}/guess.
+        server::guesses::routes(),
         // #256 · who else a choice touches: /view/compare/{situation}/touches for Compare,
         // /situations/{situation}/touches for the CLI and the agent tools.
         server::touches::routes(),

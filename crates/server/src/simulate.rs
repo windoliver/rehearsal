@@ -249,6 +249,16 @@ fn shown(shared: &Shared, job: &str) -> Result<Shown, Response> {
         .map_err(error)
 }
 
+/// A situation's runs as these routes send them: only their progress while your own guess
+/// on it is owed (#257).
+fn held(shared: &Shared, shown: Shown) -> Result<Response, Response> {
+    match crate::guesses::result(shared, &shown) {
+        Ok(Some(held)) => Ok(Json(held).into_response()),
+        Ok(None) => Ok(Json(shown).into_response()),
+        Err(e) => Err(internal(e.to_string())),
+    }
+}
+
 /// `GET /simulate/{job}`.
 async fn show(State(shared): State<Shared>, Path(job): Path<String>) -> Response {
     blocking(shared, move |shared| {
@@ -256,7 +266,7 @@ async fn show(State(shared): State<Shared>, Path(job): Path<String>) -> Response
         if matches!(shown.state.as_str(), "queued" | "running") {
             start(shared, &job);
         }
-        Ok(Json(shown).into_response())
+        held(shared, shown)
     })
     .await
 }
@@ -271,7 +281,7 @@ async fn resume(State(shared): State<Shared>, Path(job): Path<String>) -> Respon
         if let Some(ended) = start(shared, &job) {
             let _ = ended.recv_timeout(Duration::from_millis(WAIT_MS));
         }
-        Ok(Json(shown(shared, &job)?).into_response())
+        held(shared, shown(shared, &job)?)
     })
     .await
 }
