@@ -158,6 +158,44 @@ fn promised(root: &Path) -> (String, String) {
     (ids[0].clone(), ids[1].clone())
 }
 
+/// Issue #264: a date read from an ask's text says so where `items` prints it.
+#[test]
+fn an_asks_date_read_from_its_text_says_so() {
+    let folder = Folder(scratch("ask-date"));
+    let root = folder.0.clone();
+    let asks = "Can you send the floor plan by Friday?";
+    let id = {
+        let db = Db::create(&root).unwrap();
+        let at = now().plus(Span(-3_600));
+        let e = message("q1", at, MAYA, YOU, asks);
+        db.append(LogId::Observed, at, &[Row::Event(e.clone())], None)
+            .unwrap();
+        let seq: i64 = db
+            .read_sql(|c| c.query_row("SELECT seq FROM observed WHERE id = 'q1'", [], |r| r.get(0)))
+            .unwrap();
+        Commitments::open(&db)
+            .unwrap()
+            .asked(
+                &Record::of(seq, e),
+                asks,
+                asks,
+                Some(Time::parse("2099-01-09T23:59:59Z").unwrap()),
+                0.9,
+                "people/asked_you by rule",
+                &NoPeople,
+                at,
+            )
+            .unwrap()
+    };
+    let out = ok(rehearsal(&root, &["items"]));
+    assert!(
+        out.contains(&format!(
+            "{id}  {asks} to {MAYA}, due 2099-01-09 (read from the message)"
+        )),
+        "{out}"
+    );
+}
+
 #[test]
 fn items_in_both_directions_and_the_maybe_list_from_the_command_line() {
     let folder = Folder(scratch("items"));

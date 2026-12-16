@@ -8,7 +8,7 @@ mod support;
 
 use commitments::extract::{Extraction, NoPeople};
 use commitments::records::Texts;
-use commitments::{Commitments, Found, KeptRate, Reader, State, kept};
+use commitments::{Commitments, Correction, Found, KeptRate, Reader, State, kept};
 use judge::Judge;
 use kernel::nouns::{EventId, Time, Value};
 use kernel::questions::VoidReason;
@@ -216,6 +216,89 @@ fn the_forecast_is_committed_settled_and_scored_through_the_kernel() {
     assert_eq!(row.cites, vec![EventId::new("a2")]);
     assert!(row.score.is_some());
     assert_eq!(row.baselines.len(), 3, "{:?}", row.baselines);
+}
+
+/// Issue #264: the day an ask names ("by Wednesday") is its date, read from its text. You
+/// promised nothing, so the ask still carries no kept-by-date forecast and counts in no
+/// kept rate: answered or not, it ends outside every record. A date you correct is yours.
+#[test]
+fn an_asks_date_read_from_its_text_carries_no_forecast_and_counts_in_no_kept_rate() {
+    let folder = Folder::new("kept-ask-date");
+    let c = folder.commitments();
+    let observers = kept::observers(&folder.db);
+    let wednesday = t("2026-01-07T23:59:59Z");
+    let asks = "Can you send the report by Wednesday?";
+    let ask = |id: &str, thread: &str, confidence: f64| {
+        let e = message(id, start(), MAIL, MAYA, &[YOU], thread, asks);
+        put(c.db(), &e, start());
+        let record = record_of(c.db(), &e.id);
+        c.asked(
+            &record,
+            asks,
+            asks,
+            Some(wednesday),
+            confidence,
+            "people/asked_you by rule",
+            &NoPeople,
+            start(),
+        )
+        .unwrap()
+    };
+    let answered = ask("q1", "a", 0.9);
+    let unanswered = ask("q2", "b", 0.9);
+    let corrected = ask("q3", "c", 0.9);
+    let confirmed = ask("q4", "d", 0.6);
+    let item = c.item(&unanswered).unwrap().unwrap();
+    assert_eq!(
+        (item.state, item.due, item.due_from_text, item.p_kept),
+        (State::Open, Some(wednesday), true, None)
+    );
+    // Confirming that it is an ask says nothing of its date.
+    let item = c
+        .confirm(&confirmed, None, &NoPeople, start().plus(hours(1)))
+        .unwrap();
+    assert_eq!(
+        (item.state, item.due_from_text, item.p_kept),
+        (State::Open, true, None)
+    );
+    let thursday = Correction {
+        owner: None,
+        due: Some("2026-01-08".into()),
+    };
+    c.correct(&corrected, &thursday, &NoPeople, start().plus(hours(1)))
+        .unwrap();
+    let item = c.item(&corrected).unwrap().unwrap();
+    assert!(!item.due_from_text && item.p_kept.is_some(), "{item:?}");
+    let committed = c.commit(&*observers, start().plus(hours(2))).unwrap();
+    assert_eq!(
+        (committed.live, committed.backtest),
+        (1, 0),
+        "only the date you corrected"
+    );
+
+    // You answer the first on Tuesday, and the others never.
+    let at = t("2026-01-06T09:00:00Z");
+    put(
+        c.db(),
+        &message("r1", at, MAIL, YOU, &[MAYA], "a", "Here it is."),
+        at,
+    );
+    let far = wednesday.plus(days(10));
+    read_to(c.db(), MAIL, far, far);
+    c.review(None, far).unwrap();
+    let ended = |id: &str| {
+        let i = c.item(id).unwrap().unwrap();
+        (i.state, i.kept)
+    };
+    assert_eq!(ended(&answered), (State::Done, None));
+    assert_eq!(ended(&unanswered), (State::Unobserved, None));
+    assert_eq!(ended(&confirmed), (State::Unobserved, None));
+    assert_eq!(ended(&corrected), (State::Broken, None));
+    assert_eq!(
+        c.kept_rate(commitments::YOU, far).unwrap(),
+        KeptRate { kept: 0, of: 1 },
+        "only the date you corrected counts"
+    );
 }
 
 #[test]

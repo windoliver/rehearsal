@@ -20,6 +20,7 @@ import {
   type Base,
   type Choice,
   type Verdict,
+  due,
   key,
   pretty,
   series,
@@ -53,6 +54,7 @@ type Item = {
   sentence: string;
   what: string;
   due?: string;
+  due_from_text?: boolean;
   review_at?: string;
   owner: Party;
   to: Party;
@@ -243,7 +245,7 @@ function Items({ items, subjects, incoming = false }: {
           </b>
           {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
           <span>
-            {i.due ? "Due " + date(i.due) : i.review_at ? "Review " + date(i.review_at) : "No date"}
+            {due(i) ?? (i.review_at ? "Review " + date(i.review_at) : "No date")}
             {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
           </span>
         </li>
