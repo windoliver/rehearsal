@@ -55,9 +55,9 @@ function Months({ track }: { track: CalibrationTrack }) {
       <div>
         <h3>{track.question} · {track.count.toLocaleString()} scored</h3>
         <p>If 60% was forecast, did it happen about 6 times in 10? Compare each month to see when the estimates drift.</p>
-        <p className="cal-hint">Error measures the gap between expected and actual rates. Brier penalizes confident mistakes. Lower is better for both.</p>
+        <p className="cal-hint">How honest: how far the stated chances were from what happened, in percentage points (the calibration error). How close: the Brier score, which counts a confident miss most. Lower is better for both.</p>
         <div className="cal-row cal-head" aria-hidden="true">
-          <span>Made</span><span>Scored</span><span>Error</span><span>Brier</span>
+          <span>Made</span><span>Scored</span><span>How honest</span><span>How close</span>
         </div>
         {months.map((m) => (
           <button key={m.month} className="cal-row" type="button" aria-pressed={m === selected} onClick={() => select(m.month)}>
@@ -65,21 +65,21 @@ function Months({ track }: { track: CalibrationTrack }) {
             <span>{m.count.toLocaleString()}<span className="sr-only"> scored</span></span>
             <span className="cal-error">
               <span className="cal-bar" aria-hidden="true"><i style={{ width: (100 * m.error) + "%" }} /></span>
-              <span><span className="sr-only">Error </span>{(100 * m.error).toFixed(1)} pp</span>
+              <span><span className="sr-only">How honest </span>{(100 * m.error).toFixed(1)} points</span>
             </span>
-            <span><span className="sr-only">Brier </span>{m.brier.toFixed(3)}</span>
+            <span><span className="sr-only">How close </span>{m.brier.toFixed(3)}</span>
           </button>
         ))}
         <div role="status" className="cal-readout">
           <b>{monthName(selected.month)} · {previous
-            ? gap === 0 ? "Similar error to " + monthName(previous.month)
-              : `${Math.abs(gap).toFixed(1)} pp ${gap > 0 ? "more" : "less"} error than ${monthName(previous.month)}`
+            ? gap === 0 ? "As honest as " + monthName(previous.month)
+              : `${Math.abs(gap).toFixed(1)} points ${gap > 0 ? "further off" : "nearer"} than ${monthName(previous.month)}`
             : "First month shown"}</b>
           {selected.bins.slice().reverse().map((b, i) => (
             <div key={i}><b>{b.stated}%</b> forecast → <b>{b.observed}%</b> happened · {b.n.toLocaleString()} {b.n === 1 ? "forecast" : "forecasts"}</div>
           ))}
         </div>
-        <p className="cal-hint">pp = percentage points. Small samples and pending outcomes can change the picture.</p>
+        <p className="cal-hint">Small samples and pending outcomes can change the picture.</p>
       </div>
       <div>
         <ReliabilityChart d={{ bins: selected.bins, caption: description }} />
@@ -118,7 +118,7 @@ export function Calibration({ data, overTime }: { data: Reliability; overTime: b
       <details className="cal-details">
         <summary>How to read this comparison</summary>
         <p>Each month groups forecasts by when they were made (UTC). Only scored two-outcome forecasts count. A correction replaces the earlier answer in its original month. The tiles above use the last 30 days by score date.</p>
-        <p>Error averages the absolute gap between the forecast and the observed rate in ten probability ranges, weighted by the number of forecasts. Brier averages the squared error of each forecast. Changes in the questions or circumstances can affect both.</p>
+        <p>How honest averages the absolute gap between the forecast and the observed rate in ten probability ranges, weighted by the number of forecasts. How close averages the squared error of each forecast. Changes in the questions or circumstances can affect both.</p>
         <p>For automatic reply forecasts, the weekly adjustment needs at least 50 earlier scores under the same setup and a range of starting probabilities. Earlier forecasts keep their original values.</p>
         <p>Up to 12 months with scores are shown for each of the three most recently used setups with scores. A new model or question starts a separate history. A calibration refit keeps the same history.</p>
       </details>

@@ -282,6 +282,8 @@ fn an_asks_date_read_from_its_text_says_so() {
         )),
         "{out}"
     );
+    // Issue 275: one item is "1 item", not "1 items".
+    assert!(out.contains("mail: 1 item, 0 confirmed"), "{out}");
 }
 
 #[test]

@@ -55,6 +55,7 @@ pub mod drafting;
 pub mod events;
 pub mod fidelity_routes;
 pub mod folder;
+pub mod futures;
 mod guard;
 pub mod guesses;
 pub mod inbox_routes;

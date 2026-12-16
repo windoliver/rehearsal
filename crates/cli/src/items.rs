@@ -306,8 +306,9 @@ fn list(ctx: &Context, as_json: bool) -> ExitCode {
             } else {
                 "all to maybe"
             };
+            let items = if s["items"] == 1 { "item" } else { "items" };
             println!(
-                "  {}: {} items, {} confirmed, {} dismissed, {brier}, {open}",
+                "  {}: {} {items}, {} confirmed, {} dismissed, {brier}, {open}",
                 text(s, "source"),
                 s["items"],
                 s["confirmed"],

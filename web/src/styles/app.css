@@ -540,6 +540,9 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .decision-line .stop-line { margin-top: var(--sp-5); }
 .decision-line .stop-line label { display: grid; }
 .stop-line small { color: var(--ink-2); font-weight: 400; }
+/* Compare · a future's changes, early sign and evidence under its row (issue 258). */
+.future-line small { display: block; margin-top: var(--sp-2); color: var(--ink-2); }
+.future-line .tag { white-space: nowrap; }
 .method .interview { margin: var(--sp-5) 0; }
 
 .decision-screen { overflow-wrap: anywhere; }
