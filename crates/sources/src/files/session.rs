@@ -328,12 +328,13 @@ impl Session {
             };
             waiting = note.asks.is_some();
         }
-        let latest = said
-            .iter()
-            .rposition(|s| s.from_you || !s.text.is_empty());
+        let latest = said.iter().rposition(|s| s.from_you || !s.text.is_empty());
         let kept = latest.filter(|&i| !said[i].from_you).and_then(|i| {
             let question = notes[i].asks.clone()?;
-            let since = said[..i].iter().rposition(|s| s.from_you).map_or(0, |y| y + 1);
+            let since = said[..i]
+                .iter()
+                .rposition(|s| s.from_you)
+                .map_or(0, |y| y + 1);
             (since..=i).find(|&j| notes[j].asks.as_ref() == Some(&question))
         });
         for (i, note) in notes.iter_mut().enumerate() {
@@ -349,7 +350,12 @@ impl Session {
             .map(|(s, note)| {
                 let text = match (s.from_you, &note) {
                     (true, _) => s.text,
-                    (false, Note { withdrawn: true, .. }) => String::new(),
+                    (
+                        false,
+                        Note {
+                            withdrawn: true, ..
+                        },
+                    ) => String::new(),
                     _ if s.native.starts_with(QUESTION) => s.text,
                     _ => note.asks.clone().unwrap_or_default(),
                 };
@@ -771,7 +777,8 @@ pub(crate) fn annotate(events: &mut [Event], notes: &[Note]) {
             e.fields.insert("decision".into(), Value::Bool(true));
         }
         if let Some(question) = &note.asks {
-            e.fields.insert("asks".into(), Value::Text(question.clone()));
+            e.fields
+                .insert("asks".into(), Value::Text(question.clone()));
             if let Some(key) = &mut e.content_key {
                 *key = envelope::key_with(key, &thread);
                 e.id = EventId::new(envelope::id_of(key));

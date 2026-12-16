@@ -24,10 +24,10 @@ use kernel::api::StoreError;
 use kernel::nouns::{EntityId, Time};
 use serde_json::Value;
 use server::ServerFile;
-use server::views::format;
 use server::client;
 use server::commands::{Command, CommandModule, Context};
 use server::context_items as context;
+use server::views::format;
 use store::Db;
 
 pub fn module() -> CommandModule {

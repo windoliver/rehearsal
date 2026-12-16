@@ -326,8 +326,11 @@ fn two_sessions_asking_the_same_words_at_once_keep_a_question_each() {
         .iter()
         .map(|session| {
             let path = dir.join(format!("{session}.jsonl"));
-            fs::write(&path, whole.replace("00000000c1a0", &format!("00000000{session}")))
-                .unwrap();
+            fs::write(
+                &path,
+                whole.replace("00000000c1a0", &format!("00000000{session}")),
+            )
+            .unwrap();
             let es = import(&path);
             let last = es.last().unwrap();
             assert_eq!(text(last, "asks"), Some(DEPLOY));
@@ -699,7 +702,11 @@ fn a_cursor_from_before_reads_every_log_once_more() {
     let page = Reader::new(sessions(&home, KITE), &Http, now)
         .read(&begin())
         .unwrap();
-    assert!(page.next.position.starts_with("2:"), "{}", page.next.position);
+    assert!(
+        page.next.position.starts_with("2:"),
+        "{}",
+        page.next.position
+    );
     // The logs last changed 1,000 seconds after the epoch: a cursor written then.
     let before = Cursor {
         position: (1_000u128 * 1_000_000_000).to_string(),
@@ -709,9 +716,17 @@ fn a_cursor_from_before_reads_every_log_once_more() {
         .read(&before)
         .unwrap();
     assert_eq!(again.events.len(), 10, "{:?}", said(&again.events));
-    assert_eq!(again.events.iter().filter(|e| e.deleted).count(), 4, "two of each agent");
+    assert_eq!(
+        again.events.iter().filter(|e| e.deleted).count(),
+        4,
+        "two of each agent"
+    );
     let next = Reader::new(sessions(&home, KITE), &Http, now)
         .read(&again.next)
         .unwrap();
-    assert!(next.events.is_empty(), "only once: {:?}", said(&next.events));
+    assert!(
+        next.events.is_empty(),
+        "only once: {:?}",
+        said(&next.events)
+    );
 }

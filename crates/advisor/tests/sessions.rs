@@ -84,7 +84,11 @@ fn a_session_waiting_for_your_answer_raises_no_check_in() {
     let d = Delivery::new(&db, &world, utc()).unwrap();
     // Each ends on a question: in a closing message, through Claude Code's question tool,
     // and through Codex's, asked before its turn closed.
-    import(&db, &fixture("claude-code.jsonl"), t("2026-12-08T10:21:00Z"));
+    import(
+        &db,
+        &fixture("claude-code.jsonl"),
+        t("2026-12-08T10:21:00Z"),
+    );
     import(
         &db,
         &fixture("claude-code-question.jsonl"),
@@ -108,9 +112,13 @@ fn a_session_check_in_raised_before_is_closed_as_listed_under_you_owe() {
     let db = fresh("session-check-in-before");
     let world = world();
     let d = Delivery::new(&db, &world, utc()).unwrap();
-    let asking = import(&db, &fixture("claude-code.jsonl"), t("2026-12-08T10:21:00Z"))
-        .pop()
-        .unwrap();
+    let asking = import(
+        &db,
+        &fixture("claude-code.jsonl"),
+        t("2026-12-08T10:21:00Z"),
+    )
+    .pop()
+    .unwrap();
     let raised = CheckIn {
         id: "chk-0123456789abcdef".into(),
         key: format!("session:{}", asking.id),

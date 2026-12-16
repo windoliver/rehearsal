@@ -285,7 +285,10 @@ fn a_session_ending_on_its_question_is_listed_under_you_owe_until_you_answer() {
     assert_eq!(name, "Claude Code session “Kite launch page” in kite");
     assert_eq!(
         question,
-        &format!("Should I put {} in the staging config?", ingest::credentials::MARKER),
+        &format!(
+            "Should I put {} in the staging config?",
+            ingest::credentials::MARKER
+        ),
         "the key in the question is masked"
     );
     assert_eq!(asked_at, "2026-12-08T10:20:00Z");
@@ -383,7 +386,10 @@ fn a_question_turned_away_after_it_was_read_is_no_longer_waited_on() {
     post("/sync", json!({}));
     let listed = waiting(&file);
     assert_eq!(listed.len(), 1, "{listed:?}");
-    assert_eq!(listed[0].2, "2026-12-10T10:05:00Z", "the one asked on the day");
+    assert_eq!(
+        listed[0].2, "2026-12-10T10:05:00Z",
+        "the one asked on the day"
+    );
 
     // The other is turned away too.
     write("c1a5", &turned_away("2026-12-10T11:20:00.000Z"));

@@ -215,7 +215,10 @@ fn a_session_waiting_for_your_answer_is_listed_under_you_owe() {
     let json: serde_json::Value =
         serde_json::from_str(&ok(rehearsal(&root, &["items", "--json"]))).unwrap();
     assert_eq!(json["you_owe"], json!([]), "no item is stored for it");
-    assert_eq!(json["waiting_sessions"][0]["asked_at"], "2026-12-08T10:20:00Z");
+    assert_eq!(
+        json["waiting_sessions"][0]["asked_at"],
+        "2026-12-08T10:20:00Z"
+    );
 }
 
 /// Issue #264: a date read from an ask's text says so where `items` prints it.
