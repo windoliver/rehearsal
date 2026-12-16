@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use advisor::runs::Runner;
 use advisor::situations::{
     APP_READING, APP_SOURCE, Advisor, BY_MESSAGE, By, Cue, DESCRIBED_EVENT, ENDED, Error, Fc,
-    OTHER, Record, Role, State, TOOK, Verdict, gate,
+    OTHER, Record, Role, State, TOOK, UNDO_FOR, Verdict, gate,
 };
 use advisor::triggers::{self, DESCRIBED, Mode};
 use kernel::api::{LogId, Row, Store};
@@ -19,7 +19,7 @@ use kernel::ledger::{Origin, Resolved};
 use kernel::nouns::{
     Belief, BeliefId, BeliefState, ChoiceTemplateId, EntityId, EventId, Span, Time, Value,
 };
-use kernel::questions::Distribution;
+use kernel::questions::{Distribution, VoidReason};
 use kernel::schema::{Grounding, Pack, load_pack};
 use scoring::ledger::Ledger;
 use situation_support::*;
@@ -1112,4 +1112,102 @@ fn an_open_situation_raised_under_an_older_title_takes_the_current_one() {
     advisor.pass(later(1)).unwrap();
     let current = templates().into_iter().find(|t| t.trigger == TRIGGER);
     assert_eq!(the_situation(&advisor).text, current.unwrap().text);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #268, sentences 2 to 4: for ten minutes a choice you took can be undone, as if
+// it had not been taken. After that it stands.
+
+#[test]
+fn a_choice_undone_inside_ten_minutes_is_as_if_it_had_not_been_taken() {
+    let db = shown("undo");
+    let world = world();
+    let advisor = advisor(&db, &world);
+    let s = the_situation(&advisor);
+    let took = later(1);
+    let taken = advisor.take(&s.id, ASK_THEM, took).unwrap();
+    assert!(!taken.committed.is_empty(), "{:?}", taken.note);
+    advisor
+        .plan(
+            &s.id,
+            Cue::After(Span(86_400)),
+            "Did Tomas reply?",
+            later(96),
+            took.plus(Span(60)),
+        )
+        .unwrap();
+
+    let undone = advisor.undo(&s.id, took.plus(Span(9 * 60))).unwrap();
+    assert_eq!(undone.state, State::Shown, "open again, as it stood");
+    assert_eq!(undone.taken, None);
+    assert!(undone.committed.is_empty() && undone.closed_at.is_none());
+    assert!(
+        undone.forecasts.values().all(|fc| *fc == Fc::Open),
+        "{:?}",
+        undone.forecasts
+    );
+    assert_eq!(advisor.situation(&s.id).unwrap(), undone, "saved");
+    assert!(
+        advisor.decisions().unwrap().is_empty(),
+        "no decision record"
+    );
+    assert!(advisor.plans().unwrap().is_empty(), "no plan kept with it");
+
+    // The record of taking it stays, with a tombstone after it from you: every reader of
+    // the log leaves both out.
+    let events = situation_events(&db, &s.id);
+    let took_events: Vec<_> = events.iter().filter(|e| e.kind.as_str() == TOOK).collect();
+    let [record, tombstone] = took_events[..] else {
+        panic!("{took_events:?}")
+    };
+    assert!(tombstone.deleted);
+    assert_eq!(tombstone.supersedes.as_ref(), Some(&record.id));
+    assert_eq!(fields(tombstone)["source"], APP_SOURCE);
+    let standing = kernel::engine::history(&events, Time::LATEST, Time::LATEST);
+    assert!(standing.iter().all(|e| e.kind.as_str() != TOOK));
+    // So the nudge has no "you acted" to settle on.
+    settle(&db, &world, later(2));
+    assert_eq!(nudge_value(&db, &s), None);
+
+    // You may take a choice again.
+    let again = advisor.take(&s.id, SEND_NOW, later(2)).unwrap();
+    assert_eq!(again.state, State::Acted);
+    assert_eq!(advisor.decisions().unwrap().len(), 1);
+
+    // The undone forecasts are void as not taken, and stay so once their questions
+    // could settle.
+    read_to(&db, later(24 * 7), later(24 * 7));
+    settle(&db, &world, later(24 * 7));
+    let l = ledger(&db);
+    for id in &taken.committed {
+        let current = l.current(id).map(|r| &r.found);
+        assert_eq!(current, Some(&Resolved::Void(VoidReason::NotTaken)), "{id}");
+    }
+    assert!(
+        again.committed.iter().all(|id| l.current(id).is_some()),
+        "the choice taken again settles as usual"
+    );
+}
+
+#[test]
+fn after_ten_minutes_the_choice_stands_and_undo_is_refused_with_the_reason() {
+    assert_eq!(UNDO_FOR, Span(10 * 60));
+    let db = shown("undo-late");
+    let world = world();
+    let advisor = advisor(&db, &world);
+    let s = the_situation(&advisor);
+
+    let nothing = advisor.undo(&s.id, later(1));
+    assert!(matches!(nothing, Err(Error::Refused(_))), "{nothing:?}");
+
+    let taken = advisor.take(&s.id, ASK_THEM, later(1)).unwrap();
+    let late = advisor.undo(&s.id, later(1).plus(UNDO_FOR).plus(Span(1)));
+    let Err(Error::Refused(why)) = late else {
+        panic!("{late:?}")
+    };
+    assert!(why.contains("ten minutes"), "{why}");
+    assert_eq!(advisor.situation(&s.id).unwrap(), taken, "it stands");
+    assert_eq!(advisor.decisions().unwrap().len(), 1);
+    let l = ledger(&db);
+    assert!(taken.committed.iter().all(|id| l.current(id).is_none()));
 }

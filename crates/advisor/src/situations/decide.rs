@@ -12,14 +12,18 @@
 //!   void.
 //! - A plan record is an if-then kept with a choice you took: the choice, the cue (a
 //!   clock predicate), the question to ask, and an expiry.
+//! - For ten minutes a choice you took in the app can be undone, as if it had not been
+//!   taken (#268). After that it stands.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kernel::api::predicate_observers;
+use kernel::api::{LogId, Row, Store, predicate_observers};
 use kernel::engine::Frame;
-use kernel::ledger::{Forecast, Origin, Resolved, SetupKey, digest};
+use kernel::ledger::{
+    Correction, Forecast, Origin, Resolution, Resolved, SettledBy, SetupKey, digest,
+};
 use kernel::nouns::{BeliefId, ChoiceTemplateId, Event, EventId, ForecastId, Span, Time, Value};
-use kernel::questions::Distribution;
+use kernel::questions::{Distribution, VoidReason};
 use scoring::ledger::Ledger;
 use serde::{Deserialize, Serialize};
 use store::Db;
@@ -28,9 +32,21 @@ use super::choices::{self, Drafted, Role};
 use super::gate::{self, Gap, Record};
 use super::{
     APP_READING, APP_SOURCE, Advisor, BY_MESSAGE, By, ENDED, Error, Fc, How, OTHER, Result,
-    Situation, State, TOOK, Taken, tables,
+    Situation, State, TOOK, Taken, UNDO_FOR, tables,
 };
 use crate::runs::{LeadShown, Runner, Shown};
+
+/// The note a choice taken leaves when some of its forecasts could not be committed.
+const NOT_COMMITTED: &str = "not committed: ";
+
+/// Until when a choice you took in the app can be undone: [`UNDO_FOR`] after you took
+/// it. None for a situation with no such choice.
+pub fn undo_until(s: &Situation) -> Option<Time> {
+    s.taken
+        .as_ref()
+        .filter(|t| t.by == By::You && s.state == State::Acted)?;
+    Some(s.closed_at?.plus(UNDO_FOR))
+}
 
 /// The cue of a plan record: a clock predicate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +187,100 @@ impl Advisor<'_> {
         Ok(s)
     }
 
+    /// Undo a choice you took in the app, within [`UNDO_FOR`] of taking it, as if it had
+    /// not been taken. Its forecasts go void as not taken: the Ledger leaves them out and
+    /// nothing settles them again. The record of taking it gets a tombstone from you, so
+    /// no reader of the log counts it. The decision record and the plans kept with it go,
+    /// and the situation stands as it did before. After the window the choice stands.
+    pub fn undo(&self, id: &str, now: Time) -> Result<Situation> {
+        let mut s = self.situation(id)?;
+        let Some(until) = undo_until(&s) else {
+            return Err(Error::Refused(format!(
+                "{id} has no choice you took in the app to undo"
+            )));
+        };
+        if now > until {
+            return Err(Error::Refused(
+                "the ten minutes to undo this choice have passed, so it stands".into(),
+            ));
+        }
+        let ledger = Ledger::read(self.db, now)?;
+        let found = Resolved::Void(VoidReason::NotTaken);
+        let mut rows = Vec::new();
+        for forecast in &s.committed {
+            let current = ledger.current(forecast);
+            if current.is_some_and(|r| r.found == found) {
+                continue;
+            }
+            rows.push(match current {
+                None => {
+                    let mut r = Resolution {
+                        id: String::new(),
+                        forecast: forecast.clone(),
+                        found: found.clone(),
+                        by: SettledBy::You,
+                        cites: Vec::new(),
+                        as_of: now,
+                        recorded_at: now,
+                    };
+                    r.id = digest(&r);
+                    Row::Resolution(r)
+                }
+                // Settled inside the ten minutes: the row that stood is replaced.
+                Some(stood) => {
+                    let mut c = Correction {
+                        id: String::new(),
+                        forecast: forecast.clone(),
+                        replaces: stood.id.clone(),
+                        found: found.clone(),
+                        by: SettledBy::You,
+                        cites: Vec::new(),
+                        as_of: now,
+                        recorded_at: now,
+                    };
+                    c.id = digest(&c);
+                    Row::Correction(c)
+                }
+            });
+        }
+        if !rows.is_empty() {
+            self.db.append(LogId::Ledger, now, &rows, None)?;
+        }
+        if let Some(record) = s.taken.as_ref().and_then(|t| t.record.clone()) {
+            self.situation_version(
+                &mut s,
+                TOOK,
+                BTreeMap::new(),
+                APP_SOURCE,
+                Some(&record),
+                now,
+                now,
+            )?;
+        }
+        tables::undecide(self.db, &s.id)?;
+        s.taken = None;
+        s.committed.clear();
+        for fc in s.forecasts.values_mut() {
+            *fc = Fc::Open;
+        }
+        if s.note
+            .as_deref()
+            .is_some_and(|n| n.starts_with(NOT_COMMITTED))
+        {
+            s.note = None;
+        }
+        s.closed_at = None;
+        s.state = if s.dismissed_at.is_some() {
+            State::Dismissed
+        } else if s.verdict.is_some() {
+            State::Shown
+        } else {
+            State::Raised
+        };
+        self.save(&s)?;
+        Ok(s)
+    }
+
     /// The choice taken: by you, by a message you sent, or "do nothing" at the deadline.
     pub(super) fn take_now(
         &self,
@@ -249,7 +359,7 @@ impl Advisor<'_> {
         });
         s.committed = committed;
         if !problems.is_empty() {
-            s.note = Some(format!("not committed: {}", problems.join("; ")));
+            s.note = Some(format!("{NOT_COMMITTED}{}", problems.join("; ")));
         }
         s.state = if by == By::Deadline {
             State::Expired
@@ -344,9 +454,7 @@ impl Advisor<'_> {
             sc.id = digest(&sc);
             rows.push(kernel::api::Row::Score(sc));
         }
-        use kernel::api::Store;
-        self.db
-            .append(kernel::api::LogId::Ledger, now, &rows, None)?;
+        self.db.append(LogId::Ledger, now, &rows, None)?;
         Ok(())
     }
 

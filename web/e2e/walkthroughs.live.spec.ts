@@ -624,6 +624,7 @@ test("walkthrough: Today drafts a status note by project that you edit and copy,
     await f.step("Take a choice", "Compare the choices and take one. It is filed in the Ledger.", async () => {
       await page.getByRole("article").filter({ hasText: "Cedar milestone" }).getByRole("link", { name: "Compare choices" }).click();
       await page.getByRole("button", { name: "I’m taking this" }).first().click();
+      await page.locator('[data-panel="compare.take"]').getByRole("link", { name: "Open Ledger" }).click();
       await expect(page.getByRole("heading", { name: "Ledger", level: 1 })).toBeVisible();
       // A choice taken in the second its situation was saved is stamped one second later, and
       // a note drafted before then cites "Record unavailable" until it is drafted again.

@@ -3,8 +3,9 @@
 //!
 //! A question settles by the kernel's predicate or by the reply observer. Silence counts
 //! only once every carrier is read past the due time; after the grace it is void, "not
-//! observable". Late evidence adds a correction row, and the first row stays. Only the
-//! observed log and the ledger are read.
+//! observable". Late evidence adds a correction row, and the first row stays. A forecast
+//! void as not taken, its choice taken back, is never settled again. Only the observed
+//! log and the ledger are read.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -148,6 +149,9 @@ impl<'w> Scoring<'w> {
         for i in logs.changed(to, &self.handles) {
             let one = {
                 let f = logs.forecast(i);
+                if logs.ledger().taken_back(&f.id) {
+                    continue;
+                }
                 let current = logs.ledger().current(&f.id);
                 let by_reply =
                     |s: &Settlement| matches!(&s.by, SettledBy::Observer(n) if n == REPLY);

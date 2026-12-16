@@ -10,6 +10,8 @@
 //!   `GET /situations/{id}`: one, open or ended.
 //! - `POST /situations/{id}/take`: `{"choice": "<choice template>"}`, or `"other"` for
 //!   something not listed (Build 13). `POST /situations/{id}/dismiss`: `{}` (Build 14).
+//! - `POST /situations/{id}/undo`: `{}`, within ten minutes of taking a choice in the
+//!   app: as if it had not been taken (#268). After that it is refused with the reason.
 //! - `POST /situations/{id}/weights`: `{"weights": {"<question>/<outcome>": 1.0}}`: the
 //!   choices are played again under them (Build 7).
 //! - `POST /situations/{id}/plan`: `{"cue": {"after": "1d"}, "ask": "…", "expires":
@@ -66,6 +68,7 @@ pub fn routes<W: Wire + 'static>() -> RouteModule {
             Route::get("/situations/{id}", one),
             Route::post("/situations/{id}/take", take),
             Route::post("/situations/{id}/dismiss", dismiss),
+            Route::post("/situations/{id}/undo", undo),
             Route::post("/situations/{id}/weights", weigh),
             Route::post("/situations/{id}/plan", plan),
             Route::get("/triggers", list_triggers),
@@ -443,6 +446,22 @@ async fn dismiss(
         let now = shared.now();
         let card = with_advisor(shared, |a| {
             a.dismiss(&id, now)?;
+            a.card(&id, now)
+        })?;
+        Ok(Json(card).into_response())
+    })
+    .await
+}
+
+/// `POST /situations/{id}/undo`.
+async fn undo(State(shared): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
+    if let Err(r) = body::<Empty>(request).await {
+        return r;
+    }
+    blocking(shared, move |shared| {
+        let now = shared.now();
+        let card = with_advisor(shared, |a| {
+            a.undo(&id, now)?;
             a.card(&id, now)
         })?;
         Ok(Json(card).into_response())
