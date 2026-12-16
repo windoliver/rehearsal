@@ -1000,10 +1000,36 @@ test("a supplier relationship can be corrected without changing past runs", asyn
   });
 });
 
+test("the demo opens on its decision, not on its own set-up, and a later edit still shows", async ({ page, seen }) => {
+  await withLauncher(page, "demo", async () => {
+    const me = page.getByRole("region", { name: "For you" });
+    const changes = page.getByRole("region", { name: "What changed" });
+    await expect(me).toContainText("Should I ask Maya to review section two today?");
+    await expect(changes).toHaveCount(0);
+    await nav(page).filter({ hasText: "World" }).click();
+    const map = page.getByRole("region", { name: "Knowledge map" });
+    await map.getByRole("searchbox").fill("Cedar Mill");
+    await map.getByRole("button", { name: /Show Cedar Mill/ }).click();
+    await map.getByRole("link", { name: /Open Cedar Mill/ }).click();
+    await page.getByText("Review connections", { exact: true }).click({ timeout: 3000 });
+    await page.getByLabel("Strength").selectOption("weak");
+    await page.getByRole("button", { name: "Save connection" }).click();
+    await expect(page.getByRole("region", { name: "Relationship overview" })).toContainText("up weak");
+    await nav(page).filter({ hasText: "Today" }).click();
+    await expect(changes).toContainText("Model updated");
+    await expect(changes).toContainText("Cedar Mill");
+    await expect(changes).toContainText("up strong → up weak");
+    await expect(changes).not.toContainText("Maya");
+    expect(seen.failed).toEqual([]);
+  });
+});
+
 test("updates demo turns a supplier email into a reviewable measurement and back into history", async ({ page, seen }) => {
   await withLauncher(page, "updates", async () => {
     const changes = page.getByRole("region", { name: "What changed" });
     await expect(changes).toContainText("20 → 25");
+    // The supplier's evidence is listed, the launcher's own set-up is not (#262).
+    await expect(changes).not.toContainText("Model updated");
     await changes.getByRole("link", { name: "Packing time" }).click();
     await expect(page.getByRole("region", { name: "At a glance" })).toContainText("25 minutes per crate");
     await expect(page.getByRole("region", {name:"At a glance"})).toContainText("demo-operations");
@@ -1107,11 +1133,10 @@ test("agent snapshots stay in scope and a new message appears on Today without a
     const duplicate=list.find((d:{input:{name:string}})=>d.input.name==="Maya");
     expect(duplicate).toBeTruthy();
     await api("/intake",{action:"confirm",id:duplicate.id});
-    // Acknowledge the sample setup before watching the incoming thread.
+    // The sample setup is not a change (#262), so nothing is listed before the incoming thread.
     await page.reload();
-    const baseline = page.getByRole("region", { name: "What changed" });
-    await baseline.getByRole("button", { name: "Mark reviewed" }).click();
-    await expect(baseline).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "For you" })).toContainText("Maya");
+    await expect(page.getByRole("region", { name: "What changed" })).toHaveCount(0);
     const dir = mkdtempSync(join(tmpdir(), "rehearsal-approved-"));
     const snapshot = join(dir, "conversation.json");
     const cli = ["--data", folder, "watch"];
@@ -1166,7 +1191,9 @@ test("For you separates my sent activity from incoming evidence and remembers my
     const prior = Number((await me.locator("[data-sent]").getAttribute("data-sent")));
     await expect(me).toContainText(prior+" sent");
     await expect(me).toContainText("0 choices");
-    await expect(me).toContainText(/changed assumption for Maya/);
+    // The first suggestion is the demo's decision, not the launcher's own set-up (#262).
+    await expect(me).toContainText("Should I ask Maya to review section two today?");
+    await expect(me).not.toContainText("changed assumption");
     await expect.soft(me.locator(".my-advice")).toContainText(/automatic.*follow-up/i, {timeout:1300});
     await focus.selectOption("review");
     await expect(me).toContainText("No choices recorded");
@@ -1258,6 +1285,48 @@ test("only the tab carries the pixel stamp",async({page,up})=>{
   expect(res.headers()["content-type"]).toContain("image/svg+xml");
   expect(await res.text()).toContain("crispEdges");
   await expect(page.locator('body img[src*="stamp"]')).toHaveCount(0);
+});
+
+// #271: the demo's one decision opens Today, held back or not, with Compare choices on the
+// first screen of a laptop and of a phone. Everything else follows it or folds away.
+test("the demo's decision is the first block on Today, with Compare choices on the first screen", async ({ page }) => {
+  await withLauncher(page, "demo", async () => {
+    const blocks = (column: string) =>
+      page.locator(column).evaluate((el) =>
+        [...el.children].map((c) => c.getAttribute("data-panel") ?? c.getAttribute("aria-label")),
+      );
+    // The simulation runs in the background, and takes minutes on a busy machine.
+    test.setTimeout(420_000);
+    await expect(page.locator("main")).toContainText("Recommendation held back", { timeout: 240_000 });
+    const card = panel(page, "today", "situations").getByRole("article");
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("Recommendation held back");
+    await expect(panel(page, "today", "note")).toBeVisible();
+    const left = await blocks(".cols > .stack:first-child");
+    expect(left[0]).toBe("today.situations");
+    const after = ["For you", "What changed", "today.more", "today.actions"];
+    expect(left.slice(1)).toEqual(after.filter((b) => left.includes(b)));
+    expect(await blocks(".cols > aside")).toEqual(["today.checkins", "today.note", "today.model"]);
+    const compare = await card.getByRole("link", { name: "Compare choices" }).getAttribute("href");
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await expect(panel(page, "today", "actions")).toBeVisible();
+      await expect(card.getByRole("link", { name: "Compare choices" }), `${width} by ${height}`).toBeInViewport({ ratio: 1 });
+    }
+    // The held-back row keeps its count, and names the decision with a link to it.
+    const more = panel(page, "today", "more");
+    await more.getByText("Held back", { exact: true }).click();
+    await expect(more.getByRole("link", { name: await card.getByRole("heading").innerText() })).toHaveAttribute("href", compare!);
+    // Model health, triggers and corrections are one part, closed until asked.
+    const model = panel(page, "today", "model");
+    await expect(model).not.toHaveAttribute("open");
+    await expect(model.getByText("Triggers", { exact: true })).toBeHidden();
+    await model.getByText("How the model is doing").click();
+    for (const part of [/^Model health/, /^Triggers$/, /^Corrected this week$/]) {
+      await expect(model.getByRole("heading", { name: part })).toBeVisible();
+    }
+  });
 });
 
 test("demo explains an exact model tie inline", async({page})=>{
@@ -1822,10 +1891,9 @@ test("personal walkthrough follows seven sent messages through a recorded choice
     const cli = (args: string[], input?: string) =>
       execFileSync(BINARY, ["--data", folder, ...args], { input, encoding: "utf8" });
     const native = JSON.parse(readFileSync(join(ROOT, "integrations/examples/cedar-review.json"), "utf8"));
-    // The sample setup has already been reviewed. Watch only this exercise's changes.
-    const baseline = page.getByRole("region", { name: "What changed" });
-    await baseline.getByRole("button", { name: "Mark reviewed" }).click();
-    await expect(baseline).toHaveCount(0);
+    // The sample setup is not a change (#262). Watch only this exercise's changes.
+    await expect(page.getByRole("region", { name: "For you" })).toContainText("Maya");
+    await expect(page.getByRole("region", { name: "What changed" })).toHaveCount(0);
     // Keep the original exchange within the rolling activity window,
     // even when running the walkthrough months after the sample was written.
     const day = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);

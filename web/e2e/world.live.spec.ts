@@ -87,9 +87,10 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel(/evidence/).fill("Purchase orders");
     await button("Save draft").click();
     await button("Confirm").click();
-    // #169. It has no record yet, and it was added just now: it is on the map at once.
-    const group = (name: string) => graph.getByRole("link", { name });
-    await expect(group("vendor, 1 entity")).toBeVisible();
+    // #169. It has no record yet, and it was added just now: it is on the map at once. A
+    // world this small is drawn by name, with no group (#265).
+    const entity = (name: string) => graph.getByRole("group", { name: "Map", exact: true }).getByRole("link", { name, exact: true });
+    await expect(entity("Cedar Mill")).toBeVisible();
     await expect(graph.getByRole("switch", { name: "Show quiet entities" })).toHaveCount(0);
     await expect(graph).toBeInViewport();
 
@@ -102,9 +103,9 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel(/how sure/i).fill("80");
     await button("Save draft").click();
     await expect(intake).toContainText("10%");
-    await expect(group("delay, 1 entity")).toHaveCount(0);
+    await expect(entity("Packing time")).toHaveCount(0);
     await button("Confirm").click();
-    await expect(group("delay, 1 entity")).toBeVisible();
+    await expect(entity("Packing time")).toBeVisible();
 
     await describe("thing", "Mill Road", "A second supplier.");
     await kind.fill("vendor");
@@ -114,7 +115,7 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel(/evidence/).fill("Quotes");
     await button("Save draft").click();
     await button("Confirm").click();
-    await expect(group("vendor, 2 entities")).toBeVisible();
+    await expect(entity("Mill Road")).toBeVisible();
 
     await describe("link", "Adds delay", "The supplier can increase packing time.");
     await intake.getByLabel("From").selectOption({ label: "Cedar Mill" });
@@ -129,11 +130,9 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await page.reload();
     await expect(graph.locator(".relation-list")).toContainText("up strong");
     await expect(graph.locator(".relation-list").getByRole("link")).toHaveCount(2);
-    // The linked pair is there together: the supplier at the edge of the delay's group.
-    await group("delay, 1 entity").press("Enter");
-    const target = graph.getByRole("group", { name: "delay", exact: true }).getByRole("link", { name: "Packing time" });
-    const supplier = graph.getByRole("group", { name: "From other groups" }).getByRole("link", { name: "Cedar Mill, in vendor" });
-    for (const end of [target, supplier]) await expect(end).toBeInViewport({ ratio: 1 });
+    // The linked pair is there together on the map.
+    const target = entity("Packing time");
+    for (const end of [target, entity("Cedar Mill")]) await expect(end).toBeInViewport({ ratio: 1 });
     await target.press("Enter");
     await graph.getByRole("link", { name: /Open Packing time/ }).press("Enter");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Packing time");

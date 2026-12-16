@@ -4,6 +4,7 @@ import { Head } from "../../app/common";
 import { Link } from "../../app/Link";
 import { onChange, type ViewState } from "../../data/source";
 import { Panel } from "../../parts/Panel";
+import { date as when } from "../../time";
 import type { SettingLine, Series } from "../../view";
 
 export type Base = { settings: SettingLine[] };
@@ -66,6 +67,10 @@ export function rationale(c: Choice) {
   return sentence(c.why);
 }
 export { date } from "../../time";
+
+/** An item's date, said as read from the message when an ask named it (issue 264); none when it has no date. */
+export const due = (i: { due?: string | null; due_from_text?: boolean }) =>
+  i.due ? "Due " + when(i.due) + (i.due_from_text ? ", read from the message" : "") : undefined;
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 // Keep subunits on delivery times and interval endpoints. Rounding both

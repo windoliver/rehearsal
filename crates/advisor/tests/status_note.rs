@@ -736,6 +736,49 @@ fn an_ask_made_of_you_reads_as_an_answer_you_owe() {
     );
 }
 
+/// Issue #264: an ask that names a weekday is due that day, and the note says the date was
+/// read from the message.
+#[test]
+fn an_ask_by_a_weekday_reads_as_due_that_day() {
+    let (db, mut world, _, _) = the_week("asked-by-friday");
+    let maya = world.entities.get_mut(&EntityId::new("maya")).unwrap();
+    maya.keys.insert("mail".into(), "maya".into());
+    let text = |s: &str| Value::Text(s.to_owned());
+    // Thursday 19 March.
+    record(
+        &db,
+        "m-ask",
+        "message",
+        t("2026-03-19T11:00:00Z"),
+        &["maya"],
+        &[
+            ("thread_id", text("budget")),
+            ("body_text", text("Can you send the budget by Friday?")),
+            ("is_from_self", Value::Bool(false)),
+            ("sender_id", text("maya")),
+            ("recipients", text(r#"{"to":["you"]}"#)),
+        ],
+    );
+    let read = Advisor::new(&db, &world, Vec::new())
+        .unwrap()
+        .read_asks(None, now())
+        .unwrap();
+    assert_eq!(read.asks, 1, "{read:?}");
+    let note = draft(&db, &world, status_note::LINES);
+    let says: Vec<String> = lines(&note)
+        .into_iter()
+        .filter(|l| l.3 == ["m-ask"])
+        .map(|l| l.2)
+        .collect();
+    assert_eq!(
+        says,
+        [
+            "Next: answer maya on \u{201c}Can you send the budget by Friday?\u{201d}, \
+             due Fri 20 Mar, read from the message"
+        ]
+    );
+}
+
 /// Issue #235, sentence 3: what is next with no date goes oldest first, not by its text,
 /// and the rule beside the note says so.
 #[test]

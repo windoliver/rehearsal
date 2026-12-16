@@ -254,7 +254,7 @@ fn a_folder_that_never_held_an_item_lists_none_and_makes_no_tables() {
     let file = running.info().clone();
     assert_eq!(
         items(&file),
-        json!({"you_owe": [], "owed_to_you": [], "maybe": [], "sources": []})
+        json!({"you_owe": [], "owed_to_you": [], "maybe": [], "sources": [], "unconfirmed_people": 0})
     );
     let (code, _) = send_json(&file, "POST", "/items/ai-none/confirm", &json!({}));
     assert_eq!(code, 404);

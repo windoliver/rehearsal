@@ -20,6 +20,7 @@ import {
   type Base,
   type Choice,
   type Verdict,
+  due,
   key,
   pretty,
   series,
@@ -53,6 +54,7 @@ type Item = {
   sentence: string;
   what: string;
   due?: string;
+  due_from_text?: boolean;
   review_at?: string;
   owner: Party;
   to: Party;
@@ -108,6 +110,9 @@ export type TodayData = Base & {
   };
   sync?: string;
   pendingRecords: number;
+  /** People your records name that you have not confirmed. Asks are read only from
+   * people you confirmed (issue 261). */
+  unconfirmedPeople: number;
   board: {
     daily_limit: number;
     today: Nudge[];
@@ -139,6 +144,12 @@ export const todayCounts = (decide: number, held: number, items: number) =>
     decide || held ? "" : "Nothing to decide",
     `${items} open action ${items === 1 ? "item" : "items"}`,
   ].filter(Boolean).join(" · ") + ".";
+/** Why "You owe" may be empty: asks from people you have not confirmed are not read.
+ * `rehearsal items` prints the same line. */
+export const unconfirmedLine = (n: number) =>
+  n === 1
+    ? "1 person in your records is not confirmed. Asks from them are not listed yet."
+    : `${n} people in your records are not confirmed. Asks from them are not listed yet.`;
 /** The panel says "Due now" only above a check-in that is. */
 export const checkInNote = (due: number) => (due > 0 ? "Due now" : undefined);
 /** The weekly review line says whether it is ahead or already due. */
@@ -243,7 +254,7 @@ function Items({ items, subjects, incoming = false }: {
           </b>
           {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
           <span>
-            {i.due ? "Due " + date(i.due) : i.review_at ? "Review " + date(i.review_at) : "No date"}
+            {due(i) ?? (i.review_at ? "Review " + date(i.review_at) : "No date")}
             {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
           </span>
         </li>
@@ -400,10 +411,12 @@ export function LiveToday() {
       </button>
     </>
   );
+  // A decision's card and its held-back row name it the same way.
+  const title = (s: Situation) => (s.quote === s.text ? <q>{s.text}</q> : s.text);
   const card = (s: Situation) => (
     <Card key={s.id} className="sit" as="article">
       <div className="sit-top">
-        <h3>{s.quote === s.text ? <q>{s.text}</q> : s.text}</h3>
+        <h3>{title(s)}</h3>
         <span className="tag">Decide by {date(s.deadline)}</span>
       </div>
       <p className="sit-why" data-why="">
@@ -483,15 +496,16 @@ export function LiveToday() {
       {v && board && (
         <div className="cols">
           <div className="stack">
-            <ForYou v={v} visible={[...cards, ...held]} busy={busy} save={goal=>void post("/decision/priority",goal)} />
-            {!!v.updates?.length && <Changes updates={v.updates} busy={busy} mark={ids=>void post("/decision/seen",ids)} />}
-            {(cards.length > 0 || (!held.length && !describe)) && (
-              <Section id="today.situations" title="Situations" bare empty={!cards.length && !suggest ? "No situation needs a decision today." : undefined}>
+            {/* An open decision comes first, then a held-back one, each as a card (#271). */}
+            {(cards.length + held.length > 0 || !describe) && (
+              <Section id="today.situations" title="Situations" bare empty={!cards.length && !held.length && !suggest ? "No situation needs a decision today." : undefined}>
                 {subject && starter && suggest && <NextDecision id={subject} name={starter.name ?? sentence(subject)}
                   comparison={starter.kind === "people/person" ? undefined : {question:suggest, moves:v.starters.examples[starter.kind]}} />}
-                {cards.map(card)}
+                {[...cards, ...held].map(card)}
               </Section>
             )}
+            <ForYou v={v} visible={[...cards, ...held]} busy={busy} save={goal=>void post("/decision/priority",goal)} />
+            {!!v.updates?.length && <Changes updates={v.updates} busy={busy} mark={ids=>void post("/decision/seen",ids)} />}
             <Section id="today.more" title="More situations" note={board.daily_limit + " a day"}>
               {grouped.length > 0 && (
                 <CountedList name="Due soon" count={grouped.length} note="Grouped for today">
@@ -505,19 +519,23 @@ export function LiveToday() {
               >
                 {later.map(nudge)}
               </CountedList>
-              <CountedList
-                name="Held back"
-                count={held.length}
-                note="Kept for up to 14 days"
-                open={held.some((s) => box.done.some((d) => d.href === "/s/" + key(s.id))) || (!cards.length && held.length === 1)}
-              >
-                {held.map(card)}
+              <CountedList name="Held back" count={held.length} note="Kept for up to 14 days">
+                {held.map((s) => (
+                  <p key={s.id}>
+                    <Link href={"/s/" + key(s.id)}>{title(s)}</Link> · {date(s.deadline)}
+                  </p>
+                ))}
               </CountedList>
               <CountedList name="Missed" count={missed.length} note="Past the deadline">
                 {missed.map(nudge)}
               </CountedList>
             </Section>
             <Section id="today.actions" title="Action items" note="From your records">
+              {v.unconfirmedPeople > 0 && (
+                <p className="src" role="note">
+                  {unconfirmedLine(v.unconfirmedPeople)} <Link href="/world">Review in World</Link>
+                </p>
+              )}
               <div id="my-actions" className="ai2">
                 <div>
                   <h3 className="ai-h">You owe</h3>
@@ -599,16 +617,25 @@ export function LiveToday() {
               <p className="src">{nextReview(board.review_at)}</p>
             </Section>
             <StatusNote />
-            <Section id="today.health" title="Model health" note="30 days">
-              <ModelHealth v={v} busy={busy} on={(trigger) => post("/triggers/" + key(trigger) + "/on")} />
-            </Section>
-            <Section id="today.corrected" title="Corrected this week" empty={v.corrected.length ? undefined : "Nothing was corrected this week."}>
-              <ul className="learn">
-                {v.corrected.map((c, i) => (
-                  <li key={i}><Rich value={c} /></li>
-                ))}
-              </ul>
-            </Section>
+            <details className="panel fold" data-panel="today.model" aria-labelledby="today-model-title">
+              <summary className="panel-h">
+                <h2 id="today-model-title">How the model is doing</h2>
+              </summary>
+              <div className="panel-b">
+                <h3 className="ai-h">Model health · 30 days</h3>
+                <ModelHealth v={v} busy={busy} on={(trigger) => post("/triggers/" + key(trigger) + "/on")} />
+                <h3 className="ai-h">Corrected this week</h3>
+                {v.corrected.length ? (
+                  <ul className="learn">
+                    {v.corrected.map((c, i) => (
+                      <li key={i}><Rich value={c} /></li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="src">Nothing was corrected this week.</p>
+                )}
+              </div>
+            </details>
           </aside>
         </div>
       )}

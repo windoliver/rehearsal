@@ -786,7 +786,16 @@ fn both_ways_marks_only_the_people_you_are_waiting_on_alone() {
         let e = w.message(db, "2026-11-26", from, &[to], what, "mail", false);
         let record = Record::of(w.next.get() as i64, e);
         items
-            .asked(&record, BODY, what, confidence, "rule", &NoPeople, t(NOW))
+            .asked(
+                &record,
+                BODY,
+                what,
+                None,
+                confidence,
+                "rule",
+                &NoPeople,
+                t(NOW),
+            )
             .unwrap()
     };
     ask("maya", "sam", "check the map", 1.);
