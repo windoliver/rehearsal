@@ -15,6 +15,7 @@ import { key, Section, useRemote } from "./decision/shared";
 import { sourceLabel, type Source } from "./decision/Citation";
 import { useLocation } from "../app/router";
 import { AgentRequest } from "../parts/AgentRequest";
+import { LocalModel } from "./LocalModel";
 
 /**
  * Served live (package 6.3): export and a snapshot are one click each. Delete asks the
@@ -623,6 +624,8 @@ export function Sources({ which }: { which: string }) {
             {(d) => <p style={{ fontSize: "var(--t-sm)", margin: 0 }}>{d.items.join(" · ")}</p>}
           </Panel>
         </div>
+        {/* Rehearse links here; brought into view once the panels above have their height. */}
+        {live && <LocalModel open={params.get("model") === "set-up" && vs.status === "ready"} />}
       </div>
     </Frame>
   );

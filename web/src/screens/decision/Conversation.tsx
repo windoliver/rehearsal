@@ -8,6 +8,7 @@ import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityR
 import type { Paths } from "./Compare";
 import { Citation, type Source } from "./Citation";
 import { StoryScene } from "./StoryScene";
+import { SET_UP, type LocalModelState } from "../LocalModel";
 
 type Rehearsal = { person: string; rehearsal: string };
 type Predictions = {
@@ -260,10 +261,12 @@ function RunScene({ run, step }: { run: Simulation; step: number }) {
     return <StoryScene field phase="outbound" title="Upload started" />;
   return <StoryScene field phase="idle" title="No upload yet" />;
 }
+/** Why there is no simulated reply, or no first draft, when no local model may give one. */
+const NO_SETUP = "no model and prompt set are wired yet";
+const NO_WRITER = "no model is set up to read your records";
 /** The draft you confirmed for a situation, and where one for this choice would go (#232). */
 type Sending = {
   goes: { recipient: string; about?: string } | null;
-  why: string | null;
   draft: { choice: string; text: string; recipient: string; confirmed_at: string; deadline: string } | null;
   by_hand: boolean;
 };
@@ -273,7 +276,7 @@ const send = <T,>(path: string, body: object) => request<T>("/rehearse/" + path,
 function ForYourAgent({ sending, choice, draft, busy, error, confirm, withdraw }: {
   sending: Sending; choice: string; draft: string; busy: boolean; error: string; confirm: () => void; withdraw: () => void;
 }) {
-  const { goes, why, draft: confirmed, by_hand } = sending;
+  const { goes, draft: confirmed, by_hand } = sending;
   const same = confirmed?.choice === choice && confirmed.text === draft;
   return (
     <section className="ask" aria-label="Send with your agent">
@@ -292,14 +295,14 @@ function ForYourAgent({ sending, choice, draft, busy, error, confirm, withdraw }
           </p>
         </>
       )}
-      {!same && (goes ? (
+      {!same && goes && (
         <p>
           Confirm the exact words in the box for {goes.recipient}, as a reply in {goes.about ? <>“{goes.about}”</> : "the same thread"}.{" "}
           {by_hand
             ? "This folder is limited to a local model, so your agent gets only a link. Copy the draft and send it yourself."
             : "Your agent can then send them once you tell it to. Rehearsal sends nothing."}
         </p>
-      ) : !confirmed && <p>This draft can’t be confirmed: {why}. You can still copy it.</p>)}
+      )}
       {error && <p role="alert">{sentence(error)}.</p>}
       <div className="actions">
         {!same && goes && <button type="button" className="btn" disabled={busy || !draft.trim()} onClick={confirm}>Confirm draft</button>}
@@ -348,6 +351,10 @@ export function LiveRehearse({ person }: { person: string }) {
     sit = query.get("situation"),
     choice = query.get("choice");
   const { vs, data: v, busy: posting, post, notice, refresh } = useRemote<Chat>("/view/rehearse/" + key(person) + (id ? "/" + key(id) : ""), true);
+  // Issue #269: practice says once what it lacks. With no model that may read your records
+  // it is timing practice only, and the one next step is setting one up in Sources.
+  const local = useRemote<LocalModelState>("/local-model");
+  const drafts = local.data?.state === "on" && local.data.allow_records;
   const [pending, waitFor] = useState<{ draft: string; channel: string; before: number }>();
   const [early, preview] = useState<EarlyReply>();
   const [failure, fail] = useState<{ message: string; saved?: string; draft: string }>();
@@ -482,6 +489,10 @@ export function LiveRehearse({ person }: { person: string }) {
     editor.current?.focus();
   }
   const situation = v?.situation ?? sit;
+  // The server's reason comes first: a model wired for replies gives its own (such as more
+  // history needed), and only with none wired, and no model that may write a draft, is
+  // practice about timing alone.
+  const timingOnly = v?.mode === "practice" && v.why === NO_SETUP && !drafts;
   const turns = v?.turns.slice(0, pending?.before) ?? [];
   const last = turns.at(-1),
     p = last?.reply.predictions;
@@ -535,11 +546,21 @@ export function LiveRehearse({ person }: { person: string }) {
       summary={
         v && (
           <>
-            {ask
-              ? "Look up past records and their sources."
-              : v.mode === "practice"
-                ? "Draft practice · " + fidelityReason(v.why) + "."
-                : "Simulated replies · Checked against past messages."}{" "}
+            {ask ? (
+              "Look up past records and their sources."
+            ) : v.mode === "simulated" ? (
+              "Simulated replies · Checked against past messages."
+            ) : timingOnly ? (
+              <>
+                Timing practice only: replies and suggested drafts need a model on this machine. <Link href={SET_UP}>Set up a local model</Link>.
+              </>
+            ) : v.why === NO_SETUP ? (
+              <>
+                Draft practice · Simulated replies also need the check against past messages. <Link href={SET_UP}>Change the local model</Link>.
+              </>
+            ) : (
+              "Draft practice · " + fidelityReason(v.why) + "."
+            )}{" "}
             Nothing is sent.
           </>
         )
@@ -549,7 +570,7 @@ export function LiveRehearse({ person }: { person: string }) {
         <div className={ask ? "stack" : "cols cols-w"}>
           <Section
             id="rehearse.chat"
-            title={ask ? "Ask about " + sentence(person) : "Conversation"}
+            title={ask ? "Ask about " + sentence(person) : v.mode === "simulated" ? "Conversation" : timingOnly ? "Timing practice" : "Draft practice"}
             note={v.choice || choice ? sentence(pretty((v.choice || choice)!).replace(/^person /, "")) : "Private rehearsal"}
           >
             {ask ? (
@@ -663,7 +684,7 @@ export function LiveRehearse({ person }: { person: string }) {
                       rows={3}
                       required
                       readOnly={settling === "confirm" || (posting && !!pending)}
-                      placeholder={pending ? "Type your next message while this turn finishes…" : last ? "Write your next message…" : "What would you like to say?"}
+                      placeholder={pending ? "Type your next message while this turn finishes…" : last ? "Write your next message…" : timingOnly ? "Write what you would send to see when they usually reply…" : "What would you like to say?"}
                       value={draft}
                       onKeyDown={(e) => {
                         if (channel === "message" && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -683,7 +704,7 @@ export function LiveRehearse({ person }: { person: string }) {
                     Practise draft
                   </button>
                 </form>
-                {sending && chosen && (sending.goes || sending.draft || v.take?.open !== false) && (
+                {sending && chosen && (sending.goes || sending.draft) && (
                   <ForYourAgent sending={sending} choice={chosen} draft={draft} busy={busy || !!settling} error={sendError}
                     confirm={() => void settled("confirm", { situation: about, choice: chosen, text: draft })}
                     withdraw={() => void withdraw()} />
@@ -751,7 +772,7 @@ export function LiveRehearse({ person }: { person: string }) {
                       : undefined
                     : first?.assumed.length || first?.voice
                       ? undefined
-                      : first?.why
+                      : first?.why && first.why !== NO_WRITER
                         ? "No suggested draft: " + first.why + "."
                         : "Practise a draft to get wording notes."
                 }

@@ -221,3 +221,132 @@ fn a_first_draft_is_written_only_with_the_records_opt_in() {
     let writer = Local::writer(&db).expect("the records opt-in");
     assert_eq!(writer.registry().pinned(FIRST).map(|p| p.version), Some(2));
 }
+
+/// A loopback stand-in for a local model server: it lists `models` at `/v1/models` and
+/// answers nothing else.
+fn model_list(models: &[&str]) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let list = json!({"object":"list","data":models.iter().map(|m| json!({"id":m,"object":"model"})).collect::<Vec<_>>()}).to_string();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut head = String::new();
+            let mut lines = BufReader::new(&conn);
+            while lines.read_line(&mut head).is_ok_and(|n| n > 2) {}
+            let (status, body) = if head.starts_with("GET /v1/models ") {
+                ("200 OK", list.as_str())
+            } else {
+                ("404 Not Found", "{}")
+            };
+            let _ = write!(
+                conn,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    port
+}
+
+// Issue #269: Sources finds a model server already running on this machine and writes
+// local-model.json for you, under the same rules as one written by hand.
+#[test]
+fn sources_finds_a_running_model_server_and_writes_the_opt_ins() {
+    let d = Demo(tempfile::tempdir().unwrap());
+    assert!(d.command().arg("up").output().unwrap().status.success());
+    let root = d.0.path().join("data");
+    let config = root.join("local-model.json");
+    let f = server::client::running_server(&root).unwrap();
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
+    let url = format!("http://127.0.0.1:{}", f.port);
+    let get = |route: &str| {
+        let r = client
+            .get(format!("{url}/{route}"))
+            .bearer_auth(&f.token)
+            .send()
+            .unwrap();
+        (
+            r.status().as_u16(),
+            r.json::<Value>().unwrap_or(Value::Null),
+        )
+    };
+    let post = |route: &str, body: Value| {
+        let r = client
+            .post(format!("{url}/{route}"))
+            .bearer_auth(&f.token)
+            .json(&body)
+            .send()
+            .unwrap();
+        (
+            r.status().as_u16(),
+            r.json::<Value>().unwrap_or(Value::Null),
+        )
+    };
+    assert_eq!(get("local-model"), (200, json!({"state":"off"})));
+
+    let running = model_list(&["test-local", "other-local"]);
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    assert_eq!(
+        get(&format!("local-model/found?ports={running},{closed}")),
+        (
+            200,
+            json!({"found":[{"port":running,"models":["test-local","other-local"]}]})
+        ),
+        "only the port that answers is listed, with its models"
+    );
+    assert_eq!(get("local-model/found?ports=0").0, 400);
+    assert_eq!(get("local-model/found?ports=1,2,3,4,5,6,7,8,9").0, 400);
+    assert_eq!(get("local-model/found").0, 400);
+
+    let (status, on) = post(
+        "local-model",
+        json!({"model":"test-local","port":running,"allow_records":true}),
+    );
+    assert_eq!(status, 200, "{on}");
+    let expected = json!({"state":"on","model":"test-local","port":running,"allow_records":true,"evaluate_voice":false});
+    assert_eq!(on, expected);
+    assert_eq!(get("local-model"), (200, expected.clone()));
+    let written: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({"model":"test-local","port":running,"allow_records":true,"evaluate_voice":false})
+    );
+
+    // The same rules as a file written by hand; a refusal leaves the file as it was.
+    for refused in [
+        json!({"model":"test-local","port":running,"evaluate_voice":true}),
+        json!({"model":"  ","port":running}),
+        json!({"model":"test-local","port":0}),
+        json!({"model":"test-local","port":running,"url":"http://example.org"}),
+    ] {
+        let (status, why) = post("local-model", refused.clone());
+        assert_eq!(status, 400, "{refused} gave {why}");
+        assert!(why["error"].is_string(), "{why}");
+    }
+    assert_eq!(get("local-model"), (200, expected));
+
+    fs::write(&config, "{\"model\":").unwrap();
+    let (status, broken) = get("local-model");
+    assert_eq!((status, &broken["state"]), (200, &json!("invalid")));
+    assert!(
+        broken["error"]
+            .as_str()
+            .unwrap()
+            .contains("local-model.json")
+    );
+
+    assert_eq!(
+        post("local-model/off", json!({})),
+        (200, json!({"state":"off"}))
+    );
+    assert!(!config.exists());
+    assert_eq!(get("local-model"), (200, json!({"state":"off"})));
+}

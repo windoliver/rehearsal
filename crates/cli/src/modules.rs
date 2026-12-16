@@ -66,6 +66,9 @@ pub fn routes() -> Vec<RouteModule> {
         server::privacy_routes::routes(),
         // #133 · your own card: /voice, and edit or remove a line.
         server::voice_routes::routes(),
+        // #269 · set up a local model from Sources: /local-model, find a running server,
+        // save the opt-ins, turn it off.
+        server::local_model::setup::routes(),
     ]
 }
 
