@@ -76,7 +76,8 @@ test("a dropped file and pasted text land in the inbox, each with its receipt, u
     return d;
   });
   await inbox.dispatchEvent("drop", { dataTransfer: guide });
-  await expect(page.getByRole("status")).toHaveText("team guide.txt · text · unclassified · held: it fits no route, so it stays here until you say what it is.");
+  // The Sources note, not the local model's state, which is a status of its own (issue 269).
+  await expect(page.locator("[data-note]")).toHaveText("team guide.txt · text · unclassified · held: it fits no route, so it stays here until you say what it is.");
   const item = inbox.locator(".inbox-items > div").filter({ hasText: "team guide.txt" });
   await expect(item).toContainText("Held: it fits no route");
   await expect(item.locator(".pill")).toHaveText("Unclassified");

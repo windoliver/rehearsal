@@ -1578,9 +1578,10 @@ test("a missing subject in a populated World never falls back to Maya", async ({
     await page.goto(new URL("/world?focus=missing-card",page.url()).href);
     await expect(page.getByText("This card is unavailable.",{exact:false})).toBeVisible();
     await expect(page.locator(".km-open")).toHaveCount(0);
-    // The map opens on its groups (#164).
+    // The map opens on its first level (#164). This world has four things, so it draws them
+    // by name with no group (#265): Maya is on the map, and her card stays closed.
     await page.getByRole("link",{name:"Open map",exact:true}).click();
-    await expect(page.getByRole("region",{name:"Map",exact:true}).getByRole("link",{name:/^person, /})).toBeVisible();
+    await expect(page.getByRole("region",{name:"Map",exact:true}).getByRole("group",{name:"Map",exact:true}).getByRole("link",{name:"Maya",exact:true})).toBeVisible();
     await expect(page.locator(".km-open")).toHaveCount(0);
   });
 });
