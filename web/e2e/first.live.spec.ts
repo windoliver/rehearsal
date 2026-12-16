@@ -6,6 +6,8 @@
 // own port.
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { existsSync, mkdtempSync, readFileSync, renameSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -446,7 +448,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     const send = page.getByRole("form", { name: /send them the message now/i });
     await send.getByRole("link", { name: "Rehearse" }).click();
     await expect(page.locator("main")).toContainText("Nothing is sent");
-    await expect(page.locator("main")).toContainText("Personal replies are unavailable");
+    await expect(page.locator("main")).toContainText("Timing practice only");
     await page.getByLabel("Your draft").fill("Could you review section two by Friday?");
     await page.getByRole("button", { name: "Ask about Maya" }).click();
     const question = page.getByLabel("Question about past records");
@@ -505,6 +507,85 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(page.locator("main")).toContainText("Minutes per crate · 8 to 32, best 20");
     expect(seen.failed).toEqual([]);
   });
+});
+
+// Issue #269: with nothing connected, Rehearse says once that it is timing practice and
+// leads to Sources, which finds a model server already running on this machine and writes
+// the opt-ins. The model is a loopback stand-in that replays one stored first draft.
+const STORED_DRAFT = "Yes, I can send section two first, by Thursday.";
+async function storedModel() {
+  const drafts: string[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const reply = (status: number, json: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(json));
+      };
+      if (req.method === "GET" && req.url === "/v1/models") return reply(200, { object: "list", data: [{ id: "stored-local", object: "model" }] });
+      if (req.method === "POST" && req.url === "/v1/chat/completions" && body.includes("You write to")) {
+        drafts.push(body);
+        const content = JSON.stringify({ draft: STORED_DRAFT, assumed: ["Thursday still suits you"] });
+        return reply(200, { choices: [{ finish_reason: "stop", message: { content } }] });
+      }
+      // Only a first draft is stored. Any other call fails, as a model with no answer would.
+      reply(503, { error: "no stored reply" });
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as AddressInfo).port;
+  return { port, drafts, close: () => new Promise((done) => server.close(done)) };
+}
+
+test("with no model Rehearse is timing practice with one next step, and Sources sets up a running local model", async ({ page }) => {
+  const model = await storedModel();
+  try {
+    await withLauncher(page, "demo", async () => {
+      const main = page.locator("main");
+      await page.getByRole("article").getByRole("link", { name: "Compare choices" }).click();
+      // The page asks for a first draft once it knows where a draft would go: wait for both.
+      const asked = page.waitForResponse((r) => new URL(r.url()).pathname === "/rehearse/draft");
+      await page.getByRole("form", { name: /send them the message now/i }).getByRole("link", { name: "Rehearse" }).click();
+      await asked;
+      const chat = panel(page, "rehearse", "chat");
+      await expect(chat.getByRole("heading", { name: "Timing practice" })).toBeVisible();
+      await expect(main).toContainText("Timing practice only");
+      // One notice and one next step: no second line about the draft, none about confirming it.
+      await expect(panel(page, "rehearse", "notes")).toContainText("Practise a draft to get wording notes.");
+      await expect(main.getByRole("link", { name: "Set up a local model" })).toHaveCount(1);
+      await expect(main).not.toContainText(/No suggested draft|can’t be confirmed|Personal replies are unavailable/);
+      await expect(page.getByLabel("Your draft")).toHaveValue("");
+      const rehearse = page.url();
+
+      await main.getByRole("link", { name: "Set up a local model" }).click();
+      const setup = panel(page, "sources", "model");
+      await expect(setup).toBeInViewport();
+      await expect(setup).toContainText("Off");
+      await setup.getByLabel("Another port").fill(String(model.port));
+      await setup.getByRole("button", { name: "Find a model" }).click();
+      await setup.getByLabel(new RegExp("stored-local.*port " + model.port)).check();
+      const records = setup.getByLabel("Let it read my records");
+      const voice = setup.getByLabel("Check replies against past messages");
+      await expect(voice).toBeDisabled();
+      await records.check();
+      await expect(voice).toBeEnabled();
+      await setup.getByRole("button", { name: "Use this model" }).click();
+      await expect(setup).toContainText("On · stored-local");
+      await expect(setup.locator(".btn-p")).toHaveCount(0);
+
+      await page.goto(rehearse);
+      await expect(page.getByLabel("Your draft")).toHaveValue(STORED_DRAFT);
+      await expect(chat.getByRole("heading", { name: "Draft practice" })).toBeVisible();
+      await expect(main).toContainText("Thursday still suits you");
+      await expect(main).not.toContainText(/Timing practice only|No suggested draft/);
+      await expect(main.getByRole("link", { name: "Change the local model" })).toHaveCount(1);
+      expect(model.drafts).toHaveLength(1);
+      expect(model.drafts[0]).toContain("Maya");
+    });
+  } finally {
+    await model.close();
+  }
 });
 
 test("the sidebar works by keyboard, holds only screens that work, and a reload keeps the screen", async ({ page, up, seen }) => {

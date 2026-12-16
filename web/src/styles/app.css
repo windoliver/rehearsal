@@ -641,6 +641,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .live-source .check input { width: auto; margin: 0; accent-color: var(--accent); }
 .live-source .actions { gap: var(--sp-6); }
 .live-source .interview-fields { grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); }
+.live-source fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.live-source legend { padding: 0; margin-bottom: var(--sp-2); font-weight: 600; }
 .srcs .btn { margin-top: var(--sp-3); display: block; }
 
 /* Evidence, review and comparison share one visual sequence. */
