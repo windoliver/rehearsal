@@ -1,7 +1,8 @@
 # A date at risk: the tracker moved a project's date later, and a day on it has not
 # landed. The clock starts at the move; it fires when "did it land?" reads "no" once the
 # window has passed. It raises a situation with asking its owner and doing nothing among
-# the choices (§02 "Proactive by default").
+# the choices (§02 "Proactive by default"). The decision is due in two days, as is one you
+# describe about a project, though waiting opens "does it land within the year?".
 trigger: work/date_at_risk-v1
 about: work/project
 text: The tracker moved the deadline back. The work is still open.
@@ -12,3 +13,4 @@ raises: situation
 opens:
   questions: [work/slip_days-v1]
   choices: [work/hold_scope, work/ask_owner, work/wait]
+decide_within: 2d

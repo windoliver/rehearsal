@@ -81,7 +81,9 @@ that one outcome. An observed review opens nothing: it answers the question.
 **Triggers.** `work/date_at_risk-v1`: the tracker moved a project's date later and a day
 on it has not landed. It raises a situation that opens "days of slip", with keeping the
 scope, asking its owner and doing nothing among the choices. "Days of slip" is a number:
-the situation shows its spread for each choice, and commits no forecast.
+the situation shows its spread for each choice, and commits no forecast. The decision is
+due in two days, as is one you describe about a project with no day in your words; the
+questions waiting opens keep their own horizons.
 
 `work/review_overdue-v1`: a review asked of you is neither done nor merged a day after
 the request. Its choices are reviewing it now, saying when, handing it on and leaving it.

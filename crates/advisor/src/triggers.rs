@@ -12,7 +12,8 @@
 //! Two optional fields are the advisor's own: `weights`, the default weight of each
 //! outcome in the ranking (keyed `template/outcome`; unset, the lead outcome alone at 1),
 //! and `decide_within`, how long after it fires the decision is due (unset, the longest
-//! horizon of the questions it opens).
+//! horizon of the questions it opens). A decision you describe about its kind is due after
+//! it too, unless your words name a day.
 //!
 //! A trigger's state follows its record: 3 dismissals in the last 10 situations rank it
 //! down; 5 in 10, or nudge scores worse than chance over the last 20, switch it off with
