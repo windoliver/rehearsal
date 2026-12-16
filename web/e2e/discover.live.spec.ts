@@ -123,12 +123,14 @@ test("paste a transcript, review the speakers and inspect their shared context",
     await expect(found).toContainText("2 turns");
     await expect(graph).not.toContainText("Maya");
     await add("Maya").click();
-    await expect(graph.getByRole("link", { name: "person, 1 entity" })).toBeVisible();
+    // A world this small is drawn by name, with no group (#265).
+    const drawn = graph.getByRole("group", { name: "Map", exact: true });
+    await expect(drawn.getByRole("link", { name: "Maya", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Today", exact: true }).click();
     await expect(page.locator(".review-next")).toContainText("Should I follow up with Maya now?");
     await page.getByRole("link", { name: "World", exact: true }).click();
     await add("Eli").click();
-    await expect(graph.getByRole("link", { name: "person, 2 entities" })).toBeVisible();
+    await expect(drawn.getByRole("link", { name: "Eli", exact: true })).toBeVisible();
     await walkTo(page, "person", "Maya");
     await expect(graph).toContainText("Eli");
     await expect(graph).not.toContainText("received");

@@ -48,6 +48,10 @@ test("Today drafts the week's status note by project, and you edit and copy it w
     await expect.soft(rule).toBeHidden({timeout:1000});
     await panel.getByText("Order and sources",{exact:true}).click({timeout:2000});
     await expect(rule).toBeVisible();
+    // #265. The decision is named by its words and day, not by the id of its record.
+    const behind = panel.locator("details.src");
+    await expect(behind).toContainText(/Source 1 · You · Decision · “Check on the Cedar milestone\?” · \d+ [A-Z][a-z]{2}/);
+    await expect(behind).not.toContainText("sit-");
 
     // Your edit stays when the draft refreshes.
     const edited = (await draft.inputValue()) + "Next week: the design review, with a date.\n";
