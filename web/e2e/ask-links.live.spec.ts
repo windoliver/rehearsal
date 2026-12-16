@@ -17,6 +17,8 @@ test("an ask you owe opens Tomas's card at that ask, and Rehearse answering it",
   try {
     cli(["scope", "add", "chat"]);
     cli(["scope", "allow", "chat", "all"]);
+    // A hosted endpoint, so the terminal lists the items, not only a count (issue 263).
+    cli(["set", "endpoints.default", "hosted"]);
     cli(["intake"], ["Tomas reviews plans.", "person", "Tomas", "I asked for dates.", "When asked for dates",
       "Sent two options", who, "chat", "yes", ""].join("\n"));
     cli(["ingest", "--stdin"], JSON.stringify({

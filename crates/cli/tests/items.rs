@@ -193,6 +193,12 @@ fn an_asks_date_read_from_its_text_says_so() {
             )
             .unwrap()
     };
+    // Every source goes to a hosted model, so the terminal shows every item (issue 263).
+    fs::write(
+        root.join("settings.toml"),
+        "[endpoints]\ndefault = \"hosted\"\nwork = \"hosted\"\n",
+    )
+    .unwrap();
     let out = ok(rehearsal(&root, &["items"]));
     assert!(
         out.contains(&format!(

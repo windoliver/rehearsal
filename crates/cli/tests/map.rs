@@ -876,7 +876,7 @@ fn items_note_both_ways_and_context_hold_back_the_same_at_each_door() {
     ] {
         let e = w.message(db, "2026-11-26", from, &["sam"], what, source, false);
         let record = Record::of(w.next.get() as i64, e);
-        let asked = items.asked(&record, BODY, what, 1., "rule", &NoPeople, t(NOW));
+        let asked = items.asked(&record, BODY, what, None, 1., "rule", &NoPeople, t(NOW));
         asked.unwrap();
     }
     let port = client::running_server(&w.root).unwrap().port;

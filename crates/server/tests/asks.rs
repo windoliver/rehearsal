@@ -420,6 +420,8 @@ fn sentence_2_a_hand_off_raises_both_triggers_end_to_end() {
 #[test]
 fn issue_264_an_ask_before_wednesday_is_due_the_next_day_and_its_mentions_read_as_names() {
     let root = people("asks-weekday");
+    // A hosted endpoint, so `/items` lists the asks, not only a count (issue 263).
+    server::settings::set(&root, "endpoints.default", "hosted").unwrap();
     // Tuesday 15 December 2026 at noon UTC: a Tuesday in every zone from UTC-11 to UTC+11.
     let sent = "2026-12-15T12:00:00Z";
     let now = t("2026-12-15T13:00:00Z");
