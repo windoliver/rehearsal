@@ -284,9 +284,9 @@ test("the calibration demo compares three months of scored forecasts and exposes
     await expect(chart).toContainText("180 scored");
     await expect(chart.getByText(/If 60%/)).toBeVisible();
     await expect(chart).toContainText(/replies within a working day/i);
-    await expect(chart).toContainText("30.0 pp");
-    await expect(chart).toContainText("0.6 pp");
-    await expect(chart).toContainText("29.7 pp");
+    await expect(chart).toContainText("30.0 points");
+    await expect(chart).toContainText("0.6 points");
+    await expect(chart).toContainText("29.7 points");
     for (const [month, p, observed, score] of [
       ["Sep", "90%", "60%", "0.330"], ["Oct", "59.4%", "60%", "0.240"], ["Nov", "59.7%", "30%", "0.298"],
     ]) {

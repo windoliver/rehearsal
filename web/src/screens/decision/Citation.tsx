@@ -13,7 +13,8 @@ export type Source = {
 };
 
 export function sourceLabel(c: Source) {
-  const sender = c.from === "me" ? "You" : c.from && sentence(c.from);
+  // An address is shown as written: "maya@example.org", never "Maya@example.org" (issue 275).
+  const sender = c.from === "me" ? "You" : c.from?.includes("@") ? c.from : c.from && sentence(c.from);
   return [sender, c.source, c.words && "“" + c.words + "”", day(c.at)].filter(Boolean).join(" · ");
 }
 
