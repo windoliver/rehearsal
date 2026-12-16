@@ -60,6 +60,9 @@ pub fn routes() -> Vec<RouteModule> {
         // #257 · your own guess first: the Ledger's switch, /ledger/guesses, and a guess
         // saved before Compare shows the shares, /situations/{id}/guess.
         server::guesses::routes(),
+        // #256 · who else a choice touches: /view/compare/{situation}/touches for Compare,
+        // /situations/{situation}/touches for the CLI and the agent tools.
+        server::touches::routes(),
         // 6.2 · code packs: /pack/review and /pack/allow, which `pack allow` calls.
         server::code_routes::routes(),
         // 6.2 · the inbox: /inbox, a file, a path, a link or text in, and your answers.

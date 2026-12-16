@@ -77,6 +77,7 @@ pub mod situations;
 pub mod status;
 pub mod status_note;
 mod token;
+pub mod touches;
 pub mod views;
 pub mod voice_routes;
 pub mod wire;

@@ -28,7 +28,7 @@ use intake::packs::map::Tuning;
 use intake::{Intake, Mode};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::ledger::Forecast;
-use kernel::nouns::{Belief, BeliefState, Event, EventId, Span, Time, Value};
+use kernel::nouns::{Belief, BeliefState, Event, EventId, RelationTypeId, Span, Time, Value};
 use kernel::schema::Grounding;
 use kernel::schema::records::{EVENT, TRANSACTION, is_record_type};
 use scoring::ledger::{Ledger, is_live};
@@ -258,6 +258,10 @@ pub struct Link {
     /// Which end counts toward rank. The stored arrow stays the same.
     #[serde(skip)]
     credit: Credit,
+    /// The relation type of a link a pack declares and the store holds. A run reads only
+    /// these, and only where a behaviour reads its type.
+    #[serde(skip)]
+    pub relation_type: Option<RelationTypeId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,6 +366,7 @@ impl Link {
             common: None,
             drawn: true,
             credit: Credit::None,
+            relation_type: None,
         }
     }
 }
@@ -661,6 +666,7 @@ impl<'a> Model<'a> {
                 } else {
                     Credit::None
                 },
+                relation_type: Some(r.kind.clone()),
                 ..Link::blank(Known::Confirmed)
             };
             links.extend(self.stated(join, r.from.as_str(), r.to.as_str(), link));

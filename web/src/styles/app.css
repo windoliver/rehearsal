@@ -555,6 +555,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .comparison-guide { flex-basis: 100%; font-size: var(--t-sm); }
 .comparison-guide summary { color: var(--accent); }
 .comparison-guide p { max-width: 76ch; margin: var(--sp-4) 0 0; }
+.comparison-guide ul { max-width: 76ch; margin: var(--sp-4) 0 0; padding-left: var(--sp-9); }
+.explain-comparison > .comparison-guide { margin-top: var(--sp-6); }
 .decision-screen .interview .chip { text-align: left; line-height: 1.4; min-height: 36px; white-space: normal; }
 .decision-line .choice-h { font-size: var(--t-md); }
 .decision-line:last-child { padding-bottom: 0; }

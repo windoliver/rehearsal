@@ -1345,6 +1345,22 @@ test("demo explains an exact model tie inline", async({page})=>{
   });
 });
 
+// Issue 256: Maya reviews Cedar, a link the demo confirms and no behaviour of a reply reads.
+test("Compare lists who else the decision touches in a closed part", async({page, seen})=>{
+  await withLauncher(page,"demo",async()=>{
+    await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
+    const behind=page.getByRole("region",{name:"Behind this comparison"});
+    const part=behind.locator("details").filter({hasText:"Who else this touches"});
+    await expect(part).toBeVisible({timeout:120000});
+    await expect(part).not.toHaveAttribute("open");
+    expect(seen.asked.filter(p=>p.endsWith("/touches"))).toEqual([]);
+    await part.getByText("Who else this touches").click();
+    await expect(part.getByRole("listitem")).toHaveText(["Maya → Cedar · Reviews · up medium · not modelled"]);
+    await expect(part).toContainText("changes no share, range or ranking");
+    expect(seen.failed).toEqual([]);
+  });
+});
+
 test("recorded choice stays marked when the user explores other rows",async({page})=>{
   await withLauncher(page,"demo",async()=>{
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
