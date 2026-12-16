@@ -1260,6 +1260,48 @@ test("only the tab carries the pixel stamp",async({page,up})=>{
   await expect(page.locator('body img[src*="stamp"]')).toHaveCount(0);
 });
 
+// #271: the demo's one decision opens Today, held back or not, with Compare choices on the
+// first screen of a laptop and of a phone. Everything else follows it or folds away.
+test("the demo's decision is the first block on Today, with Compare choices on the first screen", async ({ page }) => {
+  await withLauncher(page, "demo", async () => {
+    const blocks = (column: string) =>
+      page.locator(column).evaluate((el) =>
+        [...el.children].map((c) => c.getAttribute("data-panel") ?? c.getAttribute("aria-label")),
+      );
+    // The simulation runs in the background, and takes minutes on a busy machine.
+    test.setTimeout(420_000);
+    await expect(page.locator("main")).toContainText("Recommendation held back", { timeout: 240_000 });
+    const card = panel(page, "today", "situations").getByRole("article");
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("Recommendation held back");
+    await expect(panel(page, "today", "note")).toBeVisible();
+    const left = await blocks(".cols > .stack:first-child");
+    expect(left[0]).toBe("today.situations");
+    const after = ["For you", "What changed", "today.more", "today.actions"];
+    expect(left.slice(1)).toEqual(after.filter((b) => left.includes(b)));
+    expect(await blocks(".cols > aside")).toEqual(["today.checkins", "today.note", "today.model"]);
+    const compare = await card.getByRole("link", { name: "Compare choices" }).getAttribute("href");
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await expect(panel(page, "today", "actions")).toBeVisible();
+      await expect(card.getByRole("link", { name: "Compare choices" }), `${width} by ${height}`).toBeInViewport({ ratio: 1 });
+    }
+    // The held-back row keeps its count, and names the decision with a link to it.
+    const more = panel(page, "today", "more");
+    await more.getByText("Held back", { exact: true }).click();
+    await expect(more.getByRole("link", { name: await card.getByRole("heading").innerText() })).toHaveAttribute("href", compare!);
+    // Model health, triggers and corrections are one part, closed until asked.
+    const model = panel(page, "today", "model");
+    await expect(model).not.toHaveAttribute("open");
+    await expect(model.getByText("Triggers", { exact: true })).toBeHidden();
+    await model.getByText("How the model is doing").click();
+    for (const part of [/^Model health/, /^Triggers$/, /^Corrected this week$/]) {
+      await expect(model.getByRole("heading", { name: part })).toBeVisible();
+    }
+  });
+});
+
 test("demo explains an exact model tie inline", async({page})=>{
   await withLauncher(page,"demo",async()=>{
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
