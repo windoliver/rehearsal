@@ -202,6 +202,8 @@ fn decision_server() {
                 let pass = server::situations::jobs().jobs.remove(0);
                 (pass.run)(&schedule::JobContext::new(&db, now)).unwrap();
             }
+            // A minute passes, as between reading a comparison and taking a choice (#272).
+            "a minute" => clock.set(clock.now().plus(kernel::nouns::Span(60))),
             "pause" => PAUSE.store(true, Ordering::Release),
             "resume" => PAUSE.store(false, Ordering::Release),
             "check-history" => {

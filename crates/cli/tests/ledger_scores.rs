@@ -4,8 +4,9 @@
 //!
 //! The ledger holds a yes-or-no reply, a question with three outcomes and two numbers in
 //! unlike units, one corrected row, and one score stored under the first Brier
-//! convention. The "Brier score" tile pools only the forecasts with named outcomes, says
-//! how many, and puts the best baseline over those same forecasts beside it.
+//! convention. The Brier score's tile, "How close the forecasts were" (#272), pools only
+//! the forecasts with named outcomes, says how many, and puts the best baseline over
+//! those same forecasts beside it, in words when the score is worse.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -369,16 +370,17 @@ fn the_brier_tile_pools_named_outcomes_only_and_the_terminal_shows_the_same() {
 
     assert_eq!(tile(&view, "Scored, last 30 days")["value"], "5");
     // (0.1444 + 0.39 + 0.0729) / 3 = 0.2024; past frequency (0.16 + 0.1875 + 0.25) / 3.
-    let brier = tile(&view, "Brier score");
+    // #272: in plain words, and a score worse than the simple estimate says so.
+    let brier = tile(&view, "How close the forecasts were");
     assert_eq!(brier["value"], "0.202", "{view:#}");
     assert_eq!(
         brier["note"],
-        "3 forecasts with named outcomes · best baseline 0.199 (past frequency) · lower is better"
+        "Worse than the simple estimate: past frequency scored 0.199 · Brier score over 3 forecasts with named outcomes, lower is better"
     );
     // The calibration error and the reliability diagram: the two yes-or-no replies.
     assert_eq!(
-        tile(&view, "Calibration error")["note"],
-        "over the 2 scored forecasts with two outcomes"
+        tile(&view, "How honest the percentages were")["note"],
+        "Calibration error over the 2 scored forecasts with two outcomes, lower is better"
     );
     let reliability = &view["panels"]["reliability"]["data"];
     let n: u64 = reliability["bins"]
@@ -514,20 +516,20 @@ fn with_nothing_scored_the_tiles_say_so_and_the_terminal_shows_the_same() {
 
     assert_eq!(tile(&view, "Open forecasts")["value"], "1");
     assert_eq!(tile(&view, "Scored, last 30 days")["value"], "0");
-    let brier = tile(&view, "Brier score");
+    let brier = tile(&view, "How close the forecasts were");
     assert_eq!(
         (&brier["value"], &brier["note"]),
         (
             &Json::from("none yet"),
-            &Json::from("nothing scored in the last 30 days")
+            &Json::from("Brier score · nothing scored in the last 30 days")
         )
     );
-    let calibration = tile(&view, "Calibration error");
+    let calibration = tile(&view, "How honest the percentages were");
     assert_eq!(
         (&calibration["value"], &calibration["note"]),
         (
             &Json::from("none yet"),
-            &Json::from("needs scored forecasts with two outcomes")
+            &Json::from("Calibration error · needs scored forecasts with two outcomes")
         )
     );
     assert_eq!(
@@ -564,12 +566,12 @@ fn with_only_numbers_scored_there_is_no_brier_score_to_show() {
     );
     let (view, table) = screen_and_terminal(&db, t("2026-12-10T12:00:00Z"));
     assert_eq!(tile(&view, "Scored, last 30 days")["value"], "1");
-    let brier = tile(&view, "Brier score");
+    let brier = tile(&view, "How close the forecasts were");
     assert_eq!(
         (&brier["value"], &brier["note"]),
         (
             &Json::from("none yet"),
-            &Json::from("no forecast with named outcomes scored in the last 30 days")
+            &Json::from("Brier score · no forecast with named outcomes scored in the last 30 days")
         )
     );
     terminal_shows_every_tile(&view, &table);

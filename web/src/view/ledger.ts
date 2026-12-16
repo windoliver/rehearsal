@@ -21,6 +21,8 @@ interface RowBase {
   rowKey?: Text;
   text: Text;
   context?: Text;
+  /** `you`: whether you will act on a suggestion, listed apart from forecasts about the world. */
+  about?: "you";
   said: Said;
   due: At;
 }

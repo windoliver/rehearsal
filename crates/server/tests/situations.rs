@@ -396,6 +396,63 @@ fn a_choice_undone_within_ten_minutes_leaves_no_forecast_in_the_ledger() {
     );
 }
 
+/// Issue #272, sentences 4 and 5: the Ledger's forecast that you will act is marked as
+/// about you, apart from forecasts about the world, and it is no longer open once you take
+/// or dismiss the decision, with no wait for the scheduled settle.
+#[test]
+fn the_forecast_that_you_will_act_closes_when_you_take_or_dismiss_the_decision() {
+    let clock = clock();
+    let root = people_folder("act-closes", clock.now());
+    synced_at(&root, clock.now());
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::situations::routes::<ingest::Unwired>(),
+        server::screens::routes::<ingest::Unwired>(),
+    ]));
+    let file = running.info().clone();
+    let (code, reply) = post(
+        &file,
+        "/recommend",
+        &json!({"text": "Maya asked me to move our Thursday call", "wait_ms": 0}),
+    );
+    assert_eq!(code, 200, "{reply}");
+    let described = reply["described"].as_str().unwrap().to_owned();
+    let raised = reply["raised"][0].as_str().unwrap().to_owned();
+    let yours = || {
+        let (code, view) = read(&file, "/view/ledger");
+        assert_eq!(code, 200, "{view}");
+        let rows = view["panels"]["forecasts"]["data"]["rows"]
+            .as_array()
+            .unwrap();
+        let mut results: Vec<String> = rows
+            .iter()
+            .filter(|r| r["about"] == "you")
+            .map(|r| {
+                assert_eq!(
+                    r["text"],
+                    "Will you act on this suggestion by the deadline?"
+                );
+                r["result"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        results.sort();
+        results
+    };
+    assert_eq!(yours(), ["open", "open"], "one for each decision");
+
+    clock.advance(Span(60));
+    let (code, dismissed) = post(&file, &format!("/situations/{raised}/dismiss"), &json!({}));
+    assert_eq!(code, 200, "{dismissed}");
+    assert_eq!(yours(), ["no", "open"]);
+    let (code, taken) = post(
+        &file,
+        &format!("/situations/{described}/take"),
+        &json!({"choice": "other"}),
+    );
+    assert_eq!(code, 200, "{taken}");
+    assert_eq!(yours(), ["no", "yes"], "not open after a choice is taken");
+}
+
 /// Issue #134: one ask put to candidates, each shown with their share of runs, and
 /// taking one commits forecasts about that one only.
 #[test]

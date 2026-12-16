@@ -321,6 +321,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await page.goBack();
   // #268: the same screen confirms the choice, and offers Undo for ten minutes.
   const take = page.locator('[data-panel="compare.take"]');
+  await change("a minute");
   await button(page, "I’m taking this").first().click();
   const taken = take.getByRole("status");
   await expect(taken).toContainText(/Recorded · Send them the message now\. \d+ forecasts? in the Ledger\./);
@@ -336,7 +337,11 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(taken).toContainText("Recorded · Send them the message now.");
   await take.getByRole("link", { name: "Open Ledger" }).click();
   await expect(page).toHaveURL(/\/ledger$/);
-  await expect(page.locator('[data-panel="ledger.forecasts"] tbody')).toContainText(/ann/i);
+  const forecasts = page.locator('[data-panel="ledger.forecasts"]');
+  await expect(forecasts.getByRole("region", { name: "Forecasts", exact: true }).locator("tbody")).toContainText(/ann/i);
+  // #272: whether you will act is listed apart, about you, and closed once you take the choice.
+  const yours = forecasts.getByRole("region", { name: "Forecasts about you" });
+  await expect(yours.getByRole("row", { name: /Will you act on this suggestion/ }).filter({ hasText: "Yes" }).first()).toBeVisible();
   await expect(page.locator('[data-panel="ledger.detection"]')).toContainText("in the app");
   await expect(page.locator('[data-panel="ledger.detection"]')).toContainText(/send them the message now/i);
   const judge = page.locator('[data-panel="ledger.judge"]');
