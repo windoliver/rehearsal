@@ -3,19 +3,22 @@
 //!
 //! - `note [--lines N] [--json]`: from the week's records, what landed, what is waiting
 //!   and on whom since when, what you decided and what is next, at most N lines (12
-//!   unless set), grouped by project, each line citing its record.
+//!   unless set), grouped by project, each line citing its record as `[Source N]`, as the
+//!   screen does (issue 265).
 //!
-//! The note goes to standard output, to edit and copy; the rule that orders its lines,
-//! how many were left out, and how many are kept on this machine with the address that
-//! shows them, go to standard error beside it. Nothing is sent.
+//! The note goes to standard output, to edit and copy; its sources, the rule that orders
+//! its lines, how many were left out, and how many are kept on this machine with the
+//! address that shows them, go to standard error beside it. Nothing is sent.
 
 use std::process::{Command as Process, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use kernel::nouns::Time;
 use serde_json::Value;
 use server::ServerFile;
 use server::client;
 use server::commands::{Command, CommandModule, Context};
+use server::views::format;
 
 pub fn module() -> CommandModule {
     CommandModule {
@@ -82,8 +85,8 @@ fn note(ctx: &Context, args: &[String]) -> ExitCode {
         }
     };
     let path = match lines {
-        Some(n) => format!("/status-note?lines={n}"),
-        None => "/status-note".to_owned(),
+        Some(n) => format!("/status-note?citations=numbered&lines={n}"),
+        None => "/status-note?citations=numbered".to_owned(),
     };
     let reply = match client::request(&file, "GET", &path, WAIT) {
         Ok(r) => r,
@@ -107,6 +110,9 @@ fn note(ctx: &Context, args: &[String]) -> ExitCode {
     }
     print!("{}", body["text"].as_str().unwrap_or_default());
     eprintln!();
+    for (n, source) in body["sources"].as_array().into_iter().flatten().enumerate() {
+        eprintln!("Source {} · {}", n + 1, cited(source));
+    }
     eprintln!("{}", body["order"].as_str().unwrap_or_default());
     match body["left_out"].as_u64().unwrap_or(0) {
         0 => {}
@@ -124,4 +130,28 @@ fn note(ctx: &Context, args: &[String]) -> ExitCode {
     }
     eprintln!("A draft: edit it and copy it. Nothing is sent.");
     ExitCode::SUCCESS
+}
+
+/// A source as the screen lists it: who, where and the day; a decision also by its words.
+fn cited(source: &Value) -> String {
+    if source.is_null() {
+        return "Record unavailable".into();
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = Time(now.map_or(0, |d| d.as_secs() as i64));
+    let words = source["words"]
+        .as_str()
+        .map(|w| format!("\u{201c}{w}\u{201d}"));
+    let day = source["at"].as_str().and_then(|at| Time::parse(at).ok());
+    let day = day.map(|t| format::day(t, now));
+    [
+        source["from"].as_str(),
+        source["source"].as_str(),
+        words.as_deref(),
+        day.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
 }

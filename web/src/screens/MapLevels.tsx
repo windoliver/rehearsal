@@ -1,5 +1,6 @@
 // The map in levels (#164): every group, then the entities of one group. The last level is
-// one entity, which KnowledgeMap.tsx draws. The server counts and ranks, and gives each
+// one entity, which KnowledgeMap.tsx draws. A world of `FEW` or fewer has no group level:
+// the map draws every entity by name (#265). The server counts and ranks, and gives each
 // group and entity a place. This file says where on the board a place is, so one more
 // entity moves nothing else.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
@@ -85,6 +86,25 @@ export function seat(shape: Shape, n: number) {
 export function edgeSeat(shape: Shape, n: number) {
   const { edges, top, row } = shape;
   return { x: edges[n % edges.length], y: top + Math.trunc(n / edges.length) * row };
+}
+
+/** The most entities a world has for the map to draw them all by name, with no groups. */
+export const FEW = 12;
+
+/** Every entity of a small world as one group, group by group in their order. */
+export function everything(graph: Graph): GraphGroup {
+  const active = graph.nodes.filter((n) => n.state === "active").length;
+  return {
+    id: "",
+    name: "Map",
+    about: "",
+    kinds: graph.groups.flatMap((g) => g.kinds),
+    entities: graph.nodes.length,
+    active,
+    quiet: graph.nodes.length - active,
+    inside: graph.groups.flatMap((g) => g.inside),
+    outside: [],
+  };
 }
 
 /** The width of a group in pixels. It depends on its own count alone. */
@@ -227,10 +247,15 @@ export function AllGroups({ graph, quiet, came }: { graph: Graph; quiet: boolean
   );
 }
 
-/** The second level: the entities of one group, and at its edge those that link into it. */
-export function OneGroup({ graph, group, visible, all, at, quiet, came, address, up, onDraw }: {
+/**
+ * The second level: the entities of one group, and at its edge those that link into it. In
+ * a small world, the first level: `everything`, with nothing above it or beside it.
+ */
+export function OneGroup({ graph, group, top, visible, all, at, quiet, came, address, up, onDraw }: {
   graph: Graph;
   group: GraphGroup;
+  /** It is the whole map, so it is the first level. */
+  top?: boolean;
   visible: Map<string, GraphNode>;
   all: boolean;
   at?: string;
@@ -238,7 +263,7 @@ export function OneGroup({ graph, group, visible, all, at, quiet, came, address,
   came: Came;
   /** Where an entity of this group opens. */
   address: (n: GraphNode) => string;
-  up: () => void;
+  up?: () => void;
   /** Says what is on screen, for the legend. */
   onDraw: (drawn: Drawn[]) => void;
 }) {
@@ -250,13 +275,13 @@ export function OneGroup({ graph, group, visible, all, at, quiet, came, address,
   const whole = all || (!!at && group.inside.indexOf(at) >= most);
   useArrival(board, came, [came.current?.entity, at].filter((id) => id !== undefined));
   // A hidden entity keeps its place, so showing the quiet ones moves nothing.
-  const seats = (ids: string[], cap: number, where: typeof seat) =>
+  const seats = (ids: string[], cap: number, where: typeof seat, other: boolean) =>
     ids.flatMap((id, n) => {
       const node = visible.get(id);
-      return node ? [{ node, first: n < cap, ...where(shape, n) }] : [];
+      return node ? [{ node, first: n < cap, other, ...where(shape, n) }] : [];
     });
-  const inside = seats(group.inside, most, seat);
-  const outside = seats(group.outside, edge, edgeSeat);
+  const inside = seats(group.inside, most, seat, false);
+  const outside = seats(group.outside, edge, edgeSeat, true);
   const shown = (list: typeof inside) => (whole ? list : list.filter((s) => s.first));
   const [here, around] = [shown(inside), shown(outside)];
   const spots = new Map([...here, ...around].map((s) => [s.node.id, s]));
@@ -267,7 +292,7 @@ export function OneGroup({ graph, group, visible, all, at, quiet, came, address,
     if (!l.drawn) continue;
     const a = spots.get(l.from), b = spots.get(l.to);
     // What two entities of other groups share is drawn in their own groups.
-    if (!a || !b || (a.node.group !== group.id && b.node.group !== group.id)) continue;
+    if (!a || !b || (a.other && b.other)) continue;
     paths[l.known] += `M${a.x} ${a.y}L${b.x} ${b.y}`;
     links++;
   }
@@ -283,10 +308,10 @@ export function OneGroup({ graph, group, visible, all, at, quiet, came, address,
     hidden > 0 && `${hidden.toLocaleString("en")} quiet and hidden`,
     here.length < inside.length && `${here.length} of ${inside.length.toLocaleString("en")} drawn`,
     counted(links, "link drawn", "links drawn"),
-    around.length
+    !top && (around.length
       ? `${outside.length.toLocaleString("en")} from other groups link here: ` +
         around.slice(0, edge).map(({ node }) => `${node.name}, ${groupOf(node)}`).join("; ") + (outside.length > edge ? "; and more" : "")
-      : "None from another group links here",
+      : "None from another group links here"),
   ].filter(Boolean).join(". ") + ".";
   const node = ({ node: n, x, y }: (typeof inside)[number], other: boolean) => {
     const icon = n.you ? "you" : kindIcon(n.kind);

@@ -6,20 +6,22 @@
 //!   unless set), grouped by project, each line citing its record; the rule that orders
 //!   them; how many lines were left out; and the text you edit and copy.
 //!
-//! The screen requests `citations=numbered` for a copyable note, a list of its sources
-//! and, in the same order, the record key behind each.
+//! The screen and `rehearsal note` request `citations=numbered` for a copyable note, a
+//! list of its sources and, in the same order, the record key behind each. A decision's
+//! source also has its words, which name it in place of its key (issue 265).
 //!
 //! `GET /status-note` is for the terminal and the agent door: a line kept on this machine
-//! is counted in `withheld` and not shown, and `address` opens Today (issue 263).
-//! `GET /view/today/status-note` is for the screen, which is on this machine. It is under
-//! Today's path, so the page's list of served views names no screen that is not one.
+//! is counted in `withheld` and not shown, nor is its source, and `address` opens Today
+//! (issue 263). `GET /view/today/status-note` is for the screen, which is on this
+//! machine. It is under Today's path, so the page's list of served views names no screen
+//! that is not one.
 //!
 //! It reads only, under the situations' lock, since it reads the decisions they write.
 //! Nothing here stores or sends anything.
 
 use std::collections::BTreeMap;
 
-use advisor::situations::Error;
+use advisor::situations::{Advisor, Error};
 use advisor::status_note::{self, LINES, MAX_LINES};
 use axum::Json;
 use axum::extract::{RawQuery, State};
@@ -28,6 +30,7 @@ use axum::response::{IntoResponse, Response};
 use jiff::tz::TimeZone;
 use kernel::engine::World;
 use kernel::nouns::{EntityId, Event};
+use serde_json::Value;
 
 use crate::intake_routes::access;
 use crate::situations::writing;
@@ -122,6 +125,17 @@ pub(crate) fn named<'a>(
     move |e| index.named(e).into_iter().map(EntityId::new).collect()
 }
 
+/// A source as the note lists it: a decision also by its words.
+fn cited(advisor: &Advisor, e: &Event) -> Value {
+    let mut source = crate::decision::citation::observed(e);
+    if let Some(id) = source["situation"].as_str()
+        && let Ok(s) = advisor.situation(id)
+    {
+        source["words"] = serde_json::json!(s.text);
+    }
+    source
+}
+
 /// `GET /status-note` and `GET /view/today/status-note`.
 async fn note(shared: Shared, query: Option<String>, door: Door) -> Response {
     let numbered = query
@@ -141,6 +155,7 @@ async fn note(shared: Shared, query: Option<String>, door: Door) -> Response {
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = shared.now();
         let confirmed = bindings(db).map_err(|e| internal(e.to_string()))?;
+        let advisor = Advisor::new(db, &world, Vec::new()).map_err(|e| internal(e.to_string()))?;
         let mut numbers = BTreeMap::new();
         let (mut sources, mut keys) = (Vec::new(), Vec::new());
         // Read when the first line is weighed, so a week with none reads nothing more.
@@ -169,7 +184,7 @@ async fn note(shared: Shared, query: Option<String>, door: Door) -> Response {
                     return id.to_string();
                 }
                 let n = numbers.entry(id.clone()).or_insert_with(|| {
-                    sources.push(record.map(crate::decision::citation::observed));
+                    sources.push(record.map(|e| cited(&advisor, e)));
                     keys.push(id.to_string());
                     sources.len()
                 });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Section, useRemote } from "./shared";
-import { Citation, type Source } from "./Citation";
+import { Citation, sourceLabel, type Source } from "./Citation";
 
 /** What `GET /view/today/status-note` returns (issue 137). */
 type Note = {
@@ -9,7 +9,8 @@ type Note = {
   left_out: number;
   text: string;
   sources: (Source | null)[];
-  /** The record key behind each numbered source, for the closed disclosure. */
+  /** The record key behind each numbered source, for the closed disclosure. A decision is
+   * named there by its words and day instead. */
   keys?: string[];
 };
 
@@ -82,7 +83,10 @@ export function StatusNote() {
         <details className="src" style={{ overflowWrap: "anywhere" }}>
           <summary>Order and sources</summary>
           <p>{note.order}</p>
-          {note.keys?.map((id, i) => <p key={id}>Source {i + 1} · <code>{id}</code></p>)}
+          {note.keys?.map((id, i) => {
+            const source = note.sources[i];
+            return <p key={id}>Source {i + 1} · {source?.words ? sourceLabel(source) : <code>{id}</code>}</p>;
+          })}
         </details>
       </div>
     </Section>

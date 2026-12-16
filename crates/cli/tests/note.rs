@@ -103,8 +103,9 @@ fn event(id: &str, kind: &str, at: Time, entity: &str) -> Event {
     }
 }
 
-/// The work and people packs, the work pack's projects and people, and the week.
-fn work_folder(root: &Path) {
+/// The work and people packs, the work pack's projects and people, and the week. Returns
+/// the situation of the choice you took.
+fn work_folder(root: &Path) -> String {
     let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
     copy_dir(&packs.join("people"), &root.join("packs/people"));
     copy_dir(&packs.join("work"), &root.join("packs/work"));
@@ -153,13 +154,14 @@ fn work_folder(root: &Path) {
         )
         .unwrap();
     a.take(&s.id, "other", now.plus(Span(-DAY))).unwrap();
+    s.id
 }
 
 #[test]
 fn note_prints_the_weeks_draft_by_project_with_its_order_and_sends_nothing() {
     let folder = Folder(scratch("note"));
     let root = folder.0.clone();
-    work_folder(&root);
+    let situation = work_folder(&root);
     // Every source goes to a hosted model, so the terminal shows every line (issue 263).
     fs::write(
         root.join("settings.toml"),
@@ -180,10 +182,29 @@ fn note_prints_the_weeks_draft_by_project_with_its_order_and_sends_nothing() {
         "{out}"
     );
     assert!(out.contains("- Landed: Lumen dashboard, "), "{out}");
+    // Each line cites its record by number, as the screen does (issue 265). The list beside
+    // the note names each source by the day its line gives, and a decision by its words,
+    // with no record or situation id.
+    let line = |start: &str| out.lines().find(|l| l.starts_with(start)).expect(&out);
+    let day = |line: &str, n: usize| {
+        line.strip_suffix(&format!(" [Source {n}]"))
+            .and_then(|l| l.rsplit_once(", "))
+            .map(|(_, day)| day.to_owned())
+            .expect(line)
+    };
+    let decided = day(line("- Decided: "), 1);
+    let landed = day(line("- Landed: Lumen dashboard, "), 2);
     assert!(
-        out.contains("[ev-lumen-landed]"),
-        "each line cites its record: {out}"
+        err.contains(&format!(
+            "Source 1 · You · Decision · \u{201c}Atlas's date moved again\u{201d} · {decided}\n"
+        )),
+        "{err}"
     );
+    assert!(err.contains(&format!("Source 2 · {landed}\n")), "{err}");
+    for text in [&out, &err] {
+        assert!(!text.contains("ev-lumen-landed"), "{text}");
+        assert!(!text.contains(&situation), "{text}");
+    }
     assert!(!out.contains("Garnet"), "not this week: {out}");
     // The rule that orders the lines is stated beside the note, not in what you copy.
     assert!(
@@ -207,6 +228,8 @@ fn note_prints_the_weeks_draft_by_project_with_its_order_and_sends_nothing() {
     assert_eq!(groups[1]["lines"][0]["part"], "landed");
     assert_eq!(groups[1]["lines"][0]["cites"][0], "ev-lumen-landed");
     assert_eq!(note["left_out"], 0);
+    assert_eq!(note["sources"][0]["words"], "Atlas's date moved again");
+    assert_eq!(note["keys"][1], "ev-lumen-landed");
 
     let bad = rehearsal(&root, &["note", "--lines", "0"]);
     assert!(!bad.status.success());
