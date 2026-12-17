@@ -13,7 +13,7 @@ const requests = {
   method:
     "Help me review a guide in Rehearsal. Check my goal and the file I approve. Extract up to seven useful ideas per section, 200 total. Include each chapter and section heading and the exact visible passage. Map ideas to assumptions, possible choices, triggers or measurable outcomes. Measures need a count or resolution rule. Skip quiz questions. Show what is missing and leave proposals for me to review. Never infer personal traits from a guide.",
   intake:
-    "Help me compare my first decision in Rehearsal. Ask before importing anything. Start with this chat if it contains relevant user messages. Preview just my words. Ask before reading any saved session or connected thread. Otherwise offer one Gmail, Outlook or Slack thread, a file or a sample. Show the proposed map, assumptions and one comparison. Ask for another source only if it could change the answer. Run after I confirm.",
+    "Help me set up Rehearsal. Ask before reading or importing anything. First say which mail, chat and calendar connectors you have and which are missing, such as Gmail, Outlook, Slack or WhatsApp, and ask which to set up. For each, ask which people or channels, up to five, and use the last 30 days. If this chat contains relevant user messages, preview just my words too. Draft the people, projects and links you find, each with its source, for me to confirm. Then suggest my first decision to compare, show the assumptions and run after I confirm. Offer to rehearse it. Never send a message.",
   monitor:
     "Keep one conversation current in Rehearsal. Show me the account, approved scope, export location, refresh schedule and stop date. Wait for my approval before reading or scheduling anything. Use the checkout’s connector-watch guide and a private local snapshot. Check scope on every refresh, report important changes and stop if access changes. Never send a message.",
   import:
@@ -23,11 +23,11 @@ const requests = {
 export function AgentRequest({ task, provider }: { task: keyof typeof requests; provider?: "Gmail" | "Slack" | "Outlook" }) {
   const requestId = useId();
   const prompt = task === "import" && provider
-    ? `Help me start Rehearsal using one conversation in ${provider} from the last 7 days. Use my existing connector if available. Check the account and thread with me before reading or importing. Suggest one decision and two actions from that conversation. Show the evidence and ask before saving. Only suggest another source if it could change the comparison.`
+    ? `Help me connect ${provider} to Rehearsal. Use my existing connector if available. Ask which people or channels, up to five, and use the last 30 days. Check the account and that scope with me before reading or importing. Draft the people, projects and links you find, each with its source, for me to confirm. Suggest a decision to compare only after that.`
     : requests[task];
   const encoded = encodeURIComponent(prompt);
-  // First run in one chat: lead with the line to paste into the chat already open. For a
-  // first decision that is the start command. A new chat below is the fallback, and it
+  // First run in one chat: lead with the line to paste into the chat already open. For
+  // setup that is the start command. A new chat below is the fallback, and it
   // carries the whole request, so it works without the plugin too.
   const start = task === "intake";
   return (

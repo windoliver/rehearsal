@@ -15,7 +15,7 @@ Paste this into **Claude Code** or **Codex**.
 ```text
 Install the prebuilt Rehearsal app following the agent instructions in
 https://github.com/windoliver/rehearsal/blob/main/docs/install.md
-Open it in my browser and help me compare my first decision. Ask before importing anything.
+Open it in my browser. Help me connect my mail, chat and calendar, build what it knows from them, then compare my first decision. Ask before importing anything.
 ```
 
 **Prefer the terminal?** Run these commands and open the link in your browser. Keep the link and recovery phrase private.

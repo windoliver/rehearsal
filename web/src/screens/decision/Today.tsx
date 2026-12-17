@@ -382,11 +382,11 @@ export function LiveToday() {
         <Head title="Today" summary="Compare your options and practise a message before you decide." />
         <RecoveryPhrase />
         <Capture {...capture!} primary={!v.hasRecords} />
-        <Section id="today.situations" title="Your first decision" note="You choose what to share">
+        <Section id="today.situations" title="Start with your sources" note="You choose what to share">
           <ol className="first-steps">
-            <li><Pixel icon="mail" /><b>Bring one conversation</b>Tell your agent “use this chat”, share a file or pick a thread in <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link> or <Link href="/sources?connect=slack">Slack</Link>.</li>
-            <li><Pixel icon="map" /><b>Review the people</b>Confirm who is involved and what they asked for.</li>
-            <li><Pixel icon="compare" /><b>Compare choices</b>See a suggested decision and try two ways to respond. Nothing is sent.</li>
+            <li><Pixel icon="mail" /><b>Connect your sources</b>Your agent checks what it can already read. Or add <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link>, <Link href="/sources?connect=slack">Slack</Link> or an exported chat.</li>
+            <li><Pixel icon="map" /><b>Review what it found</b>Confirm the people, projects and links in your records.</li>
+            <li><Pixel icon="compare" /><b>Compare choices</b>Pick a decision found there, try two ways to respond, then rehearse one. Nothing is sent.</li>
           </ol>
           <div className="actions">
             {v.hasRecords ? <Link className="btn btn-p" href="/world">Review in World</Link> :
@@ -400,7 +400,7 @@ export function LiveToday() {
           </div>
           <details className="agent-import" ref={handoff} onToggle={e=>{if(!e.currentTarget.open) trySample(false);}}>
             <summary>{sample ? "Try the demo with an agent" : "Start with an agent"}</summary>
-            <p>{sample ? "Try Maya’s review request in a separate folder. Your own data stays untouched." : "To use an existing conversation, paste this request in that chat. Your agent previews your words before saving."}</p>
+            <p>{sample ? "Try Maya’s review request in a separate folder. Your own data stays untouched." : "Your agent says which sources are connected, asks which to set up and shows what it found before saving."}</p>
             <AgentRequest task={sample ? "demo" : "intake"} />
           </details>
         </Section>

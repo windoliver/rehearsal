@@ -12,7 +12,7 @@ test("the offline tour offers a reviewable setup request for either agent", asyn
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.reload();
-  await checkNewChatLinks(page, /compare my first decision/);
+  await checkNewChatLinks(page, /connect my mail, chat and calendar.*then compare my first decision/);
   const card = page.getByRole("link", { name: "Enlarge Maya’s example card" }).locator("img");
   await expect.poll(() => card.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
 });

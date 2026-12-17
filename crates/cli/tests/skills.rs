@@ -369,6 +369,79 @@ fn the_codex_skills_say_the_same_steps() {
     }
 }
 
+/// The first run sets up what the app knows before it asks for a decision: it checks the
+/// connectors, allows and reads the sources, saves people and things, and reads the open
+/// asks. Only then does it compare, and it rehearses last.
+#[test]
+fn the_first_run_builds_knowledge_before_it_compares_or_rehearses() {
+    let (_, body) = skill(&integrations().join("claude/skills/start/SKILL.md")).unwrap();
+    let steps: Vec<&str> = body
+        .split("\n\n")
+        .find(|part| part.starts_with("1. "))
+        .expect("numbered steps")
+        .split("\n")
+        .collect();
+    let mut step = 0;
+    let mut first = std::collections::BTreeMap::new();
+    for line in steps {
+        if line.starts_with(|c: char| c.is_ascii_digit()) {
+            step += 1;
+        }
+        for name in line.split('`').skip(1).step_by(2) {
+            first.entry(name.to_owned()).or_insert(step);
+        }
+    }
+    let order = [
+        "get_scope",
+        "allow_source",
+        "ingest_records",
+        "confirm_draft",
+        "list_situations",
+        "simulate",
+        "chat_turn",
+    ];
+    let at: Vec<usize> = order
+        .iter()
+        .map(|name| {
+            *first
+                .get(*name)
+                .unwrap_or_else(|| panic!("no step calls {name}"))
+        })
+        .collect();
+    assert!(
+        at.windows(2).all(|w| w[0] < w[1]),
+        "{order:?} at steps {at:?}"
+    );
+    // Open asks are read only from saved people, on the next sync.
+    assert_eq!(first.get("sync"), first.get("confirm_draft"), "{first:?}");
+
+    // The checkout's own skill goes in the same order, one step for each.
+    let (_, body) = skill(&integrations().join("skills/rehearsal/SKILL.md")).unwrap();
+    let start = section(&body, "## Start with one command");
+    let begins = |words: &str| {
+        start
+            .lines()
+            .position(|l| {
+                l.split_once(". ")
+                    .is_some_and(|(_, l)| l.starts_with(words))
+            })
+            .unwrap_or_else(|| panic!("no step begins {words}:\n{start}"))
+    };
+    let (check, build, compare) = (
+        begins("**Check what is connected.**"),
+        begins("**Build what the app knows.**"),
+        begins("**Compare once"),
+    );
+    assert!(
+        check < build && build < compare,
+        "{check} {build} {compare}"
+    );
+    assert!(
+        start.lines().last().unwrap().contains("offer to rehearse"),
+        "{start}"
+    );
+}
+
 #[test]
 fn the_plugin_runs_its_server_through_its_launcher() {
     let plugin = integrations().join("claude");

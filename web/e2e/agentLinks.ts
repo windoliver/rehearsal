@@ -17,7 +17,7 @@ export async function checkNewChatLinks(page: Page, request: RegExp) {
 }
 
 // First run in one chat, sentence 6: in the app, the line to paste into the chat already
-// open comes first. For a first decision it is the start command; otherwise it is the
+// open comes first. For a first run it is the start command; otherwise it is the
 // request itself. The deep links to a new chat stay below as a fallback, carrying the
 // whole request.
 export async function checkAgentLinks(page: Page, request: RegExp) {
