@@ -5,11 +5,11 @@ const requests = {
   demo:
     "Open the Rehearsal demo with invented data in a separate folder. Show me one choice, what might change it, and how to check the result. Do not use personal records.",
   conversation:
-    "Help me check a reply assumption in Rehearsal. Use one comparable conversation from Gmail, Outlook or Slack, or a transcript. Check my personal folder first and keep demos separate. Show the account, dates and scope. Ask before reading or importing anything. Compare the request, reply and elapsed time with what we assumed. Leave changes for review. Never send a message.",
+    "Help me check a reply assumption in Rehearsal. Read what the decision is missing first. Use one comparable conversation from Gmail, Outlook or Slack, or a transcript. Check my personal folder first and keep demos separate. Show the account, dates and scope. Ask before reading or importing anything. Compare the request, reply and elapsed time with what we assumed. Leave changes for review. Never send a message.",
   measurement:
-    "Help me verify an estimate in Rehearsal. Use one measurement with its date, units and conditions. Check my personal folder and ask before reading a log or importing anything. Compare the actual value with the saved range. Show what might change and leave any correction for review.",
+    "Help me verify an estimate in Rehearsal. Read what the decision is missing first. Use one measurement with its date, units and conditions. Check my personal folder and ask before reading a log or importing anything. Compare the actual value with the saved range. Show what might change and leave any correction for review.",
   evidence:
-    "Help me test one hypothesis in Rehearsal. Find a dated source that could change the conclusion. Use only approved public sources, an excerpt or one selected record. Check the folder and scope before reading. Show the alternative explanation, citation and remaining uncertainty. Ask before importing anything.",
+    "Help me test one hypothesis in Rehearsal. Read what the decision is missing first. Find a dated source that could change the conclusion. Use only approved public sources, an excerpt or one selected record. Check the folder and scope before reading. Show the alternative explanation, citation and remaining uncertainty. Ask before importing anything.",
   method:
     "Help me review a guide in Rehearsal. Check my goal and the file I approve. Extract up to seven useful ideas per section, 200 total. Include each chapter and section heading and the exact visible passage. Map ideas to assumptions, possible choices, triggers or measurable outcomes. Measures need a count or resolution rule. Skip quiz questions. Show what is missing and leave proposals for me to review. Never infer personal traits from a guide.",
   intake:

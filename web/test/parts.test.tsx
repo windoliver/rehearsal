@@ -10,6 +10,7 @@ import { ShareBar } from "../src/parts/ShareBar";
 import { CountedList } from "../src/parts/CountedList";
 import { Table } from "../src/parts/Table";
 import { Rich } from "../src/parts/Rich";
+import { AgentRequest } from "../src/parts/AgentRequest";
 import type { Corrections, Panel as PanelState, TodayView } from "../src/view";
 
 const today: TodayView = JSON.parse(readFileSync(join(import.meta.dirname, "../public/fixtures/today/filled.json"), "utf8"));
@@ -109,5 +110,22 @@ describe("Rich", () => {
   it("marks quoted evidence apart from the words around it", () => {
     const html = renderToStaticMarkup(<Rich value={today.panels.situations.status === "ready" ? today.panels.situations.data.items[0].why : []} />);
     expect(html).toContain('<q class="ev">need a real date before Thursday</q>');
+  });
+});
+
+describe("AgentRequest", () => {
+  const request = (task: Parameters<typeof AgentRequest>[0]["task"]) =>
+    renderToStaticMarkup(<AgentRequest task={task} />).match(/<textarea[^>]*>([^<]*)<\/textarea>/)?.[1] ?? "";
+  // Issue 301, point 8: the requests to check a conversation, a measurement or evidence
+  // read the decision's list first, and still hold no record text, name or path.
+  it("asks to read what the decision is missing first, with no record in the words", () => {
+    for (const task of ["conversation", "measurement", "evidence"] as const) {
+      const text = request(task);
+      expect(text.match(/Read what the decision is missing first\./g), task).toHaveLength(1);
+      expect(text, task).not.toMatch(/\/|@|token|Maya|Dan|Tom[aá]s|Cedar/);
+    }
+    for (const task of ["demo", "method", "intake", "monitor", "import"] as const) {
+      expect(request(task), task).not.toContain("is missing first");
+    }
   });
 });
