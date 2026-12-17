@@ -224,7 +224,15 @@ fn compare_asks_for_your_guess_only_when_the_switch_is_on_and_never_after_the_sh
         asked["outcome"].is_string() && asked["text"].is_string(),
         "{view}"
     );
-    for withheld in ["shown", "gaps", "sensitivity", "basis", "verdict", "goals"] {
+    for withheld in [
+        "shown",
+        "gaps",
+        "sensitivity",
+        "missing",
+        "basis",
+        "verdict",
+        "goals",
+    ] {
         assert!(
             view.get(withheld).is_none(),
             "{withheld} before the guess: {view}"

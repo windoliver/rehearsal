@@ -118,13 +118,13 @@ Ask **“Start the calibration demo”** or run `./start calibration`. This open
 
 ### When Rehearsal needs better evidence
 
-Check **What to check → Next step** on the card or in **Behind this comparison**. If the starting assumptions are weak, the app suggests one useful input.
+On Compare, **What would change the ranking** lists what the comparison rests on that is not yet observed: the estimate, whom it is about, what would settle it and the dates that count. An input that could change the lead comes first. **Next step** in **Behind this comparison** asks for what the first one needs. An input that cannot change the lead is listed apart and never suggested. On an entity's card, **What to check → Next step** suggests one useful input when its starting assumptions are weak.
 
 - **Check one conversation** opens a draft for Claude Code or Codex. Compare a similar request and reply in Gmail, Outlook, Slack or a transcript. Look for the date, deadline and actual response. A common starting rule can still give two actions the same result.
 - **Check a measurement** asks for a dated value with units. Compare it with the assumed range before revising it.
 - **Review a source** looks for a counterexample. Try `./start case` to [trace both sides of a hypothesis](public-decisions.md).
 
-Opening a suggestion does not read a connector. Select the source, check the scope and approve the import in your own folder. You can also skip it and keep the uncertainty visible.
+Opening a suggestion does not read a connector. Select the source, check the scope and approve the import in your own folder. You can also choose **Skip this** and keep the uncertainty visible. It stays skipped when the comparison runs again, until you choose **Look for it again**.
 
 ### Use a connector you already have
 

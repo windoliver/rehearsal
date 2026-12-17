@@ -1684,16 +1684,22 @@ test("a late card response cannot steal focus while searching the map", async ({
 });
 
 
-test("thin reply evidence offers one scoped conversation without leaking the subject or reading a connector", async ({page}) => {
+test("a reply estimate that cannot change the lead asks for nothing, and a conversation request names no one and reads no connector", async ({page}) => {
   await withLauncher(page,"demo",async()=>{
     await page.getByRole("article").getByRole("link",{name:"Compare choices"}).click();
     const why=page.getByRole("region",{name:"Behind this comparison"});
-    await expect(why).toContainText("Gmail, Outlook or Slack",{timeout:30000});
-    await expect(why).toContainText("Time to reply · 1 hour.");
+    await expect(why).toContainText("Time to reply · 1 hour.",{timeout:30000});
     await expect(page.locator("main")).not.toContainText(/starting delay|delay of/i);
+    // Issue 299: neither end of its range moves the lead, so it is listed apart and the
+    // next step asks for nothing to fetch.
+    const held=page.locator('[data-panel="compare.ranking"] .missing-held');
+    await expect(held.locator("summary")).toContainText("Cannot change the lead");
+    await expect(held).toContainText("Time to reply · Maya");
+    await expect(why).toContainText("Check the latest exchange and deadline in Open map.");
+    await expect(why.getByRole("link",{name:"Check one conversation"})).toHaveCount(0);
     const writes:string[]=[];
     page.on("request",request=>{if(request.method()==="POST") writes.push(new URL(request.url()).pathname);});
-    await why.getByRole("link",{name:"Check one conversation"}).click();
+    await page.goto(new URL("/sources?need=conversation",page.url()).href);
     await checkAgentLinks(page,/one comparable conversation.*Gmail, Outlook or Slack.*before reading/i);
     await expect(page.getByLabel("Copy this request to your agent")).not.toHaveValue(/Maya|river survey/i);
     await expect(page.getByLabel("Import frequency")).toHaveValue("import");

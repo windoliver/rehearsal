@@ -86,7 +86,7 @@ const SECONDS: Record<string, number> = {
 /** Whether `amount` and `range` write this unit in words. */
 export const isTime = (unit: string) => Object.hasOwn(SECONDS, unit);
 const count = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s");
-function duration(value: number, unit: string) {
+export function duration(value: number, unit: string) {
   const days = SECONDS[unit] >= 86400;
   const scale = days ? 24 : 60;
   const total = Math.round(Math.abs(value) * SECONDS[unit] / (days ? 3600 : 60));
