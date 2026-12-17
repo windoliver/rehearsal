@@ -35,6 +35,7 @@ import {
 import type { ViewState } from "../../data/source";
 import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
+import { MissingList, firstToFetch, type Missing } from "./Missing";
 import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
@@ -111,6 +112,8 @@ export type Comparison = Base & {
   gaps?: { lead: string; other: string; gap: number; untested: boolean; why?: string }[];
   basis?: { classes: string[]; measure?: string | null; sharedReply?: boolean; timing?: { delay: number; unit: string; chance: number | null } | null };
   sensitivity?: string;
+  /** What the decision is missing (issue 299), once the runs are done. */
+  missing?: Missing | null;
   questionText?: Record<string, string>;
   goals?: { question: string; outcome: string }[];
   /** Issue 257: your guess is asked before any share is sent. */
@@ -441,13 +444,14 @@ function ComparisonBasis({ v, touching, toggle }: { v: Comparison; touching?: To
     : timing
       ? `Would a higher estimate for “${v.basis?.measure}” change your choice?`
       : "Which missing input could change the result?";
-  const missing = (assumed || timing) && (v.verdict?.shown === "held_back" || !scored || shown.order?.low === 0);
+  // The need comes from the first open entry of what the decision is missing.
+  const first = firstToFetch(v.missing);
   const next = !v.open
     ? "Compare the recorded forecast with the outcome in Ledger."
     : v.progress?.state !== "done"
       ? "Wait for the comparison to finish before deciding."
-      : missing
-        ? <SourceHint need={reply ? "conversation" : timing ? "measurement" : "evidence"} />
+      : first
+        ? <SourceHint need={first.settle} />
         : reply
           ? "Check the latest exchange and deadline in Open map."
           : "Check the assumptions in Open map before recording your choice.";
@@ -1000,7 +1004,17 @@ export function LiveCompare({ id }: { id: string }) {
                 ))}
               </Section>
               <Section id="compare.ranking" title="What would change the ranking">
-                {sensitivity?.startsWith("nothing tried changes the lead") ? (
+                {v.missing ? (
+                  <MissingList
+                    list={v.missing}
+                    explain={(text) => explain(text) ?? text}
+                    name={name}
+                    questionText={v.questionText}
+                    open={v.open}
+                    busy={busy}
+                    mark={(entry, state) => void post("/decision/" + key(id) + "/missing/" + key(entry), { state })}
+                  />
+                ) : sensitivity?.startsWith("nothing tried changes the lead") ? (
                   <>
                     <p>The tests found no change in the lead.</p>
                     <details>

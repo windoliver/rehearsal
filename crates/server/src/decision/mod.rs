@@ -5,6 +5,7 @@ pub(crate) mod citation;
 pub(crate) mod feedback;
 mod guides;
 mod methods;
+mod missing;
 mod personal;
 pub(crate) mod runs;
 
@@ -56,6 +57,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::post("/decision/priority", personal::priority),
             Route::post("/decision/seen", attention::mark),
             Route::post("/decision/{id}/take", methods::take),
+            Route::post("/decision/{id}/missing/{entry}", missing::mark),
         ],
     }
 }
@@ -329,6 +331,8 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
                 data["verdict"] = json!(sit.verdict);
                 data["gaps"] = json!(card.gaps);
                 data["sensitivity"] = json!(card.sensitivity);
+                // What the decision is missing (#299), once the run set is done.
+                data["missing"] = json!(missing::shown(s, &w, sit, job, &plan, &shown)?);
                 data["participants"] = json!(runs::participants(s, &w, &plan)?);
                 let questions = shown.choices.iter().flat_map(|c| &c.questions)
                     .filter_map(|q| w.schema.questions.get(&q.template))

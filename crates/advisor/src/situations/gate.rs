@@ -215,17 +215,54 @@ pub fn verdict(shown: &Shown, record: &Record, withheld: Option<&str>) -> Verdic
     }
 }
 
+/// Each doubled weight that puts another choice in the lead.
+fn weight_lines(shown: &Shown) -> Vec<String> {
+    let s = &shown.sensitivity;
+    s.weights
+        .iter()
+        .filter(|w| w.flips)
+        .map(|w| {
+            format!(
+                "doubling the weight on {} puts {} in the lead",
+                w.weight,
+                w.leader.as_ref().map_or("no choice", |c| c.as_str())
+            )
+        })
+        .collect()
+}
+
+/// What would change the ranking that no evidence settles, beside the list of what the
+/// decision is missing (#299): a doubled weight that flips the lead, and whether there is
+/// a clear lead at all. None when there is neither.
+pub fn ranking_line(shown: &Shown) -> Option<String> {
+    let lines = weight_lines(shown);
+    if let Some(pair) = &shown.order
+        && !pair.clear()
+    {
+        let s = &shown.sensitivity;
+        let input = [&s.low, &s.high].into_iter().flatten().any(|f| f.flips);
+        let detail = if !lines.is_empty() {
+            format!(
+                " In a separate sensitivity check, {}.",
+                lines.join(". In another, ")
+            )
+        } else if input {
+            String::new()
+        } else {
+            " Check whether the choices would actually change the outcome you care about.".into()
+        };
+        return Some(format!(
+            "There is no clear lead after {} paired runs.{detail}",
+            pair.pairs
+        ));
+    }
+    (!lines.is_empty()).then(|| lines.join("; "))
+}
+
 /// What change would flip the lead, in one line.
 pub fn sensitivity(shown: &Shown) -> String {
     let s = &shown.sensitivity;
-    let mut lines = Vec::new();
-    for w in s.weights.iter().filter(|w| w.flips) {
-        lines.push(format!(
-            "doubling the weight on {} puts {} in the lead",
-            w.weight,
-            w.leader.as_ref().map_or("no choice", |c| c.as_str())
-        ));
-    }
+    let mut lines = weight_lines(shown);
     if let Some(w) = &s.weakest {
         for f in [&s.low, &s.high].into_iter().flatten().filter(|f| f.flips) {
             lines.push(format!(
