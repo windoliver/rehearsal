@@ -38,7 +38,7 @@ Use these steps when someone asks you to install Rehearsal for them.
 
 4. Check the server with `~/.local/bin/rehearsal status`.
 5. Tell the person two things. Their data is in `~/Rehearsal`, or in `~/.rehearsal` when `~/Rehearsal` is a git checkout. Today shows their recovery phrase once: they write it down and press **I wrote it down**. Don't read the phrase from the page or ask for it.
-6. Go on to their first decision in this chat. With the [plugin](../integrations/README.md#the-plugin-and-the-codex-skills), that is `/rehearsal:start` in Claude Code or `$rehearsal-start` in Codex. It asks one question at a time, says which of your connectors it can read, and compares two choices in the chat. Reading a source and saving a person each wait for the person's own yes, which the app asks for in your prompt.
+6. Go on to the setup in this chat: sources first, then people and projects, then a first decision. With the [plugin](../integrations/README.md#the-plugin-and-the-codex-skills), that is `/rehearsal:start` in Claude Code or `$rehearsal-start` in Codex. It asks one question at a time and says which of your connectors it can read and which are missing. It brings in the people or channels you pick, saves the people and projects they name, and shows what it now knows. Then it compares two choices for a decision and offers to rehearse the conversation. Reading a source and saving a person each wait for the person's own yes, which the app asks for in your prompt.
 
 Starting at login and deleting data each need their own request.
 

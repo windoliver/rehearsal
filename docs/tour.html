@@ -378,12 +378,12 @@ function commands(){
 }
 function setup() {
   document.title='Start with an agent · Rehearsal';
-  const request='Set up Rehearsal for me. Open it in my browser and help me compare my first decision. Ask before importing anything.';
+  const request='Set up Rehearsal for me. Open it in my browser. Help me connect my mail, chat and calendar, build what it knows from them, then compare my first decision. Ask before importing anything.';
   main.innerHTML=`<section class="setup">
     <div class="eyebrow">Personal setup</div>
-    <h1>Start with your own decision</h1>
+    <h1>Start with your own sources</h1>
     ${agentDraft(request,3)}
-    <p class="action">Choose one conversation or transcript. Review the suggested people and their evidence in World. Open a person and select Compare choices to compare choices. Nothing is sent.</p>
+    <p class="action">Pick the people and channels to read. Review the suggested people, projects and their evidence in World. Then compare choices for a decision found there and rehearse the message. Nothing is sent.</p>
     <a href="../web/shots/live/source-profile-light.png" aria-label="Enlarge Maya’s example card">
       <picture>
         <source media="(prefers-color-scheme:dark)" srcset="../web/shots/live/source-profile-dark.png">

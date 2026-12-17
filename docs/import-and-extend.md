@@ -6,7 +6,7 @@ Your **world** is a map of people, projects, places and measurements. Give your 
 
 ## Start with one source
 
-Type `/rehearsal` in Claude Code or `$rehearsal` in Codex in this repository. If you already described your decision in this chat, the agent starts with your words. Review the excerpts before saving. For an earlier chat, resume it or select [one saved session](../integrations/README.md#use-a-local-agent-session). Rehearsal never scans your chat history.
+Type `/rehearsal` in Claude Code or `$rehearsal` in Codex in this repository. On a first run, the agent says which sources are connected and asks which to set up. If you already described something relevant in this chat, it offers your words as a source too. Review the excerpts before saving. For an earlier chat, resume it or select [one saved session](../integrations/README.md#use-a-local-agent-session). Rehearsal never scans your chat history.
 
 You can also choose a different source.
 

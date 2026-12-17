@@ -1,6 +1,6 @@
 # Use Rehearsal from Claude Code or Codex
 
-Open this repository. Send `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent uses the [launcher](../start) to open your local folder and starts with [your own messages in this chat](#use-a-local-agent-session). You can choose a different source or an isolated example. It suggests one comparison from the evidence you approve.
+Open this repository. Send `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent uses the [launcher](../start) to open your local folder and says which of your mail, chat and calendar sources are connected. It reads only what you approve, which can include [your own messages in this chat](#use-a-local-agent-session), and drafts the people and projects it finds for you to confirm. Then it suggests one comparison and offers to rehearse it. You can also choose an isolated example.
 
 [Claude Code](https://code.claude.com/docs/en/skills) and [Codex](https://developers.openai.com/codex/skills/) discover the same [project skill](skills/rehearsal/SKILL.md) through `.claude/skills/rehearsal` and `.agents/skills/rehearsal`. Use ordinary language or invoke it directly with `/rehearsal` or `$rehearsal`, respectively. No global install or MCP registration is required.
 
@@ -14,7 +14,7 @@ Ask **“Start the calibration demo”** to open the [three-month reply example]
 
 | After the skill name | What opens |
 |---|---|
-| No action, `setup` or `start` | Your own local folder and a guided first decision |
+| No action, `setup` or `start` | Your own local folder. Connect sources, confirm what they hold, then compare a first decision |
 | `session` or `session chat.jsonl` | Preview relevant user messages here or in one selected local session |
 | `chat Maya` | Open private message or email practice for Maya |
 | `replay personal` | [Walk through seven sent messages](../docs/getting-started.md#replay-a-recording-in-the-app) in an isolated browser |
@@ -57,7 +57,7 @@ To run a new comparison in the Maya demo, use the confirmed ID and two choice te
 
 ## Open your agent from the browser
 
-Choose [Start with an agent](../docs/tour.html#start) in the local tour, **Start with an agent** on an empty Today screen, or **Use a connector in Claude Code or Codex** under Sources. In the app, each starts with a line to paste into the chat you already have open: `/rehearsal:start` for a first decision (`$rehearsal-start` in Codex), or the request itself. Below it, the buttons open a new chat with the whole request, through [Claude Code deep links](https://code.claude.com/docs/en/deep-links) and [Codex desktop links](https://learn.chatgpt.com/docs/reference/commands#deep-links). They pass only the public repository identifier and the displayed request. Check the selected checkout and send the draft yourself.
+Choose [Start with an agent](../docs/tour.html#start) in the local tour, **Start with an agent** on an empty Today screen, or **Use a connector in Claude Code or Codex** under Sources. In the app, each starts with a line to paste into the chat you already have open: `/rehearsal:start` for a first run (`$rehearsal-start` in Codex), or the request itself. Below it, the buttons open a new chat with the whole request, through [Claude Code deep links](https://code.claude.com/docs/en/deep-links) and [Codex desktop links](https://learn.chatgpt.com/docs/reference/commands#deep-links). They pass only the public repository identifier and the displayed request. Check the selected checkout and send the draft yourself.
 
 If the browser blocks the link or your agent opens in the wrong folder, open the checkout in your agent and paste the request. You can also complete intake directly with **Today → Add a person**.
 
@@ -181,9 +181,9 @@ Choose **Sources → Use a connector in Claude Code or Codex → Keep updated**.
 
 Thin launchers for the local server, for use outside this checkout (design §06, §11).
 
-Eight commands, one per job: start, recommend, simulate, rehearse, context, sync, add and ledger. Each runs only when you type it: every skill sets `disable-model-invocation: true`, and each Codex skill sets `allow_implicit_invocation: false` in `agents/openai.yaml`. No skill can erase, install a pack or allow code; those are commands you type in a terminal. Settings are too, with one exception: `start` can add the first source, for one person or channel, and save the first person, and each waits for your own yes in your agent's prompt, which the server asks for itself.
+Eight commands, one per job: start, recommend, simulate, rehearse, context, sync, add and ledger. Each runs only when you type it: every skill sets `disable-model-invocation: true`, and each Codex skill sets `allow_implicit_invocation: false` in `agents/openai.yaml`. No skill can erase, install a pack or allow code; those are commands you type in a terminal. Settings are too, with one exception: `start` can allow a source, one person or channel at a time, and save what it drafted, one draft at a time, and each waits for your own yes in your agent's prompt, which the server asks for itself.
 
-`start` is the first run, all in the chat: it opens the app with `rehearsal up --open`, says which of your agent's connectors it can read and which common ones are missing, asks one question at a time, shows what it would save, and compares two choices for your first decision.
+`start` is the first run, all in the chat: it opens the app with `rehearsal up --open`, says which of your agent's connectors it can read and which common ones are missing, and asks one question at a time. It builds what the app knows first: it reads the people or channels you pick, shows what it would save, and saves the people, projects and teams you agree to. Then it compares two choices for a decision found in your records, or your own, and offers to rehearse the conversation.
 
 ### Claude Code
 

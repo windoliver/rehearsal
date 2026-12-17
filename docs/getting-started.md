@@ -4,7 +4,7 @@ Rehearsal helps you understand people, projects and other things you track, noti
 
 ## Quickstart
 
-In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent starts with relevant details you’ve already shared in this chat. It previews them before saving. [Import a source and extend the map](import-and-extend.md) · [See the commands](../integrations/README.md#commands)
+In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. The agent says which of your mail, chat and calendar sources are connected and asks which to set up. It shows what it would save before saving it. [Import a source and extend the map](import-and-extend.md) · [See the commands](../integrations/README.md#commands)
 
 [![Today lets you describe a decision, bring in a conversation or try a sample.](media/demos/first-decision.png)](media/demos/README.md)
 
@@ -13,9 +13,9 @@ In this repository, type `/rehearsal` in Claude Code or `$rehearsal` in Codex. T
 
 The agent checks the [build tools](#build-tools), builds the app and opens your local folder in **Today**. Each launch from source runs npm ci, builds the web app and asks Cargo to rebuild the binary. Cargo reuses unchanged Rust dependencies. The tour skips these builds. On first launch, step through [How Rehearsal thinks](tour.html#thinking) to see an invented upload forecast change. After intake, [Today → For you](tour.html#review/9) shows [your activity and one suggested next step](model-coverage.md#your-own-activity). A new folder has built-in models for people, teams, meetings, projects, money and deliveries. It starts with no personal records.
 
-1. **Choose one source.** Review relevant messages from this chat, select a saved session, share a file or approve one conversation through an existing connector.
-2. **Review in World.** Add or ignore suggested people. Select a person to see the exchange, shared records and dated excerpts. Check the suggested observation or edit it in place.
-3. **Compare choices.** Compare sending now, asking first and waiting. The first simulation uses [default reply and delay assumptions](../packs/people/behaviours/reply_assumed.yaml). You can inspect the runs even when the evidence is too thin to recommend a choice.
+1. **Connect your sources.** Pick up to five people or channels in the mail, chat or calendar your agent can already read. You can also share a file, an exported chat or relevant messages from this chat.
+2. **Review in World.** Add or ignore suggested people and projects. Select a person to see the exchange, shared records and dated excerpts. Check the suggested observation or edit it in place.
+3. **Compare choices, then rehearse.** Pick a decision found in your records or describe your own. Compare sending now, asking first and waiting. The first simulation uses [default reply and delay assumptions](../packs/people/behaviours/reply_assumed.yaml). You can inspect the runs even when the evidence is too thin to recommend a choice.
 
 The [project skill](../integrations/skills/rehearsal/SKILL.md) needs no separate plugin, model key or MCP setup. You can also open [Start with an agent](tour.html#start) from a local checkout or choose **Start with an agent** on a fresh Today screen. Review the request in your agent before sending it.
 

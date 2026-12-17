@@ -84,7 +84,7 @@ async function enter(page: Page, up: Up) {
   await ready(page);
 }
 
-/** A first decision needs no upload. Import is still available. */
+/** A first run needs no upload. Import is still available. */
 async function firstScreen(page: Page) {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today");
   const first = panel(page, "today", "situations");
@@ -282,7 +282,7 @@ test("the agent opens a personal folder without importing examples and leaves a 
     await firstScreen(page);
     await expect(page.getByRole("region", { name: "Your recovery phrase" }).getByRole("listitem")).toHaveCount(24);
     await page.getByText("Start with an agent", { exact: true }).click({ timeout: 2500 });
-    await checkAgentLinks(page, /first decision.*Ask before importing/);
+    await checkAgentLinks(page, /connectors you have and which are missing.*up to five.*people, projects and links.*first decision.*rehearse/);
     expect(await agentRequest(page)).toMatch(/this chat.*user messages.*preview/i);
     await page.getByRole("link", { name: "Sources", exact: true }).click();
     await sourcesScreen(page);
@@ -1864,7 +1864,7 @@ test("slash commands navigate locally and never intercept a draft or run a shell
     await page.getByRole("button",{name:"Commands",exact:true}).click();
     await input.fill("/agent");
     await input.press("Enter");
-    await checkAgentLinks(page,/first decision.*Ask before importing/);
+    await checkAgentLinks(page,/connectors you have and which are missing.*up to five.*people, projects and links.*first decision.*rehearse/);
     expect(await agentRequest(page)).not.toMatch(/Maya/);
     await expect(dialog).toBeInViewport();
     expect(writes).toEqual([]);
@@ -1875,11 +1875,13 @@ test("one start offers a scoped conversation or sample without reading a connect
   await enter(page,up);
   const writes:string[]=[];
   page.on("request",req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname);});
-  await expect(page.locator(".first-steps li").first()).toContainText(/this chat.*Gmail/i);
+  // Sources and knowledge come before the first comparison.
+  await expect(page.locator(".first-steps li b")).toHaveText(["Connect your sources","Review what it found","Compare choices"]);
+  await expect(page.locator(".first-steps li").first()).toContainText(/agent checks.*Gmail/i);
   for (const [label,kind] of [["Gmail","gmail"],["Slack","slack"],["Outlook","graph_mail"]]) {
     await page.getByRole("link",{name:label,exact:true}).click({timeout:3000});
     await expect(page.getByLabel("Source type")).toHaveValue(kind);
-    await checkAgentLinks(page,/one conversation.*last 7 days/i);
+    await checkAgentLinks(page,/up to five.*last 30 days.*before reading.*confirm.*decision to compare/i);
     await expect(page.getByLabel("Paste this in the chat you already have open")).toHaveValue(new RegExp(label));
     await page.goBack();
   }
