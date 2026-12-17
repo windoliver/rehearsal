@@ -38,7 +38,7 @@ const USAGE: &str = "rehearsal note [--lines N] [--json]";
 const WAIT: Duration = Duration::from_secs(60);
 
 /// The running server, started if none runs.
-fn server(ctx: &Context) -> Result<ServerFile, String> {
+pub(crate) fn server(ctx: &Context) -> Result<ServerFile, String> {
     if let Some(file) = client::running_server(&ctx.data) {
         return Ok(file);
     }

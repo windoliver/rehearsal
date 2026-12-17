@@ -55,6 +55,9 @@ pub fn routes() -> Vec<RouteModule> {
         server::status_note::routes(),
         // 4.5 · decision screens and the method library.
         server::decision::routes_with::<server::local_model::Local, server::local_model::Local>(),
+        // #300 · what a decision is missing for the CLI and the agent tools: /missing,
+        // /missing/{situation}, and a hand-in that names an entry, /missing/entry/{entry}.
+        server::decision::missing_routes::<server::local_model::Local>(),
         // 5.2 · money pack: the money view on Compare, /view/compare/{situation}/money.
         server::money::routes(),
         // #257 · your own guess first: the Ledger's switch, /ledger/guesses, and a guess
@@ -112,6 +115,8 @@ pub fn commands() -> Vec<CommandModule> {
         crate::answer::module(),
         // #137 · status note: note.
         crate::note::module(),
+        // #300 · what a decision is missing: missing.
+        crate::missing::module(),
         // 6.2 · the inbox: audio install. `add` takes links and text through the inbox.
         crate::inbox::module(),
         // 6.3 · privacy and packaging: forget, purge, export, snapshot, wipe; service

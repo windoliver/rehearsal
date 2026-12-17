@@ -4,6 +4,7 @@ pub(crate) mod attention;
 pub(crate) mod citation;
 pub(crate) mod feedback;
 mod guides;
+mod handed;
 mod methods;
 mod missing;
 mod personal;
@@ -35,6 +36,10 @@ use serde_json::{Value, json};
 pub fn routes<V: Wire + 'static>() -> RouteModule {
     routes_with::<V, crate::remember::NoModel>()
 }
+
+/// What a decision is missing, for the terminal and your agent, and what was handed in
+/// for an entry of it (issue #300).
+pub use handed::routes as missing_routes;
 
 /// A connected model registers intake::methods::recall_prompt in its gateway.
 pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule {
@@ -274,6 +279,8 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
 
 async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Response {
     read(s, move |s| {
+        // A review you finished since may start the comparison again (#300).
+        handed::moved_on(s);
         let w = world(s)?;
         let now = s.now();
         let a = advisor(s, &w)?;

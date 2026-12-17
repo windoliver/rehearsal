@@ -996,6 +996,32 @@ impl<'a> Advisor<'a> {
         Ok(s)
     }
 
+    /// Play a situation still open for a decision again, under the same weights and on
+    /// the same seed, against the cards as they are now: what you reviewed after a
+    /// hand-in for what it was missing (issue #300).
+    pub fn again(&self, id: &str, now: Time) -> Result<Situation> {
+        let mut s = self.situation(id)?;
+        if !matches!(s.state, State::Raised | State::Shown) {
+            return Err(Error::Refused(format!(
+                "{id} is {}: it is no longer compared",
+                s.state.name()
+            )));
+        }
+        let before = s.job.clone();
+        self.start_runs(&mut s, now);
+        if s.job == before {
+            return Err(Error::Invalid(
+                s.note
+                    .clone()
+                    .unwrap_or_else(|| "its choices could not be played again".into()),
+            ));
+        }
+        s.state = State::Raised;
+        s.verdict = None;
+        self.save(&s)?;
+        Ok(s)
+    }
+
     // -----------------------------------------------------------------------
     // Moving on
 
