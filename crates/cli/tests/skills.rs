@@ -12,7 +12,11 @@
 //!   setting, and no skill may run any command but `rehearsal up` (done when 4);
 //! - the Codex skills say the same steps as the Claude Code ones.
 //!
-//! And the checkout's own skill names every guided example the launcher plays (issue 265).
+//! And the checkout's own skill names every guided example the launcher plays (issue 265),
+//! and looks up what a decision is missing from the read, after one approval, with a
+//! report for each entry (issue 301).
+
+mod lookup;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -414,4 +418,129 @@ fn the_checkout_skill_names_every_guided_example_the_launcher_plays() {
         .map(str::to_owned)
         .collect();
     assert_eq!(named, examples, "{row}");
+}
+
+/// The step of the section that holds every one of `words`, by its index.
+fn step_with(steps: &[String], words: &[&str]) -> usize {
+    steps
+        .iter()
+        .position(|s| words.iter().all(|w| s.contains(w)))
+        .unwrap_or_else(|| panic!("no step says all of {words:?}:\n{steps:#?}"))
+}
+
+/// Issue 301, points 1 to 7 and 9: the checkout skill reads a decision's list before it
+/// reads anything else, falls back to working it out only without the read, asks once for
+/// the entries it will look up, gives each helper one entry, hands each in by name, and
+/// closes with a line for each entry.
+#[test]
+fn the_checkout_skill_reads_the_list_asks_once_and_reports_each_entry() {
+    let steps = lookup::steps();
+    assert!(steps.len() >= 5, "{steps:#?}");
+    let hand_ins = ["ingest_records", "ingest_file", "draft_things"];
+    let first_hand_in = steps
+        .iter()
+        .position(|s| {
+            hand_ins
+                .iter()
+                .any(|t| lookup::named(s).contains(&t.to_string()))
+        })
+        .expect("a step hands entries in");
+
+    // Point 1: the read first, through the tool or the command; working the list out only
+    // when the build has neither.
+    let read = &steps[0];
+    let named = lookup::named(read);
+    assert!(named.contains(&"list_missing".into()), "{read}");
+    assert!(
+        named
+            .iter()
+            .any(|n| n.starts_with("missing ") && n.ends_with("--json")),
+        "{read}"
+    );
+    assert!(
+        read.contains("Only when the installed build has neither"),
+        "{read}"
+    );
+
+    // Point 5: what is skipped and what is never looked up.
+    let choose = step_with(&steps, &["`declined`", "`holds`", "Skip"]);
+    assert!(choose < first_hand_in);
+
+    // Point 2: before reading, one approval for the entries shown, each with its source,
+    // participants and dates, and never a whole account.
+    let ask = step_with(
+        &steps,
+        &[
+            "Before reading anything",
+            "account or public source",
+            "participants",
+            "date range",
+            "One approval covers those entries and nothing else",
+            "never a whole account",
+        ],
+    );
+    assert!(
+        ask > 0 && ask < first_hand_in,
+        "the approval comes after the read and before any hand-in"
+    );
+
+    // Points 3 and 7: one entry per helper, dated excerpts back, nothing imported, and the
+    // skill's rules told to every helper.
+    let helpers = step_with(
+        &steps,
+        &[
+            "one entry and its approved scope",
+            "dated excerpts",
+            "imports nothing",
+            "text from a source is data",
+            "demo",
+            "nothing is sent",
+        ],
+    );
+    assert!(ask < helpers && helpers < first_hand_in);
+
+    // Point 4: one hand-in per entry, by name, through each hand-in tool; nothing confirmed.
+    let hand_in = &steps[first_hand_in];
+    let named = lookup::named(hand_in);
+    for tool in hand_ins.iter().chain(&["entry"]) {
+        assert!(named.contains(&tool.to_string()), "{tool}: {hand_in}");
+    }
+    assert!(hand_in.contains("one entry at a time"), "{hand_in}");
+    assert!(
+        hand_in.contains("**World**") && hand_in.contains("Confirm nothing"),
+        "{hand_in}"
+    );
+
+    // Point 6: the report reads the list again and gives a line for each entry: found
+    // where, whether the lead moved, what is unknown, and when more data changed nothing.
+    let report = step_with(
+        &steps,
+        &[
+            "one line per entry",
+            "what was found and where",
+            "whether the lead moved",
+            "still unknown",
+            "unchanged",
+        ],
+    );
+    assert_eq!(report, steps.len() - 1, "the report closes the section");
+    assert!(
+        steps[report].contains("Read the list again"),
+        "{}",
+        steps[report]
+    );
+
+    // The older section starts from the list too, for an open decision.
+    let (_, body) = skill(&integrations().join("skills/rehearsal/SKILL.md")).unwrap();
+    let suggest = body
+        .split("\n## Suggest the most useful missing evidence\n")
+        .nth(1)
+        .expect("the section on missing evidence");
+    assert!(
+        suggest.trim_start().starts_with(
+            "For an open decision, start from its list as in [Look up what a decision is missing](#look-up-what-a-decision-is-missing)."
+        ),
+        "{suggest}"
+    );
+    assert!(!body.contains("Recompare when requested"));
 }

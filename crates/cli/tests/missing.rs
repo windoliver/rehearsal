@@ -4,6 +4,7 @@
 //! seed, its runs and its list are the same each time. No run calls a model and no record
 //! is real.
 
+mod lookup;
 #[path = "../../server/tests/support/mod.rs"]
 mod support;
 
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kernel::schema::load_pack;
-use schedule::ManualClock;
+use schedule::{Clock, ManualClock};
 use serde_json::{Value, json};
 use server::ServerFile;
 use store::Db;
@@ -529,5 +530,211 @@ fn an_update_you_ignore_leaves_the_lead_unchanged_on_the_same_seed() {
         named(&view, &leader)
     );
     assert_eq!(done["handed"]["words"], words.as_str(), "{done}");
+    running.stop();
+}
+
+/// Source `source` in scope, read up to `days` before now, as a connector's cursor saves it.
+fn lagging(root: &Path, clock: &Arc<ManualClock>, source: &str, days: i64) {
+    ok(root, &["scope", "add", source]);
+    ok(root, &["scope", "allow", source, "all"]);
+    let now = clock.now().0;
+    let read = now - days * 86_400;
+    Db::open(root)
+        .unwrap()
+        .write_sql(|tx| {
+            tx.execute(
+                "INSERT INTO cursors (source, position, watermark, recorded_at) VALUES (?1, ?2, ?3, ?4)",
+                store::rusqlite::params![source, read.to_string(), read, now],
+            )
+        })
+        .unwrap();
+}
+
+/// What the agent would hand in after a helper looked entry `e` up: invented field-log
+/// lines, dated inside the entry's window. No connector is read.
+fn looked_up(e: &Value) -> (&'static str, Value) {
+    let id = e["id"].as_str().unwrap();
+    let page = match e["kind"].as_str() {
+        Some("input") => page(id, "lookup-1", "Cedar Ridge: 5 hours per upload"),
+        Some("source") => page(id, "lookup-2", "Cedar Ridge relay up; upload finished."),
+        _ => panic!("no stored reply for {e}"),
+    };
+    let at = page["records"][0]["source_ts"].as_str().unwrap();
+    let (from, to) = (e["from"].as_str().unwrap(), e["to"].as_str().unwrap());
+    assert!(from <= at && at <= to, "{at} is outside {from} to {to}");
+    ("ingest_records", page)
+}
+
+/// Issue 301, points 2 to 5 and 9: the checkout skill's steps for what a decision is
+/// missing, driven through the tools in the order its section names them. Each entry the
+/// read gives to look for is handed in once, by name, from a stored reply. One the person
+/// declined is skipped, and a hand-in for it is refused. Then every entry is handed in or
+/// skipped, and nothing is confirmed, run or taken.
+#[test]
+fn the_skill_steps_hand_each_entry_in_by_name_or_skip_it_and_confirm_nothing() {
+    let clock = clock();
+    let (running, root) = field("missing-skill", HOSTED, &clock);
+    let file = running.info().clone();
+    field_log(&root);
+    lagging(&root, &clock, "field-log", 20);
+    lagging(&root, &clock, "survey-notes", 30);
+    let id = raise(&file, "cedar-ridge", UPLOAD);
+    let view = compared(&file, &id, None);
+    let job = view["job"].as_str().unwrap().to_owned();
+    // The person said on Compare not to look for one entry.
+    let skipped = entries(&view)
+        .iter()
+        .find(|e| e["source"] == "survey-notes")
+        .unwrap_or_else(|| panic!("no entry for survey-notes: {}", view["missing"]))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/decision/{id}/missing/{skipped}");
+    ask(&file, "POST", &path, json!({"state": "declined"}));
+    let card = ask(&file, "GET", "/view/entity/cedar-ridge", Value::Null);
+    let drafts = both(call(&root, "list_drafts", json!({})));
+
+    // The tools the section names, in its order.
+    let offered = rpc(
+        &root,
+        json!({"jsonrpc":"2.0","id":"second","method":"tools/list"}),
+        &[],
+    );
+    let offered: Vec<&str> = offered["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    let order: Vec<String> = lookup::steps()
+        .iter()
+        .flat_map(|s| lookup::named(s))
+        .filter(|n| offered.contains(&n.as_str()))
+        .collect();
+
+    let mut read: Option<Value> = None;
+    let mut planned: Vec<Value> = Vec::new();
+    let mut receipts: Vec<Value> = Vec::new();
+    for tool in &order {
+        match tool.as_str() {
+            "list_missing" => {
+                let every = both(call(&root, "list_missing", json!({"situation": id})));
+                let now = decision(&every, &id).clone();
+                if read.is_none() {
+                    // Step 2: an open entry that can change the lead or was not tested, with
+                    // no hand-in waiting. Step 3 shows each with its source and dates.
+                    planned = now["entries"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|e| {
+                            e["state"] == "open"
+                                && (e["effect"] == "changes" || e["effect"] == "untested")
+                                && e["handed"]["state"] != "waiting"
+                        })
+                        .cloned()
+                        .collect();
+                    for e in &planned {
+                        for part in ["entityName", "settle", "from", "to"] {
+                            assert!(e[part].is_string(), "{part}: {e}");
+                        }
+                    }
+                }
+                read = Some(now);
+            }
+            "ingest_records" | "ingest_file" | "draft_things" => {
+                assert!(
+                    read.is_some(),
+                    "the section names {tool} before it reads the list"
+                );
+                for e in &planned {
+                    let (way, args) = looked_up(e);
+                    if way != tool {
+                        continue;
+                    }
+                    let receipt = both(call(&root, tool, args));
+                    assert_eq!(receipt["entry"], e["id"], "{receipt}");
+                    assert_eq!(receipt["counts"]["added"], 1, "{receipt}");
+                    receipts.push(receipt);
+                }
+            }
+            other => panic!("the section names {other}, which this test does not drive"),
+        }
+    }
+    assert_eq!(
+        order.last().map(String::as_str),
+        Some("list_missing"),
+        "the section closes by reading the list: {order:?}"
+    );
+    let last = read.expect("the section reads the list");
+
+    // One hand-in for each entry looked up: the hours and the source not read up.
+    let kinds: Vec<&str> = planned
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["input", "source"], "{planned:?}");
+    assert_eq!(receipts.len(), planned.len(), "one hand-in per entry");
+    // The closing facts: each entry handed in and waiting for review, or skipped.
+    // The hours raised an update for the person to review. The upload line raised
+    // nothing, so its hand-in needs no review, and its decision plays again once no other
+    // hand-in of it waits (#300).
+    for e in last["entries"].as_array().unwrap() {
+        if planned.iter().any(|p| p["id"] == e["id"]) {
+            let state = if e["kind"] == "input" {
+                "waiting"
+            } else {
+                "comparing"
+            };
+            assert_eq!(
+                e["handed"],
+                json!({"records": 1, "files": 0, "sources": ["field-log"], "state": state}),
+                "{e}"
+            );
+            assert_eq!(
+                e["state"], "open",
+                "naming an entry answers nothing by itself: {e}"
+            );
+        } else {
+            assert!(
+                e["state"] == "declined" || e["effect"] == "holds",
+                "{e} was neither looked up nor skipped"
+            );
+            assert!(e.get("handed").is_none(), "{e}");
+        }
+    }
+    let declined = last["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == skipped.as_str())
+        .unwrap();
+    assert_eq!(declined["state"], "declined", "{declined}");
+
+    // A hand-in for the declined entry is refused, and nothing is stored.
+    let before = records(&root);
+    let refused = call(
+        &root,
+        "ingest_records",
+        page(&skipped, "lookup-3", "Invented."),
+    );
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(records(&root), before);
+
+    // Nothing confirmed: the card is as it was, no draft is gone, the comparison has not
+    // run again before the person's review, and no choice is taken.
+    let after = ask(&file, "GET", "/view/entity/cedar-ridge", Value::Null);
+    for part in ["estimate", "statements", "links"] {
+        assert_eq!(after["overview"][part], card["overview"][part], "{part}");
+    }
+    assert_eq!(both(call(&root, "list_drafts", json!({}))), drafts);
+    let screen = ask(&file, "GET", &format!("/view/compare/{id}"), Value::Null);
+    assert_eq!(
+        screen["job"],
+        job.as_str(),
+        "nothing runs before the review"
+    );
+    assert_eq!(screen["open"], true, "{screen}");
+    assert!(screen["taken"].is_null(), "{screen}");
     running.stop();
 }
