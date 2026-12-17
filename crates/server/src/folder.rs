@@ -24,6 +24,13 @@ pub struct ServerFile {
     pub url: String,
     pub token: String,
     pub version: String,
+    /// The commit the server's program was built from, as `./start` and `release/build`
+    /// give it: its time, then its hash. v0.1.0 and a plain `cargo build` have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    /// The newest schema the server's program can read. v0.1.0 does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<u32>,
 }
 
 /// The exclusive lock on a data folder. Released when dropped, or when the process ends.

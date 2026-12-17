@@ -1,14 +1,17 @@
 //! Snapshots: local copies of the database in `snapshots/`, seven kept (design §04, §15
 //! "Losing the one file"). Each is a clean copy made with `VACUUM INTO`, named by the
 //! time it was taken; erasure rewrites each without the erased content. No snapshot is
-//! taken while an erasure runs ([`Db::hold_snapshots`]).
+//! taken while an erasure runs ([`Db::hold_snapshots`]). One more is taken at open, before
+//! a newer version changes the schema ([`before_update`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernel::api::StoreError;
 use kernel::nouns::Time;
+use rusqlite::Connection;
 
 use crate::{Db, Sql, folder, migrate, refuse};
 
@@ -92,41 +95,12 @@ impl Db {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             counts.waiting -= 1;
         }
-        let dir = self.root().join(folder::SNAPSHOTS);
-        fs::create_dir_all(&dir).map_err(|e| StoreError(e.to_string()))?;
-        let path = dir.join(format!("{}.db", at.to_string().replace(':', "-")));
-        if path.exists() {
-            return refuse(format!("there is already a snapshot at {at}"));
-        }
-        let target = path
-            .to_str()
-            .ok_or_else(|| StoreError("the data folder's path is not UTF-8".into()))?;
-        self.lock().execute("VACUUM INTO ?1", [target]).sql()?;
-        let mut kept = self.snapshots()?;
-        while kept.len() > SNAPSHOTS_KEPT {
-            let oldest = kept.remove(0);
-            fs::remove_file(&oldest).map_err(|e| StoreError(e.to_string()))?;
-        }
-        Ok(path)
+        copy(&self.lock(), self.root(), at, "")
     }
 
     /// The snapshots kept, oldest first.
     pub fn snapshots(&self) -> Result<Vec<PathBuf>, StoreError> {
-        let dir = self.root().join(folder::SNAPSHOTS);
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(StoreError(e.to_string())),
-        };
-        let mut found = Vec::new();
-        for entry in entries {
-            let path = entry.map_err(|e| StoreError(e.to_string()))?.path();
-            if path.extension().is_some_and(|x| x == "db") {
-                found.push(path);
-            }
-        }
-        found.sort();
-        Ok(found)
+        kept(self.root())
     }
 
     /// The snapshots kept, each opened and checked as the database is at start. For work
@@ -156,4 +130,51 @@ impl Db {
         conn.execute_batch(&format!("BEGIN; PRAGMA user_version = {version}; ROLLBACK"))
             .sql()
     }
+}
+
+/// Copy the database as it is, before a newer version changes its schema: the version that
+/// wrote it can still open the copy.
+pub(crate) fn before_update(conn: &Connection, root: &Path) -> Result<PathBuf, StoreError> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    copy(conn, root, Time(secs), "-before-update")
+}
+
+fn copy(conn: &Connection, root: &Path, at: Time, why: &str) -> Result<PathBuf, StoreError> {
+    let dir = root.join(folder::SNAPSHOTS);
+    fs::create_dir_all(&dir).map_err(|e| StoreError(e.to_string()))?;
+    let path = dir.join(format!("{}{why}.db", at.to_string().replace(':', "-")));
+    if path.exists() {
+        return refuse(format!("there is already a snapshot at {at}"));
+    }
+    let target = path
+        .to_str()
+        .ok_or_else(|| StoreError("the data folder's path is not UTF-8".into()))?;
+    conn.execute("VACUUM INTO ?1", [target]).sql()?;
+    let mut kept = kept(root)?;
+    while kept.len() > SNAPSHOTS_KEPT {
+        let oldest = kept.remove(0);
+        fs::remove_file(&oldest).map_err(|e| StoreError(e.to_string()))?;
+    }
+    Ok(path)
+}
+
+/// The snapshots in the folder at `root`, oldest first: each name starts with its time.
+fn kept(root: &Path) -> Result<Vec<PathBuf>, StoreError> {
+    let entries = match fs::read_dir(root.join(folder::SNAPSHOTS)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(StoreError(e.to_string())),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| StoreError(e.to_string()))?.path();
+        if path.extension().is_some_and(|x| x == "db") {
+            found.push(path);
+        }
+    }
+    found.sort();
+    Ok(found)
 }

@@ -56,6 +56,8 @@ need REHEARSAL_SIGNING_KEY
 if [[ -z $binary ]]; then
   npm --prefix web ci
   npm --prefix web run build
+  REHEARSAL_BUILD=$(release/build-id)
+  export REHEARSAL_BUILD
   cargo build --release --locked -p cli
   binary=target/release/rehearsal
 fi

@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::client;
-use crate::folder::{self, FolderLock, SERVER_FILE};
+use crate::folder::{self, FolderLock, SERVER_FILE, ServerFile};
 
 /// What `down` did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,13 +76,21 @@ pub fn down(root: &Path) -> Result<Down, DownError> {
         return Ok(found);
     }
     let file = folder::read_server_file(root).ok_or(DownError::Starting)?;
-    match client::request(&file, "POST", "/shutdown", Duration::from_secs(5)) {
+    stop(root, &file)?;
+    Ok(Down::Stopped { url: file.url })
+}
+
+/// Ask the server `file` names to stop, and wait until it has. Never another: one that
+/// starts on the folder meanwhile has a token of its own and is left running.
+pub fn stop(root: &Path, file: &ServerFile) -> Result<(), DownError> {
+    match client::request(file, "POST", "/shutdown", Duration::from_secs(5)) {
         Ok(reply) if reply.status == 202 => {}
         Ok(reply) => return Err(DownError::NoAnswer(format!("it answered {}", reply.status))),
         Err(e) => return Err(DownError::NoAnswer(e.to_string())),
     }
     let deadline = Instant::now() + STOP_WAIT;
-    while !folder::lock_is_free(root) {
+    let another = || folder::read_server_file(root).is_some_and(|f| f.token != file.token);
+    while !folder::lock_is_free(root) && !another() {
         if Instant::now() > deadline {
             return Err(DownError::NoAnswer(format!(
                 "it was asked to stop but still holds the lock after {} s",
@@ -91,7 +99,7 @@ pub fn down(root: &Path) -> Result<Down, DownError> {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    Ok(Down::Stopped { url: file.url })
+    Ok(())
 }
 
 /// A rule as first worded, for the property tests of `[Server]`. Never on in the app.

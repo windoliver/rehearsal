@@ -193,6 +193,8 @@ Eight commands, one per job: start, recommend, simulate, rehearse, context, sync
 claude --plugin-dir integrations/claude
 ```
 
+The plugin runs the release it pins. When a newer one is out, `rehearsal up` prints the `git pull` that updates the plugin.
+
 ### Codex
 
 [Install the `rehearsal` binary](../docs/install.md) on your PATH, copy or link the eight folders in `codex/skills/` into `~/.agents/skills/`, and add the server to `~/.codex/config.toml`:
@@ -207,7 +209,7 @@ Mention a skill to run it: `$rehearsal-sync`.
 
 ### Release
 
-A version tag releases. [`release.yml`](../.github/workflows/release.yml) builds an archive on each platform with [`release/build`](../release/build), publishes them with `SHA256SUMS`, and commits their hashes to `claude/release.pins` on `main`. The plugin and `install.sh` run only an archive whose hash is there.
+A version tag releases. [`release.yml`](../.github/workflows/release.yml) builds an archive on each platform with [`release/build`](../release/build), publishes them with `SHA256SUMS`, and commits their hashes to `claude/release.pins` on `main`. The plugin and `install.sh` run only an archive whose hash is there. Every installed copy reads that file when it starts, and offers the release.
 
 1. Set the new version in `Cargo.toml` and `claude/.claude-plugin/plugin.json`. Run `cargo update --workspace` to carry it into `Cargo.lock`. Run `./preflight`, because the release runs no tests. Merge to `main`.
 2. Tag that commit. A tag that differs from the version in `Cargo.toml` stops the release before it builds.

@@ -30,7 +30,11 @@ in it.
 
 1. Run `rehearsal up --open`. It opens the app in the browser and does not
    print the sign-in link. Tell the user that the page shows their recovery
-   phrase once, and to write it down there.
+   phrase once, and to write it down there. If it says that a newer release is
+   out, say which, and ask whether to install it now. On a yes, run the command
+   it printed. To `rehearsal update`, add `--yes`: it opens the app again by
+   itself. After a `git` command, run `rehearsal up --open` again. On a no, go
+   on with this copy.
 2. Look at the read tools this chat already has, and call `get_scope`. Say in
    one list which mail, chat and calendar sources are connected, which need a
    sign-in and which common ones are missing: Gmail, Outlook, Slack, WhatsApp,

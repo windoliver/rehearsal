@@ -1401,7 +1401,7 @@ revise(scores, gate)
 <tbody>
 <tr><td class="k"><code>rehearsal.db</code></td><td>Every log, projection, card, cached model response, job and setting that is not a file below.</td><td>Yes</td><td>Content removed; markers stay</td></tr>
 <tr><td class="k"><code>blobs/</code></td><td>Raw files and attachments, named by their hash.</td><td>Yes, per file</td><td>Deleted</td></tr>
-<tr><td class="k"><code>snapshots/</code></td><td>Seven daily copies of the database.</td><td>Yes</td><td>Rewritten without the content</td></tr>
+<tr><td class="k"><code>snapshots/</code></td><td>Seven copies of the database: one a day, and one before an update that changes its schema.</td><td>Yes</td><td>Rewritten without the content</td></tr>
 <tr><td class="k"><code>inbox/</code></td><td>Files you dropped, until they are imported. Then they move into <code>blobs/</code>.</td><td>No: they are your files</td><td>Moved on import</td></tr>
 <tr><td class="k"><code>kinds/</code> · <code>packs/</code></td><td>Definitions. An entity file may name a person; it holds no message text.</td><td>No</td><td>The entity file is deleted with the person</td></tr>
 <tr><td class="k"><code>models/</code></td><td>Speech models, if audio is installed.</td><td>No</td><td>Nothing to erase</td></tr>
@@ -3300,10 +3300,11 @@ allowed-tools:
 <div>
 <h4>What <code>rehearsal up</code> does</h4>
 <ol>
-<li>Asks the operating system for an exclusive lock on <code>~/Rehearsal/.lock</code>. If another process holds it, a server is running: read <code>server.json</code>, check <code>/health</code> with the token, print the URL and exit.</li>
-<li>With the lock: checks that the data is not newer than the binary, binds <code>127.0.0.1</code> on a free port, writes <code>{port, url, token, version}</code> to a file only you can read, puts back in the queue any job that was in flight, runs each missed scheduled job once, and detaches.</li>
+<li>Asks the operating system for an exclusive lock on <code>~/Rehearsal/.lock</code>. If another process holds it, a server is running: read <code>server.json</code>, check <code>/health</code> with the token, print the URL and exit. A server that an older copy of the app started is asked to stop, and this copy starts its own. One that a newer copy started is left running.</li>
+<li>With the lock: checks that the data is not newer than the binary, copies the database to <code>snapshots/</code> if this version changes its schema, binds <code>127.0.0.1</code> on a free port, writes <code>{port, url, token, version, build, schema}</code> to a file only you can read, puts back in the queue any job that was in flight, runs each missed scheduled job once, and detaches.</li>
 <li><code>rehearsal down</code> sends a stop request to that port with the token. It signals no process id. A <code>server.json</code> with no lock behind it is stale and is deleted.</li>
 <li>The lock goes when the process ends, however it ends. One server per data folder. A second session reuses it, and several worktrees and sessions can share one machine.</li>
+<li>In a terminal, or with <code>--open</code>, it reads the list of releases from GitHub and says when a newer one is out. The request carries nothing about you, and without an answer in three seconds <code>up</code> goes on. Nothing is installed until you say yes to <code>rehearsal update</code>.</li>
 <li>Every HTTP call carries the token, and the Host and Origin headers are checked. The agent door, <code>rehearsal mcp</code>, runs over stdio and has no port of its own.</li>
 </ol>
 <h4>What an agent can and cannot do</h4>
@@ -3317,6 +3318,7 @@ allowed-tools:
 <thead><tr><th>Command</th><th>MCP tool</th><th>What it does</th><th>Writes</th></tr></thead>
 <tbody>
 <tr><td class="k"><code>up</code> · <code>down</code> · <code>status</code></td><td></td><td>Start, stop and show the server. <code>up --open</code> hands the sign-in link to your browser and does not print it.</td><td>server.json</td></tr>
+<tr><td class="k"><code>update</code></td><td></td><td>Install the newest release over this copy once you say yes, checked against its pinned hash, and restart the server. A copy from the plugin or a checkout is updated with its checkout.</td><td>the program file</td></tr>
 <tr><td class="k"><code>sync</code></td><td><code>sync</code></td><td>Read every enabled source from its cursor, then settle what the new records answer.</td><td>observed log, scores</td></tr>
 <tr><td class="k"><code>add &lt;file | link | text&gt;</code> · <code>ingest --stdin</code></td><td><code>ingest_file</code> · <code>ingest_records</code></td><td>Give the inbox a file, a link or a note, or hand in records an agent read through its own connectors. The one hand-off path; the CLI form calls the same code.</td><td>observed log</td></tr>
 <tr><td class="k"><code>scope --json</code></td><td><code>get_scope</code></td><td>Who and what may be read, with cursors and watermarks.</td><td>nothing</td></tr>

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# The commit a build is from, for `$REHEARSAL_BUILD`: its time in seconds, its hash, and a
+# digest of any uncommitted change. `rehearsal up` compares two of them to tell which copy
+# of the app is older (crates/cli/src/update.rs). Prints nothing outside a git checkout.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ -e .git ]] && command -v git >/dev/null || exit 0
+id=$(git log -1 --format=%ct-%h)
+changed=$(git diff HEAD | git hash-object --stdin | cut -c1-8)
+[[ $changed == e69de29b ]] || id+="-$changed"
+echo "$id"
