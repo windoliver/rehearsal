@@ -180,7 +180,7 @@ fn for_folder<'a>(
 }
 
 /// Run `f` on the advisor over this data folder, holding its lock.
-fn with_advisor<T>(
+pub(crate) fn with_advisor<T>(
     shared: &Shared,
     f: impl FnOnce(&Advisor<'_>) -> Result<T, Error>,
 ) -> Result<T, Response> {
@@ -231,7 +231,7 @@ fn raised_jobs(shared: &Shared) -> Result<Vec<String>, Response> {
 
 /// Play these run sets on a worker thread, then show what they found. Returns a receiver
 /// that hears when the worker stops.
-fn play(shared: &Shared, jobs: Vec<String>) -> mpsc::Receiver<()> {
+pub(crate) fn play(shared: &Shared, jobs: Vec<String>) -> mpsc::Receiver<()> {
     let (done, ended) = mpsc::channel();
     let shared = shared.clone();
     std::thread::spawn(move || {

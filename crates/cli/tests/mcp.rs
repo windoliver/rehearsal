@@ -406,6 +406,7 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
             "list_action_items",
             "list_drafts",
             "list_forecasts",
+            "list_missing",
             "list_situations",
             "map_about",
             "map_both_ways",

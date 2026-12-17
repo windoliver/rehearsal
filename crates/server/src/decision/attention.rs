@@ -30,6 +30,14 @@ impl Notice {
             "source":self.source, "body":self.detail})
     }
 
+    /// Whether one of these records, by its row in the log, raised this update (#300).
+    pub(crate) fn raised_by(&self, rows: &[i64]) -> bool {
+        ["message", "source"].iter().any(|stream| {
+            rows.iter()
+                .any(|seq| self.token == digest(&(*stream, *seq, &self.entity)))
+        })
+    }
+
     fn new(
         p: &Profile,
         at: Time,
@@ -248,7 +256,7 @@ pub(crate) fn review_changes(db: &Db, now: Time) -> Result<usize> {
     Ok(tokens.len())
 }
 
-fn every(
+pub(super) fn every(
     db: &Db,
     now: Time,
     focus: Option<&str>,

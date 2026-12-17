@@ -21,6 +21,19 @@ export type MissingEntry = {
   from: string;
   to: string;
   state: "open" | "declined" | "answered";
+  /** What your agent handed in for it, and where your review stands (issue 300). */
+  handed?: Handed;
+};
+
+/** Records and files handed in for an entry. It waits for your review, then the
+ * comparison runs again on the same seed and says whether the lead moved. */
+export type Handed = {
+  records: number;
+  files: number;
+  sources: string[];
+  state: "waiting" | "comparing" | "compared";
+  moved?: boolean | null;
+  words?: string;
 };
 
 /** What would change the ranking: the line no evidence settles, then the entries. */
@@ -62,6 +75,18 @@ function moves(e: MissingEntry, name: (id: string) => string) {
   return "The sensitivity runs did not finish, so its effect on the lead is not known.";
 }
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** How many records and files came for it, from where, and where your review stands. */
+function handedLine(h: Handed) {
+  const what = [h.records || !h.files ? count(h.records, "record") : "", h.files ? count(h.files, "file") : ""];
+  const from = h.sources.length ? ` from ${h.sources.join(", ")}` : "";
+  const came = `${what.filter(Boolean).join(" and ")} handed in${from}.`;
+  if (h.state === "waiting") return `${came} Waiting for your review.`;
+  if (h.state === "comparing") return `${came} Reviewed. Comparing again on the same seed.`;
+  return `${came} ${h.words ?? ""}`;
+}
+
 /** What would settle it, and the dates a record must fall in to count. */
 function settles(e: MissingEntry) {
   const dates = `from ${day(e.from)} to ${day(e.to)}`;
@@ -82,6 +107,11 @@ function Item({ e, name, questionText, open, busy, mark }: Props & { e: MissingE
         <b>{title(e, questionText)}</b> {e.kind === "input" && <GroundingBadge grounding="assumed" />}{" "}
         {tag && <span className="tag">{tag}</span>}
         <p>{moves(e, name)}</p>
+        {e.handed && (
+          <p className="missing-handed" data-handed={e.handed.state}>
+            {handedLine(e.handed)}
+          </p>
+        )}
         {!done && e.effect !== "holds" && <small>{settles(e)}</small>}
       </div>
       {offer && (
