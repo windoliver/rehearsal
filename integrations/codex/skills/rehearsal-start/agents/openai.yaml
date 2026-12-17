@@ -1,0 +1,3 @@
+# Only the user runs this skill, by its $rehearsal-start mention (design §11).
+policy:
+  allow_implicit_invocation: false

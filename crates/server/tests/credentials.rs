@@ -201,7 +201,9 @@ fn tool(door: &server::mcp::Door, name: &str, arguments: Value) -> Value {
         "params": {"name": name, "arguments": arguments},
     });
     let reply = door
-        .request(request.to_string().as_bytes())
+        .request(request.to_string().as_bytes(), &mut |_| {
+            Err("this test has no client to ask".into())
+        })
         .expect("a reply");
     let result = reply["result"].clone();
     assert_ne!(result["isError"], true, "{name}: {result}");

@@ -26,11 +26,28 @@ export function AgentRequest({ task, provider }: { task: keyof typeof requests; 
     ? `Help me start Rehearsal using one conversation in ${provider} from the last 7 days. Use my existing connector if available. Check the account and thread with me before reading or importing. Suggest one decision and two actions from that conversation. Show the evidence and ask before saving. Only suggest another source if it could change the comparison.`
     : requests[task];
   const encoded = encodeURIComponent(prompt);
+  // First run in one chat: lead with the line to paste into the chat already open. For a
+  // first decision that is the start command. A new chat below is the fallback, and it
+  // carries the whole request, so it works without the plugin too.
+  const start = task === "intake";
   return (
-    <>
-      <label htmlFor={requestId}>Copy this request to your agent</label>
-      <textarea id={requestId} readOnly rows={4} onFocus={(event) => event.currentTarget.select()} value={prompt} />
-      <p>Or open a draft below. Check that the Rehearsal repository is selected before you send it.</p>
+    <div className="agent-request">
+      <label htmlFor={requestId}>Paste this in the chat you already have open</label>
+      {start ? (
+        <input id={requestId} readOnly onFocus={(event) => event.currentTarget.select()} value="/rehearsal:start" />
+      ) : (
+        <textarea id={requestId} readOnly rows={4} onFocus={(event) => event.currentTarget.select()} value={prompt} />
+      )}
+      <p>
+        {start ? (
+          <>
+            In Codex, type <code>$rehearsal-start</code>. No chat open, or no Rehearsal plugin? Open a new chat below:
+            it starts with the whole request.
+          </>
+        ) : (
+          "No chat open? Open a new one below, and check that it opened in the Rehearsal folder before you send it."
+        )}
+      </p>
       <div className="actions">
         <a className="btn" rel="noreferrer" href={`claude-cli://open?repo=windoliver/rehearsal&q=${encoded}`}>
           Open in Claude Code
@@ -43,6 +60,6 @@ export function AgentRequest({ task, provider }: { task: keyof typeof requests; 
           Open in Codex
         </a>
       </div>
-    </>
+    </div>
   );
 }

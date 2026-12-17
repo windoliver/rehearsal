@@ -251,6 +251,19 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
   .first-steps li::before { float: left; margin-left: -40px; }
   .first-steps b { margin-top: 0; }
 }
+.phrase { padding: var(--sp-7) 16px; margin-bottom: var(--sp-9); }
+.phrase h2 { font: 600 var(--t-lg)/1.3 var(--f-body); margin: 0 0 var(--sp-4); }
+.phrase p { color: var(--ink-2); margin: 0; max-width: 72ch; overflow-wrap: anywhere; }
+.phrase-words {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-8);
+  margin: var(--sp-7) 0; padding: 0; list-style: none; counter-reset: word;
+  font: 500 var(--t-md)/1.5 var(--f-mono); color: var(--ink);
+}
+.phrase-words li { counter-increment: word; overflow-wrap: anywhere; }
+.phrase-words li::before { content: counter(word); display: inline-block; min-width: 2.2em; color: var(--ink-3); }
+@container screen (max-width: 700px) {
+  .phrase-words { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .sit { padding: var(--sp-7) 16px; }
 .sit-top { display: flex; align-items: center; gap: var(--sp-5); flex-wrap: wrap; }
 .sit-top h3 { font: 600 var(--t-lg)/1.3 var(--f-body); margin: 0; flex: 1 1 220px; min-width: 0; }
@@ -469,6 +482,7 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .agent-import p { max-width: 78ch; margin: var(--sp-4) 0; }
 .agent-import textarea { display: block; width: min(100%, 76ch); font: inherit; background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); color: var(--ink); padding: var(--sp-5); margin-top: var(--sp-2); resize: vertical; }
 @container screen (max-width: 480px) { .agent-import textarea { min-height: 12em; } }
+.agent-import input { display: block; width: min(100%, 32ch); font: 500 var(--t-md)/1.4 var(--f-mono); background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); color: var(--ink); padding: var(--sp-5); margin-top: var(--sp-2); }
 .inbox-import { font-size: var(--t-sm); }
 .inbox-import p { margin: 0 0 var(--sp-5); }
 .inbox-import label { font-weight: 600; }

@@ -57,6 +57,8 @@ pub fn routes() -> RouteModule {
             Route::post("/privacy/snapshot", snapshot),
             Route::post("/privacy/wipe/plan", wipe_plan),
             Route::post("/privacy/wipe", wipe_asked),
+            Route::get("/privacy/phrase", phrase),
+            Route::post("/privacy/phrase/written", phrase_written),
         ],
     }
 }
@@ -363,6 +365,32 @@ async fn snapshot(State(s): State<Shared>) -> Response {
 fn wipe_of(s: &Shared) -> Result<wipe::WipePlan> {
     let made = exports::list(s.db())?;
     Ok(wipe::plan(s.root(), made)?)
+}
+
+/// `GET /privacy/phrase`: the recovery phrase of a key made with no terminal to show it
+/// on, while it waits (first run in one chat, sentence 5). Today shows it until you say
+/// you wrote it down. Reading it leaves it waiting, so a reload does not lose it.
+async fn phrase(State(s): State<Shared>) -> Response {
+    blocking(s, |s| {
+        Ok(match keys::waiting_phrase(s.root()).map_err(|e| anyhow!(e))? {
+            Some(words) => json!({
+                "waiting": true,
+                "words": words.split_whitespace().collect::<Vec<_>>(),
+                "kept_in": keys::kept_in(),
+            }),
+            None => json!({ "waiting": false }),
+        })
+    })
+    .await
+}
+
+/// `POST /privacy/phrase/written`: neither the page nor `rehearsal up` shows it again.
+async fn phrase_written(State(s): State<Shared>) -> Response {
+    blocking(s, |s| {
+        keys::phrase_written(s.root()).map_err(|e| anyhow!(e))?;
+        Ok(json!({ "waiting": false }))
+    })
+    .await
 }
 
 /// `POST /privacy/wipe/plan`.

@@ -2,6 +2,7 @@ import { ForYou, type Personal } from "./ForYou";
 import { StatusNote } from "./StatusNote";
 import { Citation, type Source } from "./Citation";
 import { Thinking } from "./Thinking";
+import { RecoveryPhrase } from "./Phrase";
 import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
@@ -379,6 +380,7 @@ export function LiveToday() {
     return (
       <Frame vs={vs} title="Today">
         <Head title="Today" summary="Compare your options and practise a message before you decide." />
+        <RecoveryPhrase />
         <Capture {...capture!} primary={!v.hasRecords} />
         <Section id="today.situations" title="Your first decision" note="You choose what to share">
           <ol className="first-steps">
@@ -510,6 +512,7 @@ export function LiveToday() {
         )
       }
     >
+      <RecoveryPhrase />
       {capture && describe && (
         <Capture
           {...capture}

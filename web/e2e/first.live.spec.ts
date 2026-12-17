@@ -13,14 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { shotTheme } from "./shotTheme";
-import { checkAgentLinks } from "./agentLinks";
+import { agentRequest, checkAgentLinks } from "./agentLinks";
 import { searchFor } from "./walk";
 
 const run = promisify(execFile);
 const ROOT = join(import.meta.dirname, "..", "..");
 const BINARY = join(ROOT, "target", "debug", "rehearsal");
 
-type Up = { link: string; origin: string };
+type Up = { link: string; origin: string; data: string };
 /** What the page asked of the server, what failed, and what went wrong in the page. */
 type Seen = { asked: string[]; failed: string[]; errors: string[] };
 
@@ -37,7 +37,7 @@ const test = base.extend<{ up: Up; seen: Seen }>({
         .find((l) => l.startsWith("Open the screens: "))
         ?.slice("Open the screens: ".length);
       if (!link) throw new Error(`rehearsal up printed no link: ${stdout}`);
-      await use({ link, origin: new URL(link).origin });
+      await use({ link, origin: new URL(link).origin, data });
     } finally {
       await rehearsal("down").catch(() => undefined);
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
@@ -153,6 +153,31 @@ test("How Rehearsal thinks replays an estimate correction without writing to the
   expect(seen.failed).toEqual([]);
 });
 
+// First run in one chat, sentence 5: an agent started the server, so no terminal showed
+// the recovery phrase. Today shows its 24 words until you say you wrote them down, and
+// after that neither the page nor `rehearsal up` shows them again.
+test("Today shows the recovery phrase until you say you wrote it down, then never again", async ({ page, up, seen }) => {
+  await enter(page, up);
+  const phrase = page.getByRole("region", { name: "Your recovery phrase" });
+  const words = phrase.getByRole("listitem");
+  await expect(words).toHaveCount(24);
+  const shown = await words.allTextContents();
+  expect(new Set(shown).size).toBeGreaterThan(1);
+  // The first decision keeps the one primary action.
+  await firstScreen(page);
+  await page.reload();
+  await ready(page);
+  await expect(words, "a reload before writing it down shows the same words").toHaveText(shown);
+  await phrase.getByRole("button", { name: "I wrote it down" }).click();
+  await expect(phrase).toHaveCount(0);
+  expect(existsSync(join(up.data, "key.unshown")), "rehearsal up will not show it either").toBe(false);
+  await page.reload();
+  await ready(page);
+  await firstScreen(page);
+  await expect(page.getByRole("region", { name: "Your recovery phrase" })).toHaveCount(0);
+  expect(seen.failed).toEqual([]);
+});
+
 test("the link up prints opens Today on an empty folder, with its first action, and survives a reload", async ({ page, up, seen }) => {
   await enter(page, up);
   await firstScreen(page);
@@ -236,9 +261,12 @@ async function withLauncher(page: Page, mode: "personal" | "demo" | "map" | "cal
     }
     expect(existsSync(personal)).toBe(mode === "personal");
     if (mode === "personal") expect(stdout).toContain(`Data folder: ${personal}\n`);
+    const folder = mode === "personal" ? personal : stdout.match(/^Data folder: (.+)$/m)![1];
+    // Only a personal folder keeps its recovery phrase waiting for Today. A temporary
+    // example's key goes with its folder, so its Today shows no phrase.
+    expect(existsSync(join(folder, "key.unshown")), "the recovery phrase waits").toBe(mode === "personal");
     await page.goto(link);
     await expect(page).not.toHaveURL(/token=/);
-    const folder = mode === "personal" ? personal : stdout.match(/^Data folder: (.+)$/m)![1];
     await check(folder);
   } finally {
     await page.close();
@@ -252,9 +280,10 @@ async function withLauncher(page: Page, mode: "personal" | "demo" | "map" | "cal
 test("the agent opens a personal folder without importing examples and leaves a proposed person for review", async ({ page, seen }) => {
   await withLauncher(page, "personal", async (folder) => {
     await firstScreen(page);
+    await expect(page.getByRole("region", { name: "Your recovery phrase" }).getByRole("listitem")).toHaveCount(24);
     await page.getByText("Start with an agent", { exact: true }).click({ timeout: 2500 });
     await checkAgentLinks(page, /first decision.*Ask before importing/);
-    await expect(page.getByLabel("Copy this request to your agent")).toHaveValue(/this chat.*user messages.*preview/i);
+    expect(await agentRequest(page)).toMatch(/this chat.*user messages.*preview/i);
     await page.getByRole("link", { name: "Sources", exact: true }).click();
     await sourcesScreen(page);
     const home = panel(page,"sources","home");
@@ -488,7 +517,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(handed).toContainText("Imported");
     await expect(handed).not.toContainText("Not read yet");
     await page.getByText("Use a connector in Claude Code or Codex").click();
-    const prompt = page.getByLabel("Copy this request to your agent");
+    const prompt = page.getByLabel("Paste this in the chat you already have open");
     await expect(prompt).toHaveValue(/last 7 days/);
     await prompt.focus();
     expect(await prompt.evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart)).toBe((await prompt.inputValue()).length);
@@ -1701,7 +1730,7 @@ test("a reply estimate that cannot change the lead asks for nothing, and a conve
     page.on("request",request=>{if(request.method()==="POST") writes.push(new URL(request.url()).pathname);});
     await page.goto(new URL("/sources?need=conversation",page.url()).href);
     await checkAgentLinks(page,/one comparable conversation.*Gmail, Outlook or Slack.*before reading/i);
-    await expect(page.getByLabel("Copy this request to your agent")).not.toHaveValue(/Maya|river survey/i);
+    await expect(page.getByLabel("Paste this in the chat you already have open")).not.toHaveValue(/Maya|river survey/i);
     await expect(page.getByLabel("Import frequency")).toHaveValue("import");
     expect(writes).toEqual([]);
   });
@@ -1718,7 +1747,7 @@ test("an assumed duration asks for a dated measurement", async ({page}) => {
     await expect(why).not.toContainText("Gmail");
     await why.getByRole("link",{name:"Check a measurement"}).click();
     await checkAgentLinks(page,/measurement.*units.*before reading/i);
-    await expect(page.getByLabel("Copy this request to your agent")).not.toHaveValue(/Cedar Ridge/i);
+    await expect(page.getByLabel("Paste this in the chat you already have open")).not.toHaveValue(/Cedar Ridge/i);
   });
 });
 
@@ -1836,7 +1865,7 @@ test("slash commands navigate locally and never intercept a draft or run a shell
     await input.fill("/agent");
     await input.press("Enter");
     await checkAgentLinks(page,/first decision.*Ask before importing/);
-    await expect(page.getByLabel("Copy this request to your agent")).not.toHaveValue(/Maya/);
+    expect(await agentRequest(page)).not.toMatch(/Maya/);
     await expect(dialog).toBeInViewport();
     expect(writes).toEqual([]);
   });
@@ -1851,12 +1880,12 @@ test("one start offers a scoped conversation or sample without reading a connect
     await page.getByRole("link",{name:label,exact:true}).click({timeout:3000});
     await expect(page.getByLabel("Source type")).toHaveValue(kind);
     await checkAgentLinks(page,/one conversation.*last 7 days/i);
-    await expect(page.getByLabel("Copy this request to your agent")).toHaveValue(new RegExp(label));
+    await expect(page.getByLabel("Paste this in the chat you already have open")).toHaveValue(new RegExp(label));
     await page.goBack();
   }
   await page.getByRole("button",{name:"Try a sample"}).click();
   await checkAgentLinks(page,/demo.*invented.*separate/i);
-  await expect(page.getByLabel("Copy this request to your agent")).not.toHaveValue(/@example|name=|token=/);
+  await expect(page.getByLabel("Paste this in the chat you already have open")).not.toHaveValue(/@example|name=|token=/);
   expect(writes).toEqual([]);
 });
 
