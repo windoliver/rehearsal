@@ -30,16 +30,17 @@ Use these steps when someone asks you to install Rehearsal for them.
    ~/.local/bin/rehearsal --version
    ```
 
-3. Start it and open the browser. `rehearsal up` prints a private sign-in link, so pass the link straight to the browser and never print it. On Linux, use `xdg-open` instead of `open`.
+3. Start it and open the browser. `--open` hands the private sign-in link to the browser and never prints it.
 
    ```sh
-   open "$(~/.local/bin/rehearsal up | sed -n 's/^Open the screens: //p')"
+   ~/.local/bin/rehearsal up --open
    ```
 
 4. Check the server with `~/.local/bin/rehearsal status`.
-5. Tell the person two things. Their data is in `~/Rehearsal`. They should run `~/.local/bin/rehearsal up` once in their own terminal, because it shows their recovery phrase once. Don't run it in a terminal you can read.
+5. Tell the person two things. Their data is in `~/Rehearsal`, or in `~/.rehearsal` when `~/Rehearsal` is a git checkout. Today shows their recovery phrase once: they write it down and press **I wrote it down**. Don't read the phrase from the page or ask for it.
+6. Go on to their first decision in this chat. With the [plugin](../integrations/README.md#the-plugin-and-the-codex-skills), that is `/rehearsal:start` in Claude Code or `$rehearsal-start` in Codex. It asks one question at a time, says which of your connectors it can read, and compares two choices in the chat. Reading a source and saving a person each wait for the person's own yes, which the app asks for in your prompt.
 
-Stop there. Importing a source, starting at login and deleting data each need their own request.
+Starting at login and deleting data each need their own request.
 
 ## Start
 
@@ -49,12 +50,13 @@ rehearsal up
 
 Open the link after **Open the screens** in your browser. It signs you in, so keep it out of chats and logs. Closing the tab leaves the server running.
 
-- **Save the recovery phrase.** The first `rehearsal up` shows 24 words, once. If the key is lost from your system keychain, only those words open your data again.
-- **Your data is in `~/Rehearsal`.** Set `REHEARSAL_HOME` to use another folder. Do that if you cloned this repository to `~/Rehearsal` or, on macOS, `~/rehearsal`.
+- **Save the recovery phrase.** The first `rehearsal up` in a terminal shows 24 words, once. If an agent started the app, Today shows them instead, until you press **I wrote it down**. If the key is lost from your system keychain, only those words open your data again.
+- **Your data is in `~/Rehearsal`.** Set `REHEARSAL_HOME` to use another folder. If `~/Rehearsal` is a clone of this repository (on macOS, also `~/rehearsal`), the app uses `~/.rehearsal` instead.
 - **On Linux without a system keychain**, [choose a key folder](getting-started.md#linux-without-a-system-keychain) before the first start.
 
 | Command | What it does |
 |---|---|
+| `rehearsal up --open` | Starts the server and opens it in your browser, without printing the sign-in link |
 | `rehearsal status` | Shows whether the server is running |
 | `rehearsal down` | Stops the server and keeps your data |
 | `rehearsal service install` | Starts the server when you log in, and prints how to undo it |

@@ -159,6 +159,9 @@ fi
 if [[ $data != /* ]]; then data="$PWD/$data"; fi
 # Only the local browser gets the sign-in link. Keep it out of agent transcripts.
 output=$("$bin" --data "$data" up)
+# Only a personal folder keeps its recovery phrase: Today shows it until you write it
+# down. A temporary example's key goes with its folder. `up` may have just made it.
+if [[ $# -ne 0 ]]; then rm -f -- "$data/key.unshown"; fi
 link=${output##*Open the screens: }
 if [[ $screen == Ledger || $screen == World ]]; then
   host=${link%%\?*}
@@ -171,7 +174,7 @@ fi
 trap - EXIT
 printf 'Data folder: %s\nStop with: %q --data %q down\n' "$data" "$bin" "$data"
 if [[ $# -eq 0 ]]; then
-  printf 'To see a pending recovery phrase once, run in your own private terminal: '
+  printf 'Today shows a pending recovery phrase once. To see it in your own private terminal instead, run: '
   if [[ -n ${REHEARSAL_KEYCHAIN:-} ]]; then
     printf 'REHEARSAL_KEYCHAIN=%q ' "$(cd "$REHEARSAL_KEYCHAIN" && pwd)"
   fi

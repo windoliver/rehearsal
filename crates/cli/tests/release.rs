@@ -329,3 +329,37 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+/// First run in one chat, sentence 7: on macOS `~/Rehearsal` is the same folder as a
+/// checkout cloned to `~/rehearsal`. With no `--data` and no `$REHEARSAL_HOME`, the
+/// binary keeps its data out of a checkout and uses `~/.rehearsal`, as `./start` does.
+#[test]
+fn the_default_folder_is_never_a_checkout() {
+    let home = scratch("default-folder");
+    let down = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+            .arg("down")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("REHEARSAL_KEYCHAIN", home.join("keychain"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let says = |folder: &str| {
+        format!(
+            "No server is running for {}.\n",
+            home.join(folder).display()
+        )
+    };
+    assert_eq!(down(), says("Rehearsal"), "an empty home uses ~/Rehearsal");
+    fs::create_dir_all(home.join("Rehearsal/.git")).unwrap();
+    assert_eq!(down(), says(".rehearsal"), "a checkout there is left alone");
+    // A worktree's `.git` is a file.
+    fs::remove_dir_all(home.join("Rehearsal/.git")).unwrap();
+    fs::write(home.join("Rehearsal/.git"), "gitdir: elsewhere\n").unwrap();
+    assert_eq!(down(), says(".rehearsal"), "a worktree there is left alone");
+}

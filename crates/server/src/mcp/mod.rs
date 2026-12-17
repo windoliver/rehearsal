@@ -11,7 +11,7 @@ use axum::{
 };
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
-use std::{io, path::PathBuf, time::Duration};
+use std::{cell::Cell, io, path::PathBuf, time::Duration};
 
 pub fn routes<V: Wire + 'static>() -> RouteModule {
     RouteModule {
@@ -149,7 +149,15 @@ pub struct Door {
     root: PathBuf,
     http: Client,
     only: Option<String>,
+    /// Whether the client said it can ask the person a question (MCP elicitation).
+    can_ask: Cell<bool>,
+    asked: Cell<u64>,
 }
+
+/// Sends one request to the client, here an `elicitation/create`, and returns the
+/// client's response to it. The person answers in the client's own prompt, so the answer
+/// never passes through the agent's tool arguments.
+pub type Ask<'a> = dyn FnMut(&Value) -> Result<Value, String> + 'a;
 fn error(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
@@ -165,9 +173,12 @@ impl Door {
             root: root.into(),
             http,
             only,
+            can_ask: Cell::new(false),
+            asked: Cell::new(0),
         })
     }
-    pub fn request(&self, line: &[u8]) -> Option<Value> {
+    /// One message from the client. `ask` reaches the client while a tool runs.
+    pub fn request(&self, line: &[u8], ask: &mut Ask) -> Option<Value> {
         let Ok(q) = serde_json::from_slice::<Value>(line) else {
             return Some(error(&Value::Null, -32700, "Parse error"));
         };
@@ -179,6 +190,8 @@ impl Door {
         let params = &q["params"];
         let result = match q["method"].as_str()? {
             "initialize" => {
+                self.can_ask
+                    .set(params["capabilities"]["elicitation"].is_object());
                 json!({"protocolVersion":match params["protocolVersion"].as_str(){Some("2025-11-25")=>"2025-11-25",Some("2025-03-26")=>"2025-03-26",_=>"2025-06-18"},
                 "capabilities":{"tools":{}},"serverInfo":{"name":"rehearsal","version":env!("CARGO_PKG_VERSION")}})
             }
@@ -190,7 +203,7 @@ impl Door {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                match self.call(name, args) {
+                match self.call(name, args, ask) {
                     Ok(value) => {
                         // Only one projection. The local-only case must not
                         // include even a mode, draft, sample count or reason.
@@ -247,5 +260,24 @@ impl Door {
                 .into());
         }
         Ok(data)
+    }
+    /// Ask the person one yes-or-no question in the client's own prompt. Only an accepted
+    /// form with the box ticked is a yes; a decline, a cancel or an unticked box is a no.
+    /// `Err(typed)` when the client cannot ask: `typed` names what the person can type.
+    fn person_says_yes(&self, ask: &mut Ask, message: &str, typed: &str) -> Result<bool, String> {
+        if !self.can_ask.get() {
+            return Err(format!(
+                "This chat cannot ask you directly, so nothing was changed. To do it yourself, type:\n{typed}"
+            ));
+        }
+        self.asked.set(self.asked.get() + 1);
+        let question = json!({"jsonrpc":"2.0","id":format!("rehearsal-ask-{}", self.asked.get()),
+            "method":"elicitation/create","params":{"mode":"form","message":message,
+            "requestedSchema":{"type":"object","properties":{"yes":{"type":"boolean",
+                "title":"Yes","description":"Tick to agree, then accept.","default":false}},
+            "required":["yes"]}}});
+        let answer = ask(&question)?;
+        let result = &answer["result"];
+        Ok(result["action"] == "accept" && result["content"]["yes"] == true)
     }
 }

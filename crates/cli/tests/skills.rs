@@ -9,7 +9,9 @@
 //!   read from docs/design.html (done when 3); recommend, simulate and rehearse add the
 //!   sync row's tools, as they sync first (sentence 13);
 //! - no tool an agent can reach erases, installs a pack, allows code or changes a
-//!   setting, and no skill may run any command but `rehearsal up` (done when 4);
+//!   setting, and no skill may run any command but `rehearsal up` (done when 4). The one
+//!   exception is `allow_source`, for the first run in one chat: it changes scope only on
+//!   the person's own yes, which `first_run.rs` checks;
 //! - the Codex skills say the same steps as the Claude Code ones.
 //!
 //! And the checkout's own skill names every guided example the launcher plays (issue 265),
@@ -26,7 +28,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-const VERBS: [&str; 7] = [
+const VERBS: [&str; 8] = [
+    "start",
     "recommend",
     "simulate",
     "rehearse",
@@ -37,6 +40,8 @@ const VERBS: [&str; 7] = [
 ];
 /// The skills that begin with a sync when the last one is over 30 minutes old.
 const SYNC_FIRST: [&str; 3] = ["recommend", "simulate", "rehearse"];
+/// The skills that start the server themselves: `start` opens the page with `up --open`.
+const STARTS_UP: [&str; 2] = ["sync", "start"];
 const PREFIX: &str = "mcp__plugin_rehearsal_rehearsal__";
 /// The one command a skill may run: starting the server.
 const UP: &str = "Bash(rehearsal up *)";
@@ -229,14 +234,14 @@ fn table() -> Vec<(String, BTreeSet<String>)> {
 fn each_skill_may_call_only_the_tools_section_11_gives_it() {
     let rows = table();
     let verbs: Vec<&str> = rows.iter().map(|(v, _)| v.as_str()).collect();
-    assert_eq!(verbs, VERBS, "the table names the seven commands");
+    assert_eq!(verbs, VERBS, "the table names the eight commands");
     let sync = rows.iter().find(|(v, _)| v == "sync").unwrap().1.clone();
     for (verb, tools) in &rows {
         let mut want: BTreeSet<String> = tools.iter().map(|t| format!("{PREFIX}{t}")).collect();
         if SYNC_FIRST.contains(&verb.as_str()) {
             want.extend(sync.iter().map(|t| format!("{PREFIX}{t}")));
         }
-        if verb == "sync" || SYNC_FIRST.contains(&verb.as_str()) {
+        if STARTS_UP.contains(&verb.as_str()) || SYNC_FIRST.contains(&verb.as_str()) {
             want.insert(UP.into());
         }
         let path = integrations().join(format!("claude/skills/{verb}/SKILL.md"));
@@ -299,8 +304,11 @@ fn no_skill_can_erase_install_a_pack_allow_code_or_change_a_setting() {
     let _ = fs::remove_dir_all(&root);
     let offered = mcp_tools(&root);
     assert!(offered.contains(&"get_scope".to_owned()), "{offered:?}");
-    // No tool an agent can reach does what only you may do.
-    for name in &offered {
+    // No tool an agent can reach does what only you may do, but one. First run in one chat,
+    // sentence 4: `allow_source` adds one source and one person or channel, and only on the
+    // person's own yes, which the server asks for in the client's prompt (first_run.rs).
+    assert!(offered.contains(&"allow_source".to_owned()), "{offered:?}");
+    for name in offered.iter().filter(|name| *name != "allow_source") {
         for word in [
             "forget",
             "purge",
@@ -543,4 +551,44 @@ fn the_checkout_skill_reads_the_list_asks_once_and_reports_each_entry() {
         "{suggest}"
     );
     assert!(!body.contains("Recompare when requested"));
+}
+
+/// The lines of `text` under the heading `head`, up to the next heading of that level.
+fn section<'a>(text: &'a str, head: &str) -> &'a str {
+    let at = text
+        .find(&format!("\n{head}\n"))
+        .unwrap_or_else(|| panic!("no section {head}"));
+    let body = &text[at + head.len() + 2..];
+    let level = head.split(' ').next().unwrap();
+    let end = body
+        .find(&format!("\n{level} "))
+        .unwrap_or(body.len());
+    &body[..end]
+}
+
+/// First run in one chat, sentence 8: an agent that installs the app goes on to the first
+/// decision in the same chat, opens the page without seeing the sign-in link and leaves
+/// the recovery phrase to the page; the checkout's skill starts the same way.
+#[test]
+fn the_first_run_stays_in_the_chat() {
+    let guide = fs::read_to_string(repo().join("docs/install.md")).unwrap();
+    let agents = section(&guide, "## For agents");
+    for words in ["rehearsal up --open", "/rehearsal:start", "$rehearsal-start", "I wrote it down"] {
+        assert!(agents.contains(words), "the agent steps lack {words}:\n{agents}");
+    }
+    for words in ["Stop there", "Open the screens"] {
+        assert!(!agents.contains(words), "the agent steps say {words}:\n{agents}");
+    }
+    let (_, body) = skill(&integrations().join("skills/rehearsal/SKILL.md")).unwrap();
+    let start = section(&body, "## Start with one command");
+    for words in [
+        "one question at a time",
+        "Gmail, Outlook, Slack",
+        "calendar",
+        "missing",
+        "in this chat",
+    ] {
+        assert!(start.contains(words), "the start steps lack {words}:\n{start}");
+    }
+    assert!(!start.contains("Show **World** for review"), "{start}");
 }

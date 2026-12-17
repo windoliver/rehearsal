@@ -10,7 +10,8 @@ use schedule::{Duplicate, unique};
 /// What a command is given.
 #[derive(Clone, Debug)]
 pub struct Context {
-    /// The data folder: `--data`, else `$REHEARSAL_HOME`, else `~/Rehearsal`.
+    /// The data folder: `--data`, else `$REHEARSAL_HOME`, else `~/Rehearsal` (`~/.rehearsal`
+    /// when that is a git checkout).
     pub data: PathBuf,
     /// The binary's version.
     pub version: &'static str,

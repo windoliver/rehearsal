@@ -5,7 +5,7 @@
 //!
 //! The key is shown once, as a recovery phrase of 24 words, when it is made. A key made
 //! with no terminal to show it on (an agent started the server) waits, and the first
-//! `rehearsal up` in a terminal shows it. A folder whose key is not in the keychain is
+//! `rehearsal up` in a terminal shows it, or Today does until you say you wrote it down. A folder whose key is not in the keychain is
 //! never given a new one over its data: it opens again only with its phrase.
 
 use std::fmt;
@@ -203,15 +203,28 @@ pub fn phrase_waiting(root: &Path) -> bool {
 /// The phrase of a key made with no terminal to show it on, once: after this, it is not
 /// shown again.
 pub fn take_waiting_phrase(root: &Path) -> Result<Option<Zeroizing<String>>, String> {
+    let shown = waiting_phrase(root)?;
+    if shown.is_some() {
+        phrase_written(root)?;
+    }
+    Ok(shown)
+}
+
+/// The phrase that waits to be shown, left waiting: Today shows it until you say you wrote
+/// it down ([`phrase_written`]), so a reload does not lose it.
+pub fn waiting_phrase(root: &Path) -> Result<Option<Zeroizing<String>>, String> {
     if !phrase_waiting(root) {
         return Ok(None);
     }
-    let Some(k) = key::find(root)? else {
-        return Ok(None);
-    };
-    let shown = phrase(&k);
-    fs::remove_file(root.join(UNSHOWN)).map_err(|e| e.to_string())?;
-    Ok(Some(shown))
+    Ok(key::find(root)?.map(|k| phrase(&k)))
+}
+
+/// You wrote the phrase down: neither the page nor `rehearsal up` shows it again.
+pub fn phrase_written(root: &Path) -> Result<(), String> {
+    match fs::remove_file(root.join(UNSHOWN)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 /// Whether the folder holds encrypted data whose key is not to be found: it opens again

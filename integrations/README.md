@@ -57,7 +57,7 @@ To run a new comparison in the Maya demo, use the confirmed ID and two choice te
 
 ## Open your agent from the browser
 
-Choose [Start with an agent](../docs/tour.html#start) in the local tour, **Start with an agent** on an empty Today screen, or **Use a connector in Claude Code or Codex** under Sources. The buttons use [Claude Code deep links](https://code.claude.com/docs/en/deep-links) and [Codex desktop links](https://learn.chatgpt.com/docs/reference/commands#deep-links). They pass only the public repository identifier and the displayed request. Check the selected checkout and send the draft yourself.
+Choose [Start with an agent](../docs/tour.html#start) in the local tour, **Start with an agent** on an empty Today screen, or **Use a connector in Claude Code or Codex** under Sources. In the app, each starts with a line to paste into the chat you already have open: `/rehearsal:start` for a first decision (`$rehearsal-start` in Codex), or the request itself. Below it, the buttons open a new chat with the whole request, through [Claude Code deep links](https://code.claude.com/docs/en/deep-links) and [Codex desktop links](https://learn.chatgpt.com/docs/reference/commands#deep-links). They pass only the public repository identifier and the displayed request. Check the selected checkout and send the draft yourself.
 
 If the browser blocks the link or your agent opens in the wrong folder, open the checkout in your agent and paste the request. You can also complete intake directly with **Today → Add a person**.
 
@@ -181,11 +181,13 @@ Choose **Sources → Use a connector in Claude Code or Codex → Keep updated**.
 
 Thin launchers for the local server, for use outside this checkout (design §06, §11).
 
-Seven commands, one per job: recommend, simulate, rehearse, context, sync, add and ledger. Each runs only when you type it: every skill sets `disable-model-invocation: true`, and each Codex skill sets `allow_implicit_invocation: false` in `agents/openai.yaml`. No skill can erase, install a pack, allow code or change a setting; those are commands you type in a terminal.
+Eight commands, one per job: start, recommend, simulate, rehearse, context, sync, add and ledger. Each runs only when you type it: every skill sets `disable-model-invocation: true`, and each Codex skill sets `allow_implicit_invocation: false` in `agents/openai.yaml`. No skill can erase, install a pack or allow code; those are commands you type in a terminal. Settings are too, with one exception: `start` can add the first source, for one person or channel, and save the first person, and each waits for your own yes in your agent's prompt, which the server asks for itself.
+
+`start` is the first run, all in the chat: it opens the app with `rehearsal up --open`, says which of your agent's connectors it can read and which common ones are missing, asks one question at a time, shows what it would save, and compares two choices for your first decision.
 
 ### Claude Code
 
-`claude/` is the plugin. `bin/rehearsal` fetches the release archive for this machine on first use, checks it against the hash pinned in `release.pins`, and runs it; `.mcp.json` starts `rehearsal mcp` through it. Commands: `/recommend`, `/simulate`, `/rehearse`, `/rehearsal:context`, `/sync`, `/add`, `/ledger`.
+`claude/` is the plugin. `bin/rehearsal` fetches the release archive for this machine on first use, checks it against the hash pinned in `release.pins`, and runs it; `.mcp.json` starts `rehearsal mcp` through it. Commands: `/rehearsal:start`, `/recommend`, `/simulate`, `/rehearse`, `/rehearsal:context`, `/sync`, `/add`, `/ledger`.
 
 ```bash
 claude --plugin-dir integrations/claude
@@ -193,7 +195,7 @@ claude --plugin-dir integrations/claude
 
 ### Codex
 
-[Install the `rehearsal` binary](../docs/install.md) on your PATH, copy or link the seven folders in `codex/skills/` into `~/.agents/skills/`, and add the server to `~/.codex/config.toml`:
+[Install the `rehearsal` binary](../docs/install.md) on your PATH, copy or link the eight folders in `codex/skills/` into `~/.agents/skills/`, and add the server to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.rehearsal]

@@ -20,7 +20,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "up",
-                about: "Start the server for this data folder, or print the URL of the one running",
+                about: "Start the server for this data folder, or print the URL of the one running; --open opens it in your browser",
                 hidden: false,
                 run: up,
             },
@@ -59,10 +59,14 @@ const READY_WAIT: Duration = Duration::from_secs(60);
 /// Several at once leave one server: only the process that takes the folder lock serves,
 /// and the others print its URL.
 fn up(ctx: &Context, args: &[String]) -> ExitCode {
-    if !args.is_empty() {
-        eprintln!("usage: rehearsal up");
-        return ExitCode::from(2);
-    }
+    let open = match args {
+        [] => false,
+        [flag] if flag == "--open" => true,
+        _ => {
+            eprintln!("usage: rehearsal up [--open]");
+            return ExitCode::from(2);
+        }
+    };
     let root = &ctx.data;
     // Package 6.3: a folder whose key is gone opens again with its recovery phrase.
     if folder::lock_is_free(root)
@@ -76,7 +80,7 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
     loop {
         if let Some(file) = client::running_server(root) {
             println!("Rehearsal is running at {}", file.url);
-            screens_link(&file);
+            screens_link(&file, open);
             show_phrase(root);
             return ExitCode::SUCCESS;
         }
@@ -85,7 +89,7 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
                 Launch::Ready(url) => {
                     println!("Rehearsal is running at {url}");
                     if let Some(file) = folder::read_server_file(root) {
-                        screens_link(&file);
+                        screens_link(&file, open);
                     }
                     show_phrase(root);
                     return ExitCode::SUCCESS;
@@ -168,8 +172,31 @@ fn restore_key(root: &std::path::Path) -> Result<(), String> {
 /// The link that opens the screens in a browser (package 2.4): it carries the token once,
 /// and the server swaps it for a cookie and sends the browser on to `/`, the first screen
 /// that works: Today once the server fills it, Sources until then (issue 54).
-fn screens_link(file: &server::ServerFile) {
-    println!("Open the screens: {}?token={}", file.url, file.token);
+///
+/// With `--open` the link goes to the browser and is never printed, so an agent that starts
+/// the server never sees the token (first run in one chat, sentence 1).
+fn screens_link(file: &server::ServerFile, open: bool) {
+    let link = format!("{}?token={}", file.url, file.token);
+    if !open {
+        println!("Open the screens: {link}");
+        return;
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let opened = Process::new(opener)
+        .arg(&link)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if opened.is_ok_and(|s| s.success()) {
+        println!("Opened the screens in your browser.");
+    } else {
+        println!("No browser opened. Run `rehearsal up` in your own terminal for the link.");
+    }
 }
 
 enum Launch {

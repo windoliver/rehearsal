@@ -1,18 +1,18 @@
 import { test, expect } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { checkAgentLinks } from "./agentLinks";
+import { checkNewChatLinks } from "./agentLinks";
 
 test("the offline tour offers a reviewable setup request for either agent", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const file = pathToFileURL(join(import.meta.dirname, "../../docs/tour.html")).href;
   await page.goto(file + "?token=never-forward-this");
   await page.getByRole("link", { name: "Start with an agent" }).click({ timeout: 2500 });
-  await checkAgentLinks(page, /Set up Rehearsal.*Ask before importing anything/);
+  await checkNewChatLinks(page, /Set up Rehearsal.*Ask before importing anything/);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.reload();
-  await checkAgentLinks(page, /compare my first decision/);
+  await checkNewChatLinks(page, /compare my first decision/);
   const card = page.getByRole("link", { name: "Enlarge Maya’s example card" }).locator("img");
   await expect.poll(() => card.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
 });
@@ -129,7 +129,7 @@ test("each story gives one agent request and a result, with sample data only", a
   ] as const) {
     await page.locator('nav[aria-label="Stories"] a[href="#' + id + '"]').click();
     await page.getByText("Try this story with an agent", { exact: true }).click({ timeout: 2000 });
-    await checkAgentLinks(page, goal);
+    await checkNewChatLinks(page, goal);
     await expect(page.getByLabel("Copy this request to your agent")).toHaveValue(/invented data/);
     await page.getByRole("navigation", { name: "Steps" }).getByRole("link").last().click();
     await expect(page.getByRole("region", { name: "Result" })).toContainText(result);

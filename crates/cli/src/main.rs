@@ -1,8 +1,9 @@
 //! `rehearsal [--data <folder>] <command> [arguments]`
 //!
-//! The data folder is `--data`, else `$REHEARSAL_HOME`, else `~/Rehearsal`. Every command
-//! comes from the command registry ([`cli::modules::commands`]); two modules that register
-//! the same name stop the binary at start, and the message names both.
+//! The data folder is `--data`, else `$REHEARSAL_HOME`, else `~/Rehearsal` (`~/.rehearsal`
+//! when that is a git checkout). Every command comes from the command registry
+//! ([`cli::modules::commands`]); two modules that register the same name stop the binary
+//! at start, and the message names both.
 
 #![forbid(unsafe_code)]
 
@@ -95,15 +96,22 @@ fn default_folder() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("REHEARSAL_HOME") {
         return Some(PathBuf::from(home));
     }
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join("Rehearsal"))
+    let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?);
+    // On macOS `~/Rehearsal` is also a checkout cloned to `~/rehearsal`. Keep data out of
+    // a checkout, as `./start` does.
+    let folder = home.join("Rehearsal");
+    Some(if folder.join(".git").exists() {
+        home.join(".rehearsal")
+    } else {
+        folder
+    })
 }
 
 fn help(commands: &Commands) -> String {
     let mut out = String::from(
         "usage: rehearsal [--data <folder>] <command> [arguments]\n\n\
          Prefix a command with / if you like, e.g. rehearsal /context maya.\n\
-         The data folder is --data, else $REHEARSAL_HOME, else ~/Rehearsal.\n\nCommands:\n",
+         The data folder is --data, else $REHEARSAL_HOME, else ~/Rehearsal\n(~/.rehearsal when that is a git checkout).\n\nCommands:\n",
     );
     let width = commands.listed().map(|c| c.name.len()).max().unwrap_or(0);
     for command in commands.listed() {
