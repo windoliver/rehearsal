@@ -3,7 +3,7 @@
 //! of records in ([`records`]: `sync`, `add`, `ingest --stdin`, `scope`), and the
 //! Ledger in the terminal ([`ledger`]), choices played forward ([`simulate`]), action
 //! items in the terminal ([`items`]), the check-in questions ([`answer`]), and a draft
-//! status note of the week for someone else ([`note`]).
+//! status note of the week for someone else ([`note`]). `update` installs a newer release.
 
 #![forbid(unsafe_code)]
 
@@ -29,5 +29,6 @@ pub mod service;
 mod session;
 pub mod shell;
 pub mod simulate;
+mod update;
 mod voice;
 mod watch;

@@ -32,6 +32,30 @@ fn down_stops_the_server_over_its_own_port_and_the_lock_is_freed() {
     assert_eq!(server::down(&root).unwrap(), Down::NotRunning);
 }
 
+/// `up` stops the older server it saw. When another `up` has already replaced that one, the
+/// server that runs now is left alone.
+#[test]
+fn stopping_one_server_leaves_the_one_that_replaced_it_running() {
+    let root = folder("replaced");
+    let first = start(options(&root, &clock()));
+    let seen = folder::read_server_file(&root).unwrap();
+    server::stop(&root, &seen).unwrap();
+    assert!(!first.is_running());
+
+    let second = start(options(&root, &clock()));
+    assert!(
+        server::stop(&root, &seen).is_err(),
+        "nothing answered for it"
+    );
+    assert!(second.is_running());
+    assert_eq!(
+        server::down(&root).unwrap(),
+        Down::Stopped {
+            url: second.info().url.clone()
+        }
+    );
+}
+
 #[test]
 fn down_against_a_stale_server_json_deletes_the_file_and_contacts_nothing() {
     let root = folder("stale");
@@ -44,6 +68,8 @@ fn down_against_a_stale_server_json_deletes_the_file_and_contacts_nothing() {
         url: format!("http://127.0.0.1:{port}/"),
         token: "ab".repeat(32),
         version: VERSION.into(),
+        build: None,
+        schema: None,
     };
     fs::write(
         root.join(folder::SERVER_FILE),

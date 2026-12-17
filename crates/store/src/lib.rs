@@ -221,7 +221,8 @@ impl Db {
 
     /// Open the data folder at `root`. Before anything is written, it refuses data newer
     /// than this binary and a database that fails the integrity check. Then it applies
-    /// the migrations the database lacks and makes any missing folder.
+    /// the migrations the database lacks, once a copy from before them is in
+    /// `snapshots/`, and makes any missing folder.
     pub fn open(root: &Path) -> Result<Db, OpenError> {
         let path = root.join(folder::DB_FILE);
         let db = Self::checked(root, &path, false)?;
@@ -273,6 +274,17 @@ impl Db {
             return Err(OpenError::Corrupt(problems));
         }
         if !read_only {
+            // An older version refuses the folder once it is migrated. A file with no
+            // migration yet holds nothing to keep.
+            if found > 0 && found < SCHEMA_VERSION {
+                snapshot::before_update(&conn, root).map_err(|e| {
+                    OpenError::Io(format!(
+                        "this version changes how the data is kept, and a copy from before \
+                         the change could not be made: {}; nothing was changed",
+                        e.0
+                    ))
+                })?;
+            }
             configure(&conn).map_err(sqlite_open)?;
             migrate::up(&mut conn).map_err(sqlite_open)?;
         }

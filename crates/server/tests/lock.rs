@@ -36,18 +36,19 @@ fn a_second_server_on_the_same_folder_finds_the_lock_held_until_the_first_is_gon
 }
 
 #[test]
-fn server_json_names_the_port_url_token_and_version_and_only_you_can_read_it() {
+fn server_json_names_the_port_url_token_and_copy_and_only_you_can_read_it() {
     let root = folder("server-json");
     let running = start(options(&root, &clock()));
     let path = root.join(folder::SERVER_FILE);
     let on_disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let keys: Vec<_> = on_disk.as_object().unwrap().keys().cloned().collect();
-    assert_eq!(keys, ["port", "token", "url", "version"]);
+    assert_eq!(keys, ["port", "schema", "token", "url", "version"]);
 
     let file: ServerFile = serde_json::from_value(on_disk).unwrap();
     assert_eq!(&file, running.info());
     assert_eq!(file.url, format!("http://127.0.0.1:{}/", file.port));
     assert_eq!(file.version, VERSION);
+    assert_eq!(file.schema, Some(store::SCHEMA_VERSION));
     assert_eq!(file.token.len(), 64, "32 random bytes, in hex");
     assert!(file.token.bytes().all(|b| b.is_ascii_hexdigit()));
 
@@ -64,8 +65,11 @@ fn server_json_names_the_port_url_token_and_version_and_only_you_can_read_it() {
     assert_eq!(get(&file, "/health").0, 200);
     running.stop();
     assert!(!path.exists(), "a server that stops removes its file");
-    let again = start(options(&root, &clock()));
+    // A program that knows the commit it was built from names it.
+    let again = start(options(&root, &clock()).build(Some("200-bbb")));
     assert_ne!(again.info().token, file.token);
+    let file = folder::read_server_file(&root).unwrap();
+    assert_eq!(file.build.as_deref(), Some("200-bbb"));
     again.stop();
 }
 

@@ -12,6 +12,7 @@ use server::settings::{self, SetError};
 use server::{Bind, Down, Options, Status, client, folder, status};
 
 use crate::modules;
+use crate::update::{self, Theirs};
 
 /// The server shell's command module.
 pub fn module() -> CommandModule {
@@ -20,7 +21,7 @@ pub fn module() -> CommandModule {
         commands: vec![
             Command {
                 name: "up",
-                about: "Start the server for this data folder, or print the URL of the one running; --open opens it in your browser",
+                about: "Start the server for this data folder, or print the URL of the one running; --open opens it in your browser. Replaces an older copy's server",
                 hidden: false,
                 run: up,
             },
@@ -58,6 +59,14 @@ const READY_WAIT: Duration = Duration::from_secs(60);
 /// `rehearsal up`: reuse the server that answers for this folder, or start one, detached.
 /// Several at once leave one server: only the process that takes the folder lock serves,
 /// and the others print its URL.
+///
+/// A server started by an older copy is stopped and replaced, so an update takes effect.
+/// One started by a newer copy is left running: this copy may not be able to open a folder
+/// that it has changed.
+///
+/// When someone reads what it prints, in a terminal or after `--open`, it also says when a
+/// newer release is out. Nobody reads it when another command starts the server, so then it
+/// does not look.
 fn up(ctx: &Context, args: &[String]) -> ExitCode {
     let open = match args {
         [] => false,
@@ -68,6 +77,12 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
         }
     };
     let root = &ctx.data;
+    let release = (open || std::io::stdout().is_terminal()).then(update::look);
+    let news = || {
+        if let Some(line) = release.as_ref().and_then(update::Look::news) {
+            println!("{line}");
+        }
+    };
     // Package 6.3: a folder whose key is gone opens again with its recovery phrase.
     if folder::lock_is_free(root)
         && privacy::keys::is_locked(root)
@@ -79,9 +94,30 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
     let deadline = Instant::now() + READY_WAIT;
     loop {
         if let Some(file) = client::running_server(root) {
+            match update::compare(ctx.version, update::build(), store::SCHEMA_VERSION, &file) {
+                Theirs::Same => {}
+                Theirs::Newer => eprintln!(
+                    "A newer copy ({}) runs this folder, so its server was left running. This \
+                     copy is {}.",
+                    file.version, ctx.version
+                ),
+                Theirs::Older => {
+                    match server::stop(root, &file) {
+                        Ok(()) => eprintln!("Stopped the older server ({}).", file.version),
+                        // Another `up` stopped it first.
+                        Err(_) if !client::healthy(&file) => {}
+                        Err(e) => {
+                            eprintln!("rehearsal up: an older server runs this folder, and {e}");
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                    continue;
+                }
+            }
             println!("Rehearsal is running at {}", file.url);
             screens_link(&file, open);
             show_phrase(root);
+            news();
             return ExitCode::SUCCESS;
         }
         if folder::lock_is_free(root) {
@@ -92,6 +128,7 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
                         screens_link(&file, open);
                     }
                     show_phrase(root);
+                    news();
                     return ExitCode::SUCCESS;
                 }
                 Launch::Held => {}
@@ -281,6 +318,7 @@ fn serve(ctx: &Context, _args: &[String]) -> ExitCode {
         }
     }
     let options = Options::new(&ctx.data, ctx.version)
+        .build(update::build())
         .routes(modules::routes())
         .jobs(modules::jobs());
     let bound = match server::bind(options) {

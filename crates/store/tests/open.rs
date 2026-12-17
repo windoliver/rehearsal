@@ -220,3 +220,72 @@ fn earlier_scores_keep_their_numbers_and_append_only_guard() {
         .unwrap();
     }
 }
+
+/// A folder as a release with the first five migrations left it, with one forecast in it.
+fn folder_at_schema_five(name: &str) -> std::path::PathBuf {
+    let root = scratch(name);
+    fs::create_dir_all(&root).unwrap();
+    let conn = Connection::open(root.join("rehearsal.db")).unwrap();
+    for sql in [
+        include_str!("../src/sql/0001.sql"),
+        include_str!("../src/sql/0002.sql"),
+        include_str!("../src/sql/0003.sql"),
+        include_str!("../src/sql/0004.sql"),
+        include_str!("../src/sql/0005.sql"),
+    ] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.pragma_update(None, "user_version", 5).unwrap();
+    conn.execute(
+        "INSERT INTO forecasts VALUES (1,'kept','s','t','e','shadow',0,'{}','{}','{}',0)",
+        [],
+    )
+    .unwrap();
+    root
+}
+
+fn schema_of(path: &std::path::Path) -> u32 {
+    Connection::open(path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap()
+}
+
+/// An older version cannot open a folder a newer one has changed, so the database is
+/// copied to `snapshots/` as it was, before the first change.
+#[test]
+fn an_upgrade_keeps_a_copy_the_older_version_can_open() {
+    let root = folder_at_schema_five("upgrade-copy");
+    let db = Db::open(&root).unwrap();
+    assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+    let kept = db.snapshots().unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(schema_of(&kept[0]), 5, "the copy is from before the change");
+    let forecast: String = Connection::open(&kept[0])
+        .unwrap()
+        .query_row("SELECT id FROM forecasts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(forecast, "kept");
+
+    // With nothing to change, opening it again copies nothing.
+    drop(db);
+    let db = Db::open(&root).unwrap();
+    assert_eq!(db.snapshots().unwrap(), kept);
+    // A new folder has nothing to keep.
+    assert!(fresh("upgrade-new").snapshots().unwrap().is_empty());
+}
+
+#[test]
+fn an_upgrade_that_cannot_keep_a_copy_changes_nothing() {
+    let root = folder_at_schema_five("upgrade-no-copy");
+    fs::write(root.join("snapshots"), "not a folder").unwrap();
+    let before = fs::read(root.join("rehearsal.db")).unwrap();
+    let Err(refused) = Db::open(&root) else {
+        panic!("it was upgraded with no copy kept");
+    };
+    assert!(
+        refused.to_string().contains("nothing was changed"),
+        "{refused}"
+    );
+    assert_eq!(fs::read(root.join("rehearsal.db")).unwrap(), before);
+}

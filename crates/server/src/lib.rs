@@ -83,7 +83,7 @@ pub mod views;
 pub mod voice_routes;
 pub mod wire;
 
-pub use down::{Down, DownError, down};
+pub use down::{Down, DownError, down, stop};
 #[cfg(feature = "first-wording")]
 pub use down::{FirstWording, down_as_first_worded};
 pub use folder::ServerFile;

@@ -32,6 +32,7 @@ use crate::{guard, token};
 pub struct Options {
     root: PathBuf,
     version: String,
+    build: Option<String>,
     routes: Vec<RouteModule>,
     jobs: Vec<JobModule>,
     clock: Arc<dyn Clock>,
@@ -48,6 +49,7 @@ impl Options {
         Options {
             root: root.to_path_buf(),
             version: version.into(),
+            build: None,
             routes: vec![routes::core_routes()],
             jobs: Vec::new(),
             clock: Arc::new(SystemClock),
@@ -55,6 +57,12 @@ impl Options {
             use_lock: true,
             record_pid: None,
         }
+    }
+
+    /// The commit the program was built from, for [`ServerFile::build`].
+    pub fn build(mut self, build: Option<&str>) -> Options {
+        self.build = build.map(str::to_owned);
+        self
     }
 
     /// Every route module, the shell's own included.
@@ -144,6 +152,7 @@ pub enum Bind {
 pub struct Bound {
     root: PathBuf,
     version: String,
+    build: Option<String>,
     routes: Routes,
     scheduler: Scheduler,
     clock: Arc<dyn Clock>,
@@ -207,6 +216,7 @@ pub fn bind(options: Options) -> Result<Bind, StartError> {
     Ok(Bind::Bound(Box::new(Bound {
         root,
         version: options.version,
+        build: options.build,
         routes,
         scheduler,
         clock: options.clock,
@@ -230,6 +240,8 @@ impl Bound {
             url: format!("http://127.0.0.1:{port}/"),
             token: self.token,
             version: self.version,
+            build: self.build,
+            schema: Some(store::SCHEMA_VERSION),
         };
         let mut json = serde_json::to_value(&info).expect("a server file is JSON");
         if let Some(pid) = self.record_pid {

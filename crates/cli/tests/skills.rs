@@ -442,6 +442,50 @@ fn the_first_run_builds_knowledge_before_it_compares_or_rehearses() {
     );
 }
 
+/// Both first runs look for a newer version before anything else, and the person decides:
+/// the agent asks, and only a yes leads to the command that updates.
+#[test]
+fn the_first_run_offers_an_update_before_anything_else() {
+    let first = |path: &str, upto: &str| {
+        let (_, body) = skill(&integrations().join(path)).unwrap();
+        let (_, from) = body.split_once("\n1. ").expect("numbered steps");
+        let (step, _) = from.split_once(upto).expect("a second step");
+        step.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let in_order = |step: &str, words: &[&str]| {
+        let mut rest = step;
+        for word in words {
+            let Some((_, after)) = rest.split_once(word) else {
+                panic!("`{word}` is missing, or out of order, in: {step}");
+            };
+            rest = after;
+        }
+    };
+    in_order(
+        &first("claude/skills/start/SKILL.md", "\n2. "),
+        &[
+            "`rehearsal up --open`",
+            "newer release is out",
+            "ask whether",
+            "On a yes",
+            "`rehearsal update`",
+            "`--yes`",
+            "On a no",
+        ],
+    );
+    in_order(
+        &first("skills/rehearsal/SKILL.md", "\n2. "),
+        &[
+            "`./start check`",
+            "`git pull`",
+            "ask whether",
+            "On a yes",
+            "On a no",
+            "`./start`",
+        ],
+    );
+}
+
 #[test]
 fn the_plugin_runs_its_server_through_its_launcher() {
     let plugin = integrations().join("claude");

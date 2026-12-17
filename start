@@ -8,6 +8,49 @@ if [[ $# -eq 1 && $1 == tour ]]; then
   "$opener" "$PWD/docs/tour.html" || printf 'Open %s/docs/tour.html in a browser.\n' "$PWD"
   exit 0
 fi
+
+# How far main at origin has moved past this checkout, in one line. It reads origin and
+# moves no branch, here or in another worktree. Only main is compared: a branch is your own
+# work. $1 is how many seconds origin may take. Fails when there is nothing to compare.
+compare_with_main() {
+  local branch fetch ticks behind
+  if [[ ! -e .git ]]; then
+    echo 'This folder is not a git checkout, so there is no main to compare it with.'
+    return 1
+  fi
+  branch=$(git symbolic-ref --quiet --short HEAD) || branch='no branch'
+  if [[ $branch != main ]]; then
+    echo "This checkout is on $branch, not main, so it was left alone."
+    return 1
+  fi
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=5' \
+    git fetch --quiet --no-tags --no-auto-gc --refmap= origin main </dev/null >/dev/null 2>&1 &
+  fetch=$!
+  for ((ticks = $1 * 10; ticks > 0; ticks--)); do
+    kill -0 "$fetch" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill "$fetch" 2>/dev/null || true
+  if ! wait "$fetch" 2>/dev/null; then
+    echo 'main could not be read from origin, so this checkout was not compared with it.'
+    return 1
+  fi
+  behind=$(git rev-list --count HEAD..FETCH_HEAD)
+  if [[ $behind == 0 ]]; then
+    echo 'This checkout is up to date with main.'
+    return 1
+  fi
+  if [[ $behind == 1 ]]; then behind='1 commit'; else behind="$behind commits"; fi
+  if [[ $(git rev-list --count FETCH_HEAD..HEAD) != 0 || -n $(git status --porcelain --untracked-files=no) ]]; then
+    echo "main is $behind ahead of this checkout, which has changes of its own. Update it yourself when you are ready."
+  else
+    echo "main is $behind ahead of this checkout. To update it: git pull --ff-only origin main"
+  fi
+}
+if [[ $# -eq 1 && $1 == check ]]; then
+  compare_with_main 30 || true
+  exit 0
+fi
 # Guided examples use the same live browser scenarios as the recordings.
 # Select by a fixed test title so no argument is interpreted as a command.
 replay=
@@ -38,11 +81,12 @@ if [[ ${1:-} == replay ]]; then
   # The examples need the matching local build, including test fixtures.
   unset REHEARSAL_BIN
 elif [[ $# -gt 0 && ( $# != 1 || $1 != demo && $1 != case && $1 != map && $1 != field && $1 != updates && $1 != calibration ) ]]; then
-  echo 'Usage: ./start [demo|map|case|field|updates|tour|calibration|replay NAME]' >&2
+  echo 'Usage: ./start [check|demo|map|case|field|updates|tour|calibration|replay NAME]' >&2
   exit 2
 fi
 
 bin=${REHEARSAL_BIN:-./target/debug/rehearsal}
+moved=
 if [[ -z ${REHEARSAL_BIN:-} ]]; then
   for tool in node npm cargo; do
     if ! command -v "$tool" >/dev/null; then
@@ -50,6 +94,11 @@ if [[ -z ${REHEARSAL_BIN:-} ]]; then
       exit 1
     fi
   done
+  # Your own folder: say at the end, below the build's output, when main has moved on.
+  if [[ $# -eq 0 ]]; then moved=$(compare_with_main 5) || moved=; fi
+  # The commit this is built from. `up` replaces a server that an older commit started.
+  REHEARSAL_BUILD=$(release/build-id)
+  export REHEARSAL_BUILD
   # Cargo embeds the screens at compile time.
   if [[ -z $replay || ! -x web/node_modules/.bin/playwright || web/package-lock.json -nt web/node_modules/.package-lock.json ]]; then
     npm --prefix web ci --prefer-offline --no-audit --no-fund
@@ -185,3 +234,4 @@ if [[ $link == http://127.0.0.1:*\?token=* ]] && "$opener" "$link" >/dev/null 2>
 else
   printf 'No browser opened. Run this in a private terminal and follow “Open the screens”:\n%q --data %q up\n' "$bin" "$data"
 fi
+if [[ -n $moved ]]; then echo "$moved"; fi

@@ -71,4 +71,7 @@ if [ ! -x "$bin" ]; then
   rm -rf "$tmp"
   trap - EXIT
 fi
+# `rehearsal update` leaves this copy alone: the plugin and the release it pins change together.
+REHEARSAL_PLUGIN_DIR=$(dirname "$here")
+export REHEARSAL_PLUGIN_DIR
 exec "$bin" "$@"

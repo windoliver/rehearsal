@@ -12,7 +12,8 @@ name = "rehearsal"
 path = "src/main.rs"
 
 [dependencies]
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking"] }
+# `up` and `update` read the list of releases over https.
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
 intake = { path = "../intake" }
 anyhow = "1"
 kernel = { path = "../kernel" }

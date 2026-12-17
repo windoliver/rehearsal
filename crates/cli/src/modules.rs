@@ -89,6 +89,8 @@ pub fn commands() -> Vec<CommandModule> {
     vec![
         // 1.4 · server shell: up, down, status, set.
         crate::shell::module(),
+        // Updates: update.
+        crate::update::module(),
         crate::mcp::module(),
         // 2.1 · records in: sync, add, ingest --stdin, scope.
         crate::records::module(),
