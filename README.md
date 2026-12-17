@@ -25,6 +25,6 @@ curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.s
 ~/.local/bin/rehearsal up
 ```
 
-**Want the newest demo features?** The videos show features added after v0.1.0, including **Watch comparison** and Ledger replays. To [build from source](docs/getting-started.md#build-tools), open this repository in Claude Code and send `/rehearsal`, or in Codex and send `$rehearsal`.
+**Want the guided setup?** Connecting your sources and building what the app knows from them needs features added after v0.1.0. So do **Watch comparison** and the Ledger replays in the videos. Until the next release, [build from source](docs/getting-started.md#build-tools): open this repository in Claude Code and send `/rehearsal`, or in Codex and send `$rehearsal`.
 
 [Install guide](docs/install.md) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)
