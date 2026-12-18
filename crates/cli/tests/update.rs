@@ -1,6 +1,6 @@
-//! Updates. `up` replaces the server of an older copy, leaves a newer one running, and
-//! says when a newer release is out. `rehearsal update` installs that release on a yes.
-//! `./start check` says how far `main` has moved past a checkout.
+//! Updates. `up` installs a newer release by itself and hands over to it, replaces the
+//! server of an older copy, and leaves a newer one running. `./start` brings its checkout
+//! up to `main` when that is safe; `./start check` only says how far `main` has moved.
 //!
 //! An installed copy is this build's binary copied out of cargo's folder. A server on
 //! 127.0.0.1 stands in for the repository and the download site, and the newer release in
@@ -52,7 +52,7 @@ impl Home {
         .unwrap();
         let (site, asked) = serve(at.join("site"));
         let home = Home { at, site, asked };
-        home.release("99.0.0");
+        home.release(MINE);
         home
     }
 
@@ -65,7 +65,8 @@ impl Home {
     }
 
     /// Put a release of `version` on the site: an archive with a script in it that says
-    /// its version and writes down how it is run, and the pins that name its hash.
+    /// its version and writes down how it is run, and whether it may look for a release,
+    /// and the pins that name its hash.
     fn release(&self, version: &str) {
         let stage = self.at.join("stage");
         fs::create_dir_all(&stage).unwrap();
@@ -73,8 +74,9 @@ impl Home {
             &stage.join("rehearsal"),
             &format!(
                 "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'rehearsal {version}'; else \
-                 echo \"$*\" >> '{}'; fi\n",
-                self.at.join("ran").display()
+                 echo \"$*\" >> '{}'; echo \"${{REHEARSAL_INSTALL_FROM-unset}}\" >> '{}'; fi\n",
+                self.at.join("ran").display(),
+                self.at.join("from").display()
             ),
         );
         fs::copy(repo().join("LICENSE"), stage.join("LICENSE")).unwrap();
@@ -143,6 +145,12 @@ impl Drop for Home {
             .command(Path::new(env!("CARGO_BIN_EXE_rehearsal")), &["down"])
             .output();
     }
+}
+
+/// What a program says its version is, run with nothing else.
+fn version(exe: &Path) -> String {
+    let out = Command::new(exe).arg("--version").output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 fn script(path: &Path, body: &str) {
@@ -278,40 +286,42 @@ fn up_leaves_the_server_of_a_newer_copy_running() {
 }
 
 #[test]
-fn up_says_when_a_newer_release_is_out_and_sends_nothing_about_you() {
+fn up_looks_for_a_newer_release_and_sends_nothing_about_you() {
     let home = Home::new("look");
-    let up = home.run(&["up", "--open"]);
-    assert!(up.status.success(), "{}", text(&up));
-    let said =
-        format!("Rehearsal 99.0.0 is out, and this is {MINE}. To install it: rehearsal update");
-    assert!(text(&up).contains(&said), "{}", text(&up));
-    // One request, for the list of releases. Nothing in it names the person, the folder
-    // or this copy.
-    let asked = home.asked();
-    assert_eq!(asked.len(), 1, "{asked:?}");
-    assert!(
-        asked[0].starts_with("GET /release.pins HTTP/1.1\r\n"),
-        "{asked:?}"
-    );
-    let mut names: Vec<String> = asked[0]
-        .lines()
-        .skip(1)
-        .filter_map(|l| l.split_once(':'))
-        .map(|(name, _)| name.to_lowercase())
-        .collect();
-    names.sort();
-    assert_eq!(names, ["accept", "host"], "{asked:?}");
-
     // The same release, or an older one, is not worth a word.
     for version in [MINE, "0.0.1"] {
         home.release(version);
         let up = home.run(&["up", "--open"]);
-        assert!(!text(&up).contains("is out"), "{version}: {}", text(&up));
+        assert!(up.status.success(), "{}", text(&up));
+        assert!(
+            !text(&up).contains("Rehearsal 0"),
+            "{version}: {}",
+            text(&up)
+        );
+        assert!(!text(&up).contains("Updated"), "{version}: {}", text(&up));
     }
-    // Nobody reads what a command that starts the server itself prints, so it does not ask.
-    let before = home.asked().len();
+    // One request each time, for the list of releases. Nothing in it names the person, the
+    // folder or this copy.
+    let asked = home.asked();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    for one in &asked {
+        assert!(
+            one.starts_with("GET /release.pins HTTP/1.1\r\n"),
+            "{asked:?}"
+        );
+        let mut names: Vec<String> = one
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(':'))
+            .map(|(name, _)| name.to_lowercase())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["accept", "host"], "{asked:?}");
+    }
+    // A command that starts the server with nobody there does not look, or install.
+    home.release("99.0.0");
     assert!(home.run(&["up"]).status.success());
-    assert_eq!(home.asked().len(), before);
+    assert_eq!(home.asked().len(), 2);
 }
 
 #[test]
@@ -326,7 +336,7 @@ fn up_starts_as_usual_when_the_list_of_releases_cannot_be_read() {
     let up = home.run(&["up", "--open"]);
     assert!(up.status.success(), "{}", text(&up));
     assert!(!text(&up).contains("run this command"), "{}", text(&up));
-    assert!(!text(&up).contains("is out"), "{}", text(&up));
+    assert!(!text(&up).contains("Updated"), "{}", text(&up));
 
     let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = format!("http://{}", closed.local_addr().unwrap());
@@ -337,7 +347,7 @@ fn up_starts_as_usual_when_the_list_of_releases_cannot_be_read() {
         .output()
         .unwrap();
     assert!(up.status.success(), "{}", text(&up));
-    assert!(!text(&up).contains("is out"), "{}", text(&up));
+    assert!(!text(&up).contains("Updated"), "{}", text(&up));
     // Set to nothing, it never looks.
     home.release("99.0.0");
     let before = home.asked().len();
@@ -346,7 +356,7 @@ fn up_starts_as_usual_when_the_list_of_releases_cannot_be_read() {
         .env("REHEARSAL_INSTALL_FROM", "")
         .output()
         .unwrap();
-    assert!(!text(&up).contains("is out"), "{}", text(&up));
+    assert!(!text(&up).contains("Updated"), "{}", text(&up));
     assert_eq!(home.asked().len(), before);
     // `update` was asked to look, so it says that it could not.
     let update = home
@@ -363,48 +373,61 @@ fn up_starts_as_usual_when_the_list_of_releases_cannot_be_read() {
 }
 
 #[test]
-fn update_installs_the_release_only_on_a_yes_and_restarts_the_server() {
+fn up_installs_a_newer_release_by_itself_and_hands_over_to_it() {
     let home = Home::new("update");
-    assert!(home.run(&["up", "--open"]).status.success());
-    let mine = fs::read(home.exe()).unwrap();
-
-    let asked = home.run(&["update"]);
-    assert!(!asked.status.success(), "{}", text(&asked));
+    home.release("99.0.0");
+    let up = home.run(&["up", "--open"]);
+    assert!(up.status.success(), "{}", text(&up));
     assert!(
-        text(&asked)
-            .contains("Nothing was installed. Once the person agrees, run: rehearsal update --yes"),
+        text(&up).contains(&format!("Updated Rehearsal from {MINE} to 99.0.0.")),
         "{}",
-        text(&asked)
+        text(&up)
+    );
+    // The new copy is asked to open the folder, and it is the one that starts the server.
+    assert_eq!(
+        fs::read_to_string(home.at.join("ran")).unwrap(),
+        format!("--data {} up --open\n", home.data().display())
     );
     assert!(
-        fs::read(home.exe()).unwrap() == mine,
-        "installed with no yes"
+        !home.data().join("server.json").exists(),
+        "this copy started its own server first"
     );
+    assert_eq!(
+        fs::read_to_string(home.at.join("from")).unwrap(),
+        "\n",
+        "the new copy looks again"
+    );
+    assert_eq!(version(&home.exe()), "rehearsal 99.0.0");
+}
 
-    let update = home.run(&["update", "--yes"]);
+#[test]
+fn update_installs_the_newest_release_with_no_question() {
+    let home = Home::new("update-now");
+    home.release("99.0.0");
+    let update = home.run(&["update"]);
     assert!(update.status.success(), "{}", text(&update));
     assert!(
         text(&update).contains(&format!("Updated Rehearsal from {MINE} to 99.0.0.")),
         "{}",
         text(&update)
     );
-    // The new copy is asked to open the folder, and it is the one that replaces the server.
-    assert_eq!(
-        fs::read_to_string(home.at.join("ran")).unwrap(),
-        format!("--data {} up --open\n", home.data().display())
+    assert!(
+        text(&update).contains("Start it with: rehearsal up"),
+        "{}",
+        text(&update)
     );
-    let version = home.run(&["--version"]);
-    assert!(!version.status.success() || !text(&version).contains(MINE));
+    assert_eq!(version(&home.exe()), "rehearsal 99.0.0");
 }
 
 #[test]
 fn update_keeps_this_copy_when_the_download_is_not_the_pinned_one() {
     let home = Home::new("tampered");
+    home.release("99.0.0");
     let archive = fs::read_dir(home.at.join("site"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
-        .find(|p| p.to_string_lossy().ends_with(".tar.gz"))
+        .find(|p| p.to_string_lossy().contains("/rehearsal-99.0.0-"))
         .unwrap();
     let mut bytes = fs::read(&archive).unwrap();
     let last = bytes.len() - 1;
@@ -428,6 +451,19 @@ fn update_keeps_this_copy_when_the_download_is_not_the_pinned_one() {
         fs::read(home.exe()).unwrap() == mine,
         "this copy was replaced"
     );
+
+    // `up` goes on with this copy.
+    let up = home.run(&["up", "--open"]);
+    assert!(up.status.success(), "{}", text(&up));
+    assert!(
+        text(&up).contains(&format!(
+            "Rehearsal 99.0.0 could not be installed, so this copy ({MINE}) runs"
+        )),
+        "{}",
+        text(&up)
+    );
+    assert!(fs::read(home.exe()).unwrap() == mine);
+    assert_eq!(home.server()["version"], MINE);
 }
 
 #[test]
@@ -444,10 +480,11 @@ fn update_says_there_is_nothing_newer() {
 }
 
 /// The plugin and a source build are updated with their checkout: the plugin's skills and
-/// its pinned binary belong together.
+/// its pinned binary belong together. A plugin away from a checkout says what to run.
 #[test]
 fn a_copy_from_a_checkout_is_updated_with_the_checkout() {
     let home = Home::new("checkout");
+    home.release("99.0.0");
     let plugin = |args: &[&str]| {
         home.command(&home.exe(), args)
             .env("REHEARSAL_PLUGIN_DIR", "/plugins/rehearsal")
@@ -481,7 +518,11 @@ fn a_copy_from_a_checkout_is_updated_with_the_checkout() {
     assert!(up.status.success(), "{}", text(&up));
     let update = home.command(built, &["update", "--yes"]).output().unwrap();
     assert!(!update.status.success());
-    assert!(text(&update).contains("./start check"), "{}", text(&update));
+    assert!(
+        text(&update).contains("./start update"),
+        "{}",
+        text(&update)
+    );
     assert_eq!(home.asked().len(), before);
 }
 
@@ -489,7 +530,7 @@ fn a_copy_from_a_checkout_is_updated_with_the_checkout() {
 fn checkout(name: &str) -> (PathBuf, impl Fn(&Path, &[&str]) -> String) {
     let at = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("cli-update")
-        .join(format!("{name}-{}", std::process::id()));
+        .join(format!("git-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&at);
     fs::create_dir_all(at.join("origin")).unwrap();
     let git = |dir: &Path, args: &[&str]| {
@@ -517,14 +558,26 @@ fn checkout(name: &str) -> (PathBuf, impl Fn(&Path, &[&str]) -> String) {
     (at.join("clone"), git)
 }
 
-fn check(clone: &Path) -> String {
+fn start(clone: &Path, mode: &str) -> String {
     let out = Command::new(clone.join("start"))
-        .arg("check")
+        .arg(mode)
         .stdin(Stdio::null())
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", text(&out));
     text(&out)
+}
+
+fn check(clone: &Path) -> String {
+    start(clone, "check")
+}
+
+/// The commit `main` names in the repository the clone came from.
+fn mains(clone: &Path, git: &impl Fn(&Path, &[&str]) -> String) -> String {
+    git(
+        &clone.parent().unwrap().join("origin"),
+        &["rev-parse", "main"],
+    )
 }
 
 #[test]
@@ -541,6 +594,113 @@ fn start_check_says_how_far_main_has_moved_and_changes_nothing() {
 }
 
 #[test]
+fn start_update_brings_main_in_when_that_is_safe() {
+    let (clone, git) = checkout("update");
+    assert_eq!(
+        start(&clone, "update"),
+        "Updated this checkout: main was 2 commits ahead.\n"
+    );
+    assert_eq!(git(&clone, &["rev-parse", "HEAD"]), mains(&clone, &git));
+    assert_eq!(
+        start(&clone, "update"),
+        "This checkout is up to date with main.\n"
+    );
+}
+
+/// Your own `./start` brings main in before it builds, and then the start from main runs.
+#[test]
+fn start_updates_its_checkout_before_it_starts_the_app() {
+    let (clone, git) = checkout("personal");
+    let origin = clone.parent().unwrap().join("origin");
+    let mut newer = fs::read_to_string(origin.join("start")).unwrap();
+    newer.push_str("echo 'The start from main ran.'\n");
+    fs::write(origin.join("start"), newer).unwrap();
+    git(&origin, &["commit", "--quiet", "-am", "four"]);
+    let at = clone.parent().unwrap();
+    script(
+        &at.join("rehearsal"),
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho 'Open the screens: here'\n",
+            at.join("ran").display()
+        ),
+    );
+    fs::create_dir_all(at.join("tools")).unwrap();
+    for tool in ["open", "xdg-open"] {
+        script(&at.join("tools").join(tool), "#!/bin/sh\n");
+    }
+
+    let out = Command::new(clone.join("start"))
+        .env("REHEARSAL_BIN", at.join("rehearsal"))
+        .env("REHEARSAL_HOME", at.join("data"))
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", at.join("tools").display()),
+        )
+        .env_remove("REHEARSAL_PULLED")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).starts_with("Updated this checkout: main was 3 commits ahead.\n"),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        text(&out).ends_with("The start from main ran.\n"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(git(&clone, &["rev-parse", "HEAD"]), mains(&clone, &git));
+    assert_eq!(
+        fs::read_to_string(at.join("ran")).unwrap(),
+        format!("--data {} up\n", at.join("data").display()),
+        "the app was started once"
+    );
+}
+
+/// The plugin's launcher runs from a checkout. `up` brings that checkout up to main, and
+/// the launcher from main fetches the release it pins and opens the folder.
+#[test]
+fn a_plugin_in_a_checkout_updates_the_checkout_and_hands_over_to_it() {
+    let home = Home::new("plugin");
+    home.release("99.0.0");
+    let (clone, git) = checkout("plugin");
+    let origin = clone.parent().unwrap().join("origin");
+    let launcher = origin.join("integrations/claude/bin/rehearsal");
+    fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    script(
+        &launcher,
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho \"${{REHEARSAL_INSTALL_FROM-unset}}\" >> '{}'\n",
+            home.at.join("ran").display(),
+            home.at.join("from").display()
+        ),
+    );
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "--quiet", "-m", "launcher"]);
+
+    let up = home
+        .command(&home.exe(), &["up", "--open"])
+        .env("REHEARSAL_PLUGIN_DIR", clone.join("integrations/claude"))
+        .output()
+        .unwrap();
+    assert!(up.status.success(), "{}", text(&up));
+    assert!(
+        text(&up).contains("Updated this checkout: main was 3 commits ahead."),
+        "{}",
+        text(&up)
+    );
+    assert_eq!(git(&clone, &["rev-parse", "HEAD"]), mains(&clone, &git));
+    assert_eq!(
+        fs::read_to_string(home.at.join("ran")).unwrap(),
+        format!("--data {} up --open\n", home.data().display())
+    );
+    assert_eq!(fs::read_to_string(home.at.join("from")).unwrap(), "\n");
+    assert!(!home.data().join("server.json").exists());
+}
+
+#[test]
 fn start_check_leaves_your_own_work_alone() {
     let (clone, git) = checkout("own-work");
     let own = "main is 2 commits ahead of this checkout, which has changes of its own. Update it yourself when you are ready.\n";
@@ -552,18 +712,28 @@ fn start_check_leaves_your_own_work_alone() {
             writeln!(file, "# mine")
         })
         .unwrap();
-    assert_eq!(check(&clone), own, "an edit");
+    let both = |what: &str, said: &str| {
+        let head = git(&clone, &["rev-parse", "HEAD"]);
+        assert_eq!(check(&clone), said, "check, {what}");
+        assert_eq!(start(&clone, "update"), said, "update, {what}");
+        assert_eq!(
+            git(&clone, &["rev-parse", "HEAD"]),
+            head,
+            "update moved, {what}"
+        );
+    };
+    both("an edit", own);
     git(&clone, &["commit", "--quiet", "-am", "mine"]);
-    assert_eq!(check(&clone), own, "a commit");
+    both("a commit", own);
     git(&clone, &["switch", "--quiet", "-c", "kitchen"]);
-    assert_eq!(
-        check(&clone),
-        "This checkout is on kitchen, not main, so it was left alone.\n"
+    both(
+        "a branch",
+        "This checkout is on kitchen, not main, so it was left alone.\n",
     );
     git(&clone, &["switch", "--quiet", "main"]);
     git(&clone, &["remote", "set-url", "origin", "/nowhere"]);
-    assert_eq!(
-        check(&clone),
-        "main could not be read from origin, so this checkout was not compared with it.\n"
+    both(
+        "offline",
+        "main could not be read from origin, so this checkout was not compared with it.\n",
     );
 }

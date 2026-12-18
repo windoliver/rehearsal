@@ -57,7 +57,7 @@ Open the link after **Open the screens** in your browser. It signs you in, so ke
 | Command | What it does |
 |---|---|
 | `rehearsal up --open` | Starts the server and opens it in your browser, without printing the sign-in link |
-| `rehearsal update` | Installs the newest release once you say yes, and restarts the server |
+| `rehearsal update` | Installs the newest release now and restarts the server. `up` does this by itself |
 | `rehearsal status` | Shows whether the server is running |
 | `rehearsal down` | Stops the server and keeps your data |
 | `rehearsal service install` | Starts the server when you log in, and prints how to undo it |
@@ -70,16 +70,10 @@ Open the link after **Open the screens** in your browser. It signs you in, so ke
 
 ## Update or remove
 
-`rehearsal up` says when a newer release is out. This installs it:
-
-```sh
-rehearsal update
-```
-
-It asks first. Then it checks the download against the pinned hash, replaces this copy and restarts the server. v0.1.0 has no `update`: run the [install command](#install) again, then `rehearsal up`, which replaces the older server.
+`rehearsal up`, in a terminal or with `--open`, installs a newer release by itself. It checks the download against the pinned hash, replaces this copy and starts the new one, which replaces the older server. A download that doesn't match leaves this copy running. `rehearsal update` does the same at any time. v0.1.0 doesn't update: run the [install command](#install) again, then `rehearsal up`.
 
 - **Your data is copied first when an update changes how it is kept.** The copy is in `snapshots/` in your data folder, and its name ends in `-before-update.db`. An older version can't open the folder after the change.
-- **Looking for a release sends nothing about you.** `rehearsal up`, in a terminal or with `--open`, reads the [list of releases](../integrations/claude/release.pins) from GitHub. Offline, the app starts without it. To never look, put `export REHEARSAL_INSTALL_FROM=` in your shell profile.
+- **Looking for a release sends nothing about you.** `rehearsal up` reads the [list of releases](../integrations/claude/release.pins) from GitHub. Offline, the app starts without it. To stay on the version you have, put `export REHEARSAL_INSTALL_FROM=` in your shell profile: then it never looks.
 
 To remove Rehearsal, undo `service install` if you used it. Run `rehearsal wipe` to delete your data and its key. It asks twice, and there is no way back. To keep your data, run `rehearsal down` instead. Then delete the binary.
 
