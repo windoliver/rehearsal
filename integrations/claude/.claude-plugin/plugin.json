@@ -1,6 +1,6 @@
 {
   "name": "rehearsal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "description": "Seven commands for the local Rehearsal app: recommend, simulate, rehearse, context, sync, add and ledger. Each runs only when you type it."
 }
