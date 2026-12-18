@@ -1191,7 +1191,7 @@ test("field demo opens a four-choice simulation for a new kind and checks the or
     await expect(explanation).toContainText("4 hours");
     await expect.soft(explanation).toContainText("Hours per upload · 4 hours",{timeout:1200});
     await expect.soft(page.locator(".explain-comparison")).toContainText("Would a higher estimate for “Hours per upload” change your choice?", {timeout:1600});
-    await expect.soft(panel(page,"compare","ranking")).toContainText("If Hours per upload were", {timeout:1600});
+    await expect.soft(panel(page,"compare","ranking")).toContainText("At 2 hours instead of 4 hours, “Ask for a signal check and start in one hour” would lead.", {timeout:1600});
     await expect.soft(panel(page,"compare","split")).not.toContainText("Cedar-ridge", {timeout:1200});
     await page.getByRole("link",{name:"Open map"}).click();
     await page.getByRole("link",{name:/Open Cedar Ridge/}).click();
