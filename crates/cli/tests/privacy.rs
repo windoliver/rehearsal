@@ -455,3 +455,93 @@ fn the_recovery_phrase_is_shown_once_on_the_first_up_in_a_terminal() {
     let second = in_a_terminal(&root, &["up"]);
     assert!(!second.contains("recovery phrase"), "shown once: {second}");
 }
+
+/// `script` gives the command a terminal, and `typed` is what a person types into it. Its
+/// input stays open until the command ends, as a person's terminal does.
+#[cfg(target_os = "macos")]
+fn typed_in_a_terminal(root: &Path, args: &[&str], typed: &str) -> (bool, String) {
+    let mut child = Command::new("script")
+        .arg("-q")
+        .arg("/dev/null")
+        .arg(env!("CARGO_BIN_EXE_rehearsal"))
+        .arg("--data")
+        .arg(root)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut keys = child.stdin.take().unwrap();
+    keys.write_all(typed.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    drop(keys);
+    (out.status.success(), text(&out).replace('\r', ""))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_export_restores_on_another_computer_with_one_command_and_the_phrase() {
+    let folder = seeded("restore-from");
+    let old = folder.0.clone();
+    let archive = old.with_extension("rhx");
+    let _ = fs::remove_file(&archive);
+    let out = ok(rehearsal(
+        &old,
+        &["export", archive.to_str().unwrap()],
+        None,
+    ));
+    assert!(out.contains("Exported to"), "{out}");
+    ok(rehearsal(&old, &["down"], None));
+    let id = fs::read_to_string(old.join("key.id")).unwrap();
+    let keychain = PathBuf::from(std::env::var("REHEARSAL_KEYCHAIN").unwrap());
+    let kept = keychain.join(format!("{}.key", id.trim()));
+    let hex = fs::read_to_string(&kept).unwrap();
+    let phrase = privacy::keys::phrase(&store::key::Key::from_hex(hex.trim()).unwrap());
+    // The old computer is gone, and its keychain with it.
+    fs::remove_file(&kept).unwrap();
+    fs::remove_dir_all(&old).unwrap();
+
+    let new = Folder(scratch("restore-to"));
+    let root = new.0.clone();
+    let file = archive.to_str().unwrap();
+    let agent = rehearsal(&root, &["restore", file], None);
+    assert!(!agent.status.success(), "{}", text(&agent));
+    assert!(text(&agent).contains("in a terminal"), "{}", text(&agent));
+    assert!(
+        !root.exists(),
+        "nothing is restored without a person to type the phrase"
+    );
+
+    let wrong = privacy::keys::phrase(&store::key::Key::from_bytes([7; 32]));
+    let (done, out) = typed_in_a_terminal(&root, &["restore", file], &format!("{}\n", *wrong));
+    assert!(!done, "{out}");
+    assert!(out.contains("does not open"), "{out}");
+    assert!(
+        !root.exists(),
+        "a wrong phrase leaves nothing behind: {out}"
+    );
+
+    let (done, out) = typed_in_a_terminal(&root, &["restore", file], &format!("{}\n", *phrase));
+    assert!(done, "{out}");
+    assert!(out.contains("Restored"), "{out}");
+    assert!(
+        out.contains("Rehearsal is running at"),
+        "and it starts: {out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&kept).unwrap(),
+        hex,
+        "the key is kept again"
+    );
+    assert!(root.join("kinds/odalys.yaml").is_file(), "{out}");
+    let again = rehearsal(&root, &["restore", file], None);
+    assert!(!again.status.success(), "{}", text(&again));
+    assert!(text(&again).contains("not empty"), "{}", text(&again));
+    ok(rehearsal(&root, &["down"], None));
+    let found = search(&root, &HERS);
+    assert!(
+        found.iter().any(|f| f.starts_with("rehearsal.db: ")),
+        "the records came across: {found:#?}"
+    );
+}

@@ -1,11 +1,14 @@
 //! Package 6.3's commands (design §11): `forget <person>` and `purge <source>`, which
-//! ask twice and print what will go; `export`, `snapshot` and `wipe`.
+//! ask twice and print what will go; `export`, `restore`, `snapshot` and `wipe`.
+//!
+//! `restore` opens an export on another computer. It runs with no server, as `wipe` does,
+//! and only in a terminal: the recovery phrase is typed by the person, never handed in.
 //!
 //! `forget`, `purge`, `export` and `snapshot` go through the server's privacy routes, so
 //! the Entity card and the Sources screen do exactly what these do. `wipe` stops the
 //! server and deletes the folder itself, holding its lock.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -34,6 +37,12 @@ pub fn module() -> CommandModule {
                 about: "export [file]   Write an encrypted archive of everything; the recovery phrase opens it",
                 hidden: false,
                 run: export,
+            },
+            Command {
+                name: "restore",
+                about: "restore <file>   Open an export on this computer with its recovery phrase, into an empty folder, and start it",
+                hidden: false,
+                run: restore,
             },
             Command {
                 name: "snapshot",
@@ -161,6 +170,65 @@ fn export(ctx: &Context, args: &[String]) -> ExitCode {
         }
         Err(e) => {
             eprintln!("rehearsal export: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn restore(ctx: &Context, args: &[String]) -> ExitCode {
+    let [file] = args else {
+        eprintln!("usage: rehearsal restore <file>");
+        return ExitCode::from(2);
+    };
+    let root = &ctx.data;
+    let archive = Path::new(file);
+    if !archive.is_file() {
+        eprintln!("rehearsal restore: {file}: there is no such file");
+        return ExitCode::FAILURE;
+    }
+    if let Err(e) = privacy::exports::restorable_into(root) {
+        eprintln!("rehearsal restore: {e}");
+        return ExitCode::FAILURE;
+    }
+    if !io::stdin().is_terminal() {
+        eprintln!(
+            "rehearsal restore: run it yourself in a terminal. It asks for the recovery phrase, \
+             which only you type."
+        );
+        return ExitCode::FAILURE;
+    }
+    print!("Type the recovery phrase of the folder this export was made from, 24 words: ");
+    let _ = io::stdout().flush();
+    let mut line = zeroize::Zeroizing::new(String::new());
+    if io::stdin().lock().read_line(&mut line).is_err() {
+        eprintln!("rehearsal restore: no phrase was typed. Nothing was restored.");
+        return ExitCode::FAILURE;
+    }
+    match privacy::exports::restore(archive, root, &line) {
+        Ok(done) => println!(
+            "Restored {} files into {}. Its key is in {}.",
+            done.files,
+            root.display(),
+            privacy::keys::kept_in()
+        ),
+        Err(e) => {
+            eprintln!("rehearsal restore: {e}. Nothing was restored.");
+            return ExitCode::FAILURE;
+        }
+    }
+    // Start it as `rehearsal up` in this terminal would.
+    let up = std::env::current_exe().and_then(|me| {
+        std::process::Command::new(me)
+            .arg("--data")
+            .arg(root)
+            .arg("up")
+            .status()
+    });
+    match up {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("rehearsal restore: the server did not start ({e}). Run `rehearsal up`.");
             ExitCode::FAILURE
         }
     }
