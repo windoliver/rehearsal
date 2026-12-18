@@ -193,7 +193,7 @@ Eight commands, one per job: start, recommend, simulate, rehearse, context, sync
 claude --plugin-dir integrations/claude
 ```
 
-The plugin runs the release it pins. When a newer one is out, `rehearsal up` prints the `git pull` that updates the plugin.
+The plugin runs the release it pins. When a newer one is out, `rehearsal up` brings the plugin's checkout up to `main`, as `./start update` does, and the launcher fetches the release it now pins. A checkout with changes of its own is left alone, and `up` says so.
 
 ### Codex
 

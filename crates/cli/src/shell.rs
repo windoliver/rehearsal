@@ -64,9 +64,9 @@ const READY_WAIT: Duration = Duration::from_secs(60);
 /// One started by a newer copy is left running: this copy may not be able to open a folder
 /// that it has changed.
 ///
-/// When someone reads what it prints, in a terminal or after `--open`, it also says when a
-/// newer release is out. Nobody reads it when another command starts the server, so then it
-/// does not look.
+/// When someone is there, in a terminal or after `--open`, it first looks for a newer
+/// release. It installs one by itself and hands over to it, and goes on offline. A command
+/// that starts the server with nobody there does not look.
 fn up(ctx: &Context, args: &[String]) -> ExitCode {
     let open = match args {
         [] => false,
@@ -77,12 +77,11 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
         }
     };
     let root = &ctx.data;
-    let release = (open || std::io::stdout().is_terminal()).then(update::look);
-    let news = || {
-        if let Some(line) = release.as_ref().and_then(update::Look::news) {
-            println!("{line}");
-        }
-    };
+    if (open || std::io::stdout().is_terminal())
+        && let Some(done) = update::hand_over(ctx, &update::look(), args)
+    {
+        return done;
+    }
     // Package 6.3: a folder whose key is gone opens again with its recovery phrase.
     if folder::lock_is_free(root)
         && privacy::keys::is_locked(root)
@@ -117,7 +116,6 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
             println!("Rehearsal is running at {}", file.url);
             screens_link(&file, open);
             show_phrase(root);
-            news();
             return ExitCode::SUCCESS;
         }
         if folder::lock_is_free(root) {
@@ -128,7 +126,6 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
                         screens_link(&file, open);
                     }
                     show_phrase(root);
-                    news();
                     return ExitCode::SUCCESS;
                 }
                 Launch::Held => {}

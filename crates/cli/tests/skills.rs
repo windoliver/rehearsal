@@ -442,10 +442,10 @@ fn the_first_run_builds_knowledge_before_it_compares_or_rehearses() {
     );
 }
 
-/// Both first runs look for a newer version before anything else, and the person decides:
-/// the agent asks, and only a yes leads to the command that updates.
+/// Both first runs start from the newest version before anything else. It installs by
+/// itself, so the agent asks nothing about it, and says what now runs.
 #[test]
-fn the_first_run_offers_an_update_before_anything_else() {
+fn the_first_run_starts_from_the_newest_version() {
     let first = |path: &str, upto: &str| {
         let (_, body) = skill(&integrations().join(path)).unwrap();
         let (_, from) = body.split_once("\n1. ").expect("numbered steps");
@@ -460,28 +460,25 @@ fn the_first_run_offers_an_update_before_anything_else() {
             };
             rest = after;
         }
+        assert!(
+            !step.contains("ask"),
+            "the update waits on a question: {step}"
+        );
     };
     in_order(
         &first("claude/skills/start/SKILL.md", "\n2. "),
         &[
             "`rehearsal up --open`",
-            "newer release is out",
-            "ask whether",
-            "On a yes",
-            "`rehearsal update`",
-            "`--yes`",
-            "On a no",
+            "installs a newer release by itself",
+            "say which version runs now",
         ],
     );
     in_order(
         &first("skills/rehearsal/SKILL.md", "\n2. "),
         &[
-            "`./start check`",
-            "`git pull`",
-            "ask whether",
-            "On a yes",
-            "On a no",
             "`./start`",
+            "brings this checkout up to main",
+            "read this skill again",
         ],
     );
 }
