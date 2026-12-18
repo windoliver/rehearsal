@@ -577,3 +577,97 @@ fn an_export_opens_only_with_the_folders_key_and_holds_the_folder() {
     );
     assert_eq!(exports::list(&db).unwrap().len(), 1);
 }
+
+/// What another computer has once it restores: its folder, file for file, and the key.
+fn files_of(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    every_file(root, &mut files);
+    let mut out: Vec<(String, Vec<u8>)> = files
+        .into_iter()
+        .map(|f| {
+            let rel = f.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let bytes = fs::read(&f).unwrap();
+            (rel, bytes)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn an_export_restores_into_an_empty_folder_with_the_phrase_alone() {
+    let db = keyed("restore-from");
+    append(
+        &db,
+        note(
+            "r-1",
+            t("2026-11-05T09:00:00Z"),
+            &[TEODOR],
+            "the harbour crane remark",
+        ),
+    );
+    fs::create_dir_all(db.root().join("kinds")).unwrap();
+    fs::write(db.root().join("kinds/crane.yaml"), "name: Harbour crane\n").unwrap();
+    let to = db.root().with_extension("rhx");
+    let _ = fs::remove_file(&to);
+    exports::export(&db, &to, now()).unwrap();
+    let k = store::key::find(db.root()).unwrap().unwrap();
+    let phrase = keys::phrase(&k);
+    let id = fs::read_to_string(db.root().join("key.id")).unwrap();
+    let kept = store::key::keychain_folder()
+        .unwrap()
+        .join(format!("{}.key", id.trim()));
+    // The old computer is gone, and its keychain with it.
+    let old = db.root().to_owned();
+    drop(db);
+    keys::delete(&old).unwrap();
+    fs::remove_dir_all(&old).unwrap();
+    assert!(!kept.exists());
+
+    let new = scratch("restore-to");
+    let wrong = keys::phrase(&store::key::Key::from_bytes([7; 32]));
+    let refused = exports::restore(&to, &new, &wrong).unwrap_err();
+    assert!(refused.contains("does not open"), "{refused}");
+    assert!(!new.exists(), "a wrong phrase leaves nothing behind");
+    assert!(!kept.exists(), "and keeps no key");
+
+    fs::create_dir_all(&new).unwrap();
+    fs::write(new.join("notes.txt"), "mine").unwrap();
+    let refused = exports::restore(&to, &new, &phrase).unwrap_err();
+    assert!(refused.contains("not empty"), "{refused}");
+    assert_eq!(files_of(&new), vec![("notes.txt".into(), b"mine".to_vec())]);
+    fs::remove_dir_all(&new).unwrap();
+
+    let done = exports::restore(&to, &new, &phrase).unwrap();
+    assert_eq!(done.files, 3, "the database, key.id and the kind: {done:?}");
+    assert_eq!(
+        fs::read_to_string(new.join("key.id")).unwrap(),
+        id,
+        "the same folder"
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("kinds/crane.yaml")).unwrap(),
+        "name: Harbour crane\n"
+    );
+    assert_eq!(
+        store::key::find(&new).unwrap().unwrap().hex().as_str(),
+        k.hex().as_str(),
+        "the key is kept again"
+    );
+    let back = Db::open(&new).expect("the restored folder opens with its key");
+    let found = search(&back, &["harbour crane"]);
+    assert!(
+        found.iter().any(|f| f == "rehearsal.db: harbour crane"),
+        "with its records: {found:?}"
+    );
+    drop(back);
+
+    let before = files_of(&new);
+    let refused = exports::restore(&to, &new, &phrase).unwrap_err();
+    assert!(refused.contains("not empty"), "{refused}");
+    assert_eq!(
+        files_of(&new),
+        before,
+        "a folder with data is never written over"
+    );
+}

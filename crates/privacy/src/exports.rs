@@ -14,10 +14,13 @@
 //! construction), so a chunk cannot be moved, dropped or cut off unseen. The plain
 //! stream is a list of entries: a 2-byte path length, the path, an 8-byte length, the
 //! bytes.
+//!
+//! `rehearsal restore` ([`restore`]) opens an export on another computer with the recovery
+//! phrase, into an empty folder, and keeps its key there.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -326,4 +329,128 @@ pub fn open(path: &Path, k: &Key) -> Result<Vec<(String, Vec<u8>)>, String> {
         entries.push((name, take(&mut i, size)?.to_vec()));
     }
     Ok(entries)
+}
+
+/// The folder lock the server holds (`server::folder::LOCK_FILE`). `rehearsal wipe` leaves
+/// it behind, so a folder holding only it is empty.
+const LOCK: &str = ".lock";
+
+/// What [`restore`] put back.
+#[derive(Debug)]
+pub struct Restored {
+    /// The files written into the data folder.
+    pub files: usize,
+}
+
+/// Whether an entry's path is one [`export`] writes: inside the folder, and in a place a
+/// data folder keeps.
+fn kept_in_a_folder(path: &str) -> bool {
+    let p = Path::new(path);
+    if p.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return false;
+    }
+    [store::folder::DB_FILE, "settings.toml", key::ID_FILE].contains(&path)
+        || [store::folder::BLOBS, "kinds", "packs"]
+            .iter()
+            .any(|dir| path.starts_with(&format!("{dir}/")))
+}
+
+/// Whether `root` holds nothing, or is not there.
+fn empty(root: &Path) -> Result<bool, String> {
+    match fs::read_dir(root) {
+        Ok(entries) => Ok(entries
+            .filter_map(Result::ok)
+            .all(|e| e.file_name() == LOCK)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(format!("{}: {e}", root.display())),
+    }
+}
+
+/// Whether an export may be restored into `root`: only when it holds nothing.
+pub fn restorable_into(root: &Path) -> Result<(), String> {
+    if empty(root)? {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is not empty, and a restore never writes over data. Choose an empty folder with \
+         --data",
+        root.display()
+    ))
+}
+
+/// Open an export into `root` with the recovery phrase of the folder it was made from, and
+/// keep its key where keys are kept here. `root` must hold nothing: a folder with data is
+/// never written over. A wrong phrase or a changed export is refused, and nothing is left.
+pub fn restore(archive: &Path, root: &Path, phrase: &str) -> Result<Restored, String> {
+    restorable_into(root)?;
+    let k = crate::keys::from_phrase(phrase)?;
+    let entries = open(archive, &k).map_err(|e| {
+        if e.contains("does not open") {
+            "that phrase does not open this export, or the file was changed".to_owned()
+        } else {
+            e
+        }
+    })?;
+    if let Some((odd, _)) = entries.iter().find(|(p, _)| !kept_in_a_folder(p)) {
+        return Err(format!(
+            "the export holds {odd}, which no data folder keeps"
+        ));
+    }
+    if !entries.iter().any(|(p, _)| p == store::folder::DB_FILE) {
+        return Err("the export holds no database".into());
+    }
+
+    // Written beside the folder first, then moved in, so a failure leaves nothing half done.
+    let name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{} is not a folder's path", root.display()))?;
+    let parent = root.parent().unwrap_or(Path::new("."));
+    let io = |e: io::Error| format!("{}: {e}", root.display());
+    fs::create_dir_all(parent).map_err(io)?;
+    let staging = parent.join(format!(".{name}.restoring-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    let written = (|| -> io::Result<()> {
+        for (path, bytes) in &entries {
+            let to = staging.join(path);
+            if let Some(dir) = to.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            fs::write(&to, bytes)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(io(e));
+    }
+    // Only what this restore moved in is taken out again if the key cannot be kept.
+    let mut placed = Vec::new();
+    let moved = (|| -> io::Result<()> {
+        if !root.exists() {
+            fs::rename(&staging, root)?;
+            placed.push(root.to_owned());
+            return Ok(());
+        }
+        for entry in fs::read_dir(&staging)? {
+            let entry = entry?;
+            let to = root.join(entry.file_name());
+            fs::rename(entry.path(), &to)?;
+            placed.push(to);
+        }
+        fs::remove_dir(&staging)
+    })();
+    let kept = moved
+        .map_err(io)
+        .and_then(|()| crate::keys::restore(root, phrase));
+    if let Err(e) = kept {
+        let _ = fs::remove_dir_all(&staging);
+        for p in placed {
+            let _ = fs::remove_dir_all(&p).or_else(|_| fs::remove_file(&p));
+        }
+        return Err(e);
+    }
+    Ok(Restored {
+        files: entries.len(),
+    })
 }

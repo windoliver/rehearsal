@@ -68,6 +68,22 @@ Open the link after **Open the screens** in your browser. It signs you in, so ke
 - **Claude Code and Codex** can use the installed binary outside this repository. [Set up the plugin or the Codex skills](../integrations/README.md#the-plugin-and-the-codex-skills).
 - **Try the examples without compiling.** Run `~/.local/bin/rehearsal --version` and download **Source code** from the [matching release tag](https://github.com/windoliver/rehearsal/releases). Unpack it and run `REHEARSAL_BIN="$HOME/.local/bin/rehearsal" ./start demo` in that folder. The `map`, `case`, `field` and `updates` examples work the same way. Files on `main` can require a newer binary. The calibration example and guided replays need the [build tools](getting-started.md#build-tools).
 
+## Move to another computer
+
+On the old computer, write everything to one encrypted file:
+
+```sh
+rehearsal export ~/rehearsal-data.rhx
+```
+
+Copy the file to the new computer, [install](#install) Rehearsal there and run this yourself in a terminal:
+
+```sh
+rehearsal restore ~/rehearsal-data.rhx
+```
+
+It asks for your recovery phrase, puts the data in an empty data folder, keeps the key in this computer's keychain and starts the server. The file opens only with that phrase. A folder that already holds data is never written over. Files you put in `inbox/` aren't in the export: copy them yourself.
+
 ## Update or remove
 
 `rehearsal up`, in a terminal or with `--open`, installs a newer release by itself. It checks the download against the pinned hash, replaces this copy and starts the new one, which replaces the older server. A download that doesn't match leaves this copy running. `rehearsal update` does the same at any time. v0.1.0 doesn't update: run the [install command](#install) again, then `rehearsal up`.
