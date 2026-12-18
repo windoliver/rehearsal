@@ -68,7 +68,7 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     await expect(found.getByRole("heading", { level: 3 })).toHaveText(["Not in World yet · 3", "Missing link · 1", "Much depends on it · 1"]);
     await expect(found.getByText("Worth a look. Not a fact.")).toHaveCount(3);
     await expect(group("Not in World yet").locator(".prop > div b")).toHaveText(["Bo", "Spring regatta", "gauge-readings.csv"]);
-    await expect(row("gauge-readings.csv")).toContainText("A file in 3 records. No entity matches it.");
+    await expect(row("gauge-readings.csv")).toContainText("A file in 3 records. Nothing in World matches it.");
     await expect(row("Boathouse")).toContainText("3 links point to it. It has no statement.");
 
     // The pair, side by side, with the records they share.
