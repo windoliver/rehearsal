@@ -35,6 +35,7 @@ import {
 import type { ViewState } from "../../data/source";
 import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
+import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
 import { RunMatrix } from "./StoryScene";
 
@@ -1027,6 +1028,9 @@ export function LiveCompare({ id }: { id: string }) {
                 )}
               </Section>
             </div>
+          )}
+          {outcomes && !failed && v.job && !v.guess && (
+            <Rounds id={id} name={name} names={v.participants} questionText={v.questionText} />
           )}
           {outcomes && !failed && v.job && !v.guess && <Futures id={id} name={name} />}
         </div>
