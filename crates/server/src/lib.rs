@@ -69,6 +69,7 @@ pub mod pack_routes;
 pub mod privacy_routes;
 pub mod rehearse;
 pub mod remember;
+pub mod rounds;
 mod routes;
 mod run;
 pub mod screens;

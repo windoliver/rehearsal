@@ -630,6 +630,47 @@ impl<'a> Runner<'a> {
             .collect())
     }
 
+    /// A comparison's rounds, once its runs are done: what came back after each move, and
+    /// each next move played from there on the same runs (`rounds.rs`). Nothing is kept.
+    pub fn rounds(&self, job: &str) -> Result<super::Rounds, Error> {
+        let state = self
+            .table()
+            .job_state(job)?
+            .ok_or_else(|| Error::Invalid(format!("no run set {job}")))?;
+        if state != "done" {
+            return Err(Error::Invalid(
+                "the rounds are read once the comparison's runs are done".into(),
+            ));
+        }
+        let p = self.prepared(job)?;
+        let kept = tables::kept(self.db, job)?;
+        let seeds = self.seeds_now(job, &kept)?;
+        let play = |i: usize, run: u64, then: &engine::FollowUp| {
+            let world = p
+                .owned
+                .get(&(Variant::Base, i))
+                .unwrap_or(&p.worlds[&Variant::Base]);
+            let played = engine::simulate_run_then(
+                world,
+                &p.forms,
+                &p.history,
+                &p.plan.frame,
+                &p.plan.choices[i],
+                run,
+                then,
+            )
+            .map_err(|e| e.to_string())?;
+            let of = SeedOf {
+                seed: 0,
+                variant: Variant::Base,
+                choice: i,
+                run,
+            };
+            Ok(Self::answers(&p, of, &played))
+        };
+        super::rounds::rounds(job, &p.plan, &seeds, &kept, &play)
+    }
+
     /// What the job shows now: the kept result once it is done, partial shares before.
     /// The weakest input carries the name its card had when the runs were planned.
     pub fn shown(&self, job: &str, now: Time) -> Result<Shown, Error> {

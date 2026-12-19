@@ -114,6 +114,11 @@ impl Queue {
         let Reverse((_, _, seq)) = self.heap.pop()?;
         self.waiting.remove(&seq)
     }
+
+    /// When the next event happens, if any is waiting.
+    pub fn next_at(&self) -> Option<Time> {
+        self.heap.peek().map(|Reverse((at, _, _))| *at)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +400,16 @@ impl Run {
     }
 }
 
+/// A second move in one run: what a choice injects, put on the clock when the run
+/// reaches `at`. Before then the run is the one without it, draw for draw, so the same
+/// run with and without it can be compared. A follow-up that sets an input is refused:
+/// the behaviours are built before the run starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FollowUp {
+    pub at: Time,
+    pub choice: Choice,
+}
+
 /// Play one seeded run of a choice from a frame: run `run` of the frame's seed. The run
 /// starts from what the history (in time order) left under way for behaviours that
 /// resume, then from what the choice injects.
@@ -405,6 +420,67 @@ pub fn simulate_run(
     frame: &Frame,
     choice: &Choice,
     run: u64,
+) -> Result<Run, KernelError> {
+    play(world, forms, history, frame, choice, run, None)
+}
+
+/// Play one seeded run of a choice, as [`simulate_run`] does, with a follow-up put on the
+/// clock at its time.
+pub fn simulate_run_then(
+    world: &World,
+    forms: &Forms,
+    history: &[Event],
+    frame: &Frame,
+    choice: &Choice,
+    run: u64,
+    then: &FollowUp,
+) -> Result<Run, KernelError> {
+    let err = KernelError::Engine;
+    if !world.entities.contains_key(&then.choice.subject) {
+        return Err(err(format!(
+            "the follow-up's subject {} is not in the world",
+            then.choice.subject
+        )));
+    }
+    if matches!(then.choice.change, Change::Set(_)) {
+        return Err(err(format!(
+            "the follow-up {} sets an input, which only a first move can do",
+            then.choice.template
+        )));
+    }
+    if then.at < frame.as_of {
+        return Err(err("the follow-up is before the run starts".into()));
+    }
+    if then.at > frame.horizon {
+        return Err(err("the follow-up is after the horizon".into()));
+    }
+    play(world, forms, history, frame, choice, run, Some(then))
+}
+
+/// Put what `choice` injects on the clock, `after` each inject's span from `from`.
+fn inject(queue: &mut Queue, choice: &Choice, from: Time, frame: &Frame, rng: &mut Rng) {
+    if let Change::Inject(injects) = &choice.change {
+        for inject in injects {
+            let mut e = Event::draft(
+                inject.event.as_str(),
+                from.plus(inject.after),
+                vec![choice.subject.clone()],
+                inject.fields.clone(),
+            );
+            e.recorded_at = frame.recorded_at;
+            queue.push(e, rng);
+        }
+    }
+}
+
+fn play(
+    world: &World,
+    forms: &Forms,
+    history: &[Event],
+    frame: &Frame,
+    choice: &Choice,
+    run: u64,
+    mut then: Option<&FollowUp>,
 ) -> Result<Run, KernelError> {
     let err = KernelError::Engine;
     if !world.entities.contains_key(&choice.subject) {
@@ -453,22 +529,22 @@ pub fn simulate_run(
             }
         }
     }
-    if let Change::Inject(injects) = &choice.change {
-        for inject in injects {
-            let mut e = Event::draft(
-                inject.event.as_str(),
-                frame.as_of.plus(inject.after),
-                vec![choice.subject.clone()],
-                inject.fields.clone(),
-            );
-            e.recorded_at = frame.recorded_at;
-            queue.push(e, &mut rng);
-        }
-    }
+    inject(&mut queue, choice, frame.as_of, frame, &mut rng);
 
     let mut log: Vec<Event> = history.to_vec();
     let mut produced: Vec<Event> = Vec::new();
-    while let Some(mut event) = queue.pop() {
+    loop {
+        // The follow-up goes on the clock once everything before its time has happened,
+        // so the draws before then are the run's own.
+        if let Some(f) = then
+            && queue.next_at().is_none_or(|at| at >= f.at)
+        {
+            then = None;
+            inject(&mut queue, &f.choice, f.at, frame, &mut rng);
+        }
+        let Some(mut event) = queue.pop() else {
+            break;
+        };
         if !clock.advance(event.at) {
             continue;
         }

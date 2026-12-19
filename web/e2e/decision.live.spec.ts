@@ -111,7 +111,7 @@ async function capture(page: Page, name: string) {
       await expect(page.locator(".tl .glyph").last()).toBeVisible();
       await expect(page.locator('[data-panel="runs.tree"]')).not.toContainText("people/replied");
     }
-    if (width === 390 && ["today", "compare", "taken", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft", "guess", "guesses", "future-named", "future-played", "future-sign"].includes(name)) await shot("phone");
+    if (width === 390 && ["today", "compare", "taken", "runs", "rehearse", "describe", "evidence", "draft-reference", "confirmed-draft", "guess", "guesses", "future-named", "future-played", "future-sign", "rounds"].includes(name)) await shot("phone");
   }
   await page.setViewportSize(desktop);
 }
@@ -450,6 +450,42 @@ test("a future named in Compare is played when asked and its early sign shows on
   await expect(raised).toContainText("An early sign of “Ann is away all week”");
   await capture(page, "future-sign");
 });
+// A few rounds: who did what in the runs, what came back after each move by the next
+// round, and each next move played from there on the same runs. Information only.
+test("Compare plays a few rounds: who is involved, what came back and each next move", async ({ page, change: _ }) => {
+  await button(page, "Describe what happened").click();
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Find people and decisions").click();
+  await button(page, "Confirm and save").click();
+  await link(page, "Compare choices").first().click();
+  await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
+  const rounds = page.locator('[data-panel="compare.rounds"]');
+  await expect(rounds).toContainText("Who is involved");
+  // Ann is named as Compare names her elsewhere: this world gives her no display name.
+  await expect(rounds).toContainText(/ann · replied in \d+ of \d+ runs/i);
+  await expect(rounds).toContainText("changes no share above and no recommendation");
+  const moves = rounds.locator("[data-move]");
+  await expect(moves).toHaveCount(3);
+  // Each move's responses count every one of its runs.
+  for (const move of await moves.all()) {
+    const counts = await move.locator(":scope > ul > li[data-response]").allTextContents();
+    const pairs = counts.map((t) => t.match(/(\d+) of (\d+) runs/)!.slice(1).map(Number));
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.reduce((n, [k]) => n + k, 0)).toBe(pairs[0][1]);
+  }
+  // A reply in time is the goal: nothing follows it.
+  const replied = rounds.locator('[data-response="ann people/replied"]').first();
+  await expect(replied).toContainText(/ann replied/i);
+  await expect(replied).toContainText("100% reach the goal");
+  await expect(replied.locator("[data-next]")).toHaveCount(0);
+  // Silence: waiting, and each choice that sends something, played from the next round.
+  const silent = rounds.locator('[data-response="nothing"]').first();
+  await expect(silent).toContainText("Nothing back yet");
+  await expect(silent.locator('[data-next="wait"]')).toContainText(/^Wait · [\d.]+% reach the goal/);
+  await expect(silent.locator("[data-next]")).toHaveCount(3);
+  await capture(page, "rounds");
+});
+
 test("World reviews recalled statements as drafts before use", async ({ page, change }) => {
   void change;
   await link(page, "World").click();

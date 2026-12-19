@@ -69,6 +69,9 @@ pub fn routes() -> Vec<RouteModule> {
         // #258 · futures that differ in kind: /view/compare/{situation}/futures for
         // Compare, name or remove one of yours, and play a decision's choices under them.
         server::futures::routes::<server::local_model::Local>(),
+        // A few rounds on Compare: /view/compare/{situation}/rounds, what came back after
+        // each move and each next move played from there. Information only.
+        server::rounds::routes::<server::local_model::Local>(),
         // 6.2 · code packs: /pack/review and /pack/allow, which `pack allow` calls.
         server::code_routes::routes(),
         // 6.2 · the inbox: /inbox, a file, a path, a link or text in, and your answers.

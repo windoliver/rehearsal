@@ -16,13 +16,17 @@
 //!   resampling the runs plus the calibration error on past forecasts; every choice
 //!   shrunk toward one anchor, your record for the template, by one weight; the paths the
 //!   runs took and where they split; what would flip the lead.
+//! - [`Rounds`]: what came back after each move by the next round, and each next move
+//!   played from there on the same runs. Information only.
 
 mod plan;
+mod rounds;
 mod runner;
 mod shown;
 mod tables;
 
 pub use plan::{Plan, Stated, Variant, Weakest};
+pub use rounds::{Did, MoveRounds, NextMove, Player, RESPONSES, Response, Rounds};
 pub use runner::{Played, Replayed, Runner, Step};
 pub(crate) use shown::scheduled;
 pub use shown::{
