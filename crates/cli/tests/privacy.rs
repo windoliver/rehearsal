@@ -545,3 +545,96 @@ fn an_export_restores_on_another_computer_with_one_command_and_the_phrase() {
         "the records came across: {found:#?}"
     );
 }
+
+/// After an update, macOS asks in a dialog whether the new copy may use the keychain item,
+/// and nothing comes back until the person answers. A key file that is a named pipe stands
+/// in for that dialog: reading it waits until the test writes the key.
+#[cfg(unix)]
+#[test]
+fn up_says_it_waits_for_the_key_and_starts_once_it_comes() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let folder = Folder(scratch("slow-key"));
+    let root = folder.0.clone();
+    let first = rehearsal(&root, &["up"], None);
+    assert!(first.status.success(), "{}", text(&first));
+    assert!(
+        !text(&first).contains("Waiting for the key"),
+        "a key that comes at once: {}",
+        text(&first)
+    );
+    ok(rehearsal(&root, &["down"], None));
+    let id = fs::read_to_string(root.join("key.id")).unwrap();
+    let keychain = PathBuf::from(std::env::var("REHEARSAL_KEYCHAIN").unwrap());
+    let hex = fs::read_to_string(keychain.join(format!("{}.key", id.trim()))).unwrap();
+
+    let slow = scratch("slow-keychain");
+    fs::create_dir_all(&slow).unwrap();
+    let pipe = slow.join(format!("{}.key", id.trim()));
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let mut up = Command::new(env!("CARGO_BIN_EXE_rehearsal"))
+        .arg("--data")
+        .arg(&root)
+        .arg("up")
+        .env("REHEARSAL_KEYCHAIN", &slow)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (said, heard) = mpsc::channel();
+    for out in [
+        Box::new(up.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+        Box::new(up.stderr.take().unwrap()),
+    ] {
+        let said = said.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = said.send(line);
+            }
+        });
+    }
+    drop(said);
+    let mut lines = Vec::new();
+    let waiting = loop {
+        match heard.recv_timeout(Duration::from_secs(30)) {
+            Ok(line) => {
+                let found = line.contains("Waiting for the key");
+                lines.push(line);
+                if found {
+                    break true;
+                }
+            }
+            Err(_) => break false,
+        }
+    };
+    if !waiting {
+        let _ = up.kill();
+        let _ = up.wait();
+        panic!("up said nothing while the key did not come: {lines:#?}");
+    }
+    assert!(
+        lines.iter().any(|l| l.contains("Always Allow")),
+        "it says what to answer: {lines:#?}"
+    );
+
+    // The person answers: the key comes, and from now on it comes at once.
+    let mut answer = fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+    let kept = slow.join("kept.key");
+    fs::write(&kept, &hex).unwrap();
+    fs::rename(&kept, &pipe).unwrap();
+    answer.write_all(hex.as_bytes()).unwrap();
+    drop(answer);
+    let done = up.wait().unwrap();
+    lines.extend(heard.iter());
+    assert!(done.success(), "{lines:#?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("Rehearsal is running at")),
+        "{lines:#?}"
+    );
+}

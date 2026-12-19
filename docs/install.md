@@ -36,6 +36,8 @@ Use these steps when someone asks you to install Rehearsal for them.
    ~/.local/bin/rehearsal up --open
    ```
 
+   If it says it is waiting for the key, a system dialog asks the person whether `rehearsal` may use it. Tell them to choose **Always Allow**. Don't answer it for them.
+
 4. Check the server with `~/.local/bin/rehearsal status`.
 5. Tell the person two things. Their data is in `~/Rehearsal`, or in `~/.rehearsal` when `~/Rehearsal` is a git checkout. Today shows their recovery phrase once: they write it down and press **I wrote it down**. Don't read the phrase from the page or ask for it.
 6. Go on to the setup in this chat: sources first, then people and projects, then a first decision. With the [plugin](../integrations/README.md#the-plugin-and-the-codex-skills), that is `/rehearsal:start` in Claude Code or `$rehearsal-start` in Codex. It asks one question at a time and says which of your connectors it can read and which are missing. It brings in the people or channels you pick, saves the people and projects they name, and shows what it now knows. Then it compares two choices for a decision and offers to rehearse the conversation. Reading a source and saving a person each wait for the person's own yes, which the app asks for in your prompt.
@@ -88,6 +90,7 @@ It asks for your recovery phrase, puts the data in an empty data folder, keeps t
 
 `rehearsal up`, in a terminal or with `--open`, installs a newer release by itself. It checks the download against the pinned hash, replaces this copy and starts the new one, which replaces the older server. A download that doesn't match leaves this copy running. `rehearsal update` does the same at any time. v0.1.0 doesn't update: run the [install command](#install) again, then `rehearsal up`.
 
+- **On macOS, allow each new version to use your key.** After an update, macOS asks whether `rehearsal` may use the keychain item "Rehearsal data folder". Choose **Always Allow**, with your Mac password if it asks. `rehearsal up` says when it is waiting for that answer.
 - **Your data is copied first when an update changes how it is kept.** The copy is in `snapshots/` in your data folder, and its name ends in `-before-update.db`. An older version can't open the folder after the change.
 - **Looking for a release sends nothing about you.** `rehearsal up` reads the [list of releases](../integrations/claude/release.pins) from GitHub. Offline, the app starts without it. To stay on the version you have, put `export REHEARSAL_INSTALL_FROM=` in your shell profile: then it never looks.
 

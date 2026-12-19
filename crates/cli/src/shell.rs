@@ -82,15 +82,8 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
     {
         return done;
     }
-    // Package 6.3: a folder whose key is gone opens again with its recovery phrase.
-    if folder::lock_is_free(root)
-        && privacy::keys::is_locked(root)
-        && let Err(why) = restore_key(root)
-    {
-        eprintln!("rehearsal up: {why}");
-        return ExitCode::FAILURE;
-    }
-    let deadline = Instant::now() + READY_WAIT;
+    let mut deadline = Instant::now() + READY_WAIT;
+    let mut key_ready = false;
     loop {
         if let Some(file) = client::running_server(root) {
             match update::compare(ctx.version, update::build(), store::SCHEMA_VERSION, &file) {
@@ -119,6 +112,15 @@ fn up(ctx: &Context, args: &[String]) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         if folder::lock_is_free(root) {
+            if !key_ready {
+                if let Err(why) = ready_key(root) {
+                    eprintln!("rehearsal up: {why}");
+                    return ExitCode::FAILURE;
+                }
+                key_ready = true;
+                // The wait counts from here: a person may have taken a while to answer.
+                deadline = Instant::now() + READY_WAIT;
+            }
             match launch(ctx) {
                 Launch::Ready(url) => {
                     println!("Rehearsal is running at {url}");
@@ -174,6 +176,42 @@ fn show_phrase(root: &std::path::Path) {
         Ok(None) => {}
         Err(e) => eprintln!("rehearsal up: the recovery phrase could not be shown: {e}"),
     }
+}
+
+/// How long the key may take before `up` says what it waits for.
+const KEY_NOTICE: Duration = Duration::from_secs(2);
+
+/// Before this copy starts a server: reach the folder's key here, where a person can see
+/// what happens, and wait as long as they take. After an update macOS asks, in a dialog,
+/// whether the new copy may use the keychain item, and nothing comes back until they
+/// answer; the server, started out of sight, would wait on it unexplained. Once they
+/// choose Always Allow, the server, the same program, reads the key without asking. A
+/// folder whose key is gone opens again with its recovery phrase (package 6.3).
+fn ready_key(root: &std::path::Path) -> Result<(), String> {
+    let (found, said) = mpsc::channel();
+    let folder = root.to_owned();
+    thread::spawn(move || {
+        let _ = found.send(store::key::find(&folder));
+    });
+    let key = match said.recv_timeout(KEY_NOTICE) {
+        Ok(key) => key,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            eprintln!(
+                "Waiting for the key to your data, kept in {}. If a dialog asks whether \
+                 rehearsal may use \"{}\", choose Always Allow. macOS asks again after each \
+                 update.",
+                privacy::keys::kept_in(),
+                privacy::keys::SERVICE
+            );
+            said.recv()
+                .map_err(|_| "the key could not be read".to_owned())?
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("the key could not be read".into()),
+    }?;
+    if key.is_none() && privacy::keys::is_locked(root) {
+        return restore_key(root);
+    }
+    Ok(())
 }
 
 /// Package 6.3: ask for the recovery phrase of a folder whose key is not in the keychain,
