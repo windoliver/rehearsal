@@ -70,7 +70,8 @@ pub fn routes() -> Vec<RouteModule> {
         // Compare, name or remove one of yours, and play a decision's choices under them.
         server::futures::routes::<server::local_model::Local>(),
         // A few rounds on Compare: /view/compare/{situation}/rounds, what came back after
-        // each move and each next move played from there. Information only.
+        // each move and each next move played from there, and /situations/{situation}/rounds
+        // for the CLI and the agent tools. Information only.
         server::rounds::routes::<server::local_model::Local>(),
         // 6.2 · code packs: /pack/review and /pack/allow, which `pack allow` calls.
         server::code_routes::routes(),
@@ -122,6 +123,8 @@ pub fn commands() -> Vec<CommandModule> {
         crate::note::module(),
         // #300 · what a decision is missing: missing.
         crate::missing::module(),
+        // A few rounds of a comparison, as Compare shows them: rounds.
+        crate::rounds::module(),
         // 6.2 · the inbox: audio install. `add` takes links and text through the inbox.
         crate::inbox::module(),
         // 6.3 · privacy and packaging: forget, purge, export, snapshot, wipe; service

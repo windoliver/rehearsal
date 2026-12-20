@@ -81,6 +81,12 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
             &[],
         );
         tool(
+            "get_rounds",
+            "Read a situation's comparison over a few rounds, as Compare shows them: who did what in the runs, the most common responses by the next round, and the share of runs that reaches the goal if you wait or make each next move from there, on the same runs. Information only: no one is given a payoff, and it changes no share or recommendation. Held back where Compare holds back its numbers.",
+            &["situation"],
+            &["situation"],
+        );
+        tool(
             "chat_turn",
             "Start with person and draft, continue by rehearsal ID, or fork from a turn using from.",
             &[
@@ -380,6 +386,7 @@ impl Door {
                 }
                 get(&format!("/mcp/jobs/{id}"))
             }
+            "get_rounds" => get(&format!("/situations/{}/rounds", key(&a["situation"])?)),
             "list_situations" => {
                 let described = if a["text"].is_string() {
                     a["wait_ms"] = json!(0);
