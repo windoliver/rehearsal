@@ -120,6 +120,7 @@ fn decision_server() {
             server::guesses::routes(),
             server::futures::routes::<Voiced>(),
             server::rounds::routes::<Voiced>(),
+            server::agent::routes(),
         ]))
     };
     let mut running = start();

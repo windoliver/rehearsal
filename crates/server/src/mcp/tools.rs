@@ -235,6 +235,11 @@ fn key(v: &Value) -> Result<&str, String> {
 }
 impl Door {
     pub(super) fn call(&self, name: &str, mut a: Value, ask: &mut Ask) -> Result<Value, String> {
+        // Claude Code sends the permission prompt's own fields, so it is not held to the
+        // listed tools' strict arguments.
+        if name == "approve" && self.approvals {
+            return self.approve(&a);
+        }
         let schema = list(self.only.is_some())
             .into_iter()
             .find(|t| t["name"] == name)

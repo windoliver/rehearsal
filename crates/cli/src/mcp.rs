@@ -45,7 +45,8 @@ fn serve(ctx: &Context) -> io::Result<()> {
             return Err(io::Error::other("server could not start"));
         }
     }
-    let door = server::mcp::Door::new(&ctx.data, std::env::var("REHEARSAL_HANDOFF_SOURCE").ok())?;
+    let door = server::mcp::Door::new(&ctx.data, std::env::var("REHEARSAL_HANDOFF_SOURCE").ok())?
+        .with_approvals(std::env::var_os("REHEARSAL_AGENT_APPROVALS").is_some());
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     // Requests that arrive while the person answers a question wait their turn.

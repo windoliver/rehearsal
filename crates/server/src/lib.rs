@@ -38,9 +38,14 @@
 //!   of the week for someone else.
 //! - [`map`] (issue 172): the one model of every entity, link and group, whatever pack it
 //!   comes from. World draws it and the card takes its part of it.
+//! - [`agent`]: the Claude panel. One Claude Code session on this computer, run headless
+//!   by the server (`claude -p` with stream-json, resumed by id), whose chat window is
+//!   the page. A tool that needs permission asks on the page through `approve` on
+//!   `rehearsal mcp`.
 
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod asks;
 pub mod client;
 pub mod code_routes;

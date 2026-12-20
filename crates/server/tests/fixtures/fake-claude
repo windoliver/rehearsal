@@ -1,0 +1,74 @@
+#!/usr/bin/env -S python3 -I
+"""A stand-in for `claude -p` in Rehearsal's tests: no model and no network.
+
+It reads stream-json user messages on stdin and answers each one with the events the real
+CLI writes with `--output-format stream-json --verbose --include-partial-messages`: the
+init line, the reply's text in parts, the whole message, and a result. It records its
+arguments, one JSON line per start, in `fake-claude.log` in the folder it runs in, and
+each message's text in `fake-claude.said`. Started with `--resume` while that folder holds
+`fake-claude.gone`, it says the conversation is not found and stops, as the CLI does.
+
+A message that contains "use a tool" also gets a tool call and its result. One that
+contains "wait for stop" gets no answer until the process is stopped.
+"""
+import json
+import os
+import sys
+import time
+
+args = sys.argv[1:]
+
+
+def after(flag):
+    return args[args.index(flag) + 1] if flag in args else None
+
+
+session = after("--session-id") or after("--resume")
+with open("fake-claude.log", "a") as log:
+    log.write(json.dumps(args) + "\n")
+if "--resume" in args and os.path.exists("fake-claude.gone"):
+    sys.stderr.write("No conversation found with session ID: %s\n" % session)
+    sys.exit(1)
+
+
+def out(event):
+    event.setdefault("session_id", session)
+    sys.stdout.write(json.dumps(event) + "\n")
+    sys.stdout.flush()
+
+
+out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": [], "mcp_servers": []})
+n = 0
+for line in sys.stdin:
+    try:
+        message = json.loads(line)
+    except ValueError:
+        continue
+    if message.get("type") != "user":
+        continue
+    content = message["message"]["content"]
+    if isinstance(content, str):
+        text = content
+    else:
+        text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
+    with open("fake-claude.said", "a") as said:
+        said.write(json.dumps(text) + "\n")
+    n += 1
+    if "wait for stop" in text:
+        time.sleep(600)
+    reply = "You said: " + text.strip().splitlines()[-1]
+    mid = "msg_%d" % n
+    out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid, "role": "assistant", "content": []}}})
+    out({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}})
+    half = len(reply) // 2
+    for part in (reply[:half], reply[half:]):
+        out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": part}}})
+    out({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+    blocks = [{"type": "text", "text": reply}]
+    tool = "use a tool" in text
+    if tool:
+        blocks.append({"type": "tool_use", "id": "tu_%d" % n, "name": "mcp__rehearsal__get_scope", "input": {}})
+    out({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": blocks}})
+    if tool:
+        out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_%d" % n, "content": "ok", "is_error": False}]}})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": reply, "num_turns": 1, "duration_ms": 5, "total_cost_usd": 0.0})
