@@ -692,6 +692,21 @@ fn the_checkout_skill_reads_a_few_rounds_through_the_tool_or_the_command() {
     assert!(offered.contains(&"get_rounds".to_owned()), "{offered:?}");
 }
 
+/// The plugin's /simulate reads a few rounds when the user asks how the others may
+/// respond: section 11 gives it `get_rounds`, and its last step says when to call it. The
+/// Codex copy says the same, as `the_codex_skills_say_the_same_steps` checks.
+#[test]
+fn the_simulate_skill_reads_a_few_rounds_when_asked() {
+    let (_, tools) = table()
+        .into_iter()
+        .find(|(verb, _)| verb == "simulate")
+        .expect("a row for simulate");
+    assert!(tools.contains("get_rounds"), "{tools:?}");
+    let (_, body) = skill(&integrations().join("claude/skills/simulate/SKILL.md")).unwrap();
+    let (_, last) = body.split_once("\n4. ").expect("a fourth step");
+    assert!(last.contains("`get_rounds`"), "{last}");
+}
+
 /// The lines of `text` under the heading `head`, up to the next heading of that level.
 fn section<'a>(text: &'a str, head: &str) -> &'a str {
     let at = text
