@@ -162,6 +162,10 @@ pub struct Door {
     /// Whether the client said it can ask the person a question (MCP elicitation).
     can_ask: Cell<bool>,
     asked: Cell<u64>,
+    /// Whether this door answers Claude Code's permission prompts through the page: only
+    /// for the session the page runs (`crate::agent`), which sets
+    /// `REHEARSAL_AGENT_APPROVALS`.
+    approvals: bool,
 }
 
 /// Sends one request to the client, here an `elicitation/create`, and returns the
@@ -185,7 +189,13 @@ impl Door {
             only,
             can_ask: Cell::new(false),
             asked: Cell::new(0),
+            approvals: false,
         })
+    }
+    /// Offer `approve`, which asks the page for a permission (`crate::agent`).
+    pub fn with_approvals(mut self, on: bool) -> Self {
+        self.approvals = on;
+        self
     }
     /// One message from the client. `ask` reaches the client while a tool runs.
     pub fn request(&self, line: &[u8], ask: &mut Ask) -> Option<Value> {
@@ -206,7 +216,16 @@ impl Door {
                 "capabilities":{"tools":{}},"serverInfo":{"name":"rehearsal","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools":tools::list(self.only.is_some())}),
+            "tools/list" => {
+                let mut list = tools::list(self.only.is_some());
+                if self.approvals {
+                    list.push(json!({"name":"approve",
+                        "description":"Rehearsal's page asks the person whether a tool may be used. Claude Code calls this for a permission; do not call it yourself.",
+                        "inputSchema":{"type":"object","properties":{"tool_name":{"type":"string"},
+                            "input":{"type":"object"},"tool_use_id":{"type":"string"}},"required":["tool_name"]}}));
+                }
+                json!({"tools":list})
+            }
             "tools/call" => {
                 let name = params["name"].as_str().unwrap_or_default();
                 let args = params
@@ -214,6 +233,11 @@ impl Door {
                     .cloned()
                     .unwrap_or_else(|| json!({}));
                 match self.call(name, args, ask) {
+                    // Claude Code takes a permission reply only as one text block, and
+                    // reads `structuredContent` first when there is one.
+                    Ok(value) if name == "approve" && self.approvals => {
+                        json!({"content":[{"type":"text","text":value.to_string()}],"isError":false})
+                    }
                     Ok(value) => {
                         // Only one projection. The local-only case must not
                         // include even a mode, draft, sample count or reason.
@@ -270,6 +294,34 @@ impl Door {
                 .into());
         }
         Ok(data)
+    }
+    /// Claude Code's permission prompt, asked on the page: waits for the person's answer,
+    /// up to ten minutes, and gives it in the shape `--permission-prompt-tool` reads. The
+    /// tool's input goes back unchanged.
+    fn approve(&self, a: &Value) -> Result<Value, String> {
+        let tool = a["tool_name"].as_str().ok_or("Invalid tool arguments.")?;
+        let input = a.get("input").cloned().unwrap_or_else(|| json!({}));
+        let made = self.send(
+            "/agent/approvals",
+            Some(&json!({"tool_name": tool, "input": input})),
+            None,
+        )?;
+        let id = made["id"].as_u64().ok_or("Invalid response from Rehearsal.")?;
+        let until = std::time::Instant::now() + Duration::from_secs(600);
+        loop {
+            let said = self.send(&format!("/agent/approvals/{id}"), None, None)?;
+            if said["decided"] == true {
+                return Ok(if said["allow"] == true {
+                    json!({"behavior": "allow", "updatedInput": input})
+                } else {
+                    json!({"behavior": "deny", "message": "The person declined this on Rehearsal's page."})
+                });
+            }
+            if std::time::Instant::now() >= until {
+                return Ok(json!({"behavior": "deny",
+                    "message": "No answer on Rehearsal's page within ten minutes."}));
+            }
+        }
     }
     /// Ask the person one yes-or-no question in the client's own prompt. Only an accepted
     /// form with the box ticked is a yes; a decline, a cancel or an unticked box is a no.

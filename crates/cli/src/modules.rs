@@ -73,6 +73,9 @@ pub fn routes() -> Vec<RouteModule> {
         // each move and each next move played from there, and /situations/{situation}/rounds
         // for the CLI and the agent tools. Information only.
         server::rounds::routes::<server::local_model::Local>(),
+        // The page's Claude panel: /view/agent and /agent/*, one headless Claude Code
+        // session whose chat window is the page, and the approvals it waits on.
+        server::agent::routes(),
         // 6.2 · code packs: /pack/review and /pack/allow, which `pack allow` calls.
         server::code_routes::routes(),
         // 6.2 · the inbox: /inbox, a file, a path, a link or text in, and your answers.

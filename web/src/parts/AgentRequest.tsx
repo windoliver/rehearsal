@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import { agentServed, askAgent } from "../app/Agent";
 
 // Keep local paths, account details and record text out of external URLs.
 const requests = {
@@ -30,8 +31,29 @@ export function AgentRequest({ task, provider }: { task: keyof typeof requests; 
   // setup that is the start command. A new chat below is the fallback, and it
   // carries the whole request, so it works without the plugin too.
   const start = task === "intake";
+  // Served with the Claude panel, the request runs here first: the panel's session gets
+  // the whole request. Pasting into another chat stays as the fallback.
+  const here = agentServed();
+  const [failed, fail] = useState("");
   return (
     <div className="agent-request">
+      {here && (
+        <div className="agent-here">
+          <button
+            type="button"
+            className="btn"
+            onClick={(e) => {
+              e.currentTarget.closest("dialog")?.close();
+              fail("");
+              askAgent(prompt).catch((why: Error) => fail(why.message));
+            }}
+          >
+            Ask Claude here
+          </button>
+          <span>Runs this request in the Claude panel, on this computer.</span>
+          {failed && <p role="alert">{failed}</p>}
+        </div>
+      )}
       <label htmlFor={requestId}>Paste this in the chat you already have open</label>
       {start ? (
         <input id={requestId} readOnly onFocus={(event) => event.currentTarget.select()} value="/rehearsal:start" />
