@@ -1,6 +1,6 @@
-version 0.3.0
-base https://github.com/windoliver/rehearsal/releases/download/v0.3.0
-f4f8ef3adc1e9af705382ed3170ba8f3b00cfff1e43ae0005b91a948a5ab8cf6  rehearsal-0.3.0-aarch64-apple-darwin.tar.gz
-71646112ef8bbdd770352184120cc33b073f55a53537fad839a298c68b7e2a54  rehearsal-0.3.0-aarch64-unknown-linux-gnu.tar.gz
-0e5dae5def3c4ea43b5db96f9aca806f6a93e5a464811ce562b4219a5da28e2e  rehearsal-0.3.0-x86_64-apple-darwin.tar.gz
-3bda974216f73b7eadfcaff56d64f98696395a8b65cdee81c57c97c60a4876a9  rehearsal-0.3.0-x86_64-unknown-linux-gnu.tar.gz
+version 0.4.0
+base https://github.com/windoliver/rehearsal/releases/download/v0.4.0
+bf7155d2b134d1a5e62c0c89f456df047f0e2851dbeb034936972a764dddd856  rehearsal-0.4.0-aarch64-apple-darwin.tar.gz
+19473840dd86026b85ff8dff4dfe25e4e47bf7d587c48ed41c8940e9cdb50ca5  rehearsal-0.4.0-aarch64-unknown-linux-gnu.tar.gz
+5e4dcd0a6eb58ac54ebb34e99c40f120cc38916ee8dc564150038bdb42cced82  rehearsal-0.4.0-x86_64-apple-darwin.tar.gz
+f34fe95d728be1bc3f9f276c26c34e41ff4e4c5e527fff339c2e15271a706f13  rehearsal-0.4.0-x86_64-unknown-linux-gnu.tar.gz
