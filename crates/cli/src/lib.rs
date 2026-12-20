@@ -25,6 +25,7 @@ pub mod recommend;
 pub mod records;
 pub mod rehearse;
 pub mod retention;
+mod rounds;
 pub mod service;
 mod session;
 pub mod shell;

@@ -401,6 +401,7 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
             "first_draft",
             "get_confirmed_draft",
             "get_context",
+            "get_rounds",
             "get_run",
             "get_scope",
             "ingest_file",

@@ -50,15 +50,7 @@ async fn gated<V: Wire + 'static>(s: Shared, job: String, run: Option<(String, u
             }
             None => json!(shown),
         };
-        let voice = plan
-            .frame
-            .setup
-            .behaviours
-            .iter()
-            .any(|b| b.form == forms::voice::VOICE.form);
-        if crate::rehearse::local_only(&s).unwrap_or(true)
-            && (voice || !crate::decision::runs::speakers(&s, &job)?.is_empty())
-        {
+        if spoken_here(&s, &plan, &job)? {
             let link = format!(
                 "http://127.0.0.1:{}/chat/{}",
                 s.info().port,
@@ -86,6 +78,24 @@ async fn gated<V: Wire + 'static>(s: Shared, job: String, run: Option<(String, u
         )
             .into_response(),
     }
+}
+
+/// Whether a comparison's result reaches the terminal and the agent only as a page's
+/// link: what is known about a person may only reach a local model, and a person in its
+/// runs speaks, or may speak, through one. The rounds' door asks the same.
+pub(crate) fn spoken_here(
+    s: &Shared,
+    plan: &advisor::runs::Plan,
+    job: &str,
+) -> anyhow::Result<bool> {
+    let voice = plan
+        .frame
+        .setup
+        .behaviours
+        .iter()
+        .any(|b| b.form == forms::voice::VOICE.form);
+    Ok(crate::rehearse::local_only(s).unwrap_or(true)
+        && (voice || !crate::decision::runs::speakers(s, job)?.is_empty()))
 }
 
 async fn document(State(s): State<Shared>, Json(q): Json<Value>) -> Response {

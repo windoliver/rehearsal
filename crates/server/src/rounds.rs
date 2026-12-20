@@ -1,6 +1,12 @@
-//! Rounds: `GET /view/compare/{id}/rounds`, for Compare. What came back after each move by
-//! the next round, and each next move played from there on the same runs; see
-//! `advisor::runs::Rounds`. A few rounds read off the runs, never a game solved.
+//! Rounds: what came back after each move by the next round, and each next move played
+//! from there on the same runs; see `advisor::runs::Rounds`. A few rounds read off the
+//! runs, never a game solved. Two routes, one answer:
+//!
+//! - `GET /view/compare/{id}/rounds`, for Compare's "A few rounds".
+//! - `GET /situations/{id}/rounds`, for `rehearsal rounds` and the agent's `get_rounds`.
+//!   It keeps the rule of the agent's read of a comparison (`/mcp/jobs/{job}`) first:
+//!   where what is known about a person may only reach a local model and a person in the
+//!   runs speaks through one, it gives the decision's address and nothing else.
 //!
 //! Information only: it changes no share, ranking or recommendation, and keeps nothing.
 //! It is held back whenever Compare holds back the shares: your own guess is asked first
@@ -19,16 +25,20 @@ use serde_json::json;
 
 use crate::{Route, RouteModule, Shared, wire};
 
-/// The route, with `V` wiring the voices, so a comparison Compare holds back is held
+/// The routes, with `V` wiring the voices, so a comparison Compare holds back is held
 /// back here too.
 pub fn routes<V: Wire + 'static>() -> RouteModule {
     RouteModule {
         name: "rounds",
-        routes: vec![Route::get("/view/compare/{id}/rounds", view::<V>)],
+        routes: vec![
+            Route::get("/view/compare/{id}/rounds", view::<V>),
+            Route::get("/situations/{id}/rounds", door::<V>),
+        ],
     }
 }
 
-fn shown<V: Wire>(s: &Shared, id: &str) -> Result<serde_json::Value> {
+/// The rounds of decision `id`; `door` for the terminal and the agent.
+fn shown<V: Wire>(s: &Shared, id: &str, door: bool) -> Result<serde_json::Value> {
     let db = s.db();
     if !situations::present(db)? {
         return Err(Error::NotFound(id.to_owned()).into());
@@ -36,6 +46,15 @@ fn shown<V: Wire>(s: &Shared, id: &str) -> Result<serde_json::Value> {
     let w = wire::world(db).map_err(|e| anyhow!(e))?;
     let a = Advisor::new(db, &w, Vec::new())?;
     let sit = a.situation(id)?;
+    // At the door, the rule of the agent's read of a comparison comes first, before even
+    // a reason that names a person.
+    if door
+        && let Some(job) = &sit.job
+        && crate::mcp::spoken_here(s, &Runner::new(db, &w)?.plan(job)?, job)?
+    {
+        let link = format!("http://127.0.0.1:{}/s/{}", s.info().port, sit.id);
+        return Ok(json!({"local_only": true, "link": link}));
+    }
     if crate::guesses::waits(s, &sit)? {
         return Ok(json!({
             "withheld": "Compare asks for your own guess first. The rounds wait until then."
@@ -58,7 +77,16 @@ fn shown<V: Wire>(s: &Shared, id: &str) -> Result<serde_json::Value> {
 
 /// `GET /view/compare/{id}/rounds`.
 async fn view<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Response {
-    let (code, body) = match tokio::task::spawn_blocking(move || shown::<V>(&s, &id)).await {
+    reply::<V>(s, id, false).await
+}
+
+/// `GET /situations/{id}/rounds`.
+async fn door<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply::<V>(s, id, true).await
+}
+
+async fn reply<V: Wire>(s: Shared, id: String, door: bool) -> Response {
+    let (code, body) = match tokio::task::spawn_blocking(move || shown::<V>(&s, &id, door)).await {
         Ok(Ok(body)) => (StatusCode::OK, body),
         Ok(Err(e)) => {
             let code = match e.downcast_ref::<Error>() {
