@@ -16,6 +16,8 @@ export type AgentView = {
   resume?: string | null;
   items: Item[];
   approvals: { id: number; tool: string; preview: string }[];
+  /** Questions a tool asks you through Claude, such as whether Rehearsal may read a source. */
+  questions: { id: number; from: string; text: string }[];
 };
 
 const STATE: Record<AgentView["state"], string> = {
@@ -105,7 +107,7 @@ function Line({ item }: { item: Item }) {
   );
 }
 
-const busyWhile = (v: AgentView) => v.state === "working" || v.approvals.length > 0;
+const busyWhile = (v: AgentView) => v.state === "working" || v.approvals.length > 0 || v.questions.length > 0;
 
 function Panel() {
   const { data, refresh, post, busy, notice } = useRemote<AgentView>("/view/agent", true, busyWhile);
@@ -115,7 +117,8 @@ function Panel() {
   const field = useId();
   useEffect(() => onEvent("agent", () => refresh()), [refresh]);
   useEffect(() => input.current?.focus(), []);
-  const size = (data?.items.length ?? 0) + (data?.approvals.length ?? 0) + (data?.items.at(-1)?.text.length ?? 0);
+  const size =
+    (data?.items.length ?? 0) + (data?.approvals.length ?? 0) + (data?.questions.length ?? 0) + (data?.items.at(-1)?.text.length ?? 0);
   useEffect(() => {
     const el = log.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -171,6 +174,22 @@ function Panel() {
             </div>
           </div>
         ))}
+        {data?.questions.map((q) => (
+          <div key={q.id} className="agent-approval" role="group" aria-label={`Question from ${q.from}`} data-question={q.id}>
+            <p>
+              Question from <b>{q.from === "rehearsal" ? "Rehearsal" : q.from}</b>
+            </p>
+            <p className="agent-question">{q.text}</p>
+            <div className="agent-actions">
+              <button type="button" className="btn btn-p btn-s" onClick={() => post(`/agent/questions/${q.id}`, { yes: true })}>
+                Yes
+              </button>
+              <button type="button" className="btn btn-s" onClick={() => post(`/agent/questions/${q.id}`, { yes: false })}>
+                No
+              </button>
+            </div>
+          </div>
+        ))}
         {missing && (
           <p role="alert" className="caveat">
             {data.reason}
@@ -211,7 +230,7 @@ function Panel() {
         <summary>About this session</summary>
         <p>
           Claude Code runs on this computer with your sign-in, settings and connectors, and with Rehearsal&rsquo;s own tools. A step
-          that needs your permission asks here first. Claude is told never to send a message, post or move money.
+          that needs your permission, and any yes a tool asks you, waits here for your answer. Claude is told never to send a message, post or move money.
         </p>
         {data?.resume && (
           <p>

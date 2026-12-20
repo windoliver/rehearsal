@@ -25,6 +25,6 @@ curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.s
 ~/.local/bin/rehearsal up
 ```
 
-**Ask from the page.** With [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) installed and signed in, **Claude** in the app's sidebar opens one Claude Code session beside the screens. It knows which screen you have open, and it asks on the page before it uses a tool that needs your permission.
+**Ask from the page.** With [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) installed and signed in, **Claude** in the app's sidebar opens one Claude Code session beside the screens. It knows which screen you have open. A tool that needs your permission, and a yes Rehearsal asks you, such as reading one person's messages from a source, wait on the page for your answer.
 
 [Install guide](docs/install.md) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)

@@ -10,6 +10,11 @@ each message's text in `fake-claude.said`. Started with `--resume` while that fo
 
 A message that contains "use a tool" also gets a tool call and its result. One that
 contains "wait for stop" gets no answer until the process is stopped.
+
+A message that contains "ask me" makes a tool ask the person a question, as the CLI passes
+an MCP elicitation on: a `control_request` on stdout, then it waits on stdin for the
+`control_response` and replies with what came back. "ask me a form" asks with a text
+field, "ask me another way" sends a request of another kind.
 """
 import json
 import os
@@ -37,6 +42,40 @@ def out(event):
     sys.stdout.flush()
 
 
+def ask(text, n):
+    use = "tu_ask_%d" % n
+    out({"type": "assistant", "message": {"id": "msg_ask_%d" % n, "role": "assistant", "content": [
+        {"type": "tool_use", "id": use, "name": "mcp__rehearsal__allow_source", "input": {"source": "demo-mail"}}]}})
+    field = {"type": "boolean", "title": "Yes"}
+    if "a form" in text:
+        field = {"type": "string", "title": "Name"}
+    request = {"subtype": "elicitation", "mcp_server_name": "rehearsal", "mode": "form",
+               "message": "May Rehearsal read your messages with Maya from the last 7 days?",
+               "requested_schema": {"type": "object", "properties": {"yes": field}, "required": ["yes"]}}
+    if "another way" in text:
+        request = {"subtype": "set_mode", "mode": "plan"}
+    rid = "req_%d" % n
+    out({"type": "control_request", "request_id": rid, "request": request})
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            sys.exit(0)
+        try:
+            got = json.loads(line)
+        except ValueError:
+            continue
+        if got.get("type") == "control_response" and got["response"].get("request_id") == rid:
+            break
+    response = got["response"]
+    if response.get("subtype") == "success":
+        reply = "You answered: " + json.dumps(response.get("response"))
+    else:
+        reply = "You were refused: " + str(response.get("error"))
+    out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use, "content": reply, "is_error": False}]}})
+    out({"type": "assistant", "message": {"id": "msg_reply_%d" % n, "role": "assistant", "content": [{"type": "text", "text": reply}]}})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": reply, "num_turns": 1, "duration_ms": 5, "total_cost_usd": 0.0})
+
+
 out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": [], "mcp_servers": []})
 n = 0
 for line in sys.stdin:
@@ -56,6 +95,9 @@ for line in sys.stdin:
     n += 1
     if "wait for stop" in text:
         time.sleep(600)
+    if "ask me" in text:
+        ask(text, n)
+        continue
     reply = "You said: " + text.strip().splitlines()[-1]
     mid = "msg_%d" % n
     out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid, "role": "assistant", "content": []}}})

@@ -36,6 +36,7 @@
 .agent-tag { color: var(--ink-2); }
 .agent-approval { display: grid; gap: var(--sp-3); background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); padding: var(--sp-4); }
 .agent-approval p { margin: 0; font-size: var(--t-sm); }
+.agent-question { white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-approval code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .agent-say { display: grid; gap: var(--sp-3); }

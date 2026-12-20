@@ -360,3 +360,120 @@ fn an_empty_or_huge_message_is_refused_and_starts_nothing() {
     assert!(!root.join("agent/fake-claude.log").exists());
     assert_eq!(view(&file)["state"], "off");
 }
+
+#[test]
+fn a_question_a_tool_asks_through_claude_shows_on_the_page_and_your_answer_goes_back() {
+    stand_in();
+    let root = folder("agent-question");
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    let asked = |text: &str| {
+        say(&file, text, "/sources");
+        let mut seen = Value::Null;
+        eventually("the question shows on the page", || {
+            seen = view(&file);
+            seen["questions"].as_array().is_some_and(|q| !q.is_empty())
+        });
+        assert_eq!(seen["state"], "working", "{seen}");
+        seen["questions"][0].clone()
+    };
+    let notes = |seen: &Value| -> Vec<String> {
+        seen["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["who"] == "note")
+            .map(|i| i["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let question = "May Rehearsal read your messages with Maya from the last 7 days?";
+
+    // Yes: Claude Code gets the form back accepted, with its one box ticked.
+    let card = asked("please ask me");
+    assert_eq!(card["from"], "rehearsal");
+    assert_eq!(card["text"], question);
+    let id = card["id"].as_u64().unwrap();
+    let (code, body) = send_json(
+        &file,
+        "POST",
+        &format!("/agent/questions/{id}"),
+        &json!({"yes": true}),
+    );
+    assert_eq!(code, 200, "{body}");
+    let seen = answered(
+        &file,
+        r#"You answered: {"action": "accept", "content": {"yes": true}}"#,
+    );
+    assert_eq!(seen["questions"], json!([]), "{seen}");
+    assert!(
+        notes(&seen).contains(&format!("Answered yes: {question}")),
+        "{seen}"
+    );
+    let (code, _) = send_json(
+        &file,
+        "POST",
+        &format!("/agent/questions/{id}"),
+        &json!({"yes": false}),
+    );
+    assert_eq!(code, 404, "an answer given cannot be given again");
+
+    // No: declined.
+    let card = asked("ask me again");
+    let id = card["id"].as_u64().unwrap();
+    send_json(
+        &file,
+        "POST",
+        &format!("/agent/questions/{id}"),
+        &json!({"yes": false}),
+    );
+    let seen = answered(&file, r#"You answered: {"action": "decline"}"#);
+    assert!(
+        notes(&seen).contains(&format!("Answered no: {question}")),
+        "{seen}"
+    );
+
+    // A form the page cannot show is declined at once, and the page says so.
+    say(&file, "ask me a form", "/sources");
+    let seen = answered(&file, r#"You answered: {"action": "decline"}"#);
+    assert!(
+        notes(&seen)
+            .iter()
+            .any(|n| n.contains("cannot show") && n.contains(question)),
+        "{seen}"
+    );
+    // A request of another kind is refused at once, so Claude does not wait on it.
+    say(&file, "ask me another way", "/sources");
+    let seen = answered(
+        &file,
+        "You were refused: Rehearsal's page cannot answer this request.",
+    );
+    assert_eq!(seen["questions"], json!([]), "{seen}");
+    send_json(&file, "POST", "/agent/new", &Value::Null);
+}
+
+#[test]
+fn a_question_left_unanswered_goes_when_claude_is_stopped() {
+    stand_in();
+    let root = folder("agent-question-stop");
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    say(&file, "ask me", "/sources");
+    eventually("the question shows on the page", || {
+        view(&file)["questions"]
+            .as_array()
+            .is_some_and(|q| !q.is_empty())
+    });
+    let id = view(&file)["questions"][0]["id"].as_u64().unwrap();
+    send_json(&file, "POST", "/agent/stop", &Value::Null);
+    let seen = view(&file);
+    assert_eq!(seen["state"], "stopped", "{seen}");
+    assert_eq!(seen["questions"], json!([]), "{seen}");
+    let (code, _) = send_json(
+        &file,
+        "POST",
+        &format!("/agent/questions/{id}"),
+        &json!({"yes": true}),
+    );
+    assert_eq!(code, 404);
+    send_json(&file, "POST", "/agent/new", &Value::Null);
+}
