@@ -1,0 +1,51 @@
+/* The Claude panel: one Claude Code session beside the screens. A third column on wide
+   windows, a sheet over the screen on narrower ones, the whole screen on a phone.
+   Colours, type and spacing come from tokens.css. */
+.agent-key { appearance: none; width: 100%; margin-top: var(--sp-2); font: inherit; text-align: left; background: transparent; border: 0; cursor: pointer; }
+.agent-key[aria-expanded="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent), 0 0 0 1px var(--rule); }
+.side .agent-key[aria-expanded="true"] { background: linear-gradient(105deg, var(--rail-hover), var(--midnight)); color: var(--starlight); box-shadow: inset 3px 0 var(--starlight), inset 0 0 0 1px var(--rail-rim); }
+
+.agent { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: min(400px, 100vw); display: flex; flex-direction: column; gap: var(--sp-4); background: var(--paper); border-left: 1px solid var(--rule-2); padding: var(--sp-5); min-width: 0; }
+@media (min-width: 1100px) {
+  .app[data-agent="open"] { grid-template-columns: 184px minmax(0, 1fr) minmax(320px, 380px); }
+  .app[data-agent="open"] .agent { position: sticky; align-self: start; height: 100vh; width: auto; z-index: auto; border-left-color: var(--rule); }
+}
+@media (width < 720px) {
+  .agent { width: 100vw; border-left: 0; }
+  /* In the top row, left of the portrait (motion.css puts it 66px from the right, 48px
+     wide) and level with the "/" key, so the sidebar keeps its height. */
+  .side .agent-key { position: absolute; top: var(--sp-5); right: 122px; width: auto; min-height: 44px; margin: 0; padding-inline: var(--sp-3); }
+}
+
+.agent-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.agent-head p { margin: 0; }
+.agent-head b { font: 650 var(--t-lg)/1.2 var(--f-display); }
+.agent-state { font: var(--label-font); color: var(--ink-2); margin-left: var(--sp-2); }
+.agent-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.agent-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); padding-right: var(--sp-2); overscroll-behavior: contain; }
+.agent-log > * { margin: 0; }
+.agent-empty { color: var(--ink-2); font-size: var(--t-sm); }
+.agent-you, .agent-claude, .agent-note, .agent-error { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-sm); line-height: 1.5; }
+.agent-you { align-self: flex-end; max-width: 88%; background: var(--surface-2); border-radius: var(--r); padding: var(--sp-3) var(--sp-4); }
+.agent-claude { color: var(--ink); }
+.agent-note { color: var(--ink-2); font-size: var(--t-xs); }
+.agent-error { border-left: 3px solid var(--crit); padding-left: var(--sp-3); }
+.agent-tool { font: 400 var(--t-xs)/1.45 var(--f-mono); color: var(--ink-2); overflow-wrap: anywhere; }
+.agent-tool[data-state="failed"], .agent-tool[data-state="running"] { color: var(--ink); }
+.agent-tag { color: var(--ink-2); }
+.agent-approval { display: grid; gap: var(--sp-3); background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); padding: var(--sp-4); }
+.agent-approval p { margin: 0; font-size: var(--t-sm); }
+.agent-approval code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.agent-say { display: grid; gap: var(--sp-3); }
+.agent-say textarea { width: 100%; min-height: 64px; resize: vertical; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; font: 400 var(--t-sm)/1.45 var(--f-body); padding: var(--sp-3); }
+.agent-say .btn { justify-self: end; }
+.agent-more { font-size: var(--t-xs); color: var(--ink-2); }
+.agent-more summary { cursor: pointer; }
+.agent-more p { margin: var(--sp-3) 0; }
+.agent-resume { overflow-wrap: anywhere; }
+
+/* "Ask Claude here", first in each hand-off to an agent. */
+.agent-here { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); font-size: var(--t-sm); color: var(--ink-2); }
+.agent-here p { flex-basis: 100%; margin: 0; color: var(--ink); }

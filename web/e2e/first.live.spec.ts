@@ -631,7 +631,8 @@ test("the sidebar works by keyboard, holds only screens that work, and a reload 
     if (at === null) break;
     reached.push(at);
   }
-  expect(reached).toEqual(["Rehearsal", "/", "Today", "World", "Ledger", "Sources"]);
+  // The Claude key, after the screens, opens the panel beside them.
+  expect(reached).toEqual(["Rehearsal", "/", "Today", "World", "Ledger", "Sources", "Claude"]);
 
   await nav(page).filter({ hasText: "Ledger" }).focus();
   await page.keyboard.press("Enter");

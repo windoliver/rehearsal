@@ -35,15 +35,32 @@ const MISSED = ["hello", "lagged"];
 const changed = new Set<(kind: string) => void>();
 let stream: EventSource | null = null;
 
-/** Call `f` whenever the server says something changed or may have been missed. Returns how to stop. */
-export function onChange(f: (kind: string) => void): () => void {
+function connect(): EventSource | null {
   if (!stream && typeof EventSource !== "undefined") {
     stream = new EventSource("/events");
     for (const kind of [...CHANGES, ...MISSED]) stream.addEventListener(kind, () => changed.forEach((g) => g(kind)));
   }
+  return stream;
+}
+
+/** Call `f` whenever the server says something changed or may have been missed. Returns how to stop. */
+export function onChange(f: (kind: string) => void): () => void {
+  connect();
   changed.add(f);
   return () => {
     changed.delete(f);
+  };
+}
+
+/** Call `f` on each event of one kind that changes no view, such as the Claude panel's
+ * `agent`, and whenever events may have been missed. Returns how to stop. */
+export function onEvent(kind: string, f: () => void): () => void {
+  const s = connect();
+  if (!s) return () => {};
+  const kinds = [kind, ...MISSED];
+  for (const k of kinds) s.addEventListener(k, f);
+  return () => {
+    for (const k of kinds) s.removeEventListener(k, f);
   };
 }
 

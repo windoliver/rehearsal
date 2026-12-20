@@ -7,6 +7,7 @@ import { isLive, served, useView, variant, type ViewState } from "../data/source
 import { TipProvider } from "../parts/Tip";
 import { Link } from "./Link";
 import { Commands } from "./Commands";
+import { AgentKey, AgentPanel, agentServed, useAgentOpen } from "./Agent";
 import { landing, match, useLocation, type Route } from "./router";
 import { SettingsLinks } from "./common";
 import { Today } from "../screens/Today";
@@ -65,6 +66,7 @@ const symbols: Record<ScreenId, string> = {
 function Side({ shell, current }: { shell: ViewState<ShellView>; current: ScreenId | "missing" }) {
   const nav = shell.status === "ready" ? shell.view.nav : isLive() ? liveNav() : DEFAULT_NAV;
   const shortcuts = isLive() && served("today") && served("world") && served("sources") && served("ledger");
+  const agent = agentServed();
   const brand = <Link className="brand" href={landing()}>Rehearsal</Link>;
   const foot = shell.status === "ready" ? shell.view.foot : ["Local only"];
   return (
@@ -90,6 +92,7 @@ function Side({ shell, current }: { shell: ViewState<ShellView>; current: Screen
           ))}
         </ul>
       </nav>
+      {agent && <AgentKey />}
       <div
         key={current}
         className="pixel-window"
@@ -198,14 +201,16 @@ export function App() {
   const route = match(loc.pathname);
   const shell = useView<ShellView>("shell", undefined, "filled", undefined, served("shell"));
   const which = variant(loc.search);
+  const agentOpen = useAgentOpen() && agentServed();
   // The map owns its selection and its filters. Other route changes still reset the screen.
   const params = new URLSearchParams(loc.search);
   if (route.screen === "world") for (const name of ["me", "guides", ...SPOT, ...FILTERS]) params.delete(name);
   return (
     <TipProvider>
-      <div className="app" data-screen={route.screen}>
+      <div className="app" data-screen={route.screen} data-agent={agentOpen ? "open" : undefined}>
         <Side shell={shell} current={route.screen} />
         <Screen key={loc.pathname+"?"+params.toString()} route={route} which={which} />
+        {agentServed() && <AgentPanel />}
       </div>
     </TipProvider>
   );

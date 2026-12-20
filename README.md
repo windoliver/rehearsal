@@ -25,4 +25,6 @@ curl -fsSL https://raw.githubusercontent.com/windoliver/rehearsal/main/install.s
 ~/.local/bin/rehearsal up
 ```
 
+**Ask from the page.** With [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) installed and signed in, **Claude** in the app's sidebar opens one Claude Code session beside the screens. It knows which screen you have open, and it asks on the page before it uses a tool that needs your permission.
+
 [Install guide](docs/install.md) · [Commands](integrations/README.md#commands) · [Import and extend](docs/import-and-extend.md) · [Apache 2.0](LICENSE)
