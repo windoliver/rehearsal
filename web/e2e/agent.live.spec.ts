@@ -84,10 +84,22 @@ test("the Claude panel runs one session beside the screens: say, answer, approve
   const answer = await (await page.request.get(at(page, `/agent/approvals/${id}?wait=0`))).json();
   expect(answer).toEqual({ decided: true, allow: true });
 
+  // A yes a tool asks through Claude, such as reading a source, is answered here too,
+  // and Claude carries on with the answer.
+  await message.fill("please ask me");
+  await message.press("Enter");
+  const question = side.getByRole("group", { name: "Question from rehearsal" });
+  await expect(question).toContainText("Question from Rehearsal");
+  await expect(question).toContainText("May Rehearsal read your messages with Maya from the last 7 days?");
+  await question.getByRole("button", { name: "Yes" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(log.locator('[data-who="claude"]').last()).toHaveText(/You answered: .*"accept".*"yes": true/);
+  await expect(log).toContainText("Answered yes: May Rehearsal read");
+
   // Another screen keeps the same conversation.
   await page.getByRole("link", { name: "Sources" }).first().click();
   await expect(page).toHaveURL(/\/sources/);
-  await expect(log.locator('[data-who="claude"]')).toHaveText(/You said: hello there/);
+  await expect(log.locator('[data-who="claude"]').first()).toHaveText(/You said: hello there/);
   await noOverflow(page, "panel");
 
   // A hand-off to an agent now runs here first, in the same session.
@@ -97,10 +109,10 @@ test("the Claude panel runs one session beside the screens: say, answer, approve
   await expect(page.getByRole("dialog", { name: "Commands" })).toBeHidden();
   await expect(log.locator('[data-who="claude"]').last()).toContainText("You said: Help me set up Rehearsal.");
   const said = await (await page.request.get(at(page, "/view/agent"))).json();
-  expect(said.items.filter((i: { who: string }) => i.who === "you")).toHaveLength(2);
+  expect(said.items.filter((i: { who: string }) => i.who === "you")).toHaveLength(3);
 
   await side.getByRole("button", { name: "Close" }).click();
   await expect(side).toHaveCount(0);
   await page.getByRole("button", { name: "Claude", exact: true }).click();
-  await expect(log.locator('[data-who="claude"]')).toHaveCount(2);
+  await expect(log.locator('[data-who="claude"]')).toHaveCount(3);
 });

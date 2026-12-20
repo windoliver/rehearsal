@@ -41,7 +41,7 @@
 //! - [`agent`]: the Claude panel. One Claude Code session on this computer, run headless
 //!   by the server (`claude -p` with stream-json, resumed by id), whose chat window is
 //!   the page. A tool that needs permission asks on the page through `approve` on
-//!   `rehearsal mcp`.
+//!   `rehearsal mcp`, and a yes a tool asks you (MCP elicitation) shows there as well.
 
 #![forbid(unsafe_code)]
 
