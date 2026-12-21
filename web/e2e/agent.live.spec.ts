@@ -3,11 +3,17 @@
 // that answers in the CLI's stream-json with no model call.
 import { test as base, expect as check, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 
 const expect = check.configure({ timeout: 15000 });
 const fake = join(import.meta.dirname, "../../crates/server/tests/fixtures/fake-claude");
+// The stand-in's connectors, read each time it starts, as the CLI reads claude.ai's. With
+// no file it has none.
+const SOURCES = join(mkdtempSync(join(tmpdir(), "rehearsal-agent-sources-")), "sources.json");
+process.env.FAKE_CLAUDE_SOURCES = SOURCES;
 
 const test = base.extend<{ served: void }>({
   served: async ({ page }, use) => {
@@ -84,6 +90,39 @@ test("the Claude panel runs one session beside the screens: say, answer, approve
   const answer = await (await page.request.get(at(page, `/agent/approvals/${id}?wait=0`))).json();
   expect(answer).toEqual({ decided: true, allow: true });
 
+  // Claude's own questions show their choices, not the tool's input. Each question needs
+  // an answer: picked choices, your own words, or both.
+  const questions = [
+    { question: "Which sources should I set up?", header: "Sources", multiSelect: true,
+      options: [{ label: "Outlook mail", description: "Threads with people you name" }, { label: "Slack", description: "Channels you name" }] },
+    { question: "How far back should I read?", header: "Days", multiSelect: false,
+      options: [{ label: "7 days", description: "" }, { label: "30 days", description: "" }] },
+  ];
+  const posed = await page.request.post(at(page, "/agent/approvals"), { data: { tool_name: "AskUserQuestion", input: { questions } } });
+  expect(posed.ok()).toBe(true);
+  const ask = side.getByRole("group", { name: "Claude asks" });
+  await expect(ask).not.toContainText("{");
+  const sourcesQ = ask.getByRole("group", { name: "Which sources should I set up?" });
+  const daysQ = ask.getByRole("group", { name: "How far back should I read?" });
+  await expect(sourcesQ.getByRole("checkbox")).toHaveCount(2);
+  await expect(daysQ.getByRole("radio")).toHaveCount(2);
+  await expect(sourcesQ).toContainText("Threads with people you name");
+  const send = ask.getByRole("button", { name: "Send answers" });
+  await expect(send).toBeDisabled();
+  await sourcesQ.getByRole("checkbox", { name: /Outlook mail/ }).check();
+  await sourcesQ.getByRole("checkbox", { name: /Slack/ }).check();
+  await expect(send).toBeDisabled();
+  await daysQ.getByRole("radio", { name: /30 days/ }).check();
+  await daysQ.getByRole("textbox", { name: "Your own answer" }).fill("Since Monday");
+  await expect(daysQ.getByRole("radio", { name: /30 days/ })).not.toBeChecked();
+  await noOverflow(page, "panel question");
+  await send.click();
+  await expect(ask).toHaveCount(0);
+  await expect(log).toContainText("You answered: Which sources should I set up? Outlook mail, Slack. How far back should I read? Since Monday.");
+  const told = await (await page.request.get(at(page, `/agent/approvals/${(await posed.json()).id}?wait=0`))).json();
+  expect(told).toEqual({ decided: true, allow: true,
+    answers: { "Which sources should I set up?": "Outlook mail, Slack", "How far back should I read?": "Since Monday" } });
+
   // A yes a tool asks through Claude, such as reading a source, is answered here too,
   // and Claude carries on with the answer.
   await message.fill("please ask me");
@@ -115,4 +154,67 @@ test("the Claude panel runs one session beside the screens: say, answer, approve
   await expect(side).toHaveCount(0);
   await page.getByRole("button", { name: "Claude", exact: true }).click();
   await expect(log.locator('[data-who="claude"]')).toHaveCount(3);
+});
+
+test("the panel lists the sources Claude can read, says where to add one, and checks again", async ({ page, served: _ }) => {
+  writeFileSync(SOURCES, JSON.stringify([
+    { name: "claude.ai Google Calendar", status: "needs-auth", type: "claudeai-proxy", scope: "claudeai", connects: true },
+    { name: "Work Outlook", status: "connected" },
+    { name: "Harbor Teams", status: "needs-auth" },
+  ]));
+  await page.getByRole("button", { name: "Claude", exact: true }).click();
+  const side = panel(page);
+  await side.getByRole("textbox", { name: "Message to Claude" }).fill("which sources can you read?");
+  await side.getByRole("button", { name: "Send" }).click();
+  // The calendar was reconnected before the message reached Claude.
+  await expect(side.locator(".agent-claude").last()).toHaveText("Claude: " + "Connected now: claude.ai Google Calendar, Work Outlook");
+
+  // A row for each that needs you, with one status and one thing to do; the connected ones
+  // on one line.
+  const summary = side.locator(".agent-sources summary");
+  await expect(summary).toHaveText("Sources Claude can read · 2 connected, 3 need you");
+  const rows = side.getByRole("list", { name: "Sources Claude can read" }).locator("> li");
+  await expect(rows.locator("> span > b")).toHaveText(["Gmail", "Slack", "Teams"]);
+  await expect(rows.locator(".agent-tag")).toHaveText(["Not added", "Not added", "Needs sign-in"]);
+  const connected = side.locator(".agent-connected");
+  await expect(connected).toHaveText("Connected: Google Calendar, Outlook");
+  // Connect opens the steps under the row: which account, where to go and what to press.
+  await rows.nth(0).getByRole("button", { name: "Connect Gmail" }).click();
+  const steps = side.getByRole("list", { name: "How to connect Gmail" });
+  await expect(steps).toContainText("Use the account Claude Code uses here: sam@example.com, Cedar Ridge.");
+  await expect(steps).toContainText("Choose Gmail, then Connect.");
+  const add = steps.getByRole("link", { name: "Open claude.ai connectors" });
+  await expect(add).toHaveAttribute("href", "https://claude.ai/customize/connectors");
+  await expect(add).toHaveAttribute("target", "_blank");
+  await expect(rows.nth(2)).toContainText("chat · Harbor Teams");
+  await expect(rows.nth(2)).toContainText("Sign in with /mcp in Claude Code");
+  await expect(rows.nth(2).getByRole("link")).toHaveCount(0);
+  await noOverflow(page, "the sources");
+
+  // Gmail added on claude.ai: Check again finds it, on the same conversation.
+  writeFileSync(SOURCES, JSON.stringify([
+    { name: "claude.ai Google Calendar", status: "needs-auth", type: "claudeai-proxy", scope: "claudeai", connects: true },
+    { name: "Work Outlook", status: "connected" },
+    { name: "Harbor Teams", status: "needs-auth" },
+    { name: "claude.ai Gmail", status: "needs-auth", type: "claudeai-proxy", scope: "claudeai", connects: true },
+  ]));
+  await side.getByRole("button", { name: "Check again" }).last().click();
+  await expect(summary).toHaveText("Sources Claude can read · 3 connected, 2 need you");
+  await expect(rows.locator("> span > b")).toHaveText(["Slack", "Teams"]);
+  await expect(connected).toHaveText("Connected: Gmail, Google Calendar, Outlook");
+  await expect(side.locator(".agent-you, .agent-claude")).toHaveCount(2);
+
+  // Slack added too: coming back to the window checks again by itself.
+  writeFileSync(SOURCES, JSON.stringify([
+    { name: "claude.ai Google Calendar", status: "needs-auth", type: "claudeai-proxy", scope: "claudeai", connects: true },
+    { name: "Work Outlook", status: "connected" },
+    { name: "Harbor Teams", status: "needs-auth" },
+    { name: "claude.ai Gmail", status: "needs-auth", type: "claudeai-proxy", scope: "claudeai", connects: true },
+    { name: "claude.ai Slack", status: "needs-auth", type: "claudeai-proxy", scope: "claudeai", connects: true },
+  ]));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(summary).toHaveText("Sources Claude can read · 4 connected, 1 needs you");
+  await side.getByRole("textbox", { name: "Message to Claude" }).fill("which sources now?");
+  await side.getByRole("button", { name: "Send" }).click();
+  await expect(side.locator(".agent-claude").last()).toHaveText("Claude: " + "Connected now: claude.ai Google Calendar, Work Outlook, claude.ai Gmail, claude.ai Slack");
 });

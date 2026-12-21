@@ -249,3 +249,5 @@
   .km-ring > svg { display: none; }
   .km-group { position: static; width: auto; height: auto; }
 }
+.km-untouched { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-3) var(--sp-5); }
+.km-untouched .ask-twice { flex-basis: 100%; }

@@ -29,6 +29,11 @@
 .agent-you, .agent-claude, .agent-note, .agent-error { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-sm); line-height: 1.5; }
 .agent-you { align-self: flex-end; max-width: 88%; background: var(--surface-2); border-radius: var(--r); padding: var(--sp-3) var(--sp-4); }
 .agent-claude { color: var(--ink); }
+.agent-claude :is(p, ul, ol, pre) { margin: 0 0 var(--sp-3); }
+.agent-claude :is(p, ul, ol, pre):last-child { margin-bottom: 0; }
+.agent-claude :is(ul, ol) { padding-left: 1.3em; }
+.agent-claude pre { padding: var(--sp-3); border-radius: var(--r); background: var(--surface-2); overflow-x: auto; white-space: pre; }
+.agent-claude code { font-family: var(--f-mono); font-size: 0.95em; }
 .agent-note { color: var(--ink-2); font-size: var(--t-xs); }
 .agent-error { border-left: 3px solid var(--crit); padding-left: var(--sp-3); }
 .agent-tool { font: 400 var(--t-xs)/1.45 var(--f-mono); color: var(--ink-2); overflow-wrap: anywhere; }
@@ -50,3 +55,32 @@
 /* "Ask Claude here", first in each hand-off to an agent. */
 .agent-here { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); font-size: var(--t-sm); color: var(--ink-2); }
 .agent-here p { flex-basis: 100%; margin: 0; color: var(--ink); }
+
+.agent-sources { font-size: var(--t-sm); border-bottom: 1px solid var(--rule); padding-bottom: var(--sp-3); }
+.agent-sources summary { cursor: pointer; color: var(--accent); }
+.agent-sources ul { list-style: none; margin: var(--sp-3) 0; padding: 0; display: grid; gap: var(--sp-3); }
+.agent-sources > ul > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.agent-sources > ul > li > span:first-child { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
+.agent-sources small { color: var(--ink-2); }
+.agent-sources p { margin: 0; color: var(--ink-2); font-size: var(--t-xs); }
+.agent-ask fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: var(--sp-2); font-size: var(--t-sm); }
+.agent-ask legend { padding: 0; margin-bottom: var(--sp-2); font-weight: 600; overflow-wrap: anywhere; }
+.agent-ask .check { display: flex; align-items: flex-start; gap: var(--sp-3); }
+.agent-ask .check input { width: auto; margin: 3px 0 0; accent-color: var(--accent); }
+.agent-ask .check span { min-width: 0; overflow-wrap: anywhere; }
+.agent-ask .check small { display: block; color: var(--ink-2); }
+.agent-ask input[type="text"] { width: 100%; min-width: 0; color: var(--ink); background: var(--paper); border: 1px solid var(--rule-2); border-radius: 6px; font: 400 var(--t-sm)/1.45 var(--f-body); padding: var(--sp-2) var(--sp-3); }
+.agent-ask input[type="text"]::placeholder { color: var(--ink-3); opacity: 1; }
+.agent-sources .agent-connected { color: var(--ink); font-size: var(--t-sm); margin-bottom: var(--sp-3); }
+/* How to connect a source, on Today and under a row in the panel. */
+.connect-steps { flex: 1 1 100%; min-width: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
+.connect-steps ol { margin: var(--sp-3) 0; padding-left: 1.6em; display: grid; gap: var(--sp-3); }
+.connect-steps b { font-weight: 600; color: var(--ink); }
+.connect-steps .btn { margin-top: var(--sp-2); }
+/* Which Claude account the panel uses, in the steps and in About this session. */
+.account-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); min-width: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
+.account-choice > p, .account-choice > details { flex: 1 1 100%; margin: 0; color: var(--ink); font-size: var(--t-sm); }
+.account-choice b { font-weight: 600; }
+.account-choice summary { cursor: pointer; color: var(--accent); }
+.account-choice .btn { margin-top: 0; }
+.agent-more .account-choice { margin-bottom: var(--sp-3); }

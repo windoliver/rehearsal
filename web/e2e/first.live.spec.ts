@@ -1878,14 +1878,17 @@ test("one start offers a scoped conversation or sample without reading a connect
   page.on("request",req=>{if(req.method()==="POST")writes.push(new URL(req.url()).pathname);});
   // Sources and knowledge come before the first comparison.
   await expect(page.locator(".first-steps li b")).toHaveText(["Connect your sources","Review what it found","Compare choices"]);
-  await expect(page.locator(".first-steps li").first()).toContainText(/agent checks.*Gmail/i);
+  await expect(page.locator(".first-steps li").first()).toContainText(/agent checks/i);
+  // One way to connect Gmail, its steps on the page. Each source's own request stays on Sources.
+  await expect(page.locator(".first-steps li").first().locator("a, button")).toHaveText(["Connect Gmail"]);
+  const today=page.url();
   for (const [label,kind] of [["Gmail","gmail"],["Slack","slack"],["Outlook","graph_mail"]]) {
-    await page.getByRole("link",{name:label,exact:true}).click({timeout:3000});
+    await page.goto(new URL("/sources?connect="+kind,today).href);
     await expect(page.getByLabel("Source type")).toHaveValue(kind);
     await checkAgentLinks(page,/up to five.*last 30 days.*before reading.*confirm.*decision to compare/i);
     await expect(page.getByLabel("Paste this in the chat you already have open")).toHaveValue(new RegExp(label));
-    await page.goBack();
   }
+  await page.goto(today);
   await page.getByRole("button",{name:"Try a sample"}).click();
   await checkAgentLinks(page,/demo.*invented.*separate/i);
   await expect(page.getByLabel("Paste this in the chat you already have open")).not.toHaveValue(/@example|name=|token=/);

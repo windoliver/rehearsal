@@ -107,6 +107,16 @@ impl Page {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    fn answer_with(&self, id: &Value, body: Value) {
+        let reply = self
+            .http
+            .post(format!("{}/agent/approvals/{id}", self.base))
+            .bearer_auth(&self.token)
+            .json(&body)
+            .send()
+            .unwrap();
+        assert!(reply.status().is_success(), "{reply:?}");
+    }
     fn answer(&self, id: &Value, allow: bool) {
         let reply = self
             .http
@@ -189,5 +199,27 @@ fn the_page_answers_claude_codes_permission_prompt_and_no_other_chat_gets_the_to
     let no = verdict(&door.read());
     assert_eq!(no["behavior"], "deny", "{no}");
     assert!(no["message"].as_str().unwrap().contains("declined"), "{no}");
+
+    // Claude's own questions (AskUserQuestion) come the same way. The choices made on the
+    // page go back as the tool's answers, by question, several in one answer joined.
+    let questions = json!([
+        {"question": "Which sources should I set up?", "header": "Sources", "multiSelect": true,
+         "options": [{"label": "Outlook mail", "description": "Threads with people you name"},
+                     {"label": "Slack", "description": "Channels you name"}]},
+        {"question": "How far back should I read?", "header": "Days", "multiSelect": false,
+         "options": [{"label": "7 days", "description": ""}, {"label": "30 days", "description": ""}]},
+    ]);
+    door.send(
+        json!({"jsonrpc":"2.0","id":"ask","method":"tools/call","params":{"name":"approve",
+        "arguments":{"tool_name":"AskUserQuestion","input":{"questions":questions}}}}),
+    );
+    let card = page.card("Which sources should I set up?");
+    let answers = json!({"Which sources should I set up?": "Outlook mail, Slack",
+        "How far back should I read?": "30 days"});
+    page.answer_with(&card["id"], json!({"allow": true, "answers": answers}));
+    assert_eq!(
+        verdict(&door.read()),
+        json!({"behavior": "allow", "updatedInput": {"questions": questions, "answers": answers}})
+    );
     drop(running);
 }

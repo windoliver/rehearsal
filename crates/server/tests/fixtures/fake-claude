@@ -15,6 +15,22 @@ A message that contains "ask me" makes a tool ask the person a question, as the 
 an MCP elicitation on: a `control_request` on stdout, then it waits on stdin for the
 `control_response` and replies with what came back. "ask me a form" asks with a text
 field, "ask me another way" sends a request of another kind.
+
+Its connectors are the list in `fake-claude.sources`, or the file `$FAKE_CLAUDE_SOURCES`
+names, read once at start as the CLI fetches
+claude.ai's: each with a name, a status, a transport `type` and whether a reconnect
+`connects` it. One with `appears` is not listed until that many seconds after start, as
+claude.ai's list comes late; one with `pending_for` is pending until then. It answers the `mcp_status` and `mcp_reconnect` control requests from that
+list, records each request in `fake-claude.control`, and a message that contains "which
+sources" gets the names connected when it arrived.
+
+`auth status` prints an invented claude.ai account, as the CLI does, and starts nothing:
+the one in `fake-claude.account` if that file is there. With `CLAUDE_CONFIG_DIR` set it is
+the account signed in to in that folder, or none. `auth login` waits, as the CLI waits for
+the browser, until `fake-claude.browser` holds the account you signed in to there, then
+signs that folder in to it; `null` there is a sign-in that failed. It records its folder and
+its process id in `fake-claude.login`. In another settings folder the conversations and
+connectors are that folder's own: `--resume` finds only one begun there.
 """
 import json
 import os
@@ -22,6 +38,36 @@ import sys
 import time
 
 args = sys.argv[1:]
+config = os.environ.get("CLAUDE_CONFIG_DIR")
+SIGNED_IN = os.path.join(config, "account.json") if config else "fake-claude.account"
+SAM = {"loggedIn": True, "authMethod": "claude.ai", "email": "sam@example.com", "orgName": "Cedar Ridge",
+       "subscriptionType": "enterprise", "orgId": "org-cedar", "storedLoginOrganizationUuid": "org-cedar"}
+
+
+def read(path, otherwise):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return otherwise
+
+
+if args[:2] == ["auth", "status"]:
+    account = read(SIGNED_IN, {"loggedIn": False, "authMethod": "none"} if config else SAM)
+    print(json.dumps(account))
+    sys.exit(0 if account["loggedIn"] else 1)
+if args[:2] == ["auth", "login"]:
+    with open("fake-claude.login", "a") as log:
+        log.write(json.dumps({"config": config, "pid": os.getpid()}) + "\n")
+    while not os.path.exists("fake-claude.browser"):
+        time.sleep(0.05)
+    chosen = read("fake-claude.browser", None)
+    os.remove("fake-claude.browser")
+    if not chosen:
+        sys.exit(1)
+    with open(SIGNED_IN, "w") as f:
+        json.dump(chosen, f)
+    sys.exit(0)
 
 
 def after(flag):
@@ -31,15 +77,72 @@ def after(flag):
 session = after("--session-id") or after("--resume")
 with open("fake-claude.log", "a") as log:
     log.write(json.dumps(args) + "\n")
-if "--resume" in args and os.path.exists("fake-claude.gone"):
+begun = os.path.join(config or ".", "fake-claude.sessions")
+elsewhere = bool(config) and session not in (read(begun, []))
+with open("fake-claude.env", "a") as log:
+    brought = sorted(k for k in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK") if k in os.environ)
+    log.write(json.dumps({"config": config, "brought": brought}) + "\n")
+if "--resume" in args and (elsewhere or os.path.exists("fake-claude.gone")):
     sys.stderr.write("No conversation found with session ID: %s\n" % session)
     sys.exit(1)
+
+
+known = [*read(begun, []), session]
+with open(begun, "w") as f:
+    json.dump(known, f)
 
 
 def out(event):
     event.setdefault("session_id", session)
     sys.stdout.write(json.dumps(event) + "\n")
     sys.stdout.flush()
+
+
+def sources():
+    try:
+        own = os.path.join(config, "fake-claude.sources") if config else os.environ.get("FAKE_CLAUDE_SOURCES", "fake-claude.sources")
+        with open(own) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+servers = sources()
+began = time.time()
+
+
+def now(s):
+    """What Claude Code would say of a connector at this moment, or None if not listed yet."""
+    age = time.time() - began
+    if age < s.get("appears", 0):
+        return None
+    if age < s.get("pending_for", 0):
+        return "pending"
+    return s["status"]
+
+
+def control(message):
+    request = message.get("request", {})
+    rid = message.get("request_id")
+    with open("fake-claude.control", "a") as log:
+        log.write(json.dumps(request) + "\n")
+    kind = request.get("subtype")
+    if kind == "mcp_status":
+        rows = [{"name": s["name"], "status": now(s), "scope": s.get("scope", "user"),
+                 "config": {"type": s.get("type", "http")}} for s in servers if now(s)]
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"mcpServers": rows}}})
+    elif kind == "mcp_reconnect":
+        found = [s for s in servers if s["name"] == request.get("serverName")]
+        if found and found[0].get("silent"):
+            return
+        time.sleep(0.3)
+        if found and found[0].get("connects"):
+            found[0]["status"] = "connected"
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {}}})
+        else:
+            out({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "Server status: needs-auth"}})
+    else:
+        out({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "Unsupported control request"}})
 
 
 def ask(text, n):
@@ -83,6 +186,9 @@ for line in sys.stdin:
         message = json.loads(line)
     except ValueError:
         continue
+    if message.get("type") == "control_request":
+        control(message)
+        continue
     if message.get("type") != "user":
         continue
     content = message["message"]["content"]
@@ -99,6 +205,8 @@ for line in sys.stdin:
         ask(text, n)
         continue
     reply = "You said: " + text.strip().splitlines()[-1]
+    if "which sources" in text:
+        reply = "Connected now: " + (", ".join(s["name"] for s in servers if now(s) == "connected") or "none")
     mid = "msg_%d" % n
     out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid, "role": "assistant", "content": []}}})
     out({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}})

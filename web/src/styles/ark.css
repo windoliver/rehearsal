@@ -295,11 +295,11 @@
   --cut: 18%;
   clip-path: var(--frame-shape);
 }
-.screen .first-steps li b {
+.screen .first-steps > li > b {
   font-family: var(--f-display);
   font-weight: 650;
 }
-.screen .first-steps li + li::after {
+.screen .first-steps > li + li::after {
   color: var(--gold);
 }
 .screen .km-workspace {

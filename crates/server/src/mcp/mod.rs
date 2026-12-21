@@ -306,11 +306,18 @@ impl Door {
             Some(&json!({"tool_name": tool, "input": input})),
             None,
         )?;
-        let id = made["id"].as_u64().ok_or("Invalid response from Rehearsal.")?;
+        let id = made["id"]
+            .as_u64()
+            .ok_or("Invalid response from Rehearsal.")?;
         let until = std::time::Instant::now() + Duration::from_secs(600);
         loop {
             let said = self.send(&format!("/agent/approvals/{id}"), None, None)?;
             if said["decided"] == true {
+                // The answers to Claude's own questions go back in its input.
+                let mut input = input;
+                if let (Some(answers), Some(o)) = (said.get("answers"), input.as_object_mut()) {
+                    o.insert("answers".into(), answers.clone());
+                }
                 return Ok(if said["allow"] == true {
                     json!({"behavior": "allow", "updatedInput": input})
                 } else {

@@ -477,3 +477,350 @@ fn a_question_left_unanswered_goes_when_claude_is_stopped() {
     assert_eq!(code, 404);
     send_json(&file, "POST", "/agent/new", &Value::Null);
 }
+
+/// The stand-in's connectors, which it reads when it starts, as the CLI reads claude.ai's.
+fn connectors(root: &Path, list: Value) {
+    let dir = root.join("agent");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("fake-claude.sources"), list.to_string()).unwrap();
+}
+
+/// The page's rows, one a service: its name, kind, where its connector is added, status,
+/// and the connector it shows.
+fn sources(v: &Value) -> Vec<[String; 5]> {
+    let text = |x: &Value| x.as_str().unwrap_or_default().to_owned();
+    v["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            let [name, kind, via, status, connector] =
+                ["name", "kind", "via", "status", "connector"].map(|k| text(&s[k]));
+            [name, kind, via, status, connector]
+        })
+        .collect()
+}
+
+fn rows(list: &[[&str; 5]]) -> Vec<[String; 5]> {
+    list.iter().map(|r| r.map(String::from)).collect()
+}
+
+#[test]
+fn claude_ai_connectors_are_reconnected_before_the_first_message_and_the_page_lists_what_needs_you()
+{
+    stand_in();
+    let root = folder("agent-sources");
+    // In a headless session a claude.ai connector starts as needing a sign-in, even one
+    // that is connected: a reconnect connects it. One that is not signed in stays so.
+    connectors(
+        &root,
+        json!([
+            {"name": "claude.ai Gmail", "status": "needs-auth", "type": "claudeai-proxy", "scope": "claudeai", "connects": true},
+            {"name": "claude.ai Google Calendar", "status": "needs-auth", "type": "claudeai-proxy", "scope": "claudeai"},
+            {"name": "Work Outlook", "status": "connected"},
+            {"name": "Harbor Teams", "status": "needs-auth"},
+            {"name": "Tide tables", "status": "connected"},
+            // A second Outlook connector, not signed in: Outlook is read through the first.
+            {"name": "claude.ai Office Outlook", "status": "needs-auth", "type": "claudeai-proxy", "scope": "claudeai"},
+        ]),
+    );
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+
+    let (code, body) = say(&file, "which sources can you read?", "/today");
+    assert_eq!(code, 200, "{body}");
+    // Gmail was connected before the message reached Claude.
+    let seen = answered(
+        &file,
+        "Connected now: claude.ai Gmail, Work Outlook, Tide tables",
+    );
+    // One row a service, what needs you first: a calendar to sign in to on claude.ai,
+    // Slack, which is not added, and Teams, added in Claude Code. Outlook is connected
+    // through one of its two. Tide tables is no source of messages.
+    assert_eq!(
+        sources(&seen),
+        rows(&[
+            [
+                "Google Calendar",
+                "calendar",
+                "claude.ai",
+                "needs-auth",
+                "claude.ai Google Calendar"
+            ],
+            ["Slack", "chat", "claude.ai", "missing", ""],
+            ["Teams", "chat", "Claude Code", "needs-auth", "Harbor Teams"],
+            ["Gmail", "mail", "claude.ai", "connected", "claude.ai Gmail"],
+            [
+                "Outlook",
+                "mail",
+                "Claude Code",
+                "connected",
+                "Work Outlook"
+            ],
+        ]),
+        "{seen}"
+    );
+    assert_eq!(seen["connecting"], false, "{seen}");
+    // Only claude.ai's are reconnected; Claude Code signs in the others itself.
+    let asked = lines(root.join("agent/fake-claude.control"));
+    let kinds: Vec<&str> = asked
+        .iter()
+        .map(|r| r["subtype"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "mcp_status",
+            "mcp_reconnect",
+            "mcp_reconnect",
+            "mcp_reconnect",
+            "mcp_status"
+        ]
+    );
+    let reconnected: Vec<&str> = asked[1..4]
+        .iter()
+        .map(|r| r["serverName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reconnected,
+        [
+            "claude.ai Gmail",
+            "claude.ai Google Calendar",
+            "claude.ai Office Outlook"
+        ]
+    );
+}
+
+#[test]
+fn check_again_finds_a_connector_added_on_claude_ai_since_the_session_started() {
+    stand_in();
+    let root = folder("agent-sources-again");
+    connectors(
+        &root,
+        json!([
+            {"name": "claude.ai Google Calendar", "status": "connected", "type": "claudeai-proxy", "scope": "claudeai"},
+            {"name": "Work Outlook", "status": "connected"},
+        ]),
+    );
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    let (code, body) = say(&file, "hello", "/today");
+    assert_eq!(code, 200, "{body}");
+    let seen = answered(&file, "You said: hello");
+    assert!(
+        sources(&seen).contains(&["Gmail", "mail", "claude.ai", "missing", ""].map(String::from)),
+        "{seen}"
+    );
+
+    // Added on claude.ai: a running Claude Code does not see it until it starts again.
+    connectors(
+        &root,
+        json!([
+            {"name": "claude.ai Google Calendar", "status": "connected", "type": "claudeai-proxy", "scope": "claudeai"},
+            {"name": "Work Outlook", "status": "connected"},
+            {"name": "claude.ai Gmail", "status": "needs-auth", "type": "claudeai-proxy", "scope": "claudeai", "connects": true},
+        ]),
+    );
+    let (code, body) = send_json(&file, "POST", "/agent/sources", &json!({}));
+    assert_eq!(code, 200, "{body}");
+    let mut now = Value::Null;
+    eventually("Gmail is connected", || {
+        now = view(&file);
+        sources(&now).contains(
+            &["Gmail", "mail", "claude.ai", "connected", "claude.ai Gmail"].map(String::from),
+        ) && now["connecting"] == false
+    });
+    assert_eq!(
+        sources(&now).iter().filter(|r| r[0] == "Gmail").count(),
+        1,
+        "{now}"
+    );
+    // The same conversation goes on, and nothing was said about the restart.
+    let starts = lines(root.join("agent/fake-claude.log"));
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    assert_eq!(
+        after(&starts[1], "--resume"),
+        after(&starts[0], "--session-id")
+    );
+    assert_eq!(now["state"], "idle", "{now}");
+    assert_eq!(now["items"].as_array().unwrap().len(), 2, "{now}");
+    let (code, body) = say(&file, "which sources now?", "/today");
+    assert_eq!(code, 200, "{body}");
+    answered(
+        &file,
+        "Connected now: claude.ai Google Calendar, Work Outlook, claude.ai Gmail",
+    );
+}
+
+#[test]
+fn a_reconnect_that_never_answers_holds_the_message_only_for_a_while() {
+    stand_in();
+    let root = folder("agent-sources-silent");
+    connectors(
+        &root,
+        json!([
+            {"name": "claude.ai Slack", "status": "needs-auth", "type": "claudeai-proxy", "scope": "claudeai", "silent": true},
+        ]),
+    );
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    let (code, body) = say(&file, "which sources?", "/today");
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(view(&file)["connecting"], true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    loop {
+        let v = view(&file);
+        let replied = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["text"] == "Connected now: none");
+        if replied && v["state"] == "idle" {
+            assert_eq!(v["connecting"], false, "{v}");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the message was never sent: {v}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn connectors_that_load_late_are_waited_for_and_reconnected_before_the_message() {
+    stand_in();
+    let root = folder("agent-sources-late");
+    // claude.ai's list comes a second after start; a connector you added is still
+    // connecting for a moment.
+    connectors(
+        &root,
+        json!([
+            {"name": "claude.ai Gmail", "status": "needs-auth", "type": "claudeai-proxy", "scope": "claudeai", "connects": true, "appears": 1.0},
+            {"name": "Work Outlook", "status": "connected", "pending_for": 1.5},
+        ]),
+    );
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    let (code, body) = say(&file, "which sources can you read?", "/today");
+    assert_eq!(code, 200, "{body}");
+    let seen = answered(&file, "Connected now: claude.ai Gmail, Work Outlook");
+    let shown: Vec<[String; 5]> = sources(&seen)
+        .into_iter()
+        .filter(|r| r[3] == "connected")
+        .collect();
+    assert_eq!(
+        shown,
+        rows(&[
+            ["Gmail", "mail", "claude.ai", "connected", "claude.ai Gmail"],
+            [
+                "Outlook",
+                "mail",
+                "Claude Code",
+                "connected",
+                "Work Outlook"
+            ],
+        ]),
+        "{seen}"
+    );
+}
+
+#[test]
+fn a_question_claude_asks_shows_its_choices_and_takes_an_answer_for_each() {
+    stand_in();
+    let root = folder("agent-ask-user");
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    let questions = json!([
+        {"question": "Which sources should I set up?", "header": "Sources", "multiSelect": true,
+         "options": [{"label": "Outlook mail", "description": "Threads with people you name"},
+                     {"label": "Slack", "description": "Channels you name"}]},
+        {"question": "How far back should I read?", "header": "Days", "multiSelect": false,
+         "options": [{"label": "7 days"}, {"label": "30 days"}]},
+    ]);
+    let (code, made) = send_json(
+        &file,
+        "POST",
+        "/agent/approvals",
+        &json!({"tool_name": "AskUserQuestion", "input": {"questions": questions}}),
+    );
+    assert_eq!(code, 200, "{made}");
+    let id = made["id"].as_u64().unwrap();
+    // The card asks the questions with their choices, not for a permission.
+    let card = view(&file)["approvals"][0].clone();
+    assert_eq!(card["tool"], "AskUserQuestion");
+    assert_eq!(card["preview"], "Which sources should I set up?");
+    assert_eq!(
+        card["questions"],
+        json!([
+            {"question": "Which sources should I set up?", "header": "Sources", "multiSelect": true,
+             "options": [{"label": "Outlook mail", "description": "Threads with people you name"},
+                         {"label": "Slack", "description": "Channels you name"}]},
+            {"question": "How far back should I read?", "header": "Days", "multiSelect": false,
+             "options": [{"label": "7 days", "description": ""}, {"label": "30 days", "description": ""}]},
+        ])
+    );
+    let decide = |body: Value| send_json(&file, "POST", &format!("/agent/approvals/{id}"), &body);
+    // Each question needs an answer, and only those questions.
+    let (code, body) =
+        decide(json!({"allow": true, "answers": {"Which sources should I set up?": "Slack"}}));
+    assert_eq!(code, 400, "{body}");
+    let (code, body) = decide(
+        json!({"allow": true, "answers": {"Which sources should I set up?": "Slack",
+        "How far back should I read?": "30 days", "Send it to Maya?": "yes"}}),
+    );
+    assert_eq!(code, 400, "{body}");
+    let answers = json!({"Which sources should I set up?": "Outlook mail, Slack",
+        "How far back should I read?": "Since Monday"});
+    let (code, body) = decide(json!({"allow": true, "answers": answers}));
+    assert_eq!(code, 200, "{body}");
+    let (_, decided) = send_json(
+        &file,
+        "GET",
+        &format!("/agent/approvals/{id}?wait=0"),
+        &Value::Null,
+    );
+    assert_eq!(
+        decided,
+        json!({"decided": true, "allow": true, "answers": answers})
+    );
+    let notes: Vec<String> = view(&file)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["who"] == "note")
+        .map(|i| i["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "You answered: Which sources should I set up? Outlook mail, Slack. How far back should I read? Since Monday."
+        ]
+    );
+}
+
+#[test]
+fn checking_sources_names_the_claude_ai_account_claude_code_uses() {
+    stand_in();
+    let root = folder("agent-account");
+    connectors(
+        &root,
+        json!([
+            {"name": "claude.ai Google Calendar", "status": "connected", "type": "claudeai-proxy", "scope": "claudeai"},
+        ]),
+    );
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    // Nothing is asked of Claude Code before a check or a message.
+    assert_eq!(view(&file)["account"], Value::Null);
+    let (code, body) = send_json(&file, "POST", "/agent/sources", &json!({}));
+    assert_eq!(code, 200, "{body}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while view(&file)["account"].is_null() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(
+        view(&file)["account"],
+        json!({"email": "sam@example.com", "organization": "Cedar Ridge", "plan": "enterprise"})
+    );
+}
