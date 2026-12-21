@@ -4,7 +4,7 @@
 // `claude` (crates/server/tests/fixtures/fake-claude) and its connectors.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -187,6 +187,67 @@ test("the steps can use another Claude account, which signs in beside yours and 
     await expect(panel.locator(".agent-state")).toHaveText("Waiting for your sign-in");
     signIn("sam@example.com", "Cedar Ridge", "enterprise", [calendar]);
     await expect(panel.locator(".agent-connected")).toHaveText("Connected: Google Calendar");
+    expect(errors).toEqual([]);
+  } finally {
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test("a hand-off source keeps the Claude account you choose for it and says when that account is signed out", async ({ page }) => {
+  test.setTimeout(180_000);
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-handoff-"));
+  const other = join(mkdtempSync(join(tmpdir(), "rehearsal-handoff-other-")), "settings");
+  const env = { ...process.env, REHEARSAL_CLAUDE: FAKE, REHEARSAL_CLAUDE_OTHER: other };
+  const cli = (args: string[]) => execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", env });
+  // Kim signed in to the other account earlier, from the panel.
+  const signIn = () => writeFileSync(join(other, "account.json"), JSON.stringify({
+    loggedIn: true, authMethod: "claude.ai", email: "kim@example.com", orgName: "kim@example.com's Organization", subscriptionType: "max",
+  }));
+  mkdirSync(other);
+  signIn();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.context().route("**/*", (route) => (new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort()));
+  try {
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/sources", page.url()).href);
+    await page.getByLabel("Source type").selectOption("handoff");
+    await page.getByRole("button", { name: "Add a source" }).click();
+    const account = page.getByLabel("Claude account");
+    await expect(account.locator("option")).toHaveText(["sam@example.com, Cedar Ridge", "kim@example.com"]);
+    await expect(account).toHaveValue("usual");
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), `the form at ${width}`).toBeLessThanOrEqual(width);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByLabel("Source name").fill("letters");
+    await page.getByLabel("Account", { exact: true }).fill("kim@example.com");
+    await account.selectOption("other");
+    await page.getByRole("button", { name: "Save source" }).click();
+    const row = page.getByRole("row").filter({ hasText: "letters" });
+    await expect(row).toContainText("Agent sign-in · kim@example.com · local");
+
+    // Set up again, it starts at its own account, not at the panel's.
+    await page.getByRole("button", { name: "Add a source" }).click();
+    await expect(account).toHaveValue("usual");
+    await page.getByLabel("Source name").fill("letters");
+    await expect(account).toHaveValue("other");
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await row.getByRole("button", { name: "Turn on" }).click();
+    await expect(row.getByRole("button", { name: "Turn off" })).toBeVisible();
+    rmSync(join(other, "account.json"));
+    const sync = page.getByRole("button", { name: "Sync now" });
+    await sync.click();
+    const out = "Claude Code is signed out of kim@example.com. Sign in to it in the Claude panel, then choose Sync now.";
+    await expect(row).toContainText(out);
+    signIn();
+    await sync.click();
+    await expect(row).not.toContainText("signed out");
+    const read = readFileSync(join(data, "fake-claude.sync"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(read.map((r) => [r.source, r.config])).toEqual([["letters", other]]);
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);

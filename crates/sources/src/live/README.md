@@ -77,6 +77,12 @@ without a redirect, in at most 16 MiB.
 For **Sync now**, first install the Rehearsal sync skill and plugin (package
 6.3), sign in to Claude Code and approve the selected read connector there.
 The app runs `claude -p "/rehearsal:sync"` for each eligible hand-off source.
+Each source reads with one Claude account, which you choose in the form: the
+usual one, or the other one you signed in to from the Claude panel. The plugin
+and the connector have to be on that account. **Sources** shows it beside the
+source, and changing the panel's account does not change it. When that account
+is signed out, or another one is signed in in its place, nothing is read and
+the source says so. To use another account, reconnect the source and choose it.
 Each attempt uses your Claude plan and counts toward the limit of one
 attempt per source every 30 minutes, including across restarts.
 

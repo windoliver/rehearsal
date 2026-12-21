@@ -31,6 +31,9 @@ the browser, until `fake-claude.browser` holds the account you signed in to ther
 signs that folder in to it; `null` there is a sign-in that failed. It records its folder and
 its process id in `fake-claude.login`. In another settings folder the conversations and
 connectors are that folder's own: `--resume` finds only one begun there.
+
+The hand-off, `-p /rehearsal:sync`, reads nothing and ends: it records its source, its settings
+folder and what the environment brought in `fake-claude.sync` in the data folder.
 """
 import json
 import os
@@ -70,6 +73,13 @@ if args[:2] == ["auth", "login"]:
     sys.exit(0)
 
 
+brought = sorted(k for k in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK") if k in os.environ)
+if "/rehearsal:sync" in args:
+    with open(os.path.join(os.environ["REHEARSAL_HOME"], "fake-claude.sync"), "a") as log:
+        log.write(json.dumps({"source": os.environ["REHEARSAL_HANDOFF_SOURCE"], "config": config, "brought": brought}) + "\n")
+    sys.exit(0)
+
+
 def after(flag):
     return args[args.index(flag) + 1] if flag in args else None
 
@@ -80,7 +90,6 @@ with open("fake-claude.log", "a") as log:
 begun = os.path.join(config or ".", "fake-claude.sessions")
 elsewhere = bool(config) and session not in (read(begun, []))
 with open("fake-claude.env", "a") as log:
-    brought = sorted(k for k in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK") if k in os.environ)
     log.write(json.dumps({"config": config, "brought": brought}) + "\n")
 if "--resume" in args and (elsewhere or os.path.exists("fake-claude.gone")):
     sys.stderr.write("No conversation found with session ID: %s\n" % session)
