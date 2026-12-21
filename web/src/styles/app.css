@@ -245,17 +245,20 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-9);
   margin: var(--sp-5) 0 var(--sp-9); padding: 0; list-style: none; counter-reset: step;
 }
-.first-steps li { counter-increment: step; color: var(--ink-2); }
-.first-steps li::before {
+.first-steps > li { counter-increment: step; color: var(--ink-2); }
+.first-steps > li::before {
   content: counter(step); display: grid; place-items: center; width: 28px; height: 28px;
   background: var(--accent-wash); color: var(--accent); border-radius: 50%; font: 500 var(--t-md)/1 var(--f-mono);
 }
-.first-steps b { display: block; font-size: var(--t-lg); color: var(--ink); margin: var(--sp-5) 0 var(--sp-2); }
+.first-steps > li > b { display: block; font-size: var(--t-lg); color: var(--ink); margin: var(--sp-5) 0 var(--sp-2); }
+.first-steps .connect-source { margin-top: var(--sp-3); color: var(--ink); }
+.first-steps .connect-source p { margin: var(--sp-3) 0; }
+.first-steps .connect-source p:empty { margin: 0; }
 @container screen (max-width: 700px) {
   .first-steps { grid-template-columns: 1fr; }
-  .first-steps li { padding-left: 40px; }
-  .first-steps li::before { float: left; margin-left: -40px; }
-  .first-steps b { margin-top: 0; }
+  .first-steps > li { padding-left: 40px; }
+  .first-steps > li::before { float: left; margin-left: -40px; }
+  .first-steps > li > b { margin-top: 0; }
 }
 .phrase { padding: var(--sp-7) 16px; margin-bottom: var(--sp-9); }
 .phrase h2 { font: 600 var(--t-lg)/1.3 var(--f-body); margin: 0 0 var(--sp-4); }
@@ -680,9 +683,9 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 
 /* Evidence, review and comparison share one visual sequence. */
 .pixel { display: block; flex: none; }
-.first-steps li { position: relative; }
-.first-steps li::before { display: none; }
-.first-steps li + li::after {
+.first-steps > li { position: relative; }
+.first-steps > li::before { display: none; }
+.first-steps > li + li::after {
   content: "→"; position: absolute; left: -32px; top: 6px; font-size: 20px; color: var(--ink-3);
 }
 .first-steps .pixel { margin-bottom: 12px; }
@@ -724,9 +727,9 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .source-line + .source-line { border-color: var(--s1); }
 .prop span { overflow-wrap: anywhere; }
 @container screen (max-width: 700px) {
-  .first-steps li { padding-left: 56px; }
+  .first-steps > li { padding-left: 56px; }
   .first-steps .pixel { position: absolute; top: 2px; left: 0; }
-  .first-steps li + li::after { display: none; }
+  .first-steps > li + li::after { display: none; }
   .review-next { flex-wrap: wrap; padding: 16px; gap: 12px; }
   .review-next > div { flex-basis: calc(100% - 56px); }
   .review-next .btn { width: 100%; text-align: center; }

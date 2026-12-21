@@ -15,6 +15,7 @@ import { ago, date, day } from "../../time";
 import { Card } from "../../parts/Panel";
 import { CountedList } from "../../parts/CountedList";
 import { AgentRequest } from "../../parts/AgentRequest";
+import { ConnectGmail } from "../../app/Agent";
 import { Figures, Swatch } from "../../parts/Lists";
 import { Rich } from "../../parts/Rich";
 import type { Line } from "../../view";
@@ -384,7 +385,7 @@ export function LiveToday() {
         <Capture {...capture!} primary={!v.hasRecords} />
         <Section id="today.situations" title="Start with your sources" note="You choose what to share">
           <ol className="first-steps">
-            <li><Pixel icon="mail" /><b>Connect your sources</b>Your agent checks what it can already read. Or add <Link href="/sources?connect=gmail">Gmail</Link>, <Link href="/sources?connect=graph_mail">Outlook</Link>, <Link href="/sources?connect=slack">Slack</Link> or an exported chat.</li>
+            <li><Pixel icon="mail" /><b>Connect your sources</b>Your agent checks what it can already read.<ConnectGmail /></li>
             <li><Pixel icon="map" /><b>Review what it found</b>Confirm the people, projects and links in your records.</li>
             <li><Pixel icon="compare" /><b>Compare choices</b>Pick a decision found there, try two ways to respond, then rehearse one. Nothing is sent.</li>
           </ol>
