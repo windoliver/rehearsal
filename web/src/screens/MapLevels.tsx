@@ -3,7 +3,7 @@
 // the map draws every entity by name (#265). The server counts and ranks, and gives each
 // group and entity a place. This file says where on the board a place is, so one more
 // entity moves nothing else.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Link } from "../app/Link";
 import { useLocation } from "../app/router";
 import { isLive, useView } from "../data/source";
@@ -13,6 +13,7 @@ import { shortLabel } from "./Connections";
 import { quietLabel } from "./EntityDetails";
 import { markSize } from "./Importance";
 import { mapUrl, useLegend, type Drawn } from "./links";
+import { router } from "./mapRoutes";
 import "../styles/levels.css";
 
 /** What an address of the map says: the level, and what is chosen there. */
@@ -65,15 +66,26 @@ interface Shape {
   top: number;
 }
 
+/** The board of a group has links, and a link has to know what is in its way (`router`). */
+export interface GroupShape extends Shape {
+  /** The narrowest board with this shape, in pixels inside its border. */
+  least: number;
+  /** The widest a label gets, in percent of the board, and one at its edge: levels.css sets both. */
+  label: number;
+  edgeLabel: number;
+  /** How large a mark is drawn, as a share of its size: levels.css sets this too. */
+  scale: number;
+}
+
 export const SHAPES = {
   mapWide: { columns: 4, from: 0, to: 100, stagger: 0, edges: [], row: 216, top: 92 },
   mapMedium: { columns: 3, from: 0, to: 100, stagger: 0, edges: [], row: 216, top: 92 },
   mapNarrow: { columns: 2, from: 0, to: 100, stagger: 0, edges: [], row: 172, top: 72 },
   // A row has room for the largest mark (`markSize`), so a score moves no entity.
-  wide: { columns: 6, from: 15, to: 85, stagger: 0.5, edges: [7, 93], row: 128, top: 48 },
-  medium: { columns: 4, from: 17, to: 83, stagger: 0.5, edges: [8, 92], row: 128, top: 48 },
-  narrow: { columns: 3, from: 0, to: 76, stagger: 0, edges: [88], row: 112, top: 40 },
-} satisfies Record<string, Shape>;
+  wide: { columns: 6, from: 15, to: 85, stagger: 0.5, edges: [7, 93], row: 128, top: 48, least: 804, label: 9.5, edgeLabel: 12, scale: 1 },
+  medium: { columns: 4, from: 17, to: 83, stagger: 0.5, edges: [8, 92], row: 128, top: 48, least: 519, label: 14, edgeLabel: 14, scale: 1 },
+  narrow: { columns: 3, from: 0, to: 76, stagger: 0, edges: [88], row: 112, top: 40, least: 260, label: 24, edgeLabel: 22, scale: 0.8 },
+} satisfies Record<string, Shape | GroupShape>;
 
 /** Where place `n` is, from 0. A row fills from the middle out, so a few stand together. */
 export function seat(shape: Shape, n: number) {
@@ -113,11 +125,12 @@ export function everything(graph: Graph): GraphGroup {
 export const bubble = (entities: number) => 44 + 10 * Math.log2(Math.max(1, entities));
 
 /** The shape that fits the board, measured before the first paint. */
-function useShape(board: RefObject<HTMLElement | null>, [wide, medium, narrow]: Shape[]): Shape {
+function useShape<S extends Shape>(board: RefObject<HTMLElement | null>, [wide, medium, narrow]: S[]): S {
   const [size, set] = useState(0);
   useLayoutEffect(() => {
     const measure = () => {
-      const width = board.current!.clientWidth;
+      // With its border, as the container queries in levels.css measure it.
+      const width = board.current!.offsetWidth;
       set(width > 805 ? 0 : width > 520 ? 1 : 2);
     };
     measure();
@@ -281,24 +294,30 @@ export function OneGroup({ graph, group, top, visible, all, at, quiet, came, add
   const seats = (ids: string[], cap: number, where: typeof seat, other: boolean) =>
     ids.flatMap((id, n) => {
       const node = visible.get(id);
-      return node ? [{ node, first: n < cap, other, ...where(shape, n) }] : [];
+      return node ? [{ node, first: n < cap, other, size: markSize(node.score), small: other || node.state === "quiet", ...where(shape, n) }] : [];
     });
   const inside = seats(group.inside, most, seat, false);
   const outside = seats(group.outside, edge, edgeSeat, true);
   const shown = (list: typeof inside) => (whole ? list : list.filter((s) => s.first));
   const [here, around] = [shown(inside), shown(outside)];
   const spots = new Map([...here, ...around].map((s) => [s.node.id, s]));
-  const paths = { confirmed: "", observed: "", assumed: "" };
-  let links = 0;
-  for (const l of graph.links) {
-    // The server says what the filters keep. An entity stays where it is without its link.
-    if (!l.drawn) continue;
-    const a = spots.get(l.from), b = spots.get(l.to);
-    // What two entities of other groups share is drawn in their own groups.
-    if (!a || !b || (a.other && b.other)) continue;
-    paths[l.known] += `M${a.x} ${a.y}L${b.x} ${b.y}`;
-    links++;
-  }
+  // Typing in the search draws this again. The routes stay until what is drawn changes.
+  const ids = [...spots.keys()].join("\n");
+  const { paths, links } = useMemo(() => {
+    const paths = { confirmed: "", observed: "", assumed: "" };
+    const route = router(shape, [...spots.values()]);
+    let links = 0;
+    for (const l of graph.links) {
+      // The server says what the filters keep. An entity stays where it is without its link.
+      if (!l.drawn) continue;
+      const a = spots.get(l.from), b = spots.get(l.to);
+      // What two entities of other groups share is drawn in their own groups.
+      if (!a || !b || (a.other && b.other)) continue;
+      paths[l.known] += route(a, b);
+      links++;
+    }
+    return { paths, links };
+  }, [graph, shape, ids]);
   const kinds = (["observed", "confirmed", "assumed"] as const).filter((known) => paths[known]);
   useLegend(onDraw, [...[...spots.values()].map((s): Drawn => (s.node.scored ? "scored" : "unscored")), ...kinds]);
   const height = Math.max(shape.row, ...[...spots.values()].map((s) => s.y + shape.row - shape.top + 8));
@@ -316,7 +335,7 @@ export function OneGroup({ graph, group, top, visible, all, at, quiet, came, add
         around.slice(0, edge).map(({ node }) => `${node.name}, ${groupOf(node)}`).join("; ") + (outside.length > edge ? "; and more" : "")
       : "None from another group links here"),
   ].filter(Boolean).join(". ") + ".";
-  const node = ({ node: n, x, y }: (typeof inside)[number], other: boolean) => {
+  const node = ({ node: n, x, y, size }: (typeof inside)[number], other: boolean) => {
     const icon = n.you ? "you" : kindIcon(n.kind);
     const known = [quietLabel(n), !n.scored && "Assumed, not scored yet"].filter(Boolean).join(". ");
     return (
@@ -332,7 +351,7 @@ export function OneGroup({ graph, group, top, visible, all, at, quiet, came, add
         aria-description={known || undefined}
         aria-current={at === n.id || undefined}
         title={[n.name, n.kind, known].filter(Boolean).join(" · ")}
-        style={{ left: x + "%", top: y, "--size": markSize(n.score) + "px" } as CSSProperties}
+        style={{ left: x + "%", top: y, "--size": size + "px" } as CSSProperties}
       >
         <span className="ml-dot" aria-hidden="true">{icon ? <Pixel icon={icon} /> : "◆"}</span>
         <span className="ml-label">

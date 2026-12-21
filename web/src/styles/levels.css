@@ -38,6 +38,8 @@
   padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--paper) 86%, transparent);
 }
 .ml-label:has(small) b { -webkit-line-clamp: 1; }
+/* A link leaves room for two lines (mapRoutes.ts). Screen readers get all of it. */
+.ml-label small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ml-node[data-outside] .ml-label { max-width: 12cqw; color: var(--ink-2); }
 .ml-group:is(:hover, :focus-visible) .ml-size, .ml-node:is(:hover, :focus-visible, [aria-current]) .ml-dot {
   opacity: 1; border-width: 3px; background: var(--accent-wash);
