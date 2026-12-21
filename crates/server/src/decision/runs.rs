@@ -102,7 +102,8 @@ pub(super) async fn begin<V: Wire>(
         let r = Rehearse::open(s.db(), &w, v.as_deref())?;
         let gate = r.gate(&person, s.now())?;
         let why = if gate.open && v.is_none() { "No model is connected for personal replies".into() } else { gate.why() };
-        let mut data = json!({"settings":settings(s),"person":person,"why":why,"turns":[],"variations":[],"mode":if gate.open&&v.is_some(){"simulated"}else{"practice"}});
+        let name = situations::display_name(s.db(), &w, &person)?;
+        let mut data = json!({"settings":settings(s),"person":person,"name":name,"why":why,"turns":[],"variations":[],"mode":if gate.open&&v.is_some(){"simulated"}else{"practice"}});
         if let Some(item) = &ask {
             data["ask"] = json!(r.answering(item, &person)?);
         }
@@ -159,6 +160,7 @@ fn rehearsal<V: Wire>(
         data.as_object_mut().unwrap().remove("resample");
     }
     data["settings"] = json!(settings(s));
+    data["name"] = json!(situations::display_name(s.db(), &w, &parent.person)?);
     if let Some(ref sit) = parent.situation {
         let a = advisor(s, &w)?;
         // A stop line kept with the choice (#255) is not this rehearsal's if-then.

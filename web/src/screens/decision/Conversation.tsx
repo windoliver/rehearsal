@@ -32,6 +32,8 @@ type Step =
   | { at: string; speaker: string; speech: string; trigger: string; cites: (Source | null)[] };
 type Chat = Base & {
   person: string;
+  /** The name on the person's card, or `person` when the card has none (issue 329). */
+  name: string;
   why: string;
   mode: string;
   turns: Turn[];
@@ -49,6 +51,7 @@ type Chat = Base & {
   ask?: Answering;
 };
 type Answering = { item: string; what: string; sentence: string; source: string; at: string };
+const named = (v: Chat) => (v.name === v.person ? sentence(v.person) : v.name);
 type Simulation = Base & {
   canRehearse: boolean;
   id: string;
@@ -357,6 +360,11 @@ export function LiveRehearse({ person }: { person: string }) {
     asked = query.get("ask");
   const { vs, data: v, busy: posting, post, notice, refresh } = useRemote<Chat>(
     "/view/rehearse/" + key(person) + (id ? "/" + key(id) : asked ? "?ask=" + key(asked) : ""), true);
+  // Kept while the view is read again, so the title and the buttons stay. Until the first
+  // read lands they name no one.
+  const known = useRef<string>(undefined);
+  if (v) known.current = named(v);
+  const name = known.current;
   // Issue #269: practice says once what it lacks. With no model that may read your records
   // it is timing practice only, and the one next step is setting one up in Sources.
   const local = useRemote<LocalModelState>("/local-model");
@@ -512,14 +520,16 @@ export function LiveRehearse({ person }: { person: string }) {
   const actions = (
     <>
       {situation && <Link href={"/s/" + key(situation)}>Compare choices</Link>}
-      <span className="seg" role="group" aria-label="Mode">
-        <button aria-pressed={!ask} onClick={() => tab(false)}>
-          Talk to {sentence(person)}
-        </button>
-        <button disabled={busy} aria-pressed={ask} onClick={() => tab(true)}>
-          Ask about {sentence(person)}
-        </button>
-      </span>
+      {name && (
+        <span className="seg" role="group" aria-label="Mode">
+          <button aria-pressed={!ask} onClick={() => tab(false)}>
+            Talk to {name}
+          </button>
+          <button disabled={busy} aria-pressed={ask} onClick={() => tab(true)}>
+            Ask about {name}
+          </button>
+        </span>
+      )}
       {!ask && (
         <button
           className="btn"
@@ -546,7 +556,7 @@ export function LiveRehearse({ person }: { person: string }) {
   return (
     <Screen
       vs={vs}
-      title={"Rehearse · " + sentence(person)}
+      title={name ? "Rehearse · " + name : "Rehearse"}
       actions={actions}
       notice={notice}
       summary={
@@ -576,7 +586,7 @@ export function LiveRehearse({ person }: { person: string }) {
         <div className={ask ? "stack" : "cols cols-w"}>
           <Section
             id="rehearse.chat"
-            title={ask ? "Ask about " + sentence(person) : v.mode === "simulated" ? "Conversation" : timingOnly ? "Timing practice" : "Draft practice"}
+            title={ask ? "Ask about " + name : v.mode === "simulated" ? "Conversation" : timingOnly ? "Timing practice" : "Draft practice"}
             note={v.choice || choice ? sentence(pretty((v.choice || choice)!).replace(/^person /, "")) : "Private rehearsal"}
           >
             {ask ? (
@@ -629,7 +639,7 @@ export function LiveRehearse({ person }: { person: string }) {
                   {v.ask && (
                     <figure className="msg answering">
                       <figcaption className="meta">
-                        <b>Answering {sentence(person)}</b> · {v.ask.source} · {day(v.ask.at)}
+                        <b>Answering {name}</b> · {v.ask.source} · {day(v.ask.at)}
                       </figcaption>
                       <blockquote>{v.ask.sentence}</blockquote>
                     </figure>
@@ -919,7 +929,7 @@ export function LiveRuns({ id, seed }: { id: string; seed: string }) {
           <Section
             id="runs.run"
             title={run ? (index >= 0 ? "Run " + (index + 1) + " of " + seeds.length : "Run") : "Saved rehearsal"}
-            note={run ? "Seed " + seed : chat && sentence(chat.person)}
+            note={run ? "Seed " + seed : chat && named(chat)}
           >
             {chat && (
               <>
