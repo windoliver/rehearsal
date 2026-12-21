@@ -53,6 +53,34 @@ const overlaps = (page: Page) => map(page).locator(".km-plane").evaluate((plane)
     p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1 ? [a + " / " + b] : []));
 });
 
+/** Each link that touches the mark or the label of an item it does not join (issue 328). */
+const strays = (page: Page) => map(page).locator(".km-plane").evaluate((plane) => {
+  const items = [...plane.querySelectorAll<HTMLElement>("[data-node]")].map((el) => {
+    const [mark, label] = [el.querySelector(".ml-dot")!.getBoundingClientRect(), el.querySelector(".ml-label")!.getBoundingClientRect()];
+    return { name: el.dataset.node!, x: mark.x + mark.width / 2, y: mark.y + mark.height / 2, radius: mark.width / 2, label };
+  });
+  const out: string[] = [];
+  let links = 0;
+  for (const path of plane.querySelectorAll<SVGPathElement>(".km-plane > svg path")) {
+    const toScreen = path.getScreenCTM()!;
+    for (const d of path.getAttribute("d")!.split(/(?=M)/)) {
+      const one = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      one.setAttribute("d", d);
+      const length = one.getTotalLength();
+      const line = Array.from({ length: 401 }, (_, n) => one.getPointAtLength((length * n) / 400).matrixTransform(toScreen));
+      const nearest = (p: DOMPoint) => [...items].sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+      const ends = [nearest(line[0]), nearest(line.at(-1)!)];
+      links++;
+      for (const item of items) {
+        const { label } = item;
+        if (!ends.includes(item) && line.some((p) => Math.hypot(p.x - item.x, p.y - item.y) < item.radius || (p.x > label.left && p.x < label.right && p.y > label.top && p.y < label.bottom)))
+          out.push(`${ends.map((e) => e.name).join(" to ")} touches ${item.name}`);
+      }
+    }
+  }
+  return links ? out : ["no link is drawn"];
+});
+
 /** A click, until `count` of `what` are drawn and the browser has painted them. */
 const timed = (target: Locator, what: string, count: number) => target.evaluate((el, [what, count]) => new Promise<number>((done) => {
   const start = performance.now();
@@ -321,6 +349,7 @@ test("the map fits a phone and both themes, and quiet entities come and go witho
       await page.goto(new URL(address, page.url()).href);
       await expect(map(page).locator(".ml-board")).toBeVisible({ timeout: 60_000 });
       expect(await overlaps(page), `${address} at ${width}`).toEqual([]);
+      if (address === levels[1]) expect(await strays(page), `at ${width}`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth), `${address} at ${width}`).toBeLessThanOrEqual(width);
     }
   }
@@ -401,6 +430,7 @@ test("an entity in a group is as large as its score, and the largest moves and c
       expect(new Set((await sizes()).map(([, size]) => size))).toEqual(new Set((each === 1 ? [72] : [36, 72]).map((size) => Math.round(size * scale))));
       expect(await places(map(page).locator("[data-node]")), `at ${width}`).toEqual(before);
       expect(await overlaps(page), `at ${width}`).toEqual([]);
+      expect(await strays(page), `at ${width}`).toEqual([]);
       // The ring around the mark is on the board too.
       const cut = await map(page).locator(".km-plane").evaluate((plane) => {
         const board = plane.getBoundingClientRect();
@@ -444,4 +474,33 @@ test("adding one entity moves no group and no other entity", async ({ page }) =>
   await page.goto(new URL("/world?group=yours%2Fproject", page.url()).href);
   await expect(board(page, "project")).toContainText("24 of 191 inside", { timeout: 60_000 });
   expect(await places(inside(page, "project"))).toEqual(before.first);
+});
+
+// Issue 328: a link ran behind the items between its ends, so they looked linked too.
+test("a link goes around the items it does not join, and showing the quiet ones moves none", async ({ page }) => {
+  test.setTimeout(120_000);
+  // From the left on a wide board: three, one, two, four. A row on a phone has the first three.
+  const dock = (n: number, name: string, to?: number) => put("dock-" + n, `name: ${name}\nentity: {id: dock-${n}, kind: yours/dock}\n` +
+    (to ? `links:\n  - {to: dock-${to}, label: Depends on, direction: up, strength: strong, since: 2026-11-01T00:00:00Z}\n` : ""));
+  put("kind-dock", "kind: dock\nabout: An invented dock, such as Cedar dock\n");
+  dock(1, "Cedar dock");
+  dock(2, "Willow dock", 3);
+  dock(3, "Harbor dock", 4);
+  dock(4, "Lantern dock");
+  await open(page, "/world?group=yours%2Fdock");
+  await expect(inside(page, "dock")).toHaveCount(4, { timeout: 60_000 });
+  const rows = Object.values(await places(inside(page, "dock"))).map(([, y]) => y);
+  expect(new Set(rows).size).toBe(1);
+  for (const width of [1280, 800, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    // The board takes its new shape a moment after the window does.
+    await expect.poll(() => strays(page), `at ${width}`).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const before = await places(inside(page, "dock"));
+  await map(page).getByRole("switch", { name: "Show quiet ones" }).check();
+  expect(await places(inside(page, "dock"))).toEqual(before);
+  await map(page).getByRole("button", { name: "Model links" }).click();
+  await expect(board(page, "dock").locator("svg path")).toHaveCount(0);
+  expect(await places(inside(page, "dock"))).toEqual(before);
 });
