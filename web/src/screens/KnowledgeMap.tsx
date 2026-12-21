@@ -17,6 +17,7 @@ import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from 
 import { GuideMap } from "./GuideMap";
 import { Importance, markSize } from "./Importance";
 import { leadWhy } from "./Leads";
+import { useForgetting } from "./erase";
 import { AllGroups, Crumbs, everything, FEW, OneGroup, SPOT, useEscape, useMapUrl, useTopics, type Came } from "./MapLevels";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
@@ -24,6 +25,8 @@ import { AboutLink, arrow, FILTERS, Legend, LinkFilters, mapUrl, useDrawn, useLe
 import "../styles/knowledge.css";
 
 const cardUrl = (n: Pick<GraphNode, "id" | "kind">) => "/world/" + n.kind + "/" + encodeURIComponent(n.id);
+/** Quiet this long, an entity is offered to forget. Nothing goes without the two asks. */
+const UNTOUCHED_DAYS = 180;
 
 /**
  * The question in the page's address, such as `?ask=top&kind=…`, as the server reads it.
@@ -260,7 +263,10 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
           <span aria-live="polite">
             {quiet.length.toLocaleString("en")} quiet {showQuiet ? "included" : "hidden"}
           </span>
-          <span>Quiet means no records in 60 days and nothing open.</span>
+          <span>
+            Quiet means no records in 60 days and nothing open.{" "}
+            {isLive() && served("map") && <Link href={"/world?ask=quiet&days=" + UNTOUCHED_DAYS}>Untouched for {UNTOUCHED_DAYS} days</Link>}
+          </span>
         </div>
       )}
       <Importance how={graph.importance} />
@@ -321,9 +327,11 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
   const tie = (l: MapAnswer["links"][number]) => (
     <>{to(l.from)} {arrow(l)} {to(l.to)} · {l.label}{l.known === "assumed" && " · assumed, not confirmed"}</>
   );
+  // The quiet ones can be forgotten from here, each on its own row.
+  const forgettable = a.ask === "quiet" && isLive();
   const rows: ReactNode[] = [
     ...(a.entity ? [<>{named(a.entity)} · {a.entity.why}</>] : []),
-    ...a.entities.map((n) => <>{named(n)} · {n.why}</>),
+    ...(forgettable ? [] : a.entities.map((n) => <>{named(n)} · {n.why}</>)),
     ...a.links.map(tie),
     ...a.paths.map((chain) => chain.map((l, i) => <span key={i}>{i > 0 && " · "}{tie(l)}</span>)),
     ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {leadWhy(l)}</>),
@@ -376,8 +384,26 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
           ))}
         </div>
       ))}
+      {forgettable && <Untouched entities={a.entities} named={named} />}
       {rows.map((row, i) => <span key={i}>{row}</span>)}
     </div>
+  );
+}
+
+/** The quiet ones an answer lists, each with Forget: the Entity card's erase, asked twice. */
+function Untouched({ entities, named }: { entities: MapAnswer["entities"]; named: (n: Named) => ReactNode }) {
+  const forget = useForgetting();
+  return (
+    <>
+      {entities.map((n) => (
+        <div key={n.id} className="km-untouched">
+          <span>{named(n)} · {n.why}</span>
+          {forget.button(n.id, n.name, "Forget " + n.name, "btn btn-s")}
+          {forget.dialog(n.id)}
+        </div>
+      ))}
+      {forget.note}
+    </>
   );
 }
 

@@ -95,57 +95,71 @@ export function useErase() {
 
 /** "Forget this person" on the Entity card: the operation `rehearsal forget` runs. */
 export function useForget(entity: string, name: string) {
+  const forget = useForgetting();
+  return {
+    button: forget.button(entity, name, "Forget this person", "btn"),
+    dialog: (
+      <>
+        {forget.dialog(entity)}
+        {forget.note}
+      </>
+    ),
+  };
+}
+
+/**
+ * The same erase for any of several entities, one asked at a time: a button for each, the
+ * second ask under the one asked, and one note that stays after the entity has gone.
+ */
+export function useForgetting() {
   const { busy, run, note } = useErase();
-  const [asked, setAsked] = useState<Asked | null>(null);
-  const open = useRef<HTMLButtonElement>(null);
+  const [asked, setAsked] = useState<(Asked & { entity: string; name: string }) | null>(null);
+  const open = useRef<HTMLButtonElement | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const close = () => {
     setAsked(null);
     setTimeout(() => open.current?.focus());
   };
   return {
-    button: (
+    note,
+    button: (entity: string, name: string, label: string, className: string) => (
       <button
-        ref={open}
         type="button"
-        className="btn"
+        className={className}
         disabled={busy}
-        aria-expanded={asked !== null}
-        onClick={() =>
+        aria-expanded={asked?.entity === entity}
+        onClick={(e) => {
+          open.current = e.currentTarget;
           run(async () => {
             const plan = await post<Asked>("/privacy/forget/plan", { person: entity });
             if (plan.empty) return `Nothing of ${name} is stored.`;
-            setAsked(plan);
+            setAsked({ ...plan, entity, name });
             return null;
-          })
-        }
+          });
+        }}
       >
-        Forget this person
+        {label}
       </button>
     ),
-    dialog: (
-      <>
-        {asked && (
-          <AskTwice
-            id="forget"
-            question={`This erases ${name} from every copy, with no way back:`}
-            lines={asked.lines}
-            keep="Keep everything"
-            go={`Forget ${name} for good`}
-            keepRef={keep}
-            busy={busy}
-            onKeep={close}
-            onGo={() =>
-              run(async () => {
-                const done = await post<{ lines: string[] }>("/privacy/forget", { person: entity, token: asked.token });
-                close();
-                return done.lines.join(" ");
-              })
-            }
-          />
-        )}
-        {note}
-      </>
-    ),
+    dialog: (entity: string) =>
+      asked?.entity === entity && (
+        <AskTwice
+          id="forget"
+          question={`This erases ${asked.name} from every copy, with no way back:`}
+          lines={asked.lines}
+          keep="Keep everything"
+          go={`Forget ${asked.name} for good`}
+          keepRef={keep}
+          busy={busy}
+          onKeep={close}
+          onGo={() =>
+            run(async () => {
+              const done = await post<{ lines: string[] }>("/privacy/forget", { person: entity, token: asked.token });
+              close();
+              return done.lines.join(" ");
+            })
+          }
+        />
+      ),
   };
 }
