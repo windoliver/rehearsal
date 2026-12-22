@@ -244,7 +244,8 @@ pub(super) fn only_reads(name: &str, input: &Value) -> bool {
         | "list_forecasts"
         | "score_summary"
         | "list_drafts"
-        | "list_missing" => true,
+        | "list_missing"
+        | "check_guidance" => true,
         // In words, it stores a new decision.
         "list_situations" => !input["text"].is_string(),
         _ => name
