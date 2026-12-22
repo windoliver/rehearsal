@@ -22,7 +22,8 @@
 //!   each weight doubled.
 //! - When one stated chance alone decides an outcome (#267), what is shown for it is worked
 //!   out from what you stated, the same for every seed, and labelled as your starting
-//!   estimate: the runs of 40 would show it give or take sampling noise. Its 80% interval
+//!   estimate: the runs of 40 would show it give or take sampling noise. So is the time to
+//!   its event, which the few runs that have one can put hours off. A share's 80% interval
 //!   is the range a share of the runs played falls in around it, the Wilson limit when
 //!   every run must end the same way. The ranking, the paired comparison, the stop rule
 //!   and the sensitivity runs still read the runs.
@@ -100,7 +101,8 @@ pub struct QuestionShown {
     pub void: f64,
     pub failed: f64,
     pub spread: Option<Spread>,
-    /// One stated chance alone decides it: its outcomes are worked out, not counted.
+    /// One stated chance alone decides it: its outcomes, or how long it takes, are worked
+    /// out, not counted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stated: bool,
 }
@@ -462,6 +464,7 @@ fn spread(unit: &str, mut xs: Vec<f64>) -> Option<Spread> {
 
 fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> QuestionShown {
     let stated = input.plan.stated(tally.choice, &q.template);
+    let time = input.plan.stated_time(tally.choice, &q.template);
     let n = tally.n().max(1) as f64;
     let answers: Vec<Option<&Answer>> = tally.answers(&q.template).collect();
     let count =
@@ -491,6 +494,9 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
                 })
                 .collect();
             spread_of = spread(unit, xs);
+            if let (Some(s), Some(t)) = (&mut spread_of, time) {
+                (s.low, s.median, s.high) = (t.low, t.median, t.high);
+            }
         }
     }
     QuestionShown {
@@ -500,8 +506,8 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
         not_yet: count(&|a| matches!(a, Some(Answer::NotYet))),
         void: count(&|a| matches!(a, Some(Answer::Void(_)))),
         failed: tally.failed() as f64 / n,
+        stated: stated.is_some() || spread_of.is_some() && time.is_some(),
         spread: spread_of,
-        stated: stated.is_some(),
     }
 }
 

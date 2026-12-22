@@ -8,9 +8,10 @@ use gateway::Tier;
 use kernel::engine::{Frame, World};
 use kernel::ledger::{BehaviourKey, SetupKey};
 use kernel::nouns::{
-    BehaviourId, Change, Choice, ChoiceTemplateId, Inject, QuestionTemplateId, Time, Value,
+    BehaviourId, Change, Choice, ChoiceTemplateId, EventType, Inject, QuestionTemplateId, Time,
+    Value,
 };
-use kernel::questions::{AnswerShape, Predicate, Question};
+use kernel::questions::{AnswerShape, Predicate, Question, time_unit};
 use kernel::schema::{AssumedRange, Grounding, Target};
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +135,18 @@ impl Stated {
     }
 }
 
+/// How long the event of that same stated range takes, for a question that asks it, in the
+/// question's unit: 10%, 50% and 90% of the events in the window come within these. Read off
+/// the few runs that answered, the median could be hours from your own best guess.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StatedTime {
+    pub choice: usize,
+    pub question: QuestionTemplateId,
+    pub low: f64,
+    pub median: f64,
+    pub high: f64,
+}
+
 /// A run set, planned.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
@@ -162,6 +175,9 @@ pub struct Plan {
     /// none, and keep their shares of runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stated: Vec<Stated>,
+    /// The times that range decides, worked out with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stated_times: Vec<StatedTime>,
     /// The future these choices are played under (issue 258), when they are: its settings
     /// are in the world, and its events in every choice. Such a plan plays no sensitivity
     /// runs.
@@ -340,11 +356,12 @@ impl Plan {
             weakest,
             subject_input,
             stated: Vec::new(),
+            stated_times: Vec::new(),
             future: None,
             wordings,
             tiers,
         };
-        plan.stated = stated(world, &plan);
+        plan.work_out(world);
         Ok(plan)
     }
 
@@ -354,6 +371,32 @@ impl Plan {
         self.stated
             .iter()
             .find(|s| s.choice == i && s.question == *template)
+    }
+
+    /// The same for a question that asks how long.
+    pub fn stated_time(&self, i: usize, template: &QuestionTemplateId) -> Option<&StatedTime> {
+        self.stated_times
+            .iter()
+            .find(|s| s.choice == i && s.question == *template)
+    }
+
+    /// Each outcome and time of the base world one stated range alone decides (#267).
+    /// Candidates each play at their own record's rate, a measured one, so none of theirs is.
+    fn work_out(&mut self, world: &World) {
+        (self.stated, self.stated_times) = (Vec::new(), Vec::new());
+        if !self.ask.candidates.is_empty() {
+            return;
+        }
+        let world = self.world(world, Variant::Base);
+        for (i, (choice, questions)) in self.choices.iter().zip(&self.questions).enumerate() {
+            for question in questions {
+                let Some(only) = alone(&world, &self.frame, choice, question) else {
+                    continue;
+                };
+                self.stated.extend(only.outcome(i, question));
+                self.stated_times.extend(only.time(i, question));
+            }
+        }
     }
 
     /// The world a variant plays in: under the plan's future, with its settings.
@@ -434,7 +477,7 @@ impl Plan {
             }
         }
         plan.future = Some(future.clone());
-        plan.stated = stated(world, &plan);
+        plan.work_out(world);
         Ok(plan)
     }
 
@@ -613,23 +656,59 @@ fn weakest<'k>(
         })
 }
 
-/// Each outcome of the base world one stated chance alone decides (#267). Candidates each
-/// play at their own record's rate, a measured one, so none of theirs is.
-fn stated(world: &World, plan: &Plan) -> Vec<Stated> {
-    if !plan.ask.candidates.is_empty() {
-        return Vec::new();
-    }
-    let world = plan.world(world, Variant::Base);
-    let mut out = Vec::new();
-    for (i, (choice, questions)) in plan.choices.iter().zip(&plan.questions).enumerate() {
-        for question in questions {
-            if let Some(mut s) = stated_one(&world, &plan.frame, choice, question) {
-                s.choice = i;
-                out.push(s);
+/// What one stated range gives one choice, for a question that reads only its event.
+struct Alone<'w> {
+    event: &'w EventType,
+    /// When the choice puts in its trigger.
+    at: Time,
+    worked: forms::assumed::WorkedOut,
+}
+
+impl Alone<'_> {
+    /// The two outcomes of a question its event settles.
+    fn outcome(&self, choice: usize, question: &Question) -> Option<Stated> {
+        let AnswerShape::Outcomes(names) = &question.answer else {
+            return None;
+        };
+        let (hit, miss) = match question.settle.as_ref()? {
+            Predicate::EventBy { event } if event == self.event => {
+                ("yes".to_owned(), "no".to_owned())
             }
-        }
+            Predicate::FirstOf { events, otherwise } => {
+                let (name, _) = events.iter().find(|(_, read)| *read == self.event)?;
+                (name.clone(), otherwise.clone())
+            }
+            _ => return None,
+        };
+        (names.contains(&hit) && names.contains(&miss)).then(|| Stated {
+            choice,
+            question: question.template.clone(),
+            hit,
+            miss,
+            follows: self.worked.follows,
+            inside: self.worked.inside,
+        })
     }
-    out
+
+    /// How long a question's event takes, counted from the question's opening.
+    fn time(&self, choice: usize, question: &Question) -> Option<StatedTime> {
+        let AnswerShape::Number { unit } = &question.answer else {
+            return None;
+        };
+        if !matches!(&question.settle, Some(Predicate::TimeTo { event }) if event == self.event) {
+            return None;
+        }
+        let unit = time_unit(unit)? as f64;
+        let before = self.at.since(question.opened).0 as f64;
+        let [low, median, high] = self.worked.wait?.map(|s| (before + s) / unit);
+        Some(StatedTime {
+            choice,
+            question: question.template.clone(),
+            low,
+            median,
+            high,
+        })
+    }
 }
 
 /// One question of one choice, when one stated chance alone decides it: the question
@@ -637,15 +716,12 @@ fn stated(world: &World, plan: &Plan) -> Vec<Stated> {
 /// subject; the behaviour does not pick up the history; and the choice puts in one of
 /// its triggers or none. Every number it reads is written in it or stated on the
 /// subject's card.
-fn stated_one(
-    world: &World,
+fn alone<'w>(
+    world: &'w World,
     frame: &Frame,
     choice: &Choice,
     question: &Question,
-) -> Option<Stated> {
-    let AnswerShape::Outcomes(names) = &question.answer else {
-        return None;
-    };
+) -> Option<Alone<'w>> {
     let setup = SetupKey::for_template(&world.schema, &question.template, &[], None, None).ok()?;
     let [only] = &setup.behaviours[..] else {
         return None;
@@ -664,17 +740,6 @@ fn stated_one(
     {
         return None;
     }
-    let (hit, miss) = match question.settle.as_ref()? {
-        Predicate::EventBy { event: read } if read == event => ("yes".to_owned(), "no".to_owned()),
-        Predicate::FirstOf { events, otherwise } => {
-            let (name, _) = events.iter().find(|(_, read)| *read == event)?;
-            (name.clone(), otherwise.clone())
-        }
-        _ => return None,
-    };
-    if !names.contains(&hit) || !names.contains(&miss) {
-        return None;
-    }
     let triggers: Vec<&Inject> = match &choice.change {
         Change::Inject(injects) => injects
             .iter()
@@ -682,8 +747,15 @@ fn stated_one(
             .collect(),
         Change::Nothing | Change::Set(_) => Vec::new(),
     };
-    let (follows, inside) = match triggers[..] {
-        [] => (0.0, 1.0),
+    let (at, worked) = match triggers[..] {
+        [] => (
+            frame.as_of,
+            forms::assumed::WorkedOut {
+                follows: 0.0,
+                inside: 1.0,
+                wait: None,
+            },
+        ),
         [trigger] => {
             let kind = world.schema.kinds.get(&def.kind)?;
             let mut params = def.params.clone();
@@ -700,16 +772,9 @@ fn stated_one(
             }
             let at = frame.as_of.plus(trigger.after);
             let w = forms::assumed::worked_out(def, &params, at, question.opened, question.due)?;
-            (w.follows, w.inside)
+            (at, w)
         }
         _ => return None,
     };
-    Some(Stated {
-        choice: 0,
-        question: question.template.clone(),
-        hit,
-        miss,
-        follows,
-        inside,
-    })
+    Some(Alone { event, at, worked })
 }

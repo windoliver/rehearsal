@@ -477,8 +477,8 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(reasoning).toContainText("agreement");
     const replyTime = page.locator(".cmp tr").filter({hasText:"Median among replies"});
     await expect.soft(replyTime).toContainText("How long until they reply?", {timeout:1500});
-    await expect.soft(replyTime).toContainText("37 minutes",{timeout:1800});
-    await expect.soft(replyTime).toContainText("21 minutes to 17 hours 13 minutes",{timeout:1800});
+    await expect.soft(replyTime).toContainText("59 minutes",{timeout:1800});
+    await expect.soft(replyTime).toContainText("2 minutes to 28 hours 16 minutes",{timeout:1800});
     await expect.soft(replyTime).not.toContainText(/\d+\.\d+ hours/,{timeout:900});
     const send = page.getByRole("form", { name: /send them the message now/i });
     await send.getByRole("link", { name: "Rehearse" }).click();
@@ -1601,13 +1601,13 @@ test("the draft and its plan use the completed comparison's reply timing", async
     await page.getByLabel("Your draft").fill("Can you review this by Friday?");
     await page.getByRole("button",{name:"Practise draft"}).click();
     const timing = page.locator(".reply-timing summary");
-    await expect(timing).toContainText(share+" of runs");
+    await expect(timing).toContainText(share+" of cases, your starting estimate");
     await expect(timing).toContainText("median among replies "+median);
     await expect(timing).not.toContainText(/expected/i);
     const plan = page.getByRole("heading",{name:"If-then plan"}).locator("..");
     await expect(plan).toContainText(/check in.*2 days/i);
     await expect(plan).toContainText("If Maya hasn’t replied");
-    await expect(plan).toContainText(share+" of runs");
+    await expect(plan).toContainText(share+" of cases, your starting estimate");
     await expect(plan).not.toContainText(/expected/i);
   });
 });

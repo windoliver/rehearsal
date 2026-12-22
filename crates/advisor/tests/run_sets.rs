@@ -1152,6 +1152,50 @@ fn one_assumed_chance_alone_shows_as_itself_for_any_seed() {
     );
 }
 
+/// The reply time follows from the same stated range. Read off the 20 or so runs that got
+/// a reply, it was 37 minutes for one seed and 8 hours for another, beside a best guess of
+/// one hour. Worked out, it is the same for every seed, and near what you stated.
+#[test]
+fn the_time_to_a_reply_from_your_estimate_is_the_same_for_any_seed() {
+    let (world, _) = people();
+    let db = folder("stated-time");
+    let runner = Runner::new(&db, &world).unwrap();
+    let mut shown_times = BTreeSet::new();
+    for seed in 1..=4 {
+        let mut a = ask(&["person_send_now", "person_do_nothing"]);
+        a.runs = runs(40, 40);
+        a.seed = seed;
+        let job = format!("seed-{seed}");
+        runner.create(&job, &a, now()).unwrap();
+        let shown = finish(&runner, &job);
+        let time = |i: usize| {
+            let asked = &shown.choices[i].questions;
+            asked
+                .iter()
+                .find(|q| q.template.as_str() == "people/reply_after-v1")
+        };
+        let reply = time(0).unwrap();
+        let spread = reply.spread.as_ref().unwrap();
+        assert!(
+            reply.stated && (0.9..=1.0).contains(&spread.median),
+            "{reply:?}"
+        );
+        assert!(spread.low < 0.25 && spread.high > 24.0, "{spread:?}");
+        // The runs behind it are still counted.
+        let yes: f64 = shown.choices[0]
+            .paths
+            .groups
+            .iter()
+            .map(|g| f64::from(g.runs) * g.lead)
+            .sum();
+        assert_eq!(f64::from(spread.runs), yes.round());
+        shown_times.insert(format!("{} {} {}", spread.low, spread.median, spread.high));
+        // Nothing is sent, so no time is shown.
+        assert!(time(1).is_none_or(|q| q.spread.is_none() && !q.stated));
+    }
+    assert_eq!(shown_times.len(), 1, "{shown_times:?}");
+}
+
 /// Sentence 2: a fitted reply keeps the share of runs as its figure.
 #[test]
 fn a_fitted_reply_still_shows_its_share_of_runs() {
@@ -1223,17 +1267,39 @@ fn a_worked_out_figure_is_what_the_runs_come_to() {
                 .stated(i, ranked)
                 .unwrap_or_else(|| panic!("{} on {ranked} is worked out", choice.template));
             let observer = question.predicate_observer().unwrap();
+            let timed = plan.questions[i]
+                .iter()
+                .find(|q| matches!(q.answer, kernel::questions::AnswerShape::Number { .. }));
+            let mut times = Vec::new();
             let hits = (0..RUNS)
                 .filter(|run| {
                     let r =
                         engine::simulate_run(&played, &forms, &history, &plan.frame, choice, *run)
                             .unwrap();
+                    let log = r.log(&history, &plan.frame);
+                    let time = timed.map(|q| q.predicate_observer().unwrap().read(&log));
+                    if let Some(Reading::Value { value, .. }) = time {
+                        times.push(value.as_number().unwrap());
+                    }
                     matches!(
-                        observer.read(&r.log(&history, &plan.frame)),
+                        observer.read(&log),
                         Reading::Value { value: Value::Text(t), .. } if t == stated.hit
                     )
                 })
                 .count();
+            // How long it takes, for the choices that send something to a person.
+            let worked = timed.and_then(|q| plan.stated_time(i, &q.template));
+            assert_eq!(worked.is_some(), !times.is_empty(), "{}", choice.template);
+            if let Some(t) = worked {
+                for (share, time) in [(0.1, t.low), (0.5, t.median), (0.9, t.high)] {
+                    let below = times.iter().filter(|x| **x <= time).count() as f64;
+                    let drawn = below / times.len() as f64;
+                    assert!(
+                        (drawn - share).abs() < 0.04,
+                        "{share} within {time}: {drawn}"
+                    );
+                }
+            }
             let worked = stated.share(&stated.hit);
             let share = hits as f64 / RUNS as f64;
             let error = (worked * (1.0 - worked) / RUNS as f64).sqrt();

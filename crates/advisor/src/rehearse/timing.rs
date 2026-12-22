@@ -73,9 +73,11 @@ fn percent(share: f64) -> String {
 }
 
 impl Timing {
+    /// `stated`: the share was worked out from the range you stated, so it counts no runs.
     fn measured(
         within: Span,
         share: f64,
+        stated: bool,
         hours: Option<f64>,
         behaviour: BehaviourId,
         grounding: Grounding,
@@ -83,9 +85,12 @@ impl Timing {
     ) -> Timing {
         let delay = hours.map(|h| Span((h * 3600.0).round() as i64));
         let mut summary = format!(
-            "Reply within {} in {} of runs",
+            "Reply within {} in {}",
             span_words(within),
-            percent(share)
+            match stated {
+                true => format!("{} of cases, your starting estimate", percent(share)),
+                false => format!("{} of runs", percent(share)),
+            }
         );
         if let Some(d) = delay {
             summary.push_str(&format!(" · median among replies {}", span_words(d)));
@@ -163,6 +168,7 @@ pub(super) fn linked(
     Some(Timing::measured(
         question.due.since(question.opened),
         share,
+        reply.stated,
         delay,
         model.behaviour.clone(),
         model.class,
@@ -352,6 +358,7 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
     Timing::measured(
         within,
         replies as f64 / RUNS as f64,
+        false,
         median,
         answering.behaviour.clone(),
         answering.grounding,
@@ -368,6 +375,7 @@ mod tests {
         let measured = Timing::measured(
             Span(172800),
             0.6,
+            false,
             Some(6.05),
             BehaviourId::new("people/reply_assumed-v1"),
             Grounding::Assumed,
@@ -420,6 +428,7 @@ mod tests {
         let timing = Timing::measured(
             WINDOW,
             0.6,
+            false,
             Some(6.05),
             BehaviourId::new("people/reply_assumed-v1"),
             Grounding::Assumed,
@@ -430,5 +439,27 @@ mod tests {
             Some("Reply within about 2 days in 60% of runs · median among replies about 6 hours")
         );
         assert_eq!(timing.delay_seconds, Some(21_780));
+    }
+
+    /// A share worked out from your estimate was called a share of runs, beside a Compare
+    /// screen that called it your starting estimate.
+    #[test]
+    fn a_summary_of_your_estimate_counts_no_runs() {
+        let timing = Timing::measured(
+            WINDOW,
+            0.49,
+            true,
+            Some(0.98),
+            BehaviourId::new("people/reply_assumed-v1"),
+            Grounding::Assumed,
+            String::new(),
+        );
+        assert_eq!(
+            timing.summary.as_deref(),
+            Some(
+                "Reply within about 2 days in 49% of cases, your starting estimate · median \
+                 among replies 59 minutes"
+            )
+        );
     }
 }

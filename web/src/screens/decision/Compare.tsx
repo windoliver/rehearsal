@@ -278,8 +278,9 @@ export function Outcomes({ v }: { v: Comparison }) {
       {other.map((id) => {
         const timing = shown.choices.some((c) => c.questions.some((q) => q.template === id && q.spread));
         const asked = shown.choices.flatMap((c) => c.questions.filter((q) => q.template === id));
-        const note = id === "people/reply_after-v1" ? "Median among replies" : timing ? "Median across answered runs"
-          : asked.every((q) => q.stated) ? "Your starting estimate" : "Share of runs";
+        const stated = asked.every((q) => q.stated) && "Your starting estimate";
+        const median = id === "people/reply_after-v1" ? "Median among replies" : "Median across answered runs";
+        const note = timing ? [median, stated].filter(Boolean).join(" · ") : stated || "Share of runs";
         return row(id, question(id), note, (c) => {
           const q = c.questions.find((q) => q.template === id);
           if (!q) return "Not forecast";
