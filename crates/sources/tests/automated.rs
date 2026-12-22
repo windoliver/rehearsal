@@ -1,6 +1,7 @@
 //! Machine senders (issue #128, sentence 1): a mail read from an export is marked
-//! automated when its headers say so or its sender is a no-reply or bot address; mail
-//! from a person is not. Every address and text here is invented.
+//! automated when its headers say so, how to unsubscribe among them (issue #330), or its
+//! sender is a no-reply or bot address; mail from a person is not. Every address and text
+//! here is invented.
 
 mod support;
 
@@ -74,6 +75,19 @@ fn mail_is_marked_when_its_headers_or_its_sender_say_a_machine_sent_it() {
             "Can you send the survey budget by Thursday?",
         ),
         mail(6, "dan@example.org", "", "Lunch on Friday?"),
+        mail(
+            7,
+            "offers@lantern-shop.test",
+            "List-Unsubscribe: <https://lantern-shop.test/leave?u=1>",
+            "Two lanterns for one.",
+        ),
+        mail(
+            8,
+            "offers@lantern-shop.test",
+            "List-Unsubscribe:\n <https://lantern-shop.test/leave?u=1>\n\
+             List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+            "Last day for lanterns.",
+        ),
     ]
     .concat();
     let es = read(&mbox);
@@ -88,6 +102,8 @@ fn mail_is_marked_when_its_headers_or_its_sender_say_a_machine_sent_it() {
             ("noreply@example.org", Some("no-reply address")),
             ("maya@example.org", None),
             ("dan@example.org", None),
+            ("offers@lantern-shop.test", Some("List-Unsubscribe")),
+            ("offers@lantern-shop.test", Some("List-Unsubscribe-Post")),
         ]
     );
     let keys: Vec<_> = es.iter().map(|e| e.content_key.clone()).collect();

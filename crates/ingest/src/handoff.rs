@@ -23,8 +23,8 @@
 //! `status`, is its next version.
 //!
 //! An agent marks a message `"automated": true` when its connector shows a machine sent
-//! it: an `Auto-Submitted`, `List-Id` or `Precedence: bulk` header, or a bot id. The
-//! server checks the sender's address again whatever the agent says.
+//! it: an `Auto-Submitted`, `List-Id`, `List-Unsubscribe` or `Precedence: bulk` header, or
+//! a bot id. The server checks the sender's address again whatever the agent says.
 
 use std::collections::{BTreeMap, HashMap};
 

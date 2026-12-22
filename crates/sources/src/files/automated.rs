@@ -1,6 +1,6 @@
 //! Machine senders (issue #128, sentence 1): a message is marked automated when its mail
-//! headers say a machine sent it (`Auto-Submitted`, `List-Id`, `Precedence: bulk`, or a
-//! code host's own header: issue #233), when
+//! headers say a machine sent it (`Auto-Submitted`, `List-Id`, `Precedence: bulk`, how to
+//! unsubscribe: issue #330, or a code host's own header: issue #233), when
 //! its sender is a no-reply or bot address, or when a chat message carries a bot id.
 //!
 //! The mark is the reason in a few words. The envelope keeps it on the record as
@@ -29,6 +29,8 @@ const HOST: [&str; 3] = [
 /// - `Auto-Submitted` with any value but `no` (RFC 3834).
 /// - `List-Id`: sent through a mailing list (RFC 2919).
 /// - `Precedence: bulk`, `list` or `junk`.
+/// - `List-Unsubscribe-Post` (RFC 8058) or `List-Unsubscribe` (RFC 2369): sent to many,
+///   who can each leave.
 pub fn by_headers(header: impl Fn(&'static str) -> Option<String>) -> Option<String> {
     let value = |name: &'static str| {
         header(name)
@@ -58,10 +60,13 @@ pub fn by_headers(header: impl Fn(&'static str) -> Option<String>) -> Option<Str
     if value("List-Id").is_some() {
         return Some("List-Id".into());
     }
-    match value("Precedence").as_deref() {
-        Some(v @ ("bulk" | "list" | "junk")) => Some(format!("Precedence: {v}")),
-        _ => None,
+    if let Some(v @ ("bulk" | "list" | "junk")) = value("Precedence").as_deref() {
+        return Some(format!("Precedence: {v}"));
     }
+    ["List-Unsubscribe-Post", "List-Unsubscribe"]
+        .into_iter()
+        .find(|name| value(name).is_some())
+        .map(str::to_owned)
 }
 
 /// Why a sender's address is a machine's, if it is: a no-reply address
@@ -130,6 +135,24 @@ mod tests {
             Some("Precedence: bulk")
         );
         assert_eq!(says(&[("Precedence", "first-class")]), None);
+        // An offer names how to leave it. The one-click header says more than the plain
+        // one, and a list's own headers say more than either.
+        let leave = ("List-Unsubscribe", "<https://shop.test/leave?u=1>");
+        let one_click = ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        assert_eq!(says(&[leave]).as_deref(), Some("List-Unsubscribe"));
+        assert_eq!(
+            says(&[leave, one_click]).as_deref(),
+            Some("List-Unsubscribe-Post")
+        );
+        assert_eq!(
+            says(&[leave, one_click, ("List-Id", "<plan.example.org>")]).as_deref(),
+            Some("List-Id")
+        );
+        assert_eq!(
+            says(&[leave, ("Precedence", "list")]).as_deref(),
+            Some("Precedence: list")
+        );
+        assert_eq!(says(&[("List-Unsubscribe", " ")]), None);
         assert_eq!(says(&[("Subject", "Bulk order")]), None);
         assert_eq!(says(&[]), None);
     }

@@ -644,7 +644,9 @@ fn a_message_to_the_list_address_asks_the_team_and_a_person_answering_on_it_repl
     let listed = [("automated_by", "List-Id")];
     post(&db, p("away", 1, MAYA_MAIL, &[YOU], &away));
     post(&db, p("desk", 2, "noreply@desk.invalid", &[LIST], &listed));
-    post(&db, p("answer", 3, NOOR, &[LIST], &listed));
+    // An older list says only how to leave it (issue #330).
+    let leave = [("automated_by", "List-Unsubscribe")];
+    post(&db, p("answer", 3, NOOR, &[LIST], &leave));
     // Maya owes you a reply too. A message marked automatic is none of hers (#234), even
     // where only the list marked it.
     post(&db, p("ask-maya", 0, YOU, &[MAYA_MAIL], &[]));

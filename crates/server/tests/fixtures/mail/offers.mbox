@@ -1,0 +1,71 @@
+From offers@lantern-shop.test Mon Nov 30 08:00:00 2026
+Message-ID: <offer.1@lantern-shop.test>
+Date: Mon, 30 Nov 2026 08:00:00 +0000
+From: Lantern Shop <offers@lantern-shop.test>
+To: sam@example.invalid
+Subject: Two lanterns for one
+List-Unsubscribe: <https://lantern-shop.test/leave?u=1>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+
+Two lanterns for one, this week only. Can you resist?
+
+From offers@lantern-shop.test Mon Nov 30 08:10:00 2026
+Message-ID: <offer.2@lantern-shop.test>
+Date: Mon, 30 Nov 2026 08:10:00 +0000
+From: Lantern Shop <offers@lantern-shop.test>
+To: sam@example.invalid
+Subject: Last day
+List-Unsubscribe: <https://lantern-shop.test/leave?u=1>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+
+It is the last day for lanterns.
+
+From offers@lantern-shop.test Mon Nov 30 08:20:00 2026
+Message-ID: <offer.3@lantern-shop.test>
+Date: Mon, 30 Nov 2026 08:20:00 +0000
+From: Lantern Shop <offers@lantern-shop.test>
+To: sam@example.invalid
+Subject: Candles
+List-Unsubscribe: <mailto:leave@lantern-shop.test>
+
+New candles are in.
+
+From office@maple-court.test Mon Nov 30 08:30:00 2026
+Message-ID: <notice.1@maple-court.test>
+Date: Mon, 30 Nov 2026 08:30:00 +0000
+From: Maple Court Office <office@maple-court.test>
+To: sam@example.invalid
+Subject: Holiday guests
+
+Dear Residents,
+
+As you welcome guests, please keep these guidelines in mind:
+- The yard gate closes at ten.
+
+Maple Court Office
+
+From office@maple-court.test Mon Nov 30 08:40:00 2026
+Message-ID: <notice.2@maple-court.test>
+Date: Mon, 30 Nov 2026 08:40:00 +0000
+From: Maple Court Office <office@maple-court.test>
+To: sam@example.invalid
+Subject: Your parcel
+
+Hello,
+
+A parcel came for you. Could you collect it from the office?
+
+Maple Court Office
+
+From maya@example.invalid Mon Nov 30 09:00:00 2026
+Message-ID: <keys.maya@example.invalid>
+Date: Mon, 30 Nov 2026 09:00:00 +0000
+From: Maya Ortiz <maya@example.invalid>
+To: sam@example.invalid
+Subject: Keys
+
+Hi Sam,
+
+Could you bring the yard keys on Friday?
+
+Maya
