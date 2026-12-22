@@ -999,6 +999,23 @@ fn a_situation_closes_by_itself_when_its_loop_closes_without_you() {
     );
 }
 
+#[test]
+fn an_ask_answered_before_the_app_read_it_raises_nothing() {
+    let db = fresh("answered-before-read");
+    let world = world();
+    let advisor = advisor(&db, &world);
+    // Tomas asked on 3 March and was answered on the 12th, days after the window closed.
+    // The first pass, on the 13th, reads both at once.
+    answered(&db, "ev-93", raised().plus(Span(-86_400)));
+    let passed = advisor.pass(raised()).unwrap();
+    assert!(passed.raised.is_empty(), "nothing to decide: {passed:?}");
+    assert!(advisor.situations().unwrap().is_empty());
+    assert!(
+        ledger(&db).forecasts().is_empty(),
+        "no forecast that you will act on what you never saw"
+    );
+}
+
 // Issue #272, sentence 4: the forecast that you will act closes when you take or dismiss
 // the decision, not at the next scheduled settle up to 30 minutes later.
 

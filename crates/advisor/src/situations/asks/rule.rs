@@ -4,8 +4,9 @@
 //! A sentence is an ask when it is a question, or when it makes a request: "can you",
 //! "could you", "please send", "let me know what you think". A question about how you
 //! are, a polite closing ("let me know if you have any questions") and a "please" that
-//! asks nothing ("please find attached", "please note") are not. Text quoted from an
-//! earlier message is not read: a line that starts with ">", and everything after a line
+//! asks nothing ("please find attached", "please note") are not, and neither is a bare
+//! approval ("please go ahead"): it answers what you asked. Text quoted from an earlier
+//! message is not read: a line that starts with ">", and everything after a line
 //! such as "On Mon, 30 Mar 2026, Sam wrote:".
 //!
 //! An ask that says "by Friday" or "before Wednesday" is due on the next such day after
@@ -66,6 +67,21 @@ const NOT_ASKS: &[&str] = &[
     "let me know if there's anything",
     "let me know if anything",
     "let me know if i can",
+];
+
+/// What an approval says after "please", with nothing asked beside it.
+const APPROVALS: &[&str] = &[
+    "go ahead",
+    "go ahead as planned",
+    "go ahead with it",
+    "go ahead with that",
+    "go ahead with this",
+    "proceed",
+    "proceed as planned",
+    "carry on",
+    "continue",
+    "do",
+    "do so",
 ];
 
 /// Questions that are a greeting or a closing.
@@ -171,6 +187,17 @@ fn push(out: &mut Vec<String>, current: &mut String) {
     current.clear();
 }
 
+/// "Please go ahead." or "Yes, please do.": an approval of what you asked, and no more.
+/// "Please go ahead and send it" asks for something.
+fn approves(lower: &str) -> bool {
+    let said = lower.trim_end_matches(|c: char| !c.is_alphanumeric());
+    PLEASE.iter().any(|p| {
+        said.rsplit_once(*p).is_some_and(|(before, after)| {
+            (before.is_empty() || before.ends_with(", ")) && APPROVALS.contains(&after.trim())
+        })
+    })
+}
+
 /// How sure the rule is that one sentence asks the reader for something.
 fn sure(sentence: &str) -> Option<f64> {
     let s = sentence.to_lowercase();
@@ -178,7 +205,7 @@ fn sure(sentence: &str) -> Option<f64> {
     if question && PLEASANTRIES.iter().any(|p| s.contains(p)) {
         return None;
     }
-    let polite = NOT_ASKS.iter().any(|p| s.contains(p));
+    let polite = NOT_ASKS.iter().any(|p| s.contains(p)) || !question && approves(&s);
     let request = !polite
         && (REQUESTS.iter().any(|r| s.contains(r))
             || PLEASE
@@ -369,6 +396,27 @@ mod tests {
         assert_eq!(sure("Is it ready?"), Some(QUESTION));
         assert_eq!(sure("Please note the change."), None);
         assert_eq!(sure("How are you?"), None);
+    }
+
+    /// "Please go ahead." was listed under You owe, four times over.
+    #[test]
+    fn a_bare_approval_asks_for_nothing() {
+        for said in [
+            "Please go ahead.",
+            "Yes, please do!",
+            "Looks good, please proceed as planned.",
+            "Hi Sam, please go ahead with it",
+        ] {
+            assert_eq!(sure(said), None, "{said}");
+        }
+        for asked in [
+            "Please go ahead and send the invoice.",
+            "Yes, please do the review.",
+            "Please continue the count on Monday.",
+        ] {
+            assert_eq!(sure(asked), Some(REQUEST), "{asked}");
+        }
+        assert_eq!(sure("Can you please go ahead?"), Some(REQUEST_QUESTION));
     }
 
     fn t(s: &str) -> Time {

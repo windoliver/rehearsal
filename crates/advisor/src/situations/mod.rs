@@ -525,7 +525,11 @@ impl<'a> Advisor<'a> {
             }
             for f in triggers::fire(t, self.world, &events, read_to, now) {
                 let all = self.situations()?;
-                if covered(&all, &f) {
+                // Answered after the window, and the app read both at once: nothing is
+                // left to decide.
+                if covered(&all, &f)
+                    || closed_since(t, &f.subject, f.raised_by.at, &events, read_to, now)
+                {
                     continue;
                 }
                 match self.raise_fired(t, &f, now) {
@@ -1198,8 +1202,7 @@ impl<'a> Advisor<'a> {
         let (Some(t), Some(from)) = (self.template(&s.trigger), s.raised_by_at) else {
             return Ok(());
         };
-        let reading = triggers::read(&t.fires_unless, &s.subject, from, now, events, read_to, now);
-        if matches!(reading, Reading::Value { .. }) && triggers::open(&reading) == Some(false) {
+        if closed_since(t, &s.subject, from, events, read_to, now) {
             self.end(s, How::ClosedByItself, None, now)?;
             passed.closed.push(s.id.clone());
         }
@@ -1508,6 +1511,19 @@ fn covered(all: &[Situation], f: &triggers::Fired) -> bool {
                 || s.state.pending()
                 || s.raised_by_at.is_some_and(|at| at >= f.raised_by.at)
         })
+}
+
+/// Whether a trigger's loop has closed for this subject since `from`, whoever closed it.
+fn closed_since(
+    t: &Template,
+    subject: &EntityId,
+    from: Time,
+    events: &[Event],
+    read_to: Time,
+    now: Time,
+) -> bool {
+    let reading = triggers::read(&t.fires_unless, subject, from, now, events, read_to, now);
+    matches!(reading, Reading::Value { .. }) && triggers::open(&reading) == Some(false)
 }
 
 /// The one entity your words name, by its id or one of its keys.
