@@ -56,12 +56,16 @@ export const GUIDE_NOTE = "A guide says what tends to work for people in general
 
 const place = (q: Quote) => [q.name, q.chapter, q.section].filter(Boolean).join(" › ");
 
+const DEFENCE = /^The defen[cs]e:/;
+
 /** A point where there is one line of room. A whole method goes by the situation its guide
- * names, or by its first step. */
+ * names, or by its first step. The answer to a foul move says that it is one: its heading
+ * names the move. */
 export function inShort({ text, section }: { text: string; section?: string | null }) {
   const [first, ...rest] = text.split("\n");
   if (!rest.length) return text;
   const heading = section?.split(" / ").pop() ?? "";
+  if (DEFENCE.test(text)) return "The defence · " + (heading || rest[0] + " …");
   return heading.split(" ").length > 4 ? heading : first + " …";
 }
 
@@ -69,12 +73,12 @@ export function inShort({ text, section }: { text: string; section?: string | nu
  * what to avoid. */
 export function PointText({ text }: { text: string }) {
   const lines = text.split("\n");
-  const label = /^(You can say|Avoid|The defence):\s*/;
+  const label = /^(You can say|Avoid|The defen[cs]e):\s*/;
   const steps = lines.filter((l) => !label.test(l));
   const said = (l: string) => <p key={l}><b>{l.match(label)![0]}</b>{l.replace(label, "")}</p>;
   return (
     <>
-      {/^The defence:/.test(text) && said(lines[0]!)}
+      {DEFENCE.test(text) && said(lines[0]!)}
       {steps.length > 1 ? <ol>{steps.map((l) => <li key={l}>{l}</li>)}</ol> : steps.map((l) => <p key={l}>{l}</p>)}
       {lines.filter((l) => /^(You can say|Avoid):/.test(l)).map(said)}
     </>

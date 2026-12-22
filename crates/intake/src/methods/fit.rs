@@ -600,7 +600,9 @@ pub fn fitting(points: &[Candidate], hand: &AtHand) -> Vec<Fit> {
         .map(|(p, r)| {
             let mut score = 0.0;
             let mut best: Option<(f64, &str)> = None;
-            for (o, reason, own) in &occasions {
+            // The answer to a foul move is for the one it is done to.
+            let answers = p.text.starts_with("The defen");
+            for (o, reason, own) in occasions.iter().filter(|(.., own)| !(*own && answers)) {
                 let fit = r.fits(o, p.section.is_none()) * if *own { OWN } else { 1.0 };
                 if fit > best.map_or(0.0, |(fit, _)| fit) {
                     best = Some((fit, reason));

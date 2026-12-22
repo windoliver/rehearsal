@@ -103,7 +103,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
       ["Records", String(RECORDS), 3, "Newest first"],
       ["Links", "200", 3, "Strongest first"],
       ["Topics", "6", 3, "Most records first"],
-      ["Open questions", "2", 2, "Newest first"],
+      ["Open decisions", "2", 2, "Newest first"],
     ];
     // Whole words, and whole numbers: neither is cut to fit its card.
     expect(await uncut()).toEqual([]);
@@ -121,7 +121,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
     // The colours of the legend say how each is known.
     const colour = (of: Locator) => of.evaluate((el) => getComputedStyle(el).getPropertyValue("--tone"));
     const legend = (name: string) => colour(map.locator(".km-legend span", { hasText: name }));
-    for (const [name, tone] of [["Records", "Observed"], ["Statements", "Model"], ["Open questions", "Decision"]])
+    for (const [name, tone] of [["Records", "Observed"], ["Statements", "Model"], ["Open decisions", "Decision"]])
       expect(await colour(group(name).locator(".km-row").first()), name).toBe(await legend(tone));
 
     // Each entity still drawn is where it was, and no card covers another or an entity.

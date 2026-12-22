@@ -84,6 +84,11 @@ fn a_message_brings_up_the_situation_that_a_guide_has_a_method_for() {
     // The same heading does not fit the one who asks for a date.
     let found = picked(&rows, yours("When will the valves be ready?"));
     assert!(found.iter().all(|(under, _)| *under != DATES), "{found:?}");
+    // Neither does the answer to a foul move, for the one who might make it.
+    assert_eq!(
+        picked(&rows, yours("There is a delay with the valves.")),
+        []
+    );
     // Work that you were handed has another method than work you hand over.
     let point = Candidate {
         guide: "Notes",

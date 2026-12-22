@@ -817,7 +817,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       id: "decision",
       tone: "run",
       title: "Decision",
-      caption: "Open question",
+      caption: "Open decision",
       compact: "Decision",
       label: d.text,
       x: 86,

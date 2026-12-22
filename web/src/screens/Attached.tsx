@@ -21,7 +21,7 @@ const NAMES: Record<Kind, { title: string; one: string }> = {
   statements: { title: "Statements", one: "Statement" },
   links: { title: "Links", one: "Link" },
   topics: { title: "Topics", one: "Topic" },
-  decisions: { title: "Open questions", one: "Open question" },
+  decisions: { title: "Open decisions", one: "Open decision" },
   promises: { title: "Open requests and promises", one: "Open request or promise" },
   forecasts: { title: "Open forecasts", one: "Open forecast" },
 };

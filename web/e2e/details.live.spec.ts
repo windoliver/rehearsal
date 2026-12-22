@@ -74,7 +74,7 @@ test("an entity's details say if it is active, what is attached and where to rea
     await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
     await expect(detail).toContainText("Active");
     await expect(detail).toContainText("Last record " + day(1));
-    await expect(detail).toContainText(/23 records · \d+ statements · 1 link · 1 open question · 1 open request or promise/);
+    await expect(detail).toContainText(/23 records · \d+ statements · 1 link · 1 open decision · 1 open request or promise/);
     await expect(detail).toContainText(/Ranks 1 of \d+\. 1 open decision\. 1 open request or promise\. .*\d+ records in 30 days\./);
     const key = detail.locator(".km-claim").first();
     await expect(key).toContainText("When the draft was ready → Replied that afternoon");

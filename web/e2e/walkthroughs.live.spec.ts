@@ -256,8 +256,8 @@ test("walkthrough: Maya's details say what is active and attached, and expanding
       await expect(detail).toContainText("Last record " + day(1));
     }, { seconds: 3, focus: detail });
 
-    await f.step("What is open", "23 records, 1 open question and 1 open request. She ranks first.", async () => {
-      await expect(detail).toContainText(/23 records · \d+ statements · 1 link · 1 open question · 1 open request or promise/);
+    await f.step("What is open", "23 records, 1 open decision and 1 open request. She ranks first.", async () => {
+      await expect(detail).toContainText(/23 records · \d+ statements · 1 link · 1 open decision · 1 open request or promise/);
       await expect(detail).toContainText(/Ranks 1 of \d+\./);
     }, { seconds: 4, focus: detail });
 

@@ -20,7 +20,7 @@ const counts = (t: Totals) => [
   count(t.records, "record"),
   count(t.statements, "statement"),
   count(t.links, "link"),
-  count(t.decisions, "open question"),
+  count(t.decisions, "open decision"),
   count(t.promises, "open request or promise", "open requests and promises"),
 ];
 /** The counts in a line that breaks only between them, so a number never ends a line

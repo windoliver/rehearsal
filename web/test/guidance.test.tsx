@@ -49,6 +49,9 @@ test("with one line of room, a method goes by its situation, or by its first ste
   // "How to do it" heads a part of every chapter and tells no situation.
   expect(inShort({ text: METHOD, section: "How to do it" })).toBe("Ask what waits for the date. …");
   expect(inShort({ text: "Ask in two steps.", section })).toBe("Ask in two steps.");
+  // The heading of a foul move alone would read as advice to make it.
+  const defence = "The defence:\nAsk for the state of the work a week before.";
+  expect(inShort({ text: defence, section: "Foul: hiding a delay" })).toBe("The defence · Foul: hiding a delay");
 });
 
 test("each fact says what it is and where it comes from, and leads there", () => {
