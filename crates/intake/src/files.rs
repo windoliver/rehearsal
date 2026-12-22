@@ -228,6 +228,8 @@ fn put_def(schema: &mut Schema, def: KindDef) {
 
 impl<'a> Intake<'a> {
     pub fn open(db: &'a Db, schema: Schema, now: Time) -> Result<Self> {
+        // From the rows read to the files stored, so no erasure comes in between.
+        let _reading = db.read_kinds();
         let mut i = Self::load(db, schema, now, true)?;
         i.load_files()?;
         Ok(i)

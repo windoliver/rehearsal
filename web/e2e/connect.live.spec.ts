@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const FAKE = join(ROOT, "crates/server/tests/fixtures/fake-claude");
@@ -86,7 +87,7 @@ test("Today's first run tells you how to connect Gmail and says when it is conne
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -194,7 +195,7 @@ test("the steps can use another Claude account, which signs in beside yours and 
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -265,6 +266,6 @@ test("a hand-off source keeps the Claude account you choose for it and says when
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

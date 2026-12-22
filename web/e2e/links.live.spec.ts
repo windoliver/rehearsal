@@ -3,9 +3,10 @@
 // drawn and nothing else, and the address keeps them.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -19,7 +20,7 @@ function folder() {
   const data = mkdtempSync(join(tmpdir(), "rehearsal-links-"));
   const cli = (args: string[], input?: string) =>
     execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
-  return { data, cli, end: () => (cli(["down"]), rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })) };
+  return { data, cli, end: () => (cli(["down"]), removeFolder(data)) };
 }
 
 /** A link you drafted and have not confirmed. */

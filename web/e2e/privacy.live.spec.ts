@@ -7,16 +7,17 @@
 // computer's keychain. Every name and message is invented.
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { everyJobRan, removeFolder } from "./folder";
 
 const run = promisify(execFile);
 const ROOT = join(import.meta.dirname, "..", "..");
 const BINARY = join(ROOT, "target", "debug", "rehearsal");
 
-type Up = { link: string; origin: string; data: string };
+type Up = { link: string; origin: string; data: string; status: () => Promise<string> };
 
 const test = base.extend<{ up: Up; guard: void }>({
   up: async ({}, use) => {
@@ -37,10 +38,10 @@ const test = base.extend<{ up: Up; guard: void }>({
         .find((l) => l.startsWith("Open the screens: "))
         ?.slice("Open the screens: ".length);
       if (!link) throw new Error(`rehearsal up printed no link: ${stdout}`);
-      await use({ link, origin: new URL(link).origin, data });
+      await use({ link, origin: new URL(link).origin, data, status: async () => (await rehearsal("status")).stdout });
     } finally {
       await rehearsal("down").catch(() => undefined);
-      rmSync(dir, { recursive: true, force: true });
+      removeFolder(dir);
     }
   },
   baseURL: async ({ up }, use) => use(up.origin),
@@ -112,9 +113,11 @@ async function seed(page: Page) {
 }
 
 test("Forget this person asks twice, shows what will go, and erases only on the second yes", async ({ page, up }) => {
+  test.setTimeout(180_000);
   await page.goto(up.link);
   await expect(page.locator("main[data-ready='true']")).toBeVisible();
   await seed(page);
+  await everyJobRan(up.status);
 
   await page.goto("/world/person/maya");
   await expect(page.locator("main[data-ready='true']")).toBeVisible();
@@ -134,9 +137,10 @@ test("Forget this person asks twice, shows what will go, and erases only on the 
   await forget.click();
   await expect(ask.getByRole("listitem").first()).toHaveText(/^2 records/);
 
-  // For good: erased, and the server checked nothing of hers is left.
+  // For good: erased, and the server checked nothing of hers is left. An erase rewrites
+  // each snapshot and reads the whole folder back, seconds of disk work on a busy Mac.
   await ask.getByRole("button", { name: /^Forget .* for good$/ }).click();
-  await expect(page.getByRole("status")).toContainText("Erased 2 records");
+  await expect(page.getByRole("status")).toContainText("Erased 2 records", { timeout: 60_000 });
   await expect(page.getByRole("status")).toContainText("Checked: nothing of it is left");
   await expect(ask).toHaveCount(0);
 

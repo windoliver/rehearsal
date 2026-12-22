@@ -2,9 +2,10 @@
 // for review, Today's action items say how many, and that their asks are not listed yet.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 test("action items say how many people wait for review until each is confirmed or ignored", async ({ page }) => {
   test.setTimeout(120_000);
@@ -49,6 +50,6 @@ test("action items say how many people wait for review until each is confirmed o
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });

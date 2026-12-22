@@ -3,10 +3,11 @@
 // decision that used it and on to its Ledger row, and the map draws the guide on request.
 import { expect as check, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { markSize } from "../src/screens/Importance";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 
 const expect = check.configure({ timeout: 15_000 });
@@ -246,6 +247,6 @@ test("a guide is listed by chapter, leads from a used point to its Ledger row, a
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeFolder(data);
   }
 });

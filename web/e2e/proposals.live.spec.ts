@@ -2,9 +2,10 @@
 // alongside six people. No connector or model is needed for these invented pages.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 test("review people by kind and decide on a one-way address separately", async ({ page }) => {
   test.setTimeout(120_000);
@@ -96,6 +97,6 @@ test("review people by kind and decide on a one-way address separately", async (
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });

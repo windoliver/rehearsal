@@ -3,9 +3,10 @@
 // upload" puts another choice in the lead. No run calls a model.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const ROOT = join(import.meta.dirname, "../..");
 
@@ -31,7 +32,7 @@ function field() {
   };
   const done = () => {
     try { cli("down"); } catch { /* already stopped */ }
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   };
   return { cli, tool, open, described, done };
 }
