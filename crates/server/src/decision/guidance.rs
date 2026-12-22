@@ -23,8 +23,8 @@ use crate::intake_routes::access::Kept;
 use axum::extract::RawQuery;
 use intake::methods::fit::{self, AtHand, Candidate};
 use intake::methods::{
-    Catalog, Cited, ClaimTie, Compiled, Keep, Library, Settled, Shelf, Stance, State as Standing,
-    Statement, stance,
+    Catalog, Cited, ClaimTie, Compiled, Keep, Kind, Library, Settled, Shelf, Stance,
+    State as Standing, Statement, stance,
 };
 use jiff::tz::TimeZone;
 use kernel::ledger::digest;
@@ -89,6 +89,9 @@ pub(crate) struct Point {
     pub why: Option<String>,
     #[serde(skip)]
     pub side: Option<Stance>,
+    /// It says how things are, and not what to do.
+    #[serde(skip)]
+    claim: bool,
     /// You tied it to this person or occasion, or linked it to a template.
     #[serde(skip)]
     yours: bool,
@@ -262,6 +265,7 @@ impl Guidance {
                 chapter: p.quote.chapter.as_deref(),
                 section: p.quote.section.as_deref(),
                 text: &p.quote.text,
+                claim: p.claim,
                 yours: p.yours,
                 record: p.record,
             })
@@ -897,6 +901,7 @@ pub(crate) fn look(s: &Shared, w: &World, about: About) -> Result<Guidance> {
                 followed: true,
                 why: None,
                 side: r.side(),
+                claim: r.kind == Kind::Claim,
                 yours: matches!(
                     r.tie,
                     Some(ClaimTie::Person(_) | ClaimTie::Trigger(_) | ClaimTie::Question(_))

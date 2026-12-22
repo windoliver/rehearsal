@@ -3,7 +3,7 @@
 #[path = "../../learn/tests/support/mod.rs"]
 mod support;
 use intake::methods::fit::{AtHand, Candidate, fitting, telling, written};
-use intake::methods::{Library, Origin, Source, Statement};
+use intake::methods::{Kind, Library, Origin, Source, Statement};
 use support::*;
 
 const DATES: &str = "The mill asks when its gauges will be ready";
@@ -31,6 +31,7 @@ fn candidates(rows: &[Statement]) -> Vec<Candidate<'_>> {
             chapter: r.chapter.as_deref(),
             section: r.section.as_deref(),
             text: &r.text,
+            claim: r.kind == Kind::Claim,
             yours: false,
             record: 0,
         })
@@ -95,6 +96,7 @@ fn a_message_brings_up_the_situation_that_a_guide_has_a_method_for() {
         chapter: None,
         section: Some("I was handed a pump with no note"),
         text: "Ask what it is for.",
+        claim: false,
         yours: false,
         record: 0,
     };
@@ -120,6 +122,7 @@ fn a_message_that_no_guide_is_about_brings_up_nothing() {
         chapter: None,
         section: Some("You tell them about a mistake of yours"),
         text: "Say what broke first.",
+        claim: false,
         yours: false,
         record: 0,
     };
@@ -136,6 +139,7 @@ fn only_a_sentence_that_asks_is_read_as_asking() {
         chapter: Some(chapter),
         section: None,
         text: "Put it in the first line.",
+        claim: false,
         yours: false,
         record: 0,
     };
@@ -201,6 +205,7 @@ fn a_word_in_common_says_more_than_the_title_of_the_chapter() {
         chapter,
         section: Some(section),
         text: "",
+        claim: false,
         yours: false,
         record: 0,
     };
@@ -253,6 +258,7 @@ fn a_point_tied_here_always_fits_and_one_that_helped_goes_first() {
         chapter: None,
         section: Some("Your lead wants a date for the relay by tonight"),
         text,
+        claim: false,
         yours,
         record,
     };
@@ -269,6 +275,47 @@ fn a_point_tied_here_always_fits_and_one_that_helped_goes_first() {
     assert_eq!(asked, [(2, true), (1, true), (0, true)]);
     // Said of nothing at all, only your own tie brings it up, and it needs no reason.
     assert_eq!(found(&points, theirs("Good morning!")), [(2, false)]);
+}
+
+/// An earlier version drafted a guide sentence by sentence, with its labels and the moves it
+/// calls foul, and you may have accepted those points.
+#[test]
+fn of_points_an_earlier_version_drafted_only_what_to_do_is_given() {
+    let point = |section, text, claim| Candidate {
+        guide: "Notes",
+        chapter: Some("Say when it will be done"),
+        section: Some(section),
+        text,
+        claim,
+        yours: false,
+        record: 0,
+    };
+    let foul = "Where the line is / Foul: hiding a delay until the last day";
+    let points = [
+        point(DATES, "The mapping team asks every Monday.", true),
+        point(DATES, "Ask what waits for the date on their side.", false),
+        point(foul, "Say that all is well until the day itself.", false),
+    ];
+    let found = |points: &[Candidate], hand| -> Vec<usize> {
+        fitting(points, &hand).iter().map(|f| f.at).collect()
+    };
+    let asked = theirs("When will the gauges be ready?");
+    assert_eq!(found(&points, asked), [1]);
+    // A foul move is no advice, for what it does or for the words it is told in.
+    for hand in [
+        yours("There is a delay with the gauges."),
+        theirs("Is he hiding a delay?"),
+    ] {
+        assert!(found(&points, hand).is_empty(), "{hand:?}");
+    }
+    // Where a guide only says how things are, that is what it has to say. A label is not.
+    assert_eq!(found(&points[..1], asked), [0]);
+    for label in ["What to do.", "Words you can use", "The defence."] {
+        assert!(
+            found(&[point(DATES, label, true)], asked).is_empty(),
+            "{label}"
+        );
+    }
 }
 
 #[test]

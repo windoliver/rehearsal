@@ -88,6 +88,11 @@ fn labelled(line: &str) -> Option<(Says, &str)> {
     })
 }
 
+/// Whether a text is a label and nothing else, as "What to do." is.
+pub(super) fn is_label(text: &str) -> bool {
+    labelled(text.trim()).is_some_and(|(_, after)| after.is_empty())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Point {

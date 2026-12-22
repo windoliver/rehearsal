@@ -107,11 +107,7 @@ impl Section {
 
     /// A move the guide calls foul. Only how to answer it is guidance.
     pub fn foul(&self) -> bool {
-        self.path.iter().skip(1).any(|title| {
-            title
-                .get(..5)
-                .is_some_and(|start| start.eq_ignore_ascii_case("foul:"))
-        })
+        self.path.iter().skip(1).any(|title| is_foul(title))
     }
 
     pub fn lines(&self) -> impl Iterator<Item = (Role, &str)> {
@@ -420,6 +416,13 @@ fn within(e: ElementRef, name: &str) -> bool {
     e.ancestors()
         .filter_map(ElementRef::wrap)
         .any(|a| a.value().name() == name)
+}
+
+/// Whether a heading names a move that the guide calls foul.
+pub(super) fn is_foul(title: &str) -> bool {
+    title
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("foul:"))
 }
 
 /// What a page calls a small label beside other words.

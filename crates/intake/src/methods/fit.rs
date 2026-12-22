@@ -7,6 +7,7 @@
 //! occasion the point fits, and the occasion is the reason given with it. When a message
 //! does nothing the table knows, a point fits if it shares words with it that few other
 //! points have. With neither, no point fits.
+use super::{extract, guide};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
 
@@ -27,6 +28,8 @@ pub struct Candidate<'a> {
     /// Its headings under the chapter, "What to do / The mill asks for a date".
     pub section: Option<&'a str>,
     pub text: &'a str,
+    /// It says how things are, and not what to do.
+    pub claim: bool,
     /// You tied it to this very person or occasion, or linked it to a template.
     pub yours: bool,
     /// The choices it helped, less those it harmed.
@@ -533,6 +536,18 @@ impl Read<'_> {
     }
 }
 
+/// Whether a point has something to say on what you do, or on what is done to you. Under
+/// the name of a foul move only the answer to it is guidance, and that is for the other
+/// side. An earlier version drafted a guide sentence by sentence, and you may have accepted
+/// its "What to do." too.
+fn speaks(p: &Candidate, own: bool) -> bool {
+    let answer = p.text.starts_with("The defen");
+    let foul = p
+        .section
+        .is_some_and(|s| s.split(" / ").any(guide::is_foul));
+    !(answer && own) && (answer || !foul) && !extract::is_label(p.text)
+}
+
 /// The points that fit the words at hand, best first. No two of the first come from one
 /// chapter, so that the few that are given say different things. A point you tied to this
 /// very person or occasion always fits.
@@ -600,9 +615,7 @@ pub fn fitting(points: &[Candidate], hand: &AtHand) -> Vec<Fit> {
         .map(|(p, r)| {
             let mut score = 0.0;
             let mut best: Option<(f64, &str)> = None;
-            // The answer to a foul move is for the one it is done to.
-            let answers = p.text.starts_with("The defen");
-            for (o, reason, own) in occasions.iter().filter(|(.., own)| !(*own && answers)) {
+            for (o, reason, own) in occasions.iter().filter(|(.., own)| speaks(p, *own)) {
                 let fit = r.fits(o, p.section.is_none()) * if *own { OWN } else { 1.0 };
                 if fit > best.map_or(0.0, |(fit, _)| fit) {
                     best = Some((fit, reason));
@@ -638,6 +651,7 @@ pub fn fitting(points: &[Candidate], hand: &AtHand) -> Vec<Fit> {
         let why = match w.why {
             Some(reason) => Some(reason.to_owned()),
             None if by_words
+                && speaks(p, false)
                 && w.alike.len() > 1
                 && w.alike.len() * PART >= asked.len()
                 && sum >= ALIKE =>
@@ -655,6 +669,17 @@ pub fn fitting(points: &[Candidate], hand: &AtHand) -> Vec<Fit> {
         let record = p.record.clamp(-3, 3) as f64 / 2.0;
         fits.push((w.score + yours + SHARED * sum + record, Fit { at, why }));
     }
+    // What to do speaks for all that stands under its heading.
+    let place = |at: usize| (points[at].guide, points[at].chapter, points[at].section);
+    let told: BTreeSet<_> = fits
+        .iter()
+        .filter(|(_, f)| !points[f.at].claim)
+        .map(|(_, f)| place(f.at))
+        .collect();
+    fits.retain(|(_, f)| {
+        let p = &points[f.at];
+        !p.claim || p.yours || !told.contains(&place(f.at))
+    });
     fits.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.at.cmp(&b.1.at)));
     let mut seen = BTreeSet::new();
     let (mut first, again): (Vec<Fit>, Vec<Fit>) =
