@@ -497,7 +497,8 @@ fn sentence_2_a_hand_off_raises_both_triggers_end_to_end() {
 }
 
 /// Outlook quotes the earlier message under a reply with nothing before its lines. Every
-/// place that shows or counts what Maya wrote leaves your own words out of it.
+/// place that shows or counts what Maya wrote leaves your own words out of it, and the
+/// address that Outlook writes behind the words of a link.
 #[test]
 fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
     let root = people("asks-outlook-reply");
@@ -513,9 +514,10 @@ fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
         assert_eq!(code, 200, "{change} → {body}");
     }
     let yours = "Hi Maya,\n\nCould you tell me whether the survey map is done yet?\n\nSam";
-    let hers = "It is done. Can you print it?\n\nMaya";
+    let hers = "It is done. Can you print the map?\n\nMaya";
+    let sent = hers.replace("map", "map<https://maps.example.invalid/7>");
     let reply = format!(
-        "{hers}\n\n________________________________\n\nFrom: Sam Lee <{YOU}>\n\
+        "{sent}\n\n________________________________\n\nFrom: Sam Lee <{YOU}>\n\
          Sent: Sunday, November 29, 2026 9:00 AM\nTo: Maya Quill <{maya}>\n\
          Subject: Survey map\n\n{yours}"
     );
@@ -544,7 +546,7 @@ fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
         .iter()
         .map(|i| i["what"].as_str().unwrap())
         .collect();
-    assert_eq!(owed, ["Can you print it?"]);
+    assert_eq!(owed, ["Can you print the map?"]);
 
     // The decision, once the ask has waited two days with no answer read.
     let later = t("2026-12-02T12:00:00Z");
@@ -567,7 +569,7 @@ fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
         .iter()
         .find(|f| f["label"] == "Mean message length")
         .unwrap();
-    assert_eq!(length["value"], "8.0 words", "{figures}");
+    assert_eq!(length["value"], "9.0 words", "{figures}");
 
     // What memory holds as hers.
     let db = Db::open(&root).unwrap();
@@ -774,7 +776,11 @@ fn a_reply_opens_with_what_your_records_hold_about_it() {
     let long = "The keys to the winter lamps are with Kim, who counted the crates, the ropes \
                 and the blankets, painted the fence, fixed the pump and rowed the small boat.";
     let found = practised(json!({"person": "maya", "draft": long}));
-    assert!(!found.iter().any(|text| text == keys), "{found:?}");
+    assert!(found.is_empty(), "{found:?}");
+    // The hut and the blankets are in one message, and in no sentence of it together.
+    let apart = "Is the hut out of blankets?";
+    let found = practised(json!({"person": "maya", "draft": apart}));
+    assert!(found.is_empty(), "{found:?}");
 
     // Tomas's map shares one word with this ask, and that is not the same thing.
     let map = ask(&file, "Could you send me the survey map by Friday?");

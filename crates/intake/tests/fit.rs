@@ -215,7 +215,7 @@ fn a_word_in_common_says_more_than_the_title_of_the_chapter() {
             Some("Lead a crew"),
             "Someone pulled a lever and caused an outage",
         ),
-        of(Some("Speak of pay"), "I want a raise before the summer"),
+        of(Some("Speak of pay"), "I ask for a raise before the summer"),
         of(Some("Lead a crew"), "Someone on the crew asks for a raise"),
     ];
     let first = |words| fitting(&points, &theirs(words)).first().map(|f| f.at);

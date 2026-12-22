@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { Facts, type Fact } from "../src/screens/decision/Facts";
-import { Points, inShort, type Point } from "../src/screens/decision/Guidance";
+import { Closest, Points, inShort, type Point } from "../src/screens/decision/Guidance";
+import { counted } from "../src/screens/decision/Library";
 import { day } from "../src/time";
 
 const drawn = (node: ReactNode) => renderToStaticMarkup(node);
@@ -52,6 +53,11 @@ test("with one line of room, a method goes by its situation, or by its first ste
   // The heading of a foul move alone would read as advice to make it.
   const defence = "The defence:\nAsk for the state of the work a week before.";
   expect(inShort({ text: defence, section: "Foul: hiding a delay" })).toBe("The defence · Foul: hiding a delay");
+});
+
+test("a library of several guides is counted in thousands", () => {
+  expect(words(drawn(<Closest given={3} more={1397} />))).toMatch(/^The closest fits of 1,400 points you accepted\./);
+  expect(counted(1258, "draft", "drafts")).toBe("1,258 drafts");
 });
 
 test("each fact says what it is and where it comes from, and leads there", () => {
