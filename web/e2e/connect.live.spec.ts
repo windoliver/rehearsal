@@ -204,8 +204,14 @@ test("a hand-off source keeps the Claude account you choose for it and says when
   const signIn = () => writeFileSync(join(other, "account.json"), JSON.stringify({
     loggedIn: true, authMethod: "claude.ai", email: "kim@example.com", orgName: "kim@example.com's Organization", subscriptionType: "max",
   }));
+  // Gmail connected on claude.ai with that account, and Rehearsal's plugin installed for it.
+  const reaches = (gmail: string) => writeFileSync(join(other, "fake-claude.sources"), JSON.stringify([
+    { name: "claude.ai Gmail", scope: "claudeai", status: gmail },
+    { name: "plugin:rehearsal:rehearsal", status: "connected" },
+  ]));
   mkdirSync(other);
   signIn();
+  reaches("needs-auth");
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.context().route("**/*", (route) => (new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort()));
@@ -225,6 +231,7 @@ test("a hand-off source keeps the Claude account you choose for it and says when
     await page.getByLabel("Source name").fill("letters");
     await page.getByLabel("Account", { exact: true }).fill("kim@example.com");
     await account.selectOption("other");
+    await page.getByLabel("Agent read tool").selectOption("Gmail · connected on claude.ai");
     await page.getByRole("button", { name: "Save source" }).click();
     const row = page.getByRole("row").filter({ hasText: "letters" });
     await expect(row).toContainText("Agent sign-in · kim@example.com · local");
@@ -245,9 +252,12 @@ test("a hand-off source keeps the Claude account you choose for it and says when
     await expect(row).toContainText(out);
     signIn();
     await sync.click();
-    await expect(row).not.toContainText("signed out");
+    await expect(row).toContainText("Gmail is not connected on claude.ai for kim@example.com. Connect it there, then choose Sync now.");
+    reaches("connected");
+    await sync.click();
+    await expect(row).not.toContainText("Gmail is not connected");
     const read = readFileSync(join(data, "fake-claude.sync"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(read.map((r) => [r.source, r.config])).toEqual([["letters", other]]);
+    expect(read.map((r) => [r.source, r.config, r.said])).toEqual([["letters", other, "/rehearsal:sync"]]);
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);

@@ -16,6 +16,7 @@ const containers: Record<string, [string, string]> = {
 const handoffTools = {
   mcp__gmail__get_message: "Gmail · read a message",
   mcp__gmail__list_messages: "Gmail · list messages",
+  mcp__claude_ai_Gmail__search_threads: "Gmail · connected on claude.ai",
   mcp__slack__slack_get_channel_history: "Slack · read channel history",
   mcp__slack__conversations_history: "Slack · read conversations",
   mcp__outlook__list_messages: "Outlook · list messages",

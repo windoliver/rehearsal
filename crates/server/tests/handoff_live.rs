@@ -90,6 +90,47 @@ fn a_slack_history_tool_brings_its_thread_reader_and_nothing_that_writes() {
 }
 
 #[test]
+fn gmail_on_claude_ai_brings_its_thread_reader_and_refuses_its_other_tools() {
+    let args = arguments("mcp__claude_ai_Gmail__search_threads").unwrap();
+    let flag = |k: &str| args[args.iter().position(|s| s == k).unwrap() + 1].as_str();
+    assert_eq!(
+        flag("--allowedTools"),
+        "mcp__claude_ai_Gmail__search_threads,mcp__claude_ai_Gmail__get_thread,mcp__claude_ai_Gmail__get_message,mcp__plugin_rehearsal_rehearsal__get_scope,mcp__plugin_rehearsal_rehearsal__ingest_records"
+    );
+    assert_eq!(flag("--tools"), "");
+    assert_eq!(flag("--permission-mode"), "dontAsk");
+    assert_eq!(flag("--permission-prompts"), "none");
+    // Its message waits for the connector, so it is not among the arguments.
+    assert_eq!(flag("--input-format"), "stream-json");
+    assert!(!args.iter().any(|a| a == "/rehearsal:sync"), "{args:?}");
+    // Refused even where your own Claude Code settings allow the whole connector.
+    let refused: Vec<&str> = flag("--disallowedTools").split(',').collect();
+    for tool in [
+        "send_message",
+        "reply",
+        "forward",
+        "create_draft",
+        "update_draft",
+        "delete_draft",
+        "label_thread",
+        "label_message",
+        "create_label",
+        "delete_label",
+        "trash_thread",
+        "trash_message",
+        "mark_thread_spam",
+        "download_gmail_attachment",
+    ] {
+        let tool = format!("mcp__claude_ai_Gmail__{tool}");
+        assert!(refused.contains(&tool.as_str()), "{tool}");
+        assert!(arguments(&tool).is_err(), "{tool}");
+    }
+    for read in ["search_threads", "get_thread", "get_message"] {
+        assert!(!refused.contains(&format!("mcp__claude_ai_Gmail__{read}").as_str()));
+    }
+}
+
+#[test]
 fn personal_sign_in_binds_the_callback_and_requests_one_read_grant() {
     use sources::live::{Config, Kind};
     for kind in [

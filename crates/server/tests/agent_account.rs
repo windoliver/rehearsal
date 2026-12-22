@@ -453,9 +453,13 @@ fn beside(dir: &Path, account: &Value) {
 /// Set a hand-off source up as the form does, reading with `claude`, and turn it on. With
 /// no `claude`, nothing is said about the account.
 fn connect(file: &ServerFile, source: &str, claude: Option<&str>) -> (u16, Value) {
+    connect_tool(file, source, claude, "mcp__gmail__list_messages")
+}
+
+fn connect_tool(file: &ServerFile, source: &str, claude: Option<&str>, tool: &str) -> (u16, Value) {
     let mut body = json!({"source": source, "work": true, "sensitive": false, "on": "all",
         "value": "", "endpoint": "local", "config": {"kind": "handoff",
-        "account": "sam@example.com", "tool": "mcp__gmail__list_messages"}});
+        "account": "sam@example.com", "tool": tool}});
     if let Some(which) = claude {
         body["claude"] = json!(which);
     }
@@ -664,6 +668,95 @@ fn a_source_from_before_accounts_were_stored_keeps_the_usual_one() {
     clock.advance(Span(1801));
     eventually("it is handed off", || handed_off(&root).len() == 1);
     assert_eq!(handed_off(&root), [("office".to_owned(), Value::Null)]);
+}
+
+/// The connectors of the account signed in to in `dir`: Gmail as `gmail` says, and
+/// Rehearsal's plugin unless `plugin` is false.
+fn reaching(dir: &Path, gmail: Value, plugin: bool) {
+    let mut list = vec![];
+    if let Value::Object(mut row) = gmail {
+        row.insert("name".into(), json!("claude.ai Gmail"));
+        row.insert("scope".into(), json!("claudeai"));
+        list.push(Value::Object(row));
+    }
+    if plugin {
+        // Its own tools come up after claude.ai's here, as they can in Claude Code.
+        list.push(json!({"name": "plugin:rehearsal:rehearsal", "status": "connected", "pending_for": 1.5}));
+    }
+    fs::write(dir.join("fake-claude.sources"), json!(list).to_string()).unwrap();
+}
+
+#[test]
+fn gmail_on_claude_ai_is_read_only_once_it_and_rehearsals_own_tools_are_connected() {
+    let (dir, _held) = other();
+    let root = data("handoff-gmail");
+    beside(&dir, &kim());
+    // Listed late and then asking for a sign-in, as claude.ai's are in a headless session.
+    reaching(
+        &dir,
+        json!({"status": "needs-auth", "appears": 0.6, "connects": true}),
+        true,
+    );
+    let (server, clock) = handing_off(&root);
+    let file = server.info().clone();
+    let tool = "mcp__claude_ai_Gmail__search_threads";
+    let (code, body) = connect_tool(&file, "letters", Some("other"), tool);
+    assert_eq!(code, 200, "{body}");
+    clock.advance(Span(1801));
+    eventually("the source is handed off", || handed_off(&root).len() == 1);
+    let went = lines(root.join("fake-claude.sync"));
+    assert_eq!(went[0]["said"], "/rehearsal:sync");
+    assert_eq!(went[0]["config"], json!(dir));
+    assert_eq!(
+        went[0]["connected"],
+        json!(["claude.ai Gmail", "plugin:rehearsal:rehearsal"])
+    );
+    let asked = lines(root.join("fake-claude.control"));
+    let again: Vec<&Value> = asked
+        .iter()
+        .filter(|r| r["subtype"] == "mcp_reconnect")
+        .collect();
+    assert_eq!(
+        again,
+        [&json!({"subtype": "mcp_reconnect", "serverName": "claude.ai Gmail"})]
+    );
+    assert_eq!(row(&file, "letters")["stateNote"], Value::Null);
+}
+
+#[test]
+fn gmail_not_connected_or_no_plugin_is_named_on_the_source_and_uses_up_no_half_hour() {
+    let (dir, _held) = other();
+    let root = data("handoff-gmail-missing");
+    beside(&dir, &kim());
+    reaching(&dir, json!({"status": "needs-auth"}), true);
+    let (server, _clock) = handing_off(&root);
+    let file = server.info().clone();
+    let tool = "mcp__claude_ai_Gmail__search_threads";
+    connect_tool(&file, "letters", Some("other"), tool);
+    let note = || row(&file, "letters")["stateNote"].clone();
+
+    press_sync(&file);
+    assert_eq!(
+        note(),
+        "Gmail is not connected on claude.ai for kim@example.com. Connect it there, then choose Sync now."
+    );
+    // Connected there, but Rehearsal's plugin is not on that account.
+    reaching(&dir, json!({"status": "connected"}), false);
+    press_sync(&file);
+    assert_eq!(
+        note(),
+        "Claude Code did not start the Rehearsal plugin for kim@example.com. Install it for that account, then choose Sync now."
+    );
+    assert_eq!(handed_off(&root), []);
+
+    // No message was sent either time, so nothing was used up: Sync now reads at once.
+    reaching(&dir, json!({"status": "connected"}), true);
+    press_sync(&file);
+    assert_eq!(
+        handed_off(&root),
+        [("letters".to_owned(), json!(dir.clone()))]
+    );
+    assert_eq!(note(), Value::Null);
 }
 
 /// Press Sync now on the page: its cookie and origin make it yours, not a program's.

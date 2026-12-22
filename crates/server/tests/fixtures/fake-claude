@@ -33,7 +33,9 @@ its process id in `fake-claude.login`. In another settings folder the conversati
 connectors are that folder's own: `--resume` finds only one begun there.
 
 The hand-off, `-p /rehearsal:sync`, reads nothing and ends: it records its source, its settings
-folder and what the environment brought in `fake-claude.sync` in the data folder.
+folder and what the environment brought in `fake-claude.sync` in the data folder. One that gets
+`/rehearsal:sync` as a message instead also records the connectors connected by then. Its
+control requests are in `fake-claude.control` there.
 """
 import json
 import os
@@ -74,9 +76,18 @@ if args[:2] == ["auth", "login"]:
 
 
 brought = sorted(k for k in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK") if k in os.environ)
+HANDING_OFF = "REHEARSAL_HANDOFF_SOURCE" in os.environ
+if HANDING_OFF:
+    os.chdir(os.environ["REHEARSAL_HOME"])
+
+
+def handed_off(**more):
+    with open("fake-claude.sync", "a") as log:
+        log.write(json.dumps({"source": os.environ["REHEARSAL_HANDOFF_SOURCE"], "config": config, "brought": brought, **more}) + "\n")
+
+
 if "/rehearsal:sync" in args:
-    with open(os.path.join(os.environ["REHEARSAL_HOME"], "fake-claude.sync"), "a") as log:
-        log.write(json.dumps({"source": os.environ["REHEARSAL_HANDOFF_SOURCE"], "config": config, "brought": brought}) + "\n")
+    handed_off()
     sys.exit(0)
 
 
@@ -205,6 +216,9 @@ for line in sys.stdin:
         text = content
     else:
         text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
+    if HANDING_OFF:
+        handed_off(said=text, connected=sorted(s["name"] for s in servers if now(s) == "connected"))
+        continue
     with open("fake-claude.said", "a") as said:
         said.write(json.dumps(text) + "\n")
     n += 1

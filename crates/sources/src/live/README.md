@@ -86,5 +86,14 @@ the source says so. To use another account, reconnect the source and choose it.
 Each attempt uses your Claude plan and counts toward the limit of one
 attempt per source every 30 minutes, including across restarts.
 
+For a Gmail you connected on claude.ai, choose **Gmail · connected on
+claude.ai** as the agent read tool. The hand-off may search threads and read
+threads and messages. It refuses the connector's other tools, such as those
+that send, draft, label or delete, even when your Claude Code settings allow
+them. It waits up to 20 seconds for the connector and the plugin before it
+sends anything. When one is missing on that account, the source says which.
+On a company's Claude account, an owner can make a connector's tool ask every
+time. Nobody is there to answer a hand-off, so Claude Code refuses that tool.
+
 Scheduled hand-off starts disabled. Use `rehearsal set handoff.unattended on`
 to enable it and `rehearsal set handoff.unattended off` to disable it.
