@@ -12,7 +12,7 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use advisor::rehearse::{Channel, Error, Rehearse, SUGGESTION, WRITES};
+use advisor::rehearse::{Advice, Channel, Error, Rehearse, SUGGESTION, WRITES};
 use advisor::situations::{Advisor, Situation};
 use fidelity_support::{SOURCE, e, t0};
 use kernel::api::{Cut, LogId, Store};
@@ -463,4 +463,85 @@ fn issue_133_a_card_read_from_work_mail_never_costs_a_personal_ask_its_draft() {
     let seen = prompts(&seen);
     assert_eq!(seen.len(), 1);
     assert!(!seen[0].contains("You open with"), "{}", seen[0]);
+}
+
+// ---------------------------------------------------------------------------
+// Issue 337, sentences 7 and 8: a draft names the guidance it says it followed, and with
+// none to follow it is written as before.
+
+/// Writes a draft that says it followed the second point, and a tenth that does not exist.
+struct Follows(Arc<Mutex<Vec<String>>>);
+
+impl kernel::api::ModelPort for Follows {
+    fn call(
+        &self,
+        call: &kernel::api::Call,
+    ) -> Result<kernel::api::Reply, kernel::api::ModelError> {
+        self.0.lock().unwrap().push(call.prompt.clone());
+        let reply = serde_json::json!({"draft": SEND_DRAFT, "assumed": [], "used": [2, 10]});
+        Ok(kernel::api::Reply {
+            text: reply.to_string(),
+            finish_reason: "end_turn".into(),
+        })
+    }
+}
+
+#[test]
+fn issue_337_a_draft_names_only_the_guidance_it_says_it_followed() {
+    let (db, world, s) = asked("first-guided", SOURCE);
+    let r = Rehearse::open(&db, &world, None).unwrap();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let mut registry = gateway::Registry::default();
+    advisor::rehearse::register(&mut registry).unwrap();
+    let port: Arc<dyn gateway::Endpoint> = Arc::new(gateway::Port(Follows(seen.clone())));
+    let guided = gateway::Gateway::with_endpoints(
+        Arc::new(Db::open(db.root()).unwrap()),
+        fidelity_support::settings(),
+        registry,
+        [("main".to_owned(), port)].into(),
+    )
+    .unwrap();
+    let advice = |id: &str, text: &str| Advice {
+        id: id.into(),
+        text: text.into(),
+    };
+    let points = [advice("a", "Keep it short."), advice("b", "Name a date.")];
+    let send = choice(SEND_NOW);
+    let draft = r
+        .first_draft_with(
+            Some(&guided),
+            &s.id,
+            &send,
+            Channel::Message,
+            &points,
+            raised(),
+        )
+        .unwrap();
+    assert_eq!(draft.draft.as_deref(), Some(SEND_DRAFT));
+    assert_eq!(
+        draft.followed,
+        ["b"],
+        "a number the model made up names nothing"
+    );
+    let prompt = prompts(&seen).remove(0);
+    assert!(
+        prompt.contains("Guidance 1: Keep it short.")
+            && prompt.contains("Guidance 2: Name a date.")
+    );
+
+    // The plain prompt carries none of it: its stored reply has no `used` to read.
+    let plain = Arc::default();
+    let draft = r
+        .first_draft_with(
+            Some(&writer(&db, &plain)),
+            &s.id,
+            &send,
+            Channel::Message,
+            &[],
+            raised(),
+        )
+        .unwrap();
+    assert_eq!(draft.draft.as_deref(), Some(SEND_DRAFT));
+    assert!(draft.followed.is_empty());
+    assert!(!prompts(&plain)[0].contains("Guidance"));
 }

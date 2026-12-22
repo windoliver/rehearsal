@@ -116,6 +116,12 @@ fn bears(asked: &[String], text: &str, person: &EntityId) -> bool {
         .any(|w| asked.iter().any(|a| alike(a, w)))
 }
 
+/// Whether a text bears on a question about a person, by the rule the rows of the card are
+/// chosen with.
+pub fn bears_on(question: &str, text: &str, person: &EntityId) -> bool {
+    bears(&content(question, person), text, person)
+}
+
 /// A day as the card shows it: `1 Oct 2026`.
 fn day(t: Time) -> String {
     const MONTHS: [&str; 12] = [

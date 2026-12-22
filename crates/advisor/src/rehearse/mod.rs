@@ -67,9 +67,9 @@ use store::Db;
 use crate::situations::{Advisor, Cue, Fc, Situation, State};
 use crate::triggers;
 
-pub use ask::{Asked, Origin, Said, Used};
-pub use first::{FIRST, FirstDraft, SUGGESTION, WRITES, Written};
-pub use notes::{DRAFT, LONG, Note, Variation, Varied, notes, vary};
+pub use ask::{Asked, Origin, Said, Used, bears_on};
+pub use first::{Advice, FIRST, FirstDraft, GUIDED, Guided, SUGGESTION, WRITES, Written};
+pub use notes::{DRAFT, LONG, Note, Reading, Variation, Varied, notes, reading, vary};
 pub use persona::{Card, PROMPT, Reply, STANCES, Unwired, Voice, Wire, means, prompt, register};
 pub use timing::{Expect, Timing, amount_words, range_words, span_words};
 
