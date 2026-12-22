@@ -176,6 +176,10 @@
             "$ref": "#/definitions/SourceRow"
           }
         },
+        "once": {
+          "$ref": "#/definitions/Text",
+          "description": "Why the records suggest no one: \"Each sender wrote once\" (issue 332). World lists them."
+        },
         "footnote": {
           "$ref": "#/definitions/Text"
         }

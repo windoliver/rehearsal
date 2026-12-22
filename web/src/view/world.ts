@@ -101,12 +101,20 @@ export interface SaidStatus {
   source: string;
 }
 
+/** Senders who wrote once, when that leaves no one to suggest (issue 332). */
+export interface Once {
+  /** "Each sender wrote once". */
+  why: Text;
+  items: Proposal[];
+}
+
 export interface Found {
   things?: DraftedThing[];
   statuses?: SaidStatus[];
   identifiers?: IdentifierSuggestion[];
   targets?: Record<string, Text[]>;
   items: Proposal[];
+  once?: Once;
   /** One-way addresses are decided on individually. */
   held?: Proposal[];
   /** The same thing twice: merge proposals, and names that are alike. */

@@ -36,7 +36,7 @@ use ingest::job::Wire;
 use kernel::nouns::SourceId;
 use tokio::io::AsyncWriteExt;
 
-use crate::views::{ledger, sources};
+use crate::views::{Panel, ledger, sources};
 use crate::{Route, RouteModule, Shared, folder, guard};
 
 include!(concat!(env!("OUT_DIR"), "/screens.rs"));
@@ -287,7 +287,10 @@ async fn ledger_response(
 /// `GET /view/sources`.
 async fn sources_view(State(shared): State<Shared>) -> Response {
     blocking(shared, |shared| {
-        let view = sources::view(shared.db(), shared.now()).map_err(failed)?;
+        let mut view = sources::view(shared.db(), shared.now()).map_err(failed)?;
+        let Panel::Ready { data, .. } = &mut view.panels.sources;
+        // Only a reason is missing if this fails. Sources must still open, to mend what did.
+        data.once = crate::intake_routes::wrote_once(shared).unwrap_or_default();
         Ok(Json(view).into_response())
     })
     .await

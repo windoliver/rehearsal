@@ -36,7 +36,10 @@ fn offered(db: &Db) -> (Vec<String>, Vec<Content>) {
             Ok(Outcome::Failed(vec![]))
         })
         .unwrap();
-    (drafts.into_iter().map(|d| d.input.from).collect(), named)
+    (
+        drafts.drafts.into_iter().map(|d| d.input.from).collect(),
+        named,
+    )
 }
 
 #[test]

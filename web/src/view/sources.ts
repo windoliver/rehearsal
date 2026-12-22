@@ -18,6 +18,8 @@ export interface SourceRow {
 
 export interface SourceList {
   rows: SourceRow[];
+  /** Why the records suggest no one: "Each sender wrote once" (issue 332). World lists them. */
+  once?: Text;
   footnote: Text;
 }
 

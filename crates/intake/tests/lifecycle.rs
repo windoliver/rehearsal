@@ -175,7 +175,7 @@ fn both_sides_of_a_direct_exchange_count_but_not_the_owner_or_a_group_copy() {
     for id in ["meeting:abc", "meeting:def"] {
         record(&db, id, &[("sender_id", "speaker 1"), ("thread_id", id)]);
     }
-    let items = open(&db).discover().unwrap();
+    let items = open(&db).discover().unwrap().drafts;
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].input.from, "rae@example.org");
     assert_eq!(items[0].count, 2);
@@ -192,10 +192,10 @@ fn recurrence_counts_once_per_record_and_ignore_survives_reopen() {
         ("counterparty", "Cloud Bakery"),
     ];
     record(&db, "a", &fields);
-    assert!(open(&db).discover().unwrap().is_empty());
+    assert!(open(&db).discover().unwrap().drafts.is_empty());
     record(&db, "b", &fields);
     let i = open(&db);
-    let proposals = i.discover().unwrap();
+    let proposals = i.discover().unwrap().drafts;
     assert_eq!(proposals.len(), 3);
     assert!(proposals.iter().all(|p| p.count == 2));
     assert!(
@@ -209,7 +209,7 @@ fn recurrence_counts_once_per_record_and_ignore_survives_reopen() {
         .unwrap();
     i.ignore(&p.id).unwrap();
     record(&db, "c", &fields);
-    let again = open(&db).discover().unwrap();
+    let again = open(&db).discover().unwrap().drafts;
     assert_eq!(again.len(), 2);
     assert!(again.iter().all(|p| p.count == 3));
     assert!(!again.iter().any(|x| x.id == p.id));
@@ -298,7 +298,8 @@ fn the_model_can_only_name_and_group_observed_counts() {
                 serde_json::from_str(r#"{"name":"Kite Studio","group":"Studios"}"#).unwrap();
             Ok(Outcome::Value(reply))
         })
-        .unwrap();
+        .unwrap()
+        .drafts;
     assert_eq!(results.len(), 1);
     assert!(results[0].unclassified && results[0].count == 2);
     assert_eq!(results[0].input.name, "Kite Studio");
@@ -385,7 +386,7 @@ fn a_later_account_or_self_mark_retracts_earlier_senders_before_naming() {
         }
     }
     let mut i = open(&db);
-    let old = i.discover().unwrap();
+    let old = i.discover().unwrap().drafts;
     assert_eq!(old.len(), 3);
     let mut e = Event::draft(
         "message",
@@ -421,6 +422,7 @@ fn a_later_account_or_self_mark_retracts_earlier_senders_before_naming() {
     assert!(
         i.discover_with(|_| panic!("asked to name the owner"))
             .unwrap()
+            .drafts
             .is_empty()
     );
     for d in old {
@@ -464,7 +466,7 @@ fn a_reply_releases_a_held_address_and_invalidates_the_old_team_choice() {
             .unwrap();
     }
     let mut i = open(&db);
-    let held = i.discover().unwrap().pop().unwrap();
+    let held = i.discover().unwrap().drafts.pop().unwrap();
     assert_eq!(held.input.kind, "yours/team");
     assert_eq!(
         held.input.sentence,
@@ -475,7 +477,7 @@ fn a_reply_releases_a_held_address_and_invalidates_the_old_team_choice() {
         "reply",
         &[("sender_id", "rae@example.org"), ("source", "chat")],
     );
-    let person = i.discover().unwrap().pop().unwrap();
+    let person = i.discover().unwrap().drafts.pop().unwrap();
     assert_eq!(person.input.kind, "yours/person");
     assert_eq!(person.count, 3);
     assert!(i.confirm(&held.id).is_err());

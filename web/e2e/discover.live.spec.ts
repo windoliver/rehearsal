@@ -150,3 +150,56 @@ test("paste a transcript, review the speakers and inspect their shared context",
     removeFolder(data);
   }
 });
+
+// Issue 332: a sender is suggested from the second message on, so this import suggests no one.
+test("three senders with one message each: both screens say why, and World lets you pick", async ({ page }) => {
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-once-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const at = (n: number) => new Date(Date.now() - 3_600_000 + n * 60_000).toISOString().slice(0, 19) + "Z";
+  const message = (n: number, from: string, body_text: string, more = {}) => ({
+    type: "message", native_id: "once-" + n, thread_id: "t" + n, source_ts: at(n), sender_id: from + "@example.org", body_text,
+    recipients: { to: ["sam@example.com"] }, ...more,
+  });
+  const ingest = (...records: object[]) =>
+    cli(["ingest", "--stdin"], JSON.stringify({ source: "mail", account_id: "sam@example.com", records }));
+  try {
+    cli(["scope", "add", "mail"]);
+    cli(["scope", "allow", "mail", "all"]);
+    ingest(message(1, "maya", "The venue is booked."), message(2, "dan", "Menu attached."), message(3, "noor", "The survey is out."),
+      message(4, "digest", "This week in brief.", { automated: true }));
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.getByRole("link", { name: "Sources", exact: true }).click();
+    const next = page.locator(".review-next").filter({ hasText: "No one to review yet" });
+    await expect(next).toContainText("Each sender wrote once");
+    await expect(page.locator("main")).not.toContainText("What did the import reveal?");
+    await next.getByRole("link", { name: "Choose in World" }).click();
+
+    const found = page.locator('[data-panel="world.found"]');
+    const graph = page.locator('[data-panel="world.graph"]');
+    const row = (who: string) => found.locator(".prop > div").filter({ hasText: who });
+    await expect(graph.locator("[data-empty]")).toHaveText("Each sender wrote once, so no one is suggested yet. Choose who to add under “Wrote once”.");
+    await expect(found.locator(".prop > div")).toHaveCount(3);
+    await expect(found).not.toContainText("digest");
+    await row("maya").getByRole("button", { name: "Look" }).click();
+    await expect(row("maya")).toContainText("The venue is booked.");
+
+    // The others are still there after the first pick.
+    await row("maya").getByRole("button", { name: "Add", exact: true }).click();
+    await expect(graph.getByRole("link", { name: /maya/i }).first()).toBeVisible();
+    await expect(found.locator(".prop > div")).toHaveCount(2);
+    await row("dan").getByRole("button", { name: "Ignore" }).click();
+    await expect(found.locator(".prop > div")).toHaveCount(1);
+
+    // A second message makes a suggestion, as it did before.
+    ingest(message(5, "noor", "Results next week."));
+    await expect(row("noor")).toContainText("2 messages", { timeout: 15_000 });
+    await expect(found).not.toContainText("Wrote once");
+    await page.getByRole("link", { name: "Sources", exact: true }).click();
+    await expect(page.locator("main")).toContainText("What did the import reveal?");
+  } finally {
+    await page.close();
+    cli(["down"]);
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
