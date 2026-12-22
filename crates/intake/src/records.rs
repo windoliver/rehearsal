@@ -12,6 +12,7 @@ use kernel::nouns::{EntityId, Event, Time, Value};
 use privacy::{author, handle, others};
 use scoring::observe::{Automated, is_from_self};
 use serde::{Deserialize, Serialize};
+use sources::files::by_program;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// No kind, count, identity or decision is accepted from the model.
@@ -51,6 +52,8 @@ struct Count {
     sources: BTreeSet<String>,
     records: BTreeMap<String, String>,
     messages: usize,
+    /// Of the messages, the ones a calendar or a mail program wrote.
+    by_program: usize,
     sent: usize,
     turns: usize,
 }
@@ -91,6 +94,27 @@ pub fn correspondent(e: &Event) -> Option<String> {
     let mut recipients: BTreeSet<_> = others(e).into_iter().collect();
     recipients.remove(&sender);
     (recipients.len() == 1).then(|| recipients.pop_first().unwrap())
+}
+
+const RECEIVES: &str = "Only receives your messages. A list or a group?";
+const SPEAKS: &str = "speaker in this transcript only";
+
+impl crate::Profile {
+    /// What this is, in the words it was given. A suggestion is listed with a count of its
+    /// records, and that count is wrong as soon as the next one arrives, so it is left out.
+    pub fn about(&self) -> &str {
+        let said = self.description.trim();
+        if said == RECEIVES || said.ends_with(SPEAKS) {
+            return "";
+        }
+        let (rest, last) = said.rsplit_once(" · ").unwrap_or(("", said));
+        let counts = |n: &str| n.bytes().all(|b| b.is_ascii_digit());
+        match last.split(' ').collect::<Vec<_>>()[..] {
+            [n, "message" | "messages" | "record"] if counts(n) => rest,
+            ["Recurring", _, "in", n, "records"] if counts(n) => rest,
+            _ => said,
+        }
+    }
 }
 
 /// The id of a name that recurs. It holds no count, so more records do not bring back one
@@ -254,6 +278,13 @@ impl Intake<'_> {
                 }
                 c.n += 1;
                 c.messages += usize::from(key == "contact");
+                c.by_program += usize::from(
+                    key == "contact" && {
+                        let written =
+                            |f| e.fields.get(f).and_then(Value::as_text).unwrap_or_default();
+                        by_program(written("subject"), written("body_text"))
+                    },
+                );
                 c.sent += usize::from(key == "contact" && sent);
                 for source in &sources {
                     c.records
@@ -326,13 +357,16 @@ impl Intake<'_> {
             let named = !c.called.is_empty();
             let mut display = if named { &c.called } else { &c.name }.clone();
             let mut sentence = if held_back {
-                "Only receives your messages. A list or a group?".into()
+                RECEIVES.into()
             } else if c.turns > 0 {
-                format!("{} turns · speaker in this transcript only", c.turns)
+                format!("{} turns · {SPEAKS}", c.turns)
+            } else if (single || c.messages == c.n) && c.messages > c.by_program {
+                match c.messages - c.by_program {
+                    1 => "1 message".into(),
+                    n => format!("{n} messages"),
+                }
             } else if single {
-                "1 message".into()
-            } else if c.messages == c.n {
-                format!("{} messages", c.n)
+                "1 record".into()
             } else {
                 format!("Recurring {category} in {} records", c.n)
             };

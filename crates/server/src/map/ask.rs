@@ -876,7 +876,7 @@ impl<'m> Asked<'m, '_> {
         self.ties(id, |_| true, &mut out);
         out.entity = Some(self.found(n, vec![]));
         out.about = Some(About {
-            summary: self.i.profiles[id].description.clone(),
+            summary: self.i.profiles[id].about().to_owned(),
             details: self.model.entity(self.s, self.i, id)?.details,
             statements: self.statements(id)?,
         });

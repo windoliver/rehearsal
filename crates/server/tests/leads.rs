@@ -361,6 +361,10 @@ fn senders_who_each_wrote_once_are_listed_with_the_reason_until_one_writes_again
     w.act(json!({"action":"confirm","id":maya["id"]}));
     w.act(json!({"action":"ignore","id":rows(&listed)[0]["id"]}));
     assert_eq!((people(), who(&once())), (1, vec![address("noor")]));
+    // The count of the day Maya was added would be wrong with the next message.
+    let maya = w.view()["graph"]["data"]["nodes"][0]["id"].clone();
+    let card = format!("/view/entity/{}", maya.as_str().unwrap());
+    assert_eq!(w.send("GET", &card, &Value::Null).1["summary"], "Card v0");
 
     w.message("noor", &["sam"], "Tide again", &[]);
     assert_eq!((once(), said()), (Value::Null, Value::Null));

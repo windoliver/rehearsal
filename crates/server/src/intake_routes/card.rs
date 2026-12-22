@@ -25,7 +25,7 @@ use learn::{
 use memory::{BeliefOrigin, Memory};
 use scoring::ledger::Ledger;
 use serde_json::{Value, json};
-use sources::files::quoted::own_text;
+use sources::files::{by_program, quoted::own_text};
 use std::collections::{BTreeMap, BTreeSet};
 use store::rusqlite::params;
 
@@ -524,19 +524,20 @@ fn base(
     let mut count = 0;
     let mut words = 0;
     for e in records {
+        let written = |f| e.fields.get(f).and_then(kernel::nouns::Value::as_text);
         if e.kind.as_str() == "message"
             && privacy::author(e).is_some_and(|h| {
                 handles.contains(&h)
                     || h == id.as_str()
                     || p.entity.keys.values().any(|v| privacy::handle(v) == h)
             })
+            && !by_program(
+                written("subject").unwrap_or_default(),
+                written("body_text").unwrap_or_default(),
+            )
         {
             count += 1;
-            words += e
-                .fields
-                .get("body_text")
-                .and_then(kernel::nouns::Value::as_text)
-                .map_or(0, |v| own_text(v).split_whitespace().count());
+            words += written("body_text").map_or(0, |v| own_text(v).split_whitespace().count());
             hours[e.at.0.rem_euclid(86400) as usize / 3600] += 1.;
         }
     }
@@ -559,10 +560,9 @@ fn base(
         .take(2)
         .filter_map(|w| w.chars().next())
         .collect();
-    let summary = if p.description.is_empty() {
-        format!("Card v{version}")
-    } else {
-        format!("{} · Card v{version}", p.description.trim_end_matches('.'))
+    let summary = match p.about().trim_end_matches('.') {
+        "" => format!("Card v{version}"),
+        about => format!("{about} · Card v{version}"),
     };
     Ok(
         json!({"screen":"entity","name":p.name,"initials":initials,"kind":kind,"summary":summary,"settings":[],"modelled":modelled,"panels":{
