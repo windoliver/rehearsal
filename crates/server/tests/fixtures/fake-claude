@@ -16,10 +16,15 @@ an MCP elicitation on: a `control_request` on stdout, then it waits on stdin for
 `control_response` and replies with what came back. "ask me a form" asks with a text
 field, "ask me another way" sends a request of another kind.
 
+A message that contains "use these tools:" and a JSON list of `name` and `input` uses each
+in turn, as the CLI does under `--permission-prompt-tool`: it starts the `rehearsal` server
+of `--mcp-config`, asks its `approve` for each use, and calls Rehearsal's own tools there
+once allowed. It records each verdict, with the tool's name, in `fake-claude.verdicts`.
+
 Its connectors are the list in `fake-claude.sources`, or the file `$FAKE_CLAUDE_SOURCES`
 names, read once at start as the CLI fetches
-claude.ai's: each with a name, a status, a transport `type` and whether a reconnect
-`connects` it. One with `appears` is not listed until that many seconds after start, as
+claude.ai's: each with a name, a status, a transport `type`, its `tools` with their
+annotations, and whether a reconnect `connects` it. One with `appears` is not listed until that many seconds after start, as
 claude.ai's list comes late; one with `pending_for` is pending until then. It answers the `mcp_status` and `mcp_reconnect` control requests from that
 list, records each request in `fake-claude.control`, and a message that contains "which
 sources" gets the names connected when it arrived.
@@ -34,6 +39,7 @@ connectors are that folder's own: `--resume` finds only one begun there.
 """
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -129,7 +135,8 @@ def control(message):
     kind = request.get("subtype")
     if kind == "mcp_status":
         rows = [{"name": s["name"], "status": now(s), "scope": s.get("scope", "user"),
-                 "config": {"type": s.get("type", "http")}} for s in servers if now(s)]
+                 "config": {"type": s.get("type", "http")},
+                 **({"tools": s["tools"]} if "tools" in s and now(s) == "connected" else {})} for s in servers if now(s)]
         out({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"mcpServers": rows}}})
     elif kind == "mcp_reconnect":
         found = [s for s in servers if s["name"] == request.get("serverName")]
@@ -179,6 +186,44 @@ def ask(text, n):
     out({"type": "result", "subtype": "success", "is_error": False, "result": reply, "num_turns": 1, "duration_ms": 5, "total_cost_usd": 0.0})
 
 
+door = None
+
+
+def rehearsal(tool, arguments):
+    """Call one tool of the `rehearsal` server in --mcp-config, started on the first call."""
+    global door
+    if door is None:
+        with open(after("--mcp-config")) as f:
+            own = json.load(f)["mcpServers"]["rehearsal"]
+        door = subprocess.Popen([own["command"], *own["args"]], env={**os.environ, **own["env"]},
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        rpc("initialize", {"protocolVersion": "2025-06-18"})
+    return rpc("tools/call", {"name": tool, "arguments": arguments})
+
+
+def rpc(method, params):
+    door.stdin.write(json.dumps({"jsonrpc": "2.0", "id": method, "method": method, "params": params}) + "\n")
+    door.stdin.flush()
+    return json.loads(door.stdout.readline())["result"]
+
+
+def use(tools, n):
+    for i, t in enumerate(tools):
+        use_id = "tu_%d_%d" % (n, i)
+        out({"type": "assistant", "message": {"id": "msg_use_%d_%d" % (n, i), "role": "assistant", "content": [
+            {"type": "tool_use", "id": use_id, "name": t["name"], "input": t["input"]}]}})
+        said = rehearsal("approve", {"tool_name": t["name"], "input": t["input"], "tool_use_id": use_id})
+        verdict = json.loads(said["content"][0]["text"])
+        with open("fake-claude.verdicts", "a") as log:
+            log.write(json.dumps({"name": t["name"], **verdict}) + "\n")
+        failed, result = verdict["behavior"] != "allow", verdict.get("message", "ok")
+        if not failed and t["name"].startswith("mcp__rehearsal__"):
+            got = rehearsal(t["name"].rsplit("__", 1)[1], verdict["updatedInput"])
+            failed, result = got["isError"], got["content"][0]["text"]
+        out({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": use_id, "content": result, "is_error": failed}]}})
+
+
 out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": [], "mcp_servers": []})
 n = 0
 for line in sys.stdin:
@@ -204,6 +249,9 @@ for line in sys.stdin:
     if "ask me" in text:
         ask(text, n)
         continue
+    if "use these tools:" in text:
+        use(json.loads(text.split("use these tools:", 1)[1]), n)
+        text = "used them"
     reply = "You said: " + text.strip().splitlines()[-1]
     if "which sources" in text:
         reply = "Connected now: " + (", ".join(s["name"] for s in servers if now(s) == "connected") or "none")

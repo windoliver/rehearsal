@@ -41,6 +41,9 @@
 .agent-tag { color: var(--ink-2); }
 .agent-approval { display: grid; gap: var(--sp-3); background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); padding: var(--sp-4); }
 .agent-approval p { margin: 0; font-size: var(--t-sm); }
+/* The second yes, on its own line under Allow and Decline. Its text can be long. */
+.agent-until { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; text-align: left; }
+.agent-note .btn { display: block; margin-top: var(--sp-2); }
 .agent-question { white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-approval code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 
