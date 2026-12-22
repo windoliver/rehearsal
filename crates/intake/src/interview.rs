@@ -242,6 +242,19 @@ impl Interview {
         }
         Ok(())
     }
+
+    /// Whether a person's row says something particular about them: checked while you
+    /// write it and again when you confirm it.
+    pub(crate) fn particular(&self, i: &Intake) -> Result<()> {
+        if self.mode != Mode::Person {
+            return Ok(());
+        }
+        let row = Statement {
+            when: self.answers[1].clone(),
+            then: self.answers[2].clone(),
+        };
+        i.particular(&self.entity_id(i).as_str().into(), &self.name, &row)
+    }
 }
 
 impl Intake<'_> {

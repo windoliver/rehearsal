@@ -6,7 +6,7 @@ use ingest::Identities;
 use kernel::engine::World;
 use kernel::nouns::{Entity, EntityId, KindId, Relation, Time, Value, namespace_of};
 use kernel::schema::{AssumedRange, KindDef, Schema, ValueType};
-use memory::{Claim, Memory};
+use memory::{Claim, Memory, MemoryError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -496,6 +496,15 @@ impl<'a> Intake<'a> {
                 );
             }
         }
+        let prior = old.map(|o| o.statements.as_slice()).unwrap_or_default();
+        let from_file = file.is_some();
+        if !from_file {
+            // Before the file: one written with a row that is then refused would stop
+            // every later read of the folder.
+            for s in p.statements.iter().filter(|s| !prior.contains(s)) {
+                self.particular(id, &p.name, s)?;
+            }
+        }
         let object = format!("entity:{id}");
         let file = match file {
             Some(f) => f,
@@ -521,7 +530,6 @@ impl<'a> Intake<'a> {
                 links.link(handle, id, &["confirmed identifier"], self.now)?;
             }
         }
-        let prior = old.map(|o| o.statements.as_slice()).unwrap_or_default();
         if prior != p.statements || !closing.is_empty() {
             let memory = Memory::open(self.db)?;
             for s in &p.statements {
@@ -531,7 +539,12 @@ impl<'a> Intake<'a> {
                         situation: s.when.clone(),
                         behaviour: s.then.clone(),
                     };
-                    let row = memory.state(&claim, self.now)?;
+                    let row = match memory.state(&claim, self.now) {
+                        // A row that fits anyone is left out of a card read from a file.
+                        // One row must not keep the folder from opening.
+                        Err(MemoryError::Refused(_)) if from_file => continue,
+                        row => row?,
+                    };
                     // Memory tells statements apart by their words alone. An edit of only
                     // capitals or punctuation gives back the row it replaces, which closes
                     // below: close it first, so the new wording gets a row of its own.
@@ -570,6 +583,29 @@ impl<'a> Intake<'a> {
         }
         self.record(&object, Some(&file), &p)?;
         self.profiles.insert(id.to_string(), p);
+        Ok(())
+    }
+
+    /// Refuses a row that most of the other people in your data are held to as well, those
+    /// on cards not saved yet among them.
+    pub(crate) fn particular(&self, id: &EntityId, name: &str, s: &Statement) -> Result<()> {
+        let claim = |about: &EntityId, s: &Statement| Claim {
+            about: about.clone(),
+            situation: s.when.clone(),
+            behaviour: s.then.clone(),
+        };
+        let cards = self.profiles.values();
+        let on_cards: Vec<_> = cards
+            .flat_map(|p| p.statements.iter().map(|s| claim(&p.entity.id, s)))
+            .collect();
+        if let Some((n, others)) = Memory::open(self.db)?.held_of_most(&claim(id, s), &on_cards)? {
+            anyhow::bail!(
+                "“{} → {}” fits {n} of the {others} other people in your data, so it says \
+                 nothing particular about {name}. Write what {name} does that they do not.",
+                s.when,
+                s.then
+            );
+        }
         Ok(())
     }
 

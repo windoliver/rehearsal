@@ -174,6 +174,7 @@ impl Intake<'_> {
                 .unwrap_or_default();
         }
         input.check(self)?;
+        input.particular(self)?;
         let id = digest(&("interview", &input, self.now, log.len()));
         sources.extend(prior.iter().flat_map(|d| d.sources.iter().cloned()));
         let d = Draft {
