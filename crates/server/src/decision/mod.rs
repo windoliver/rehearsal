@@ -3,6 +3,7 @@
 pub(crate) mod attention;
 pub(crate) mod citation;
 pub(crate) mod feedback;
+pub(crate) mod guidance;
 mod guides;
 mod handed;
 mod methods;
@@ -56,8 +57,12 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::get("/methods", methods::list),
             Route::post("/methods", methods::draft::<D>),
             Route::post("/methods/pack", methods::pack),
+            Route::post("/methods/more", methods::more),
+            Route::post("/methods/accept", methods::accept),
             Route::post("/methods/{id}", methods::review),
             Route::post("/methods/{id}/tie", methods::tie),
+            Route::get("/guidance", guidance::door),
+            Route::post("/guidance/settle", guidance::settle),
             Route::post("/decision/review/{id}", review),
             Route::post("/decision/priority", personal::priority),
             Route::post("/decision/seen", attention::mark),
@@ -310,7 +315,13 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             "choices":sit.choices,"open":sit.state.pending() && now<=sit.deadline,
             // Your options that could not be played, and your question (issue #266).
             "unplayed":sit.unplayed,"predict":sit.predict,
-            "record":card.record,"note":sit.note,"methods":methods::applicable(s,&w,sit)?});
+            "record":card.record,"note":sit.note});
+        // The guidance you accepted that applies, and where it disagrees (issue 337).
+        let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?;
+        data["methods"] = json!(guidance.followed().collect::<Vec<_>>());
+        if !guidance.conflicts.is_empty() {
+            data["conflicts"] = json!(guidance.conflicts);
+        }
         if let Some(job) = &sit.job {
             let runner = Runner::new(s.db(), &w)?;
             let plan = runner.plan(job)?;

@@ -16,10 +16,13 @@
 //!   [`memory::voice`]. The draft says so when the card is not used: too few of your sent
 //!   messages are stored, or the gateway may not send what it was read from, and then the
 //!   draft is written without it.
+//! - **Guidance you accepted** (issue #337). When points of a guide apply, the draft is
+//!   written with a prompt of its own that carries them and says which it followed. With
+//!   none, the prompt, its seed and its cache are the ones above.
 //! - **Nothing is sent** (sentence 4). The draft is text for your draft box: you edit
 //!   it, practise it as a turn, or copy it.
 
-use gateway::{Content, Gateway, Kind, Outcome, Prompt, Request, Tier};
+use gateway::{Content, Gateway, Kind, Outcome, Prompt, Refusal, Request, Tier};
 use kernel::ledger::digest;
 use kernel::nouns::{ChoiceTemplateId, EntityId, EventId, SourceId, Time};
 use memory::Memory;
@@ -34,6 +37,9 @@ use crate::triggers;
 
 /// The prompt a first draft is written with.
 pub const FIRST: &str = "rehearse/first_draft";
+
+/// The prompt a first draft is written with when guidance you accepted applies.
+pub const GUIDED: &str = "rehearse/first_draft_guided";
 
 /// Output tokens a first draft may use.
 const MAX_TOKENS: u32 = 800;
@@ -50,6 +56,13 @@ opening, closing, language and how to ask, also where that is not short or plain
 no facts from them. Do not predict or describe how the person will react. `draft` is the \
 message alone. `assumed` lists, one short line each, what the draft takes for granted that \
 the items do not say.";
+
+/// What the guided prompt says after [`INSTRUCTIONS`].
+const FOLLOW: &str = " An item that starts with `Guidance` and a number is a point of a \
+guide the user accepted, about how to write such a message. Follow it where it fits this \
+ask and leave it where it does not. It says what tends to work for people in general: \
+take no fact, name, date or request from it, and nothing about this person. `used` lists \
+the numbers of the points the draft follows, and is empty when it follows none.";
 
 /// What a first draft is: a suggestion, never a forecast.
 pub const SUGGESTION: &str = "suggestion";
@@ -70,6 +83,23 @@ pub fn prompt() -> Prompt {
     }
 }
 
+/// The prompt for a draft that has guidance to follow.
+pub fn guided_prompt() -> Prompt {
+    Prompt {
+        name: GUIDED.into(),
+        version: 1,
+        instructions: format!("{INSTRUCTIONS}{FOLLOW}"),
+        ..prompt()
+    }
+}
+
+/// A point of a guide you accepted, for a draft to follow where it fits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Advice {
+    pub id: String,
+    pub text: String,
+}
+
 /// What the model must answer with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -78,6 +108,18 @@ pub struct Written {
     pub draft: String,
     /// What the draft takes for granted that the items do not say.
     pub assumed: Vec<String>,
+}
+
+/// What the model must answer a guided prompt with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Guided {
+    /// The message, in the user's voice.
+    pub draft: String,
+    /// What the draft takes for granted that the items do not say.
+    pub assumed: Vec<String>,
+    /// The numbers of the guidance items the draft follows.
+    pub used: Vec<u32>,
 }
 
 /// A first draft as every door shows it: page, command and tool.
@@ -99,6 +141,9 @@ pub struct FirstDraft {
     /// Why a draft is not in your voice, when your card was not used for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
+    /// The points of [`Advice`] the draft follows, by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub followed: Vec<String>,
     /// Always [`WRITES`].
     pub commits: &'static str,
 }
@@ -109,16 +154,54 @@ fn seed(situation: &str, choice: &ChoiceTemplateId) -> u64 {
     u64::from_str_radix(&digest(&(FIRST, situation, choice))[..16], 16).unwrap_or(0)
 }
 
+/// The reply to either prompt, with the numbers of the guidance it says it follows.
+fn ask_for(
+    writer: &Gateway,
+    request: &Request,
+    guided: bool,
+) -> std::result::Result<Option<(Written, Vec<u32>)>, Refusal> {
+    let written = if guided {
+        match writer.call::<Guided>(request)?.outcome {
+            Outcome::Value(Guided {
+                draft,
+                assumed,
+                used,
+            }) => Some((Written { draft, assumed }, used)),
+            Outcome::Failed(_) => None,
+        }
+    } else {
+        match writer.call::<Written>(request)?.outcome {
+            Outcome::Value(written) => Some((written, Vec::new())),
+            Outcome::Failed(_) => None,
+        }
+    };
+    Ok(written.filter(|(w, _)| !w.draft.trim().is_empty()))
+}
+
 impl Rehearse<'_> {
-    /// A first draft for a situation's choice that sends them a message or asks them,
-    /// written through `writer`, the gateway allowed to read your records. With none, or
-    /// when the cited record holds no words, no model is asked and the draft says why.
+    /// [`Self::first_draft_with`], with no guidance to follow.
     pub fn first_draft(
         &self,
         writer: Option<&Gateway>,
         situation: &str,
         choice: &ChoiceTemplateId,
         channel: Channel,
+        now: Time,
+    ) -> Result<FirstDraft> {
+        self.first_draft_with(writer, situation, choice, channel, &[], now)
+    }
+
+    /// A first draft for a situation's choice that sends them a message or asks them,
+    /// written through `writer`, the gateway allowed to read your records. With none, or
+    /// when the cited record holds no words, no model is asked and the draft says why.
+    /// `advice` is what the guidance you accepted says that applies here.
+    pub fn first_draft_with(
+        &self,
+        writer: Option<&Gateway>,
+        situation: &str,
+        choice: &ChoiceTemplateId,
+        channel: Channel,
+        advice: &[Advice],
         now: Time,
     ) -> Result<FirstDraft> {
         let s = self.situation(situation)?;
@@ -158,6 +241,7 @@ impl Rehearse<'_> {
             assumed: Vec::new(),
             why: None,
             voice: None,
+            followed: Vec::new(),
             commits: WRITES,
         };
         let Some(ask) = self.cited(&s, now)? else {
@@ -169,7 +253,9 @@ impl Rehearse<'_> {
             return Ok(out);
         };
         let name = crate::situations::display_name(self.db, self.world, &s.subject)?;
-        let request = Request::new(FIRST, seed(&s.id, choice))
+        let guided = !advice.is_empty();
+        let prompt = if guided { GUIDED } else { FIRST };
+        let mut request = Request::new(prompt, seed(&s.id, choice))
             .with(Content::own(format!(
                 "You may {}. You write to {name} in {}.",
                 drafted.about,
@@ -179,15 +265,19 @@ impl Rehearse<'_> {
                 }
             )))
             .with(ask);
+        for (n, point) in advice.iter().enumerate() {
+            let point = format!("Guidance {}: {}", n + 1, point.text);
+            request = request.with(Content::own(point));
+        }
         let (answer, voice) = match self.your_voice(&s.subject, writer, now)? {
-            ForDraft::NotUsed { note } => (writer.call::<Written>(&request), Some(note)),
+            ForDraft::NotUsed { note } => (ask_for(writer, &request, guided), Some(note)),
             ForDraft::Used { contents, .. } => {
                 let styled = contents.into_iter().fold(request.clone(), Request::with);
-                match writer.call::<Written>(&styled) {
+                match ask_for(writer, &styled, guided) {
                     // What the card was read from may be held to a stricter rule than the
                     // ask: the ask alone may still go.
                     Err(refused) => (
-                        writer.call::<Written>(&request),
+                        ask_for(writer, &request, guided),
                         Some(format!("Not written in your voice: {refused}.")),
                     ),
                     answered => (answered, None),
@@ -196,19 +286,24 @@ impl Rehearse<'_> {
         };
         match answer {
             Err(refused) => out.why = Some(format!("the gateway refused it: {refused}")),
-            Ok(answer) => match answer.outcome {
-                Outcome::Value(w) if !w.draft.trim().is_empty() => {
-                    out.draft = Some(w.draft.trim().to_owned());
-                    out.voice = voice;
-                    out.assumed = w
-                        .assumed
-                        .iter()
-                        .map(|a| a.trim().to_owned())
-                        .filter(|a| !a.is_empty())
-                        .collect();
-                }
-                _ => out.why = Some("the model's reply could not be used".into()),
-            },
+            Ok(None) => out.why = Some("the model's reply could not be used".into()),
+            Ok(Some((w, used))) => {
+                out.draft = Some(w.draft.trim().to_owned());
+                out.voice = voice;
+                out.assumed = w
+                    .assumed
+                    .iter()
+                    .map(|a| a.trim().to_owned())
+                    .filter(|a| !a.is_empty())
+                    .collect();
+                // A number the model made up names no point.
+                out.followed = advice
+                    .iter()
+                    .zip(1..)
+                    .filter(|(_, n)| used.contains(n))
+                    .map(|(point, _)| point.id.clone())
+                    .collect();
+            }
         }
         Ok(out)
     }

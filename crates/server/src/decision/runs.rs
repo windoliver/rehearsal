@@ -181,6 +181,16 @@ fn rehearsal<V: Wire>(
     }
     data["settings"] = json!(settings(s));
     data["name"] = json!(situations::display_name(s.db(), &w, &parent.person)?);
+    // The rehearsal itself carries what the guidance says. A replay of its turns does not.
+    if through.is_none() {
+        let turns = data["turns"].as_array().map_or(&[][..], Vec::as_slice);
+        let (situation, choice) = (parent.situation.as_deref(), parent.choice.as_ref());
+        if let Some(found) =
+            super::guidance::on_rehearsal(s, &w, &parent.person, situation, choice, turns)?
+        {
+            data["guidance"] = found;
+        }
+    }
     if let Some(ref sit) = parent.situation {
         let a = advisor(s, &w)?;
         // A stop line kept with the choice (#255) is not this rehearsal's if-then.

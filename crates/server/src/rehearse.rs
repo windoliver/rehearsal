@@ -27,6 +27,11 @@
 //!   commits nothing and sends nothing. The terminal gets the page's link alone for a
 //!   folder whose records may only reach a local model, as for a turn.
 //!
+//! The guidance you accepted that applies (issue 337) comes with a turn, a first draft and
+//! an answer to a question, under `guidance`: the points it used, each with where the
+//! guide says it, and what they disagree with. When nothing applies the key is left out.
+//! No simulated reply is given any of it.
+//!
 //! The fidelity gate is asked before anything is sampled and again before anything is
 //! returned (Build 1): the payload is the same for the page, the command and a tool. A
 //! request from the terminal says so with `"door": "terminal"` in its body, or
@@ -36,7 +41,7 @@
 //! "I'm taking this" and the if-then plan are 4.2's: the command sends them to
 //! `POST /situations/{id}/take` and `/plan`. Nothing here sends anything to anyone.
 
-use advisor::rehearse::{Channel, Error, Rehearse, Start, Variation};
+use advisor::rehearse::{Advice, Channel, Error, Rehearse, Start, Variation};
 pub use advisor::rehearse::{Unwired, Wire};
 use advisor::situations::Advisor;
 use axum::Json;
@@ -48,6 +53,7 @@ use kernel::nouns::{ChoiceTemplateId, EntityId};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::decision::guidance;
 use crate::simulate::{SYNC_AFTER, last_sync};
 use crate::{Route, RouteModule, Shared, settings, wire};
 
@@ -181,6 +187,32 @@ fn with_rehearse<V: Wire, T: serde::Serialize>(
     rehearse::<V, T>(shared, f).map(|v| Json(v).into_response())
 }
 
+/// A rehearsal as the doors get it, with what the guidance you accepted says of its last
+/// draft.
+fn guided<V: Wire, T: serde::Serialize>(
+    shared: &Shared,
+    f: impl FnOnce(&Rehearse<'_>) -> Result<T, Error>,
+) -> Result<serde_json::Value, Response> {
+    let mut shown = rehearse::<V, T>(shared, f)?;
+    let world = wire::world(shared.db()).map_err(internal)?;
+    let person = EntityId::new(shown["person"].as_str().unwrap_or_default());
+    let choice = shown["choice"].as_str().map(ChoiceTemplateId::new);
+    let turns = shown["turns"].as_array().map_or(&[][..], Vec::as_slice);
+    let found = guidance::on_rehearsal(
+        shared,
+        &world,
+        &person,
+        shown["situation"].as_str(),
+        choice.as_ref(),
+        turns,
+    )
+    .map_err(|e| internal(e.to_string()))?;
+    if let Some(found) = found {
+        shown["guidance"] = found;
+    }
+    Ok(shown)
+}
+
 /// For the terminal, the link alone when the rehearsal's person is local-only.
 fn terminal_gate(shared: &Shared, door: Door, id: &str) -> Result<Option<Response>, Response> {
     if door != Door::Terminal || !local_only(shared)? {
@@ -254,7 +286,7 @@ async fn start<W: SyncWire + 'static, V: Wire + 'static>(
             ask: asked.ask,
         };
         let now = shared.now();
-        let mut shown = rehearse::<V, _>(shared, |r| r.start(&start, now))?;
+        let mut shown = guided::<V, _>(shared, |r| r.start(&start, now))?;
         shown["synced"] = json!(synced);
         Ok(Json(shown).into_response())
     })
@@ -273,7 +305,7 @@ async fn show<V: Wire + 'static>(
             return Ok(link);
         }
         let now = shared.now();
-        with_rehearse::<V, _>(shared, |r| r.show(&id, now))
+        guided::<V, _>(shared, |r| r.show(&id, now)).map(|v| Json(v).into_response())
     })
     .await
 }
@@ -320,7 +352,8 @@ async fn turn<V: Wire + 'static>(
             return Ok(link);
         }
         let now = shared.now();
-        with_rehearse::<V, _>(shared, |r| r.turn(&id, &asked.draft, asked.channel, now))
+        guided::<V, _>(shared, |r| r.turn(&id, &asked.draft, asked.channel, now))
+            .map(|v| Json(v).into_response())
     })
     .await
 }
@@ -410,9 +443,10 @@ async fn fork<V: Wire + 'static>(
             return Ok(link);
         }
         let now = shared.now();
-        with_rehearse::<V, _>(shared, |r| {
+        guided::<V, _>(shared, |r| {
             r.fork(&id, asked.from, asked.draft.as_deref(), now)
         })
+        .map(|v| Json(v).into_response())
     })
     .await
 }
@@ -502,6 +536,14 @@ async fn ask<W: SyncWire + 'static, V: Wire + 'static>(
         crate::remember::for_lookup(shared.db(), now).map_err(internal)?;
         let mut answer = rehearse::<V, _>(shared, |r| r.ask(&asked.person, &asked.question, now))?;
         answer["synced"] = json!(synced);
+        let db = shared.db();
+        let world = wire::world(db).map_err(internal)?;
+        let found = guidance::look(shared, &world, guidance::About::Person(&asked.person))
+            .map_err(|e| internal(e.to_string()))?
+            .bearing_on(&asked.question, &asked.person);
+        if let Some(found) = guidance::shown(&found) {
+            answer["guidance"] = found;
+        }
         Ok(Json(answer).into_response())
     })
     .await
@@ -518,8 +560,11 @@ struct Drafting {
     door: Door,
 }
 
+/// The most points one draft is asked to follow. The ones that helped more come first.
+const MOST_ADVICE: usize = 12;
+
 /// A query value, percent-encoded.
-fn query(value: &str) -> String {
+pub(crate) fn query(value: &str) -> String {
     value
         .bytes()
         .map(|b| match b {
@@ -555,16 +600,45 @@ async fn draft<V: Wire + 'static>(State(shared): State<Shared>, request: Request
             return Ok(Json(json!({ "local_only": true, "link": link })).into_response());
         }
         let now = shared.now();
-        let writer = V::writer(shared.db());
-        with_rehearse::<V, _>(shared, |r| {
-            r.first_draft(
+        let db = shared.db();
+        let writer = V::writer(db);
+        let world = wire::world(db).map_err(internal)?;
+        let situation = Advisor::new(db, &world, Vec::new())
+            .and_then(|a| a.situation(&asked.situation))
+            .map_err(|e| error(e.into()))?;
+        let about = guidance::About::Decision(&situation, Some(&asked.choice));
+        let found = guidance::look(shared, &world, about).map_err(|e| internal(e.to_string()))?;
+        let advice: Vec<Advice> = found
+            .followed()
+            .take(MOST_ADVICE)
+            .map(|p| Advice {
+                id: p.quote.id.clone(),
+                text: p.quote.text.clone(),
+            })
+            .collect();
+        let mut written = rehearse::<V, _>(shared, |r| {
+            r.first_draft_with(
                 writer.as_ref(),
                 &asked.situation,
                 &asked.choice,
                 asked.channel,
+                &advice,
                 now,
             )
-        })
+        })?;
+        let used: Vec<String> = written["followed"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect();
+        if let Some(found) = guidance::cited(&found, &used) {
+            written["guidance"] = found;
+        }
+        if let Some(fields) = written.as_object_mut() {
+            fields.remove("followed");
+        }
+        Ok(Json(written).into_response())
     })
     .await
 }

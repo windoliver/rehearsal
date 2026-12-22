@@ -426,6 +426,7 @@ fn agent_excerpts_must_match_the_named_section_and_limits_before_any_write() {
         json!([practice("**once**")]),
         json!([{"passage":"Ask once.","kind":"move","text":"Check."}]),
         json!([{"chapter":"First","section":"Practice","passage":"How do you answer?","kind":"measure","text":"How do you answer?"}]),
+        json!([{"chapter":"First","section":"Practice","passage":"Ask once.","kind":"move","text":"Ask once.","stance":{"on":"channel","way":"sideways"}}]),
         json!(too_many),
     ] {
         assert!(draft(bad).is_err());
@@ -801,6 +802,7 @@ fn method_pack_uses_only_reviewed_notes_and_quotes_their_sources_as_data() {
                         "Check in"
                     }
                     .into(),
+                    stance: None,
                 })
                 .collect(),
             ),
@@ -909,4 +911,330 @@ fn method_pack_uses_only_reviewed_notes_and_quotes_their_sources_as_data() {
     assert!(matches!(linked[1].compiled, Some(Compiled::Move(_))));
     assert!(matches!(linked[2].compiled, Some(Compiled::Cue(_))));
     assert!(matches!(linked[3].compiled, Some(Compiled::Measure(_))));
+}
+
+/// Issue 337, points 1 and 4. A page as a browser saves it: drawings, styles and scripts
+/// around the words, and marks in the words that point to a list of sources.
+const CITED: &str = r##"<!doctype html><html><head><title>Asking well</title>
+<style>.a{color:red}</style><script>const s = "Ask for a secret.";</script></head><body>
+<h1>Asking well</h1>
+<section id="first"><h2>First messages</h2>
+<svg viewBox="0 0 9 9"><text>Drawn words</text><path d="M0 0h9v9H0z"/></svg>
+<img alt="" src="data:image/png;base64,AAAABBBBCCCC">
+<h3>The idea</h3>
+<p>Claim: People answered <em>sooner</em> in 1992<sup class="cite"><a href="#first-src-2" title="Source 2">2</a></sup>. Use Next to read in order. See chapter <a href="#second">2</a> for more.</p>
+<p>Ask for one thing. (Source: <a href="https://example.org/one?a=1&amp;b=2">One thing at a time</a>)</p>
+<blockquote><p>Give a date.</p><footer>Iris Novak<sup><a href="#first-src-1">1</a></sup></footer></blockquote>
+<p>Avoid <a href="javascript:alert(1)">blame</a>.</p>
+<h3>Sources</h3><ol>
+<li id="first-src-1">Iris Novak. <a href="https://example.org/dates">Dates in requests</a>, 2019. article</li>
+<li id="first-src-2">Notes of the Lund reading group, 1992.</li></ol></section>
+<section id="second"><h2>Later messages</h2><h3>The idea</h3>
+<p>Click Contents to pick a chapter. Offer a second time.</p></section>
+</body></html>"##;
+
+#[test]
+fn a_point_keeps_the_source_its_passage_cites_as_text() {
+    let db = folder("cited");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let rows = lib.draft(guide(CITED)).unwrap();
+    let cited = |passage: &str| -> Vec<(String, Option<String>)> {
+        let row = rows
+            .iter()
+            .find(|r| r.passage.as_deref() == Some(passage))
+            .unwrap_or_else(|| panic!("{passage}: {rows:#?}"));
+        let pair = |c: &intake::methods::Cited| (c.title.clone(), c.address.clone());
+        row.sources.iter().map(pair).collect()
+    };
+    let source = |title: &str, address: Option<&str>| (title.into(), address.map(str::to_owned));
+    // The mark is the source, not a part of the year.
+    assert_eq!(
+        cited("Claim: People answered sooner in 1992."),
+        [source("Notes of the Lund reading group, 1992.", None)]
+    );
+    assert_eq!(
+        cited("Ask for one thing."),
+        [source(
+            "One thing at a time",
+            Some("https://example.org/one?a=1&b=2")
+        )]
+    );
+    assert_eq!(
+        cited("Give a date."),
+        [source(
+            "Dates in requests",
+            Some("https://example.org/dates")
+        )]
+    );
+    // Only a web address is a source, and a chapter number is not one.
+    assert_eq!(cited("Avoid blame."), []);
+    assert_eq!(cited("Offer a second time."), []);
+    // Directions for the reader, who a quotation is from and the list of sources give no
+    // point.
+    let mut passages: Vec<_> = rows.iter().filter_map(|r| r.passage.clone()).collect();
+    passages.sort();
+    assert_eq!(
+        passages,
+        [
+            "Ask for one thing.",
+            "Avoid blame.",
+            "Claim: People answered sooner in 1992.",
+            "Give a date.",
+            "Offer a second time.",
+        ]
+    );
+    assert_eq!(lib.statements().unwrap()[0].sources.len(), 1, "kept");
+}
+
+/// Issue 337, points 12 and 16: a sentence that only mentions a call or an hour takes no
+/// side, so it starts no conflict.
+#[test]
+fn only_an_instruction_takes_a_side_by_its_words() {
+    let text = "# Channels\n\
+        Tell them on a call.\n\
+        Never put it in writing.\n\
+        On a call, a listener loses the written words.\n\
+        A check that fails at night costs the morning.\n";
+    let db = folder("sides");
+    let rows = Library::new(&db, t("2026-12-02T08:00:00Z"))
+        .draft(guide(text))
+        .unwrap();
+    let sides: Vec<_> = rows
+        .iter()
+        .map(|r| r.stance.as_ref().map(|s| (s.way.as_str(), s.against)))
+        .collect();
+    assert_eq!(
+        sides,
+        [Some(("talk", false)), Some(("write", true)), None, None]
+    );
+
+    // An agent records the side of a claim itself.
+    let point = serde_json::json!([{"chapter":"Channels","passage":"On a call, a listener loses the written words.",
+        "kind":"claim","text":"Writing keeps the words.","stance":{"on":"channel","way":"write"}}]);
+    let rows = Library::new(&db, t("2026-12-02T08:00:00Z"))
+        .draft_points(
+            Source {
+                name: "By an agent".into(),
+                ..guide(text)
+            },
+            Some(serde_json::from_value(point).unwrap()),
+        )
+        .unwrap();
+    assert_eq!(rows[0].stance.as_ref().unwrap().way, "write");
+}
+
+/// Issue 337, point 5: what a guide says about itself is for its reader.
+#[test]
+fn sentences_about_the_guide_itself_are_not_drafted() {
+    let text = "# Dates\n\
+        ## Naming one\n\
+        This section answers when a date helps.\n\
+        Name one date in the first line.\n\
+        Each source was read for this chapter.\n\
+        If nobody answers, the chapter \"Waiting\" says when to ask again.\n\
+        Every fact in a chapter carries a source.\n\
+        Put the date in the first section of your note.\n";
+    let db = folder("about-itself");
+    let rows = Library::new(&db, t("2026-12-02T08:00:00Z"))
+        .draft(guide(text))
+        .unwrap();
+    let drafted: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(
+        drafted,
+        [
+            "Name one date in the first line.",
+            "Put the date in the first section of your note."
+        ]
+    );
+}
+
+#[test]
+fn only_the_text_of_a_page_is_kept_and_it_reads_the_same() {
+    let now = t("2026-12-02T08:00:00Z");
+    for page in [
+        CITED,
+        include_str!("fixtures/shift-guide.html"),
+        include_str!("fixtures/handover-guide.html"),
+    ] {
+        let db = folder("kept");
+        let lib = Library::new(&db, now);
+        let rows = lib.draft(guide(page)).unwrap();
+        let records = db.read(LogId::Observed, &Cut { recorded_at: now }).unwrap();
+        let Row::Event(e) = &records.rows[0] else {
+            panic!()
+        };
+        let kept = e.fields["document"].as_text().unwrap().to_owned();
+        for dressing in [
+            "<svg",
+            "<style",
+            "<script",
+            "data:image",
+            "color:",
+            "class=",
+        ] {
+            assert!(!kept.contains(dressing), "{dressing}: {kept}");
+        }
+        assert!(kept.len() < page.len());
+        // Reading what was kept gives the same points, places and sources.
+        let db = folder("kept-again");
+        let again = Library::new(&db, now).draft(guide(&kept)).unwrap();
+        let place = |r: &Statement| {
+            (
+                r.chapter.clone(),
+                r.section.clone(),
+                r.passage.clone(),
+                r.sources.clone(),
+                r.kind,
+            )
+        };
+        assert_eq!(
+            rows.iter().map(place).collect::<Vec<_>>(),
+            again.iter().map(place).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// Issue 337, point 3. One pass drafts 200 points. What it left out is named by section,
+/// and drafting the rest reaches every section without touching what you reviewed.
+#[test]
+fn what_the_caps_left_out_is_named_and_can_be_drafted() {
+    let db = folder("left-out");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let mut text = String::new();
+    for c in 1..=25 {
+        text += &format!("# Round {c}\n");
+        for s in 1..=9 {
+            text += &format!("## Step {s}\nAsk for update {c}-{s}.\n");
+        }
+    }
+    text += "# Close\n## Last words\n";
+    for n in 1..=9 {
+        text += &format!("Ask for receipt {n}.\n");
+    }
+    let rows = lib.draft(guide(&text)).unwrap();
+    assert_eq!(rows.len(), 200);
+    let shelf = lib.shelf().unwrap();
+    let left = &shelf.left["Shift handbook"];
+    // 226 sections, 200 of them drafted once.
+    assert_eq!(left.iter().filter(|l| l.drafted == 0).count(), 26);
+    let last = left.last().unwrap();
+    assert_eq!(
+        (last.section.as_deref(), last.drafted, last.points),
+        (Some("Last words"), 1, 8)
+    );
+
+    let cat = people_catalog();
+    lib.accept(&rows[0].id, &cat, None).unwrap();
+    lib.reject(&rows[1].id).unwrap();
+    let all = lib.draft_more("Shift handbook").unwrap();
+    // The 26 sections with none, then seven more of the long one.
+    assert_eq!(all.len(), 200 + 26 + 7);
+    assert_eq!((all[0].state, all[1].state), (State::Note, State::Rejected));
+    assert_eq!(all[0].id, rows[0].id);
+    let mut ids: Vec<_> = all.iter().map(|r| &r.id).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), all.len(), "each point has its own id");
+    let numbers: Vec<_> = all.iter().map(|r| r.chapter.clone()).collect();
+    let mut order = numbers.clone();
+    order.dedup();
+    assert_eq!(order.len(), 26, "still in the order of the guide");
+    let left = &lib.shelf().unwrap().left["Shift handbook"];
+    assert_eq!((left.len(), left[0].drafted, left[0].points), (1, 8, 1));
+
+    // The last one, and then there is nothing to offer.
+    assert_eq!(lib.draft_more("Shift handbook").unwrap().len(), 234);
+    assert!(lib.shelf().unwrap().left.is_empty());
+    assert!(lib.draft_more("Shift handbook").is_err());
+    // Adding the same guide again would drop what the later passes drafted.
+    assert!(lib.draft(guide(&text)).is_err());
+    assert_eq!(lib.statements().unwrap().len(), 234);
+}
+
+/// Issue 337, point 5.
+#[test]
+fn a_chapter_is_accepted_at_once_and_applies_where_you_say() {
+    let db = folder("chapter");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let rows = lib
+        .draft(guide(
+            "# Asking\nClaim: Short requests get answers.\nAsk in two steps.\nWhen a day passes, call.\n# Other\nOffer a date.",
+        ))
+        .unwrap();
+    let cat = people_catalog();
+    let ids: Vec<String> = rows[..3].iter().map(|r| r.id.clone()).collect();
+    let tie = ClaimTie::Kind(PERSON.into());
+    // One point that is not a draft refuses the whole chapter.
+    lib.reject(&rows[3].id).unwrap();
+    let mut wrong = ids.clone();
+    wrong.push(rows[3].id.clone());
+    assert!(lib.accept_all(&wrong, &cat, Some(&tie)).is_err());
+    assert!(
+        lib.statements().unwrap()[..3]
+            .iter()
+            .all(|r| r.state == State::Draft)
+    );
+    let done = lib.accept_all(&ids, &cat, Some(&tie)).unwrap();
+    assert_eq!(done.len(), 3);
+    let rows = lib.statements().unwrap();
+    assert!(rows[..3].iter().all(|r| r.state == State::InUse
+        && matches!(&r.tie, Some(ClaimTie::Kind(k)) if k.as_str() == PERSON)));
+    assert_eq!(rows[3].state, State::Rejected);
+    // A tie is still yours to change, whatever kind of point it is.
+    let note = lib.set_tie(&rows[1].id, &cat, None).unwrap();
+    assert_eq!(note.state, State::Note);
+}
+
+/// Issue 337, point 16.
+#[test]
+fn a_settled_conflict_is_remembered_and_a_retired_point_leaves_use() {
+    use intake::methods::{Keep, Settled, stance};
+    let db = folder("settled");
+    let now = t("2026-12-02T08:00:00Z");
+    let lib = Library::new(&db, now);
+    let rows = lib
+        .draft(guide(
+            "# A\nPut the whole request in one message.\n# B\nAsk in two steps.",
+        ))
+        .unwrap();
+    // The drafter records which side each speaks for, and the plain rule compares them.
+    let side = |r: &Statement| r.stance.clone().unwrap();
+    assert!(side(&rows[0]).opposes(&side(&rows[1])));
+    let cat = people_catalog();
+    let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+    lib.accept_all(&ids, &cat, Some(&ClaimTie::Kind(PERSON.into())))
+        .unwrap();
+    let settle = |about: Option<&str>, keep: Keep| {
+        lib.settle(Settled {
+            on: "size_of_request".into(),
+            about: about.map(str::to_owned),
+            keep,
+            seen: "print".into(),
+            at: now,
+        })
+    };
+    settle(Some(MAYA), Keep::Both).unwrap();
+    settle(Some(MAYA), Keep::Prefer("steps".into())).unwrap();
+    settle(None, Keep::Both).unwrap();
+    let settled = lib.shelf().unwrap().settled;
+    // The later answer replaces the first, for that person only.
+    let kept: Vec<_> = settled
+        .iter()
+        .map(|s| (s.about.as_deref(), s.keep.clone()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (None, Keep::Both),
+            (Some(MAYA), Keep::Prefer("steps".into()))
+        ]
+    );
+    settle(Some(MAYA), Keep::Retire(ids[1].clone())).unwrap();
+    let rows = lib.statements().unwrap();
+    assert_eq!(
+        (rows[0].state, rows[1].state),
+        (State::InUse, State::Retired)
+    );
+    assert!(settle(Some(MAYA), Keep::Retire(ids[1].clone())).is_err());
+    assert_eq!(stance::read("Give a name."), None);
 }

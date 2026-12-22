@@ -4,6 +4,8 @@ mod draft;
 mod extract;
 mod guide;
 mod pack;
+mod settle;
+pub mod stance;
 use advisor::triggers::{self, Template};
 use anyhow::{Context, Result, ensure};
 pub use extract::Point;
@@ -18,8 +20,22 @@ use kernel::schema::{ChoiceTemplate, Grounding, Pack};
 pub use pack::decision_templates;
 use scoring::ledger::{Ledger, PAST_FREQUENCY, retired};
 use serde::{Deserialize, Serialize};
+pub use settle::{Keep, Settled};
+pub use stance::Stance;
 use std::collections::{BTreeMap, BTreeSet};
 use store::Db;
+
+/// The largest guide read at once, in bytes: a page as saved, with its drawings. Only its
+/// text is kept.
+pub const LIMIT: usize = 64 << 20;
+
+/// Why a guide over the limit is refused.
+pub fn too_large() -> String {
+    format!(
+        "This guide is larger than {} MB, the most one guide can be. Save it without its pictures, or split it by chapter, and try again.",
+        LIMIT >> 20
+    )
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -127,6 +143,26 @@ pub enum ClaimTie {
     Question(QuestionTemplateId),
 }
 
+/// A source a guide gives for its words. Both are kept as text; the address is never
+/// opened by the app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cited {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+/// A section a cap left points out of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    pub chapter: Option<String>,
+    pub section: Option<String>,
+    /// The points of it that are in the library.
+    pub drafted: usize,
+    /// The points of it that are not.
+    pub points: usize,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Statement {
     pub id: String,
@@ -141,6 +177,12 @@ pub struct Statement {
     pub compiled: Option<Compiled>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tie: Option<ClaimTie>,
+    /// What it speaks for or against, as the drafter recorded it and you confirmed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stance: Option<Stance>,
+    /// The sources the guide gives for the passage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Cited>,
     #[serde(skip)]
     pub helped: usize,
     #[serde(skip)]
@@ -169,6 +211,23 @@ impl Statement {
                 "recalled by the model, not checked against the text. Add the original text to verify it."
             }
         }
+    }
+
+    /// Whether you say where it applies. A point linked to a template applies where the
+    /// template does.
+    pub fn tied_by_you(&self) -> bool {
+        !matches!(
+            self.compiled,
+            Some(Compiled::Move(_) | Compiled::Cue(_) | Compiled::Measure(_))
+        )
+    }
+
+    /// What it speaks for or against. A point linked to a choice speaks for that choice.
+    pub fn side(&self) -> Option<Stance> {
+        self.stance.clone().or_else(|| match &self.compiled {
+            Some(Compiled::Move(c)) => Some(Stance::choice(c.choice.as_str(), false)),
+            _ => None,
+        })
     }
 }
 
@@ -285,6 +344,18 @@ enum Entry {
         target: String,
         about: String,
     },
+    /// The sections a cap left points out of, for the edition before it.
+    Left {
+        name: String,
+        left: Vec<Left>,
+    },
+    /// How you settled two sides that disagree.
+    Settled(Settled),
+}
+
+/// The record a guide's text is kept as.
+fn document(key: &str) -> kernel::nouns::EventId {
+    kernel::nouns::EventId::new(format!("methods/{key}"))
 }
 
 /// Where each point of a given guide comes from.
@@ -300,6 +371,45 @@ struct History {
     rows: Vec<Statement>,
     editions: BTreeMap<String, (String, usize)>,
     requested: BTreeMap<String, (String, String)>,
+    left: BTreeMap<String, Vec<Left>>,
+    settled: BTreeMap<(String, Option<String>), Settled>,
+}
+
+/// What you change when you accept a point. `None` leaves it as it was drafted.
+#[derive(Default)]
+pub struct Review<'a> {
+    pub kind: Option<Kind>,
+    pub text: Option<&'a str>,
+    pub tie: Option<ClaimTie>,
+    pub stance: Option<Option<Stance>>,
+}
+
+/// An accepted point is in use where it is tied, or where the template it is linked to
+/// applies. With neither it is a note.
+fn reviewed(mut s: Statement, catalog: &Catalog, tie: Option<ClaimTie>) -> Result<Statement> {
+    if let Some(t) = &tie {
+        ensure!(
+            s.tied_by_you(),
+            "A point linked to a template applies where the template does"
+        );
+        catalog.check_tie(t)?;
+    }
+    s.tie = tie;
+    s.state = if s.tie.is_some() || (s.compiled.is_some() && s.kind != Kind::Claim) {
+        State::InUse
+    } else {
+        State::Note
+    };
+    Ok(s)
+}
+
+/// The library as it stands.
+#[derive(Default)]
+pub struct Shelf {
+    pub statements: Vec<Statement>,
+    /// By guide, the sections a cap left points out of.
+    pub left: BTreeMap<String, Vec<Left>>,
+    pub settled: Vec<Settled>,
 }
 
 pub struct Library<'a> {
@@ -357,6 +467,7 @@ impl<'a> Library<'a> {
             !name.is_empty() && name.len() <= 256,
             "Give the method a short name"
         );
+        ensure!(source.text.len() <= LIMIT, too_large());
         let given = source.origin == Origin::Given;
         let key = digest(&(name, source.origin, &source.text));
         // Carry the reviewed notes forward without freezing an installed pack version.
@@ -382,11 +493,29 @@ impl<'a> Library<'a> {
             );
         }
         let held = unchanged.then(|| places(&history.rows, name));
-        let rows = draft::prepare(&source, points, history.rows, &revision, unchanged)?;
-        ensure!(
-            held != Some(places(&rows, name)),
-            "This method is already in the library"
-        );
+        // The drawings, styles and scripts of a page go here. Its words stay.
+        let text = if given {
+            guide::kept(source.text)
+        } else {
+            source.text
+        };
+        let ask = match points {
+            Some(points) => draft::Ask::Points(points),
+            None => draft::Ask::Best { unchanged },
+        };
+        let chosen = matches!(ask, draft::Ask::Points(_));
+        let drafted = draft::prepare(name, source.origin, &text, ask, history.rows, &revision)?;
+        let rows = drafted.rows;
+        let places = places(&rows, name);
+        // Reading the same text again gives no point it does not have already.
+        let same = held.is_some_and(|held| {
+            if chosen {
+                held == places
+            } else {
+                places.is_subset(&held)
+            }
+        });
+        ensure!(!same, "This method is already in the library");
         if given && !unchanged {
             let mut e = Event::draft(
                 "methods/document",
@@ -394,18 +523,89 @@ impl<'a> Library<'a> {
                 vec![],
                 BTreeMap::from([
                     ("name".into(), Value::Text(name.into())),
-                    ("document".into(), Value::Text(source.text)),
+                    ("document".into(), Value::Text(text)),
                 ]),
             );
             e.recorded_at = self.now;
-            e.id = kernel::nouns::EventId::new(format!("methods/{key}"));
+            e.id = document(&key);
             e.content_key = Some(format!("methods/{key}"));
             self.db
                 .append(LogId::Observed, self.now, &[Row::Event(e)], None)?;
         }
         entries.extend(rows.iter().cloned().map(|r| Entry::Statement(Box::new(r))));
+        if !drafted.left.is_empty() {
+            entries.push(Entry::Left {
+                name: name.to_owned(),
+                left: drafted.left,
+            });
+        }
         self.append(&entries)?;
         Ok(rows)
+    }
+
+    /// Draft what the caps left out of a guide in the library, from the text it was kept
+    /// with. What you reviewed and what waits for review stay as they are.
+    pub fn draft_more(&self, name: &str) -> Result<Vec<Statement>> {
+        let history = Self::new(self.db, self.now).history()?;
+        let (key, index) = history
+            .editions
+            .get(name)
+            .context("This guide is not in the library")?;
+        ensure!(
+            history.left.contains_key(name),
+            "Every section of this guide has been drafted"
+        );
+        let kept = self
+            .db
+            .observed_by_id(&[document(key)])?
+            .into_iter()
+            .find(|e| !e.erased)
+            .context("The text of this guide is no longer kept. Add the guide again.")?;
+        let text = kept
+            .fields
+            .get("document")
+            .and_then(Value::as_text)
+            .context("The text of this guide is no longer kept. Add the guide again.")?;
+        let revision = digest(&(key, index));
+        let edition = Entry::Edition {
+            name: name.to_owned(),
+            key: key.clone(),
+        };
+        let had = history.rows.len();
+        let others = history.rows.iter().filter(|r| r.name != name).count();
+        let drafted = draft::prepare(
+            name,
+            Origin::Given,
+            text,
+            draft::Ask::More,
+            history.rows,
+            &revision,
+        )?;
+        let rows = drafted.rows;
+        ensure!(
+            rows.len() + others > had,
+            "Every section of this guide has been drafted"
+        );
+        let mut entries = vec![edition];
+        entries.extend(rows.iter().cloned().map(|r| Entry::Statement(Box::new(r))));
+        if !drafted.left.is_empty() {
+            entries.push(Entry::Left {
+                name: name.to_owned(),
+                left: drafted.left,
+            });
+        }
+        self.append(&entries)?;
+        Ok(rows)
+    }
+
+    /// The library in one read: its points, what the caps left out and what you settled.
+    pub fn shelf(&self) -> Result<Shelf> {
+        let history = self.history()?;
+        Ok(Shelf {
+            statements: history.rows,
+            left: history.left,
+            settled: history.settled.into_values().collect(),
+        })
     }
 
     pub fn statements(&self) -> Result<Vec<Statement>> {
@@ -450,6 +650,7 @@ impl<'a> Library<'a> {
                             .map(|(i, r)| (r.id.clone(), i))
                             .collect();
                     }
+                    history.left.remove(&name);
                     history.editions.insert(name, (key, index));
                 }
                 Entry::Statement(s) => {
@@ -470,6 +671,12 @@ impl<'a> Library<'a> {
                 }
                 Entry::Pack { id, target, about } => {
                     history.requested.insert(target, (id, about));
+                }
+                Entry::Left { name, left } => {
+                    history.left.insert(name, left);
+                }
+                Entry::Settled(settled) => {
+                    history.settled.insert(settled.key(), settled);
                 }
             }
         }
@@ -522,7 +729,7 @@ impl<'a> Library<'a> {
             .context("This statement is no longer available for that action")
     }
     pub fn accept(&self, id: &str, catalog: &Catalog, target: Option<&str>) -> Result<Statement> {
-        self.accept_review(id, catalog, target, None, None, None)
+        self.accept_as(id, catalog, target, Review::default())
     }
     pub fn accept_review(
         &self,
@@ -533,11 +740,28 @@ impl<'a> Library<'a> {
         text: Option<&str>,
         tie: Option<ClaimTie>,
     ) -> Result<Statement> {
+        let review = Review {
+            kind,
+            text,
+            tie,
+            stance: None,
+        };
+        self.accept_as(id, catalog, target, review)
+    }
+
+    /// Accept one point, with what you changed about it.
+    pub fn accept_as(
+        &self,
+        id: &str,
+        catalog: &Catalog,
+        target: Option<&str>,
+        review: Review,
+    ) -> Result<Statement> {
         let mut s = self.find(id, State::Draft)?;
-        if let Some(kind) = kind {
+        if let Some(kind) = review.kind {
             s.kind = kind;
         }
-        if let Some(text) = text {
+        if let Some(text) = review.text {
             let text = text.trim();
             ensure!(
                 !text.is_empty() && text.chars().count() <= 700,
@@ -545,12 +769,48 @@ impl<'a> Library<'a> {
             );
             s.text = text.to_owned();
         }
+        if let Some(stance) = review.stance {
+            s.stance = stance;
+        }
         ensure!(
             s.kind != Kind::Claim || target.is_none(),
             "Claims have no pack template"
         );
         s.compiled = catalog.compile(&s, target, self.now)?;
-        self.save_review(s, catalog, tie)
+        let s = reviewed(s, catalog, review.tie)?;
+        self.append(&[Entry::Statement(Box::new(s.clone()))])?;
+        Ok(s)
+    }
+
+    /// Accept points you have seen, together, such as a chapter's. All of them apply where
+    /// `tie` says, or are kept as notes without one. One that is not a draft refuses all.
+    pub fn accept_all(
+        &self,
+        ids: &[String],
+        catalog: &Catalog,
+        tie: Option<&ClaimTie>,
+    ) -> Result<Vec<Statement>> {
+        let ids: BTreeSet<&String> = ids.iter().collect();
+        ensure!(!ids.is_empty(), "Select the points to accept");
+        let rows = self
+            .statements()?
+            .into_iter()
+            .filter(|s| s.state == State::Draft && ids.contains(&s.id))
+            .map(|mut s| {
+                s.compiled = catalog.compile(&s, None, self.now)?;
+                reviewed(s, catalog, tie.cloned())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            rows.len() == ids.len(),
+            "Some of these points are no longer drafts. Open the chapter again."
+        );
+        let entries: Vec<_> = rows
+            .iter()
+            .map(|s| Entry::Statement(Box::new(s.clone())))
+            .collect();
+        self.append(&entries)?;
+        Ok(rows)
     }
 
     /// Reuse the original assumption and statement ID, including its scored uses.
@@ -559,28 +819,10 @@ impl<'a> Library<'a> {
             .statements()?
             .into_iter()
             .find(|s| {
-                s.id == id && s.kind == Kind::Claim && matches!(s.state, State::Note | State::InUse)
+                s.id == id && s.tied_by_you() && matches!(s.state, State::Note | State::InUse)
             })
-            .context("Only an accepted, active claim can be tied")?;
-        self.save_review(s, catalog, tie)
-    }
-
-    fn save_review(
-        &self,
-        mut s: Statement,
-        catalog: &Catalog,
-        tie: Option<ClaimTie>,
-    ) -> Result<Statement> {
-        if let Some(t) = &tie {
-            ensure!(s.kind == Kind::Claim, "Only claims can have a tie");
-            catalog.check_tie(t)?;
-        }
-        s.tie = tie;
-        s.state = if s.compiled.is_some() && (s.kind != Kind::Claim || s.tie.is_some()) {
-            State::InUse
-        } else {
-            State::Note
-        };
+            .context("Only an accepted, active point can be tied")?;
+        let s = reviewed(s, catalog, tie)?;
         self.append(&[Entry::Statement(Box::new(s.clone()))])?;
         Ok(s)
     }

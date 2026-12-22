@@ -1,0 +1,21 @@
+/* Guidance beside records (issue 337). A guide is an assumption about people in general,
+   dashed. A record is what this person did, solid. */
+.guide-advice { margin: var(--sp-4) 0; overflow-wrap: anywhere; min-width: 0; }
+.guide-points { list-style: none; margin: var(--sp-2) 0; padding: 0; display: grid; gap: var(--sp-4); }
+.guide-advice > .src { margin: var(--sp-4) 0 0; }
+.guide-points p, .guide-conflict p { margin: var(--sp-1) 0; }
+.guide-cite { border-left: 3px dashed var(--assumption); padding: 2px 0 2px 10px; font-size: var(--t-sm); min-width: 0; }
+.guide-cite summary { cursor: pointer; color: var(--ink-2); }
+.guide-cite summary b { color: var(--ink); }
+.guide-cite a { overflow-wrap: anywhere; }
+.guide-sources { margin: var(--sp-1) 0; padding-left: 18px; }
+.record-fact { display: block; border-left: 3px solid var(--observed); padding: 2px 0 2px 10px; font-size: var(--t-sm); color: var(--ink-2); }
+.record-fact b { color: var(--ink); }
+.guide-conflict { border-top: 1px solid var(--rule); margin-top: var(--sp-4); padding-top: var(--sp-4); min-width: 0; overflow-wrap: anywhere; }
+.guide-conflict h3 { margin: 0 0 var(--sp-2); font: 600 var(--t-md)/1.35 var(--f-display); }
+.guide-conflict summary { color: var(--accent); cursor: pointer; width: fit-content; }
+.guide-conflict .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--sp-2); }
+.guide-conflict .btn { max-width: 100%; white-space: normal; text-align: left; }
+.guide-conflict .tag { margin-left: 8px; }
+.guide-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px 24px; }
+.guide-sides > div { min-width: 0; }
