@@ -824,3 +824,264 @@ fn checking_sources_names_the_claude_ai_account_claude_code_uses() {
         json!({"email": "sam@example.com", "organization": "Cedar Ridge", "plan": "enterprise"})
     );
 }
+
+/// Asks for a permission as `rehearsal mcp` does, and gives the approval's id.
+fn permission(file: &ServerFile, tool: &str, input: Value) -> u64 {
+    let (code, made) = send_json(
+        file,
+        "POST",
+        "/agent/approvals",
+        &json!({"tool_name": tool, "input": input}),
+    );
+    assert_eq!(code, 200, "{made}");
+    made["id"].as_u64().unwrap()
+}
+
+/// What `rehearsal mcp` reads of an approval now.
+fn verdict(file: &ServerFile, id: u64) -> Value {
+    let path = format!("/agent/approvals/{id}?wait=0");
+    send_json(file, "GET", &path, &Value::Null).1
+}
+
+fn decide(file: &ServerFile, id: u64, answer: Value) -> (u16, Value) {
+    send_json(file, "POST", &format!("/agent/approvals/{id}"), &answer)
+}
+
+/// The card on the page for this approval, if there is one.
+fn card(file: &ServerFile, id: u64) -> Option<Value> {
+    view(file)["approvals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == id)
+        .cloned()
+}
+
+#[test]
+fn rehearsals_own_reads_run_without_a_card_and_what_stores_still_asks() {
+    stand_in();
+    let root = folder("agent-own-reads");
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    let door = server::mcp::Door::new(&root, None).unwrap();
+    let list = door
+        .request(
+            br#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            &mut |_| Err("no question".into()),
+        )
+        .unwrap();
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    let asks = |tool: &str, input: Value| {
+        let id = permission(&file, tool, input);
+        let asks = card(&file, id).is_some();
+        let expected = match asks {
+            true => json!({"decided": false}),
+            false => json!({"decided": true, "allow": true}),
+        };
+        assert_eq!(verdict(&file, id), expected, "{tool}");
+        asks
+    };
+    // Every listed tool, so a new one asks until it is said to read.
+    let asked: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|n| asks(&format!("mcp__rehearsal__{n}"), json!({})))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            "ingest_records",
+            "sync",
+            "ingest_file",
+            "simulate",
+            "chat_turn",
+            "first_draft",
+            "take_choice",
+            "dismiss",
+            "answer_checkin",
+            "confirm_item",
+            "draft_things",
+            "allow_source",
+            "draft_person",
+            "confirm_draft",
+        ]
+    );
+    // The same tools through the Rehearsal plugin, if you have it.
+    assert!(!asks(
+        "mcp__plugin_rehearsal_rehearsal__get_scope",
+        json!({})
+    ));
+    assert!(asks("mcp__plugin_rehearsal_rehearsal__sync", json!({})));
+    // In words, list_situations stores a new decision.
+    let words = json!({"text": "Should I ask Maya for a later date?", "about": "maya"});
+    assert!(asks("mcp__rehearsal__list_situations", words));
+    // The name alone is not enough: another server's tool, or one Rehearsal does not have.
+    for other in [
+        "mcp__harbor__get_scope",
+        "mcp__rehearsal__map_erase",
+        "mcp__rehearsal__forget",
+        "get_scope",
+    ] {
+        assert!(asks(other, json!({})), "{other}");
+    }
+    // A read leaves no line that says you allowed it.
+    assert_eq!(view(&file)["items"], json!([]));
+}
+
+/// Gmail as claude.ai's connector lists it: two tools that read and one that sends, which
+/// the connector does not say reads. Tide tables reads too, and is no source of messages.
+fn gmail() -> Value {
+    json!([
+        {"name": "claude.ai Gmail", "status": "connected", "type": "claudeai-proxy", "scope": "claudeai",
+         "tools": [{"name": "search_threads", "annotations": {"readOnly": true}},
+                   {"name": "get_message", "annotations": {"readOnly": true}},
+                   {"name": "send_message", "annotations": {}},
+                   {"name": "trash_message", "annotations": {"readOnly": true, "destructive": true}}]},
+        {"name": "Tide tables", "status": "connected",
+         "tools": [{"name": "get_tide", "annotations": {"readOnly": true}}]},
+    ])
+}
+
+#[test]
+fn a_second_yes_covers_one_reading_tool_of_a_source_until_the_reply_ends() {
+    stand_in();
+    let root = folder("agent-until");
+    connectors(&root, gmail());
+    let server = start_with(&root, vec![server::agent::routes()], vec![]);
+    let file = server.info().clone();
+    const READ: &str = "mcp__claude_ai_Gmail__get_message";
+    let working = |text: &str| {
+        let before = lines(root.join("agent/fake-claude.said")).len();
+        say(&file, text, "/today");
+        eventually("Claude has the message", || {
+            lines(root.join("agent/fake-claude.said")).len() > before
+        });
+    };
+    working("wait for stop");
+
+    // Offered on a tool its source says only reads, by its name and the source's.
+    let first = permission(&file, READ, json!({"messageId": "m1"}));
+    let shown = card(&file, first).unwrap();
+    assert_eq!(
+        shown["until_reply_ends"],
+        json!({"tool": "get_message", "source": "Gmail"}),
+        "{shown}"
+    );
+    // Not on one that sends or trashes, a command, Rehearsal's own hand-in, or a tool of
+    // something that is no source. There the second yes is refused, and the card stays.
+    for tool in [
+        "mcp__claude_ai_Gmail__send_message",
+        "mcp__claude_ai_Gmail__trash_message",
+        "mcp__Tide_tables__get_tide",
+        "mcp__rehearsal__ingest_records",
+        "Bash",
+    ] {
+        let id = permission(&file, tool, json!({"text": "hi"}));
+        let shown = card(&file, id).unwrap();
+        assert_eq!(shown["until_reply_ends"], Value::Null, "{shown}");
+        let both = json!({"allow": true, "until_reply_ends": true});
+        assert_eq!(decide(&file, id, both).0, 400, "{tool}");
+        assert_eq!(verdict(&file, id), json!({"decided": false}), "{tool}");
+        decide(&file, id, json!({"allow": false}));
+    }
+
+    // A plain yes covers its one use.
+    decide(&file, first, json!({"allow": true}));
+    let second = permission(&file, READ, json!({"messageId": "m2"}));
+    let waiting = permission(&file, READ, json!({"messageId": "m3"}));
+    assert_eq!(verdict(&file, second), json!({"decided": false}));
+    // A no with it is a plain no; it covers nothing.
+    let no = json!({"allow": false, "until_reply_ends": true});
+    assert_eq!(decide(&file, second, no).0, 400);
+
+    // The second yes covers this one, the one already waiting and the ones to come.
+    let yes = json!({"allow": true, "until_reply_ends": true});
+    let (code, body) = decide(&file, second, yes.clone());
+    assert_eq!(code, 200, "{body}");
+    let allowed = json!({"decided": true, "allow": true});
+    assert_eq!(verdict(&file, second), allowed);
+    assert_eq!(verdict(&file, waiting), allowed);
+    let later = permission(&file, READ, json!({"messageId": "m4"}));
+    assert_eq!(verdict(&file, later), allowed);
+    let seen = view(&file);
+    assert_eq!(seen["approvals"], json!([]), "{seen}");
+    let notes: Vec<&str> = seen["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["text"].as_str())
+        .filter(|t| t.contains("until this reply ends"))
+        .collect();
+    assert_eq!(
+        notes,
+        ["Allowed get_message from Gmail until this reply ends"]
+    );
+    // Another tool of the same source still asks.
+    let search = permission(&file, "mcp__claude_ai_Gmail__search_threads", json!({}));
+    assert_eq!(verdict(&file, search), json!({"decided": false}));
+
+    // Stopping ends the reply, and the yes with it. With no reply under way, nothing is
+    // offered that would last until one ends.
+    send_json(&file, "POST", "/agent/stop", &Value::Null);
+    let after_stop = permission(&file, READ, json!({"messageId": "m5"}));
+    assert_eq!(verdict(&file, after_stop), json!({"decided": false}));
+    let shown = card(&file, after_stop).unwrap();
+    assert_eq!(shown["until_reply_ends"], Value::Null, "{shown}");
+    send_json(&file, "POST", "/agent/new", &Value::Null);
+}
+
+#[test]
+fn a_card_that_runs_out_says_nothing_was_imported() {
+    stand_in();
+    let root = folder("agent-ran-out");
+    let clock = clock();
+    let server =
+        start(options(&root, &clock).routes(vec![server::core_routes(), server::agent::routes()]));
+    let file = server.info().clone();
+    let read = permission(
+        &file,
+        "mcp__claude_ai_Gmail__get_message",
+        json!({"messageId": "m1"}),
+    );
+    clock.advance(kernel::nouns::Span(599));
+    assert!(card(&file, read).is_some(), "ten minutes to answer");
+    assert_eq!(view(&file)["items"], json!([]));
+
+    clock.advance(kernel::nouns::Span(1));
+    let out = json!({"decided": true, "allow": false, "ran_out": true});
+    assert_eq!(verdict(&file, read), out);
+    let seen = view(&file);
+    assert_eq!(seen["approvals"], json!([]), "{seen}");
+    let items = seen["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "said once: {seen}");
+    assert_eq!(items[0]["who"], "note");
+    assert_eq!(items[0]["state"], "ran_out", "the page offers to ask again");
+    assert_eq!(
+        items[0]["text"],
+        "No answer in ten minutes, so claude_ai_Gmail · get_message did not run and nothing was imported from it."
+    );
+    // An answer that comes too late changes nothing, and says why.
+    let (code, body) = decide(&file, read, json!({"allow": true}));
+    assert_eq!(code, 410, "{body}");
+    assert_eq!(verdict(&file, read), out);
+
+    // The page alone is enough to run one out, as when Claude Code is gone. A question
+    // Claude asked runs out as well.
+    let questions =
+        json!([{"question": "How far back should I read?", "options": [{"label": "7 days"}]}]);
+    permission(&file, "AskUserQuestion", json!({"questions": questions}));
+    clock.advance(kernel::nouns::Span(600));
+    let seen = view(&file);
+    assert_eq!(seen["approvals"], json!([]), "{seen}");
+    let last = seen["items"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["state"], "ran_out", "{seen}");
+    assert_eq!(
+        last["text"],
+        "No answer in ten minutes, so this question was skipped and nothing was imported for it: How far back should I read?"
+    );
+}
