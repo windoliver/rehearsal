@@ -3,15 +3,20 @@
 //! Its own test binary, because it points `REHEARSAL_CLAUDE_OTHER` at that folder. The
 //! stand-in for `claude` (`fixtures/fake-claude`) signs in when the test writes the account
 //! chosen in the browser.
+//!
+//! Each hand-off source reads with the account chosen for it (issue 335), whatever the panel
+//! uses later.
 
 mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use kernel::nouns::Span;
+use schedule::ManualClock;
 use serde_json::{Value, json};
-use server::ServerFile;
+use server::{Running, ServerFile};
 use support::*;
 
 /// The other account's folder. The tests share it, so they run one at a time, each from an
@@ -420,4 +425,348 @@ fn a_new_accounts_first_start_waits_for_its_connectors_before_it_calls_one_missi
         .find(|s| s["name"] == "Gmail")
         .unwrap();
     assert_eq!(gmail["status"], "connected", "{v}");
+}
+
+/// A server that hands off every half hour, on a clock the test moves.
+fn handing_off(root: &Path) -> (Running, Arc<ManualClock>) {
+    server::settings::set(root, "handoff.unattended", "on").unwrap();
+    let clock = clock();
+    let routes = vec![
+        server::core_routes(),
+        server::agent::routes(),
+        server::live::routes(),
+        server::ingest_routes::routes::<server::live::Live>(),
+        server::screens::routes::<server::live::Live>(),
+    ];
+    let options = options(root, &clock).routes(routes);
+    let jobs = vec![server::live::handoff::jobs()];
+    (start(options.jobs(jobs)), clock)
+}
+
+/// Kim is signed in to the other account, as when you did it earlier from the panel.
+fn beside(dir: &Path, account: &Value) {
+    fs::create_dir_all(dir).unwrap();
+    calendar(dir);
+    fs::write(dir.join("account.json"), status_of(account).to_string()).unwrap();
+}
+
+/// Set a hand-off source up as the form does, reading with `claude`, and turn it on. With
+/// no `claude`, nothing is said about the account.
+fn connect(file: &ServerFile, source: &str, claude: Option<&str>) -> (u16, Value) {
+    connect_tool(file, source, claude, "mcp__gmail__list_messages")
+}
+
+fn connect_tool(file: &ServerFile, source: &str, claude: Option<&str>, tool: &str) -> (u16, Value) {
+    let mut body = json!({"source": source, "work": true, "sensitive": false, "on": "all",
+        "value": "", "endpoint": "local", "config": {"kind": "handoff",
+        "account": "sam@example.com", "tool": tool}});
+    if let Some(which) = claude {
+        body["claude"] = json!(which);
+    }
+    let done = send_json(file, "POST", "/live/connect", &body);
+    let on = json!({"action": "enable", "source": source});
+    send_json(file, "POST", "/scope", &on);
+    done
+}
+
+/// The source's row on the Sources screen.
+fn row(file: &ServerFile, source: &str) -> Value {
+    let (code, body) = get(file, "/view/sources");
+    assert_eq!(code, 200, "{body}");
+    let view: Value = serde_json::from_str(&body).unwrap();
+    let rows = view["panels"]["sources"]["data"]["rows"].as_array();
+    let found = rows.unwrap().iter().find(|r| r["name"] == source);
+    found.unwrap_or_else(|| panic!("{view}")).clone()
+}
+
+/// The hand-offs that started: the source and the settings folder it read with.
+fn handed_off(root: &Path) -> Vec<(String, Value)> {
+    lines(root.join("fake-claude.sync"))
+        .into_iter()
+        .map(|l| {
+            (
+                l["source"].as_str().unwrap().to_owned(),
+                l["config"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_hand_off_reads_with_the_account_chosen_for_its_source_whatever_the_panel_uses_later() {
+    let (dir, _held) = other();
+    let root = data("handoff-account");
+    beside(&dir, &kim());
+    let (server, clock) = handing_off(&root);
+    let file = server.info().clone();
+    let accounts = || -> Value {
+        let (code, body) = get(&file, "/live/accounts");
+        assert_eq!(code, 200, "{body}");
+        serde_json::from_str(&body).unwrap()
+    };
+    // The form offers both accounts, and starts at the panel's.
+    assert_eq!(
+        accounts(),
+        json!({"panel": "usual", "sources": {}, "accounts": [
+            {"use": "usual", "name": "sam@example.com, Cedar Ridge", "signed_out": false},
+            {"use": "other", "name": "kim@example.com", "signed_out": false}]})
+    );
+    for (source, claude) in [
+        ("letters", Some("other")),
+        ("office", Some("usual")),
+        ("unsaid", None),
+    ] {
+        let (code, body) = connect(&file, source, claude);
+        assert_eq!(code, 200, "{body}");
+    }
+    // Set up again with nothing said about the account, a source keeps its own.
+    let (code, body) = connect(&file, "letters", None);
+    assert_eq!(code, 200, "{body}");
+    let shown = |source: &str| row(&file, source)["howNote"].as_str().unwrap().to_owned();
+    assert_eq!(shown("letters"), "Agent sign-in · kim@example.com · local");
+    assert_eq!(
+        shown("office"),
+        "Agent sign-in · sam@example.com, Cedar Ridge · local"
+    );
+
+    // The panel moves to Kim's account: only a source set up from now on starts there.
+    let (code, body) = choose(&file, json!({"use": "other"}));
+    assert_eq!(code, 200, "{body}");
+    until(&file, "the panel moves to the other account", |v| {
+        v["account"] == kim() && v["connecting"] == false
+    });
+    let (code, body) = connect(&file, "later", None);
+    assert_eq!(code, 200, "{body}");
+    let (code, body) = connect(&file, "office", None);
+    assert_eq!(code, 200, "{body}");
+    let now = accounts();
+    assert_eq!(now["panel"], "other");
+    assert_eq!(
+        now["sources"],
+        json!({"later": "other", "letters": "other", "office": "usual", "unsaid": "usual"})
+    );
+
+    clock.advance(Span(1801));
+    eventually("every source is handed off", || {
+        handed_off(&root).len() == 4
+    });
+    let mut went = handed_off(&root);
+    went.sort_by(|a, b| a.0.cmp(&b.0));
+    let kims = json!(dir);
+    let wanted = [
+        ("later", &kims),
+        ("letters", &kims),
+        ("office", &Value::Null),
+        ("unsaid", &Value::Null),
+    ];
+    assert_eq!(went, wanted.map(|(s, c)| (s.to_owned(), c.clone())));
+    // The other account gets no sign-in or gateway the environment sets for yours.
+    for line in lines(root.join("fake-claude.sync")) {
+        assert_eq!(
+            line["brought"] == json!([]),
+            !line["config"].is_null(),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_signed_out_or_replaced_account_is_named_on_its_source_and_nothing_is_read() {
+    let (dir, _held) = other();
+    let root = data("handoff-signed-out");
+    beside(&dir, &kim());
+    let (server, clock) = handing_off(&root);
+    let file = server.info().clone();
+    connect(&file, "letters", Some("other"));
+    connect(&file, "office", Some("usual"));
+    let note = |source: &str| row(&file, source)["stateNote"].clone();
+    assert_eq!(note("letters"), Value::Null);
+
+    // Kim signs out: the source on that account says so, and the other one still reads.
+    fs::remove_file(dir.join("account.json")).unwrap();
+    clock.advance(Span(1801));
+    let out = "Claude Code is signed out of kim@example.com. Sign in to it in the Claude panel, then choose Sync now.";
+    eventually("the source says its account is signed out", || {
+        note("letters") == out
+    });
+    eventually("the other source is handed off", || {
+        handed_off(&root).len() == 1
+    });
+    assert_eq!(handed_off(&root), [("office".to_owned(), Value::Null)]);
+    assert_eq!(row(&file, "letters")["state"]["text"], "Needs attention");
+    assert_eq!(note("office"), Value::Null);
+    let (code, body) = connect(&file, "another", Some("other"));
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(
+        body["error"],
+        "Claude Code is signed out of the other Claude account. Sign in to it in the Claude panel first."
+    );
+
+    // Someone else is signed in there now: their mail is not Kim's.
+    beside(
+        &dir,
+        &json!({"email": "maya@example.com", "organization": "Maya's own", "plan": "pro"}),
+    );
+    clock.advance(Span(1801));
+    eventually("the source says who is signed in instead", || {
+        note("letters")
+            == "This source reads with kim@example.com, but Claude Code is signed in to maya@example.com, Maya's own there now. Sign in to kim@example.com in the Claude panel, or reconnect this source with another Claude account."
+    });
+    // The same run then reads the other source. Wait for it, so nothing else is under way.
+    let office = ("office".to_owned(), Value::Null);
+    eventually("the other source is handed off again", || {
+        handed_off(&root).len() == 2
+    });
+    assert_eq!(handed_off(&root), [office.clone(), office.clone()]);
+
+    // Kim signs in again, on another plan. Starting nothing used up no half hour, so Sync
+    // now reads at once.
+    let mut back = kim();
+    back["plan"] = json!("pro");
+    beside(&dir, &back);
+    press_sync(&file);
+    let letters = ("letters".to_owned(), json!(dir));
+    assert_eq!(handed_off(&root), [office.clone(), office, letters]);
+    assert_eq!(note("letters"), Value::Null);
+
+    // The usual account is named too.
+    fs::write(
+        root.join("agent/fake-claude.account"),
+        json!({"loggedIn": false, "authMethod": "none"}).to_string(),
+    )
+    .unwrap();
+    clock.advance(Span(1801));
+    let out = "Claude Code is signed out of sam@example.com, Cedar Ridge. Sign in to it in the Claude panel, then choose Sync now.";
+    eventually("the usual account is named", || note("office") == out);
+}
+
+#[test]
+fn a_source_from_before_accounts_were_stored_keeps_the_usual_one() {
+    let (dir, _held) = other();
+    let root = data("handoff-before");
+    beside(&dir, &kim());
+    let (server, clock) = handing_off(&root);
+    let file = server.info().clone();
+    connect(&file, "office", Some("other"));
+    // As 0.5.0 wrote it.
+    let saved = fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.starts_with("live-") && name.ends_with(".json")
+        });
+    let saved = saved.unwrap();
+    let mut old: Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    assert!(old.as_object_mut().unwrap().remove("claude").is_some());
+    fs::write(&saved, old.to_string()).unwrap();
+    assert_eq!(
+        row(&file, "office")["howNote"],
+        "Agent sign-in · your usual Claude Code account · local"
+    );
+    clock.advance(Span(1801));
+    eventually("it is handed off", || handed_off(&root).len() == 1);
+    assert_eq!(handed_off(&root), [("office".to_owned(), Value::Null)]);
+}
+
+/// The connectors of the account signed in to in `dir`: Gmail as `gmail` says, and
+/// Rehearsal's plugin unless `plugin` is false.
+fn reaching(dir: &Path, gmail: Value, plugin: bool) {
+    let mut list = vec![];
+    if let Value::Object(mut row) = gmail {
+        row.insert("name".into(), json!("claude.ai Gmail"));
+        row.insert("scope".into(), json!("claudeai"));
+        list.push(Value::Object(row));
+    }
+    if plugin {
+        // Its own tools come up after claude.ai's here, as they can in Claude Code.
+        list.push(json!({"name": "plugin:rehearsal:rehearsal", "status": "connected", "pending_for": 1.5}));
+    }
+    fs::write(dir.join("fake-claude.sources"), json!(list).to_string()).unwrap();
+}
+
+#[test]
+fn gmail_on_claude_ai_is_read_only_once_it_and_rehearsals_own_tools_are_connected() {
+    let (dir, _held) = other();
+    let root = data("handoff-gmail");
+    beside(&dir, &kim());
+    // Listed late and then asking for a sign-in, as claude.ai's are in a headless session.
+    reaching(
+        &dir,
+        json!({"status": "needs-auth", "appears": 0.6, "connects": true}),
+        true,
+    );
+    let (server, clock) = handing_off(&root);
+    let file = server.info().clone();
+    let tool = "mcp__claude_ai_Gmail__search_threads";
+    let (code, body) = connect_tool(&file, "letters", Some("other"), tool);
+    assert_eq!(code, 200, "{body}");
+    clock.advance(Span(1801));
+    eventually("the source is handed off", || handed_off(&root).len() == 1);
+    let went = lines(root.join("fake-claude.sync"));
+    assert_eq!(went[0]["said"], "/rehearsal:sync");
+    assert_eq!(went[0]["config"], json!(dir));
+    assert_eq!(
+        went[0]["connected"],
+        json!(["claude.ai Gmail", "plugin:rehearsal:rehearsal"])
+    );
+    let asked = lines(root.join("fake-claude.control"));
+    let again: Vec<&Value> = asked
+        .iter()
+        .filter(|r| r["subtype"] == "mcp_reconnect")
+        .collect();
+    assert_eq!(
+        again,
+        [&json!({"subtype": "mcp_reconnect", "serverName": "claude.ai Gmail"})]
+    );
+    assert_eq!(row(&file, "letters")["stateNote"], Value::Null);
+}
+
+#[test]
+fn gmail_not_connected_or_no_plugin_is_named_on_the_source_and_uses_up_no_half_hour() {
+    let (dir, _held) = other();
+    let root = data("handoff-gmail-missing");
+    beside(&dir, &kim());
+    reaching(&dir, json!({"status": "needs-auth"}), true);
+    let (server, _clock) = handing_off(&root);
+    let file = server.info().clone();
+    let tool = "mcp__claude_ai_Gmail__search_threads";
+    connect_tool(&file, "letters", Some("other"), tool);
+    let note = || row(&file, "letters")["stateNote"].clone();
+
+    press_sync(&file);
+    assert_eq!(
+        note(),
+        "Gmail is not connected on claude.ai for kim@example.com. Connect it there, then choose Sync now."
+    );
+    // Connected there, but Rehearsal's plugin is not on that account.
+    reaching(&dir, json!({"status": "connected"}), false);
+    press_sync(&file);
+    assert_eq!(
+        note(),
+        "Claude Code did not start the Rehearsal plugin for kim@example.com. Install it for that account, then choose Sync now."
+    );
+    assert_eq!(handed_off(&root), []);
+
+    // No message was sent either time, so nothing was used up: Sync now reads at once.
+    reaching(&dir, json!({"status": "connected"}), true);
+    press_sync(&file);
+    assert_eq!(
+        handed_off(&root),
+        [("letters".to_owned(), json!(dir.clone()))]
+    );
+    assert_eq!(note(), Value::Null);
+}
+
+/// Press Sync now on the page: its cookie and origin make it yours, not a program's.
+fn press_sync(file: &ServerFile) {
+    let headers = [
+        ("Host", format!("127.0.0.1:{}", file.port)),
+        ("Origin", format!("http://127.0.0.1:{}", file.port)),
+        ("Cookie", format!("rehearsal-{}={}", file.port, file.token)),
+        ("Content-Type", "application/json".to_owned()),
+    ];
+    let (code, _, body) = exchange(file.port, "POST /sync", &headers, b"{}");
+    assert_eq!(code, 200, "{}", String::from_utf8_lossy(&body));
 }

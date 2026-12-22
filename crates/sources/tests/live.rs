@@ -287,13 +287,15 @@ fn history_and_delta_tokens_are_bounded_to_the_reader() {
             .is_err()
     );
     // Even a valid Graph URL must not change the folder or API being read.
-    start.position =
-        "https://graph.microsoft.com/v1.0/me/mailFolders/other/messages/delta?token=x".into();
-    assert!(
-        Reader::new(config(Kind::GraphMail), &empty, NOW)
-            .read(&start)
-            .is_err()
-    );
+    let other = "https://graph.microsoft.com/v1.0/me/mailFolders/other/messages/delta?token=x";
+    for position in [other.to_owned(), format!("headers:{other}")] {
+        start.position = position;
+        assert!(
+            Reader::new(config(Kind::GraphMail), &empty, NOW)
+                .read(&start)
+                .is_err()
+        );
+    }
 }
 
 /// #136, sentence 3. Graph has no `status` on an event: it marks a cancelled meeting with
@@ -463,6 +465,282 @@ fn bot_ids_and_machine_headers_mark_a_record_automated() {
             yes
         )]
     );
+}
+
+// ---------------------------------------------------------------------------
+// #330: the headers and the words of Outlook mail. Every address and text is invented.
+
+const FOLDER: &str = "https://graph.microsoft.com/v1.0/me/mailFolders/box/messages/delta";
+
+/// A mail folder as Microsoft Graph answers for it. With `$select` a message has the
+/// fields named there and its id, and only then can it have its headers. A link keeps what
+/// its first request named: `token=old` named nothing, `token=new` the headers. A body is
+/// HTML, or plain text in a reply to a request that prefers it.
+struct Folder {
+    /// Gives HTML whatever is preferred.
+    html_only: bool,
+    mail: Vec<Json>,
+    /// What has changed since `token=old`.
+    since: Vec<Json>,
+    asked: RefCell<Vec<String>>,
+}
+impl Transport for Folder {
+    fn send(&self, r: Request) -> Result<Response, String> {
+        let query = r.url.strip_prefix(FOLDER).expect("this folder").to_owned();
+        let named: Option<Vec<&str>> = query
+            .strip_prefix("?$select=")
+            .map(|names| names.split(',').collect());
+        let plain = r.prefer == Some("outlook.body-content-type=\"text\"") && !self.html_only;
+        let of = |item: &Json| {
+            let mut item = item.as_object().unwrap().clone();
+            if !plain && let Some(body) = item.get_mut("body") {
+                let lines = body["content"].as_str().unwrap().split("\r\n");
+                let lines: String = lines.map(|l| format!("<div>{l}</div>")).collect();
+                *body = json!({"contentType":"html", "content":format!(
+                    "<html><head><style>div {{}}</style></head><body>{lines}</body></html>")});
+            }
+            item.retain(|k, _| match &named {
+                Some(named) => k == "id" || named.contains(&k.as_str()),
+                None => k != "internetMessageHeaders",
+            });
+            Json::from(item)
+        };
+        let (items, next) = match query.as_str() {
+            "?token=old" => (&self.since[..], "old2"),
+            "?token=new" => (&[][..], "new"),
+            _ if named.is_some() => (&self.mail[..], "new"),
+            _ => (&self.mail[..], "old"),
+        };
+        let page = json!({"value": items.iter().map(of).collect::<Vec<_>>(),
+            "@odata.deltaLink": format!("{FOLDER}?token={next}")});
+        self.asked.borrow_mut().push(query);
+        Ok(Response {
+            status: 200,
+            bytes: page.to_string().into_bytes(),
+            ..Default::default()
+        })
+    }
+}
+
+/// An offer from a shop, a mail from Ann, whose message has no headers to give, and one
+/// from Ann that came later.
+fn folder() -> Folder {
+    let mail = |id: &str, from: &str, body: &str, changed: &str, headers: Json| {
+        json!({"id":id, "from":{"emailAddress":{"address":from}},
+            "toRecipients":[{"emailAddress":{"address":"me@example.test"}}],
+            "ccRecipients":[{"emailAddress":{"address":"dan@example.test"}}],
+            "conversationId":format!("t-{id}"), "subject":format!("About {id}"),
+            "sentDateTime":TS, "lastModifiedDateTime":changed,
+            "body":{"contentType":"text","content":body}, "internetMessageHeaders":headers})
+    };
+    let offer = mail(
+        "offer",
+        "offers@lantern-shop.test",
+        "Two lanterns for one.",
+        "2026-01-01T00:05:00Z",
+        json!([{"name":"MIME-Version","value":"1.0"},
+               {"name":"list-unsubscribe","value":"<https://lantern-shop.test/leave?u=1>"}]),
+    );
+    let ann = |id, body, changed| mail(id, "ann@example.test", body, changed, Json::Null);
+    let note = ann("note", "Hi all,\r\nLunch?", "2026-01-01T00:05:00Z");
+    let late = ann("late", "Supper?", "2026-01-01T02:00:00Z");
+    Folder {
+        html_only: false,
+        since: vec![
+            json!({"id":"gone","@removed":{"reason":"deleted"}}),
+            offer.clone(),
+        ],
+        mail: vec![offer, note, late],
+        asked: RefCell::default(),
+    }
+}
+
+#[test]
+fn outlook_mail_is_marked_by_its_headers_and_keeps_every_field_it_had() {
+    let folder = folder();
+    let page = Reader::new(config(Kind::GraphMail), &folder, NOW)
+        .read(&cursor())
+        .unwrap();
+    let field = |n: usize, name: &str| {
+        let e = &page.events[n];
+        e.fields
+            .get(name)
+            .and_then(Value::as_text)
+            .map(str::to_owned)
+    };
+    let said = |s: &str| Some(s.to_owned());
+    assert_eq!(page.events.len(), 3);
+    assert_eq!(field(0, "automated_by"), said("List-Unsubscribe"));
+    assert_eq!(field(1, "automated_by"), None);
+    // A request that names fields gets no other, so each one read must be named.
+    assert_eq!(field(1, "sender_id"), said("ann@example.test"));
+    assert_eq!(field(1, "body_text"), said("Hi all,\nLunch?"));
+    assert_eq!(field(1, "subject"), said("About note"));
+    assert_eq!(field(1, "thread_id"), said("t-note"));
+    assert_eq!(field(1, "edited_at"), said("2026-01-01T00:05:00Z"));
+    let to: Json = serde_json::from_str(&field(1, "recipients").unwrap()).unwrap();
+    assert_eq!(
+        to,
+        json!({"to":["me@example.test"],"cc":["dan@example.test"]})
+    );
+    assert_eq!(page.events[1].at, Time::parse(TS).unwrap());
+}
+
+/// Graph gives HTML unless plain text is asked for, and its pages do not say whether a
+/// folder's changes heed that. The words are the same either way, line by line.
+#[test]
+fn outlook_mail_is_read_as_plain_text_even_where_graph_gives_html() {
+    for html_only in [false, true] {
+        let folder = Folder {
+            html_only,
+            ..folder()
+        };
+        let page = Reader::new(config(Kind::GraphMail), &folder, NOW)
+            .read(&cursor())
+            .unwrap();
+        let words = |n: usize| page.events[n].fields["body_text"].as_text().unwrap();
+        assert_eq!(
+            words(1).lines().collect::<Vec<_>>(),
+            ["Hi all,", "Lunch?"],
+            "HTML only: {html_only}"
+        );
+    }
+}
+
+/// Teams cannot be asked for plain text. It says of each message which of the two it is.
+#[test]
+fn a_teams_message_is_read_as_plain_text_and_one_that_is_plain_is_left_as_written() {
+    let message = |id: &str, body: Json| json!({"id":id,"from":{"user":{"id":"a"}},"createdDateTime":TS,"body":body});
+    let html = "<p>Hi all,</p><p><at id=\"0\">Sam Ferro</at>&nbsp;can you bring the keys &amp; the log?</p>";
+    let tape = Tape(RefCell::new(vec![(
+        "/chats/box/messages",
+        json!({"value":[
+            message("m1", json!({"contentType":"html","content":html})),
+            message("m2", json!({"contentType":"text","content":"Is a <p> 5 < 6?"})),
+        ]}),
+    )]));
+    let page = Reader::new(config(Kind::Teams), &tape, NOW)
+        .read(&cursor())
+        .unwrap();
+    let words: Vec<Vec<&str>> = page
+        .events
+        .iter()
+        .map(|e| e.fields["body_text"].as_text().unwrap().lines().collect())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            vec!["Hi all,", "Sam Ferro can you bring the keys & the log?"],
+            vec!["Is a <p> 5 < 6?"],
+        ]
+    );
+}
+
+/// A chat also lists what happened in it, such as a new name, mostly with no sender. A
+/// plain request is given the kind of those as `unknownFutureValue`. Nobody wrote them.
+#[test]
+fn what_happened_in_a_teams_chat_is_passed_over_and_its_messages_are_read() {
+    let item = |id: &str, kind: &str, from: Json, words: &str| {
+        json!({"id":id,"messageType":kind,"from":from,"createdDateTime":TS,
+            "body":{"contentType":"html","content":words}})
+    };
+    let ann = || json!({"user":{"id":"ann"}});
+    let event = "<systemEventMessage/>";
+    let tape = Tape(RefCell::new(vec![(
+        "/chats/box/messages",
+        json!({"value":[
+            item("m1", "message", ann(), "<p>First</p>"),
+            item("s1", "unknownFutureValue", Json::Null, event),
+            item("s2", "systemEventMessage", Json::Null, event),
+            item("s3", "systemEventMessage", ann(), event),
+            item("m2", "message", ann(), "<p>Second</p>"),
+        ]}),
+    )]));
+    let page = Reader::new(config(Kind::Teams), &tape, NOW)
+        .read(&cursor())
+        .unwrap();
+    let words: Vec<&str> = page
+        .events
+        .iter()
+        .map(|e| e.fields["body_text"].as_text().unwrap().trim())
+        .collect();
+    assert_eq!(words, ["First", "Second"]);
+}
+
+#[test]
+fn what_a_request_prefers_is_sent_with_it() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let heard = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        let head: Vec<String> = lines
+            .map(|l| l.unwrap())
+            .take_while(|l| !l.is_empty())
+            .collect();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        head
+    });
+    sources::live::Http
+        .send(Request {
+            url,
+            prefer: Some("outlook.body-content-type=\"text\""),
+            ..Default::default()
+        })
+        .unwrap();
+    let head = heard.join().unwrap();
+    assert!(
+        head.iter()
+            .any(|l| l.eq_ignore_ascii_case("prefer: outlook.body-content-type=\"text\"")),
+        "{head:?}"
+    );
+}
+
+/// A link stored before the headers were read never gives them, so the folder is listed
+/// whole, once. Only what is new since the last read is taken from it: mail read then is
+/// held with other words, and would come in again as changed.
+#[test]
+fn an_outlook_connection_made_before_the_headers_were_read_starts_to_get_them() {
+    let folder = folder();
+    let read = |from: &Cursor| {
+        Reader::new(config(Kind::GraphMail), &folder, NOW)
+            .read(from)
+            .unwrap()
+    };
+    let from = Cursor {
+        position: format!("{FOLDER}?token=old"),
+        watermark: Time::parse("2026-01-01T01:00:00Z").unwrap(),
+        ..cursor()
+    };
+    let page = read(&from);
+    let seen: Vec<(bool, &str, Option<&str>)> = page
+        .events
+        .iter()
+        .map(|e| {
+            let field = |name| e.fields.get(name).and_then(Value::as_text);
+            (
+                e.deleted,
+                field("subject").unwrap_or_default(),
+                field("automated_by"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (true, "", None),
+            (false, "About offer", Some("List-Unsubscribe")),
+            (false, "About late", None)
+        ],
+        "the deletion, what the old link gave, and what came after the last read"
+    );
+    assert!(read(&page.next).events.is_empty());
+    let asked = folder.asked.borrow();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert_eq!((&*asked[0], &*asked[2]), ("?token=old", "?token=new"));
 }
 
 // ---------------------------------------------------------------------------

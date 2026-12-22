@@ -10,7 +10,7 @@
 mod situation_support;
 mod support;
 
-use advisor::runs::{Runner, Runs};
+use advisor::runs::{Runner, Runs, Shown};
 use advisor::situations::{Advisor, Error, Fc, Record, State, Verdict, gate};
 use kernel::engine::World;
 use kernel::nouns::{EntityId, Span, Time};
@@ -306,10 +306,23 @@ fn taking_a_candidate_commits_that_candidates_forecasts_only_and_the_others_go_v
 // ---------------------------------------------------------------------------
 // 4. A pick appears only under the existing gate.
 
+/// A scored record that earns a pick, when the lead is clear.
+fn earned() -> Record {
+    Record {
+        setup: "set-up".into(),
+        scored: 30,
+        compared: 30,
+        beats_baselines: true,
+    }
+}
+
 #[test]
 fn a_pick_among_candidates_appears_only_under_the_existing_gate() {
     let db = fresh("candidates-gate");
     let world = world();
+    // The fortnight's three asks are too few for a clear lead: 19 of 20 and 5 of 30 are not.
+    asked(&db, "maya", 18, 17);
+    asked(&db, "tomas", 29, 5);
     let advisor = advisor(&db, &world, Runs { first: 40, max: 40 });
     let s = described(&advisor, &["maya", "tomas"]);
     let runner = Runner::new(&db, &world).unwrap();
@@ -325,15 +338,76 @@ fn a_pick_among_candidates_appears_only_under_the_existing_gate() {
     assert_eq!(verdict.pick(), None);
 
     // The same gate, given a record that earns a pick, names a candidate you can take.
-    let earned = Record {
-        setup: "set-up".into(),
-        scored: 30,
-        compared: 30,
-        beats_baselines: true,
-    };
-    let picked = gate::verdict(&shown, &earned, None);
+    let picked = gate::verdict(&shown, &earned(), None);
     assert_eq!(picked.pick().map(|c| c.as_str()), Some(MAYA), "{picked:?}");
     advisor.take(&s.id, MAYA, later(1)).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 5. Each candidate's rate is counted from a few asks. However many runs are played at
+//    it, a gap that so few asks could undo is no clear lead and earns no pick.
+
+/// Ask `who` this often, three days apart so that no reply falls in two windows, all of
+/// them read long ago. They answer the first `replied` an hour later.
+fn asked(db: &store::Db, who: &str, asks: u32, replied: u32) {
+    for n in 0..asks {
+        let at = later(-72 * (10 + i64::from(n)));
+        let id = format!("asked-{who}-{n}");
+        record(db, &id, "people/message", at, &[who], &[]);
+        if n < replied {
+            let (id, at) = (format!("answered-{who}-{n}"), at.plus(Span(3_600)));
+            record(db, &id, "people/replied", at, &[who], &[]);
+        }
+    }
+}
+
+/// Candidates with these records, as who, asks and replies, compared: what is shown, and
+/// the verdict given a scored record that earns a pick.
+fn compared(name: &str, records: &[(&str, u32, u32)]) -> (Shown, Verdict) {
+    let db = fresh(name);
+    let who: Vec<&str> = records.iter().map(|r| r.0).collect();
+    let world = world_with(&who);
+    for (who, asks, replied) in records {
+        asked(&db, who, *asks, *replied);
+    }
+    let advisor = advisor(&db, &world, Runs::default());
+    let s = described(&advisor, &who);
+    for (c, (who, asks, replied)) in s.choices.iter().zip(records) {
+        let own = c.candidate.as_ref().unwrap();
+        assert_eq!((own.asks, own.replied), (*asks, *replied), "{who}");
+    }
+    let runner = Runner::new(&db, &world).unwrap();
+    let shown = runner.shown(s.job.as_ref().unwrap(), raised()).unwrap();
+    let verdict = gate::verdict(&shown, &earned(), None);
+    (shown, verdict)
+}
+
+#[test]
+fn a_gap_a_few_asks_could_undo_is_no_clear_lead_and_a_wide_one_is() {
+    // One more missed reply makes these level: 18 of 20 and 27 of 30 are both 90%.
+    let (shown, verdict) = compared("candidates-close", &[("priya", 20, 19), ("omar", 30, 27)]);
+    let said = &shown.words[0];
+    assert!(said.contains("No clear order"), "{said}\n{verdict:?}");
+    assert_eq!(verdict.pick(), None, "{said}\n{verdict:?}");
+
+    let (shown, verdict) = compared("candidates-wide", &[("priya", 20, 19), ("omar", 30, 5)]);
+    let said = &shown.words[0];
+    assert!(said.contains("Clear lead"), "{said}\n{verdict:?}");
+    assert_eq!(verdict.pick().map(|c| c.as_str()), Some(PRIYA), "{said}");
+}
+
+/// Lena was asked once. One missed reply does not show that Lena answers less often.
+#[test]
+fn a_lead_is_clear_only_over_every_other_candidate() {
+    let records = [("priya", 20, 19), ("omar", 30, 5), ("lena", 1, 0)];
+    let (shown, verdict) = compared("candidates-one-ask", &records);
+    let said = &shown.words[0];
+    assert!(said.contains("No clear order"), "{said}\n{verdict:?}");
+    assert!(said.contains("person_ask_them@lena"), "{said}");
+    assert_eq!(shown.runs.per_choice, 40, "more runs cannot settle it");
+    let pair = shown.order.as_ref().unwrap();
+    assert!(pair.high <= 1.0, "a gap between two shares: {pair:?}");
+    assert_eq!(verdict.pick(), None, "{said}\n{verdict:?}");
 }
 
 // ---------------------------------------------------------------------------

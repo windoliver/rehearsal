@@ -904,6 +904,7 @@ impl<'a> Advisor<'a> {
                 Some(runs::Candidate {
                     subject: c.subject.clone(),
                     rate: f64::from(c.replied) / f64::from(c.asks.max(1)),
+                    asks: Some(c.asks),
                     question: own,
                 })
             })

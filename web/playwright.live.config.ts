@@ -7,6 +7,9 @@ import { join } from "node:path";
 // server these tests start keeps it as a file in a scratch folder instead, so no test
 // touches this computer's keychain.
 process.env.REHEARSAL_KEYCHAIN ??= mkdtempSync(join(tmpdir(), "rehearsal-keychain-"));
+// Nor does a test ask this computer's Claude Code who is signed in, or start it.
+process.env.REHEARSAL_CLAUDE ??= join(import.meta.dirname, "../crates/server/tests/fixtures/fake-claude");
+process.env.REHEARSAL_CLAUDE_OTHER ??= join(process.env.REHEARSAL_KEYCHAIN, "no-other-claude");
 
 // The screens served by the app's own server (package 2.4), on real data: each test
 // starts the example server `live_screens` (crates/server/examples) on a fresh data

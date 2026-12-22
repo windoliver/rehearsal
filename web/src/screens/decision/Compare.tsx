@@ -21,6 +21,7 @@ import {
   sentence,
   said,
   rationale,
+  leadWord,
   simulationNote,
   pathSummary,
   fidelityReason,
@@ -128,7 +129,7 @@ export type Comparison = Base & {
   shown?: {
     choices: Result[];
     lead: { question: string; outcome: string };
-    order?: { leader: string; runner_up: string; pairs: number; estimate: number; low: number; high: number; identical: boolean };
+    order?: { leader: string; runner_up: string; pairs: number; estimate: number; low: number; high: number; identical: boolean; rates?: boolean };
     anchor?: Anchor;
     unread: string[];
   };
@@ -661,7 +662,7 @@ export function LiveCompare({ id }: { id: string }) {
                     {pair
                       ? pair.identical
                         ? " · Same score in all " + pair.pairs + " paired runs"
-                        : " · " + (pair.low > 0 ? "Clear lead" : "Too close to call") + " after " + pair.pairs + " paired runs"
+                        : " · " + leadWord(pair) + " after " + pair.pairs + " paired runs"
                       : p.runs.stopped_early && !v.withheld && " · precision target reached"}
                   </span>
                 )
@@ -726,9 +727,11 @@ export function LiveCompare({ id }: { id: string }) {
                     </p>
                     {pair && (
                       <p>
-                        The total counts all choices and checks of changed assumptions. Each pair compares the two leading choices
-                        under the same conditions. A new simulation can produce different estimates. At each check, the 99% interval
-                        for their weighted score difference must stay above zero to call a lead.{" "}
+                        The total counts all choices and checks of changed assumptions. Each pair compares the leading choice
+                        with another under the same conditions. A new simulation can produce different estimates. At each
+                        check, the 99% interval for their weighted score difference must stay above zero to call a lead.{" "}
+                        {pair.rates &&
+                          "It also allows for how many asks each reply rate rests on, and the lead must hold against each of the others compared. "}
                         <b>{sentence(name(pair.leader))}</b> vs. <b>{sentence(name(pair.runner_up))}</b>
                         {pair.identical
                           ? " scored alike in every pair. There’s no evidence of a lead here."

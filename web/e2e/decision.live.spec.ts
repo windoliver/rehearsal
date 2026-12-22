@@ -1,7 +1,8 @@
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 import { test as base, expect as check, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -71,7 +72,7 @@ test("a project without a common outcome can be reviewed without waiting for a n
     await page.close();
     cli(["down"]);
     // The server can still be closing its database when down returns.
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });
 const replyTiming = /how long until they reply/i;
@@ -935,6 +936,6 @@ test("an accepted move becomes a choice only after installing the Methods draft"
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });

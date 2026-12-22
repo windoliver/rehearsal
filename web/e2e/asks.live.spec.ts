@@ -1,9 +1,10 @@
 // #188. The CLI and an already open Today share one server and its real event stream.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 test("one pass brings a burst of handed-in asks to items and Today within five seconds", async ({ page }) => {
   const data = mkdtempSync(join(tmpdir(), "rehearsal-asks-"));
@@ -64,6 +65,6 @@ test("one pass brings a burst of handed-in asks to items and Today within five s
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });

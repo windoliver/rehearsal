@@ -5,12 +5,13 @@
 // test moves. The browser gets in by the link `rehearsal up` prints.
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { removeFolder } from "./folder";
 import { walkTo } from "./walk";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -36,7 +37,7 @@ const test = base.extend<{ live: Live; guard: void; way: Way }>({
     // Our own child, by its process id.
     child.kill("SIGTERM");
     await exited;
-    rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   },
   baseURL: async ({ live }, use) => use(live.url),
   // A second way in to the server that the test can cut, for the tests that ask for it.
@@ -96,7 +97,7 @@ const production = test.extend({
       await use({ url, data, token: new URL(url).searchParams.get("token")! });
     } finally {
       cli("down");
-      rmSync(data, { recursive: true, force: true });
+      removeFolder(data);
     }
   },
 });

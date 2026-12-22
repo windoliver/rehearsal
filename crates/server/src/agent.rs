@@ -44,7 +44,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -79,6 +79,9 @@ const CLAUDE_AI_LOAD: Duration = Duration::from_secs(3);
 const CLAUDE_AI_FIRST_LOAD: Duration = Duration::from_secs(12);
 /// How long a sign-in may take before it is no longer waited for.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(600);
+/// How long `claude auth status` may take. It answers in under a second, and a scheduled
+/// hand-off waits for it.
+const STATUS_WAIT: Duration = Duration::from_secs(20);
 /// How often the server asks again while connectors are still loading.
 const ASK_AGAIN: Duration = Duration::from_millis(400);
 /// A service that sends messages or events, found by a word in its connectors' names:
@@ -205,9 +208,9 @@ enum Sent {
 
 /// What `claude auth status` says of one account.
 #[derive(Default)]
-struct Auth {
+pub(crate) struct Auth {
     /// None when Claude Code did not say.
-    signed_in: Option<bool>,
+    pub(crate) signed_in: Option<bool>,
     /// Its email, organization and plan, for a claude.ai account whose name is the sign-in's.
     account: Option<Value>,
     /// Claude Code keeps the name of the account last seen apart from the sign-in it uses,
@@ -215,7 +218,7 @@ struct Auth {
     /// differ: the name it gives, and the sign-in's plan.
     unclear: Option<Value>,
     /// Which sign-in this is: its organization, and its email when that is known.
-    id: Option<String>,
+    pub(crate) id: Option<String>,
 }
 
 /// Whether both are the same sign-in, by name, or by organization when a name is not known.
@@ -329,6 +332,11 @@ fn lock(h: &Handle) -> MutexGuard<'_, Session> {
     h.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the panel uses the other account.
+pub(crate) fn uses_other(s: &Shared) -> bool {
+    lock(&session(s)).other
+}
+
 fn folder(root: &Path) -> PathBuf {
     root.join("agent")
 }
@@ -372,7 +380,7 @@ fn other_folder() -> Option<PathBuf> {
 /// Claude Code on one of the two accounts, with the sign-in in its settings folder: not a
 /// key from the environment. What the environment sets for Claude Code, such as a sign-in or
 /// a company's gateway, is for yours: the other account gets none of it.
-fn on_account(claude: &Path, other: bool) -> Result<Command, String> {
+pub(crate) fn on_account(claude: &Path, other: bool) -> Result<Command, String> {
     let mut cmd = Command::new(claude);
     cmd.env_remove("ANTHROPIC_API_KEY");
     if other {
@@ -419,7 +427,7 @@ fn valid(id: &str) -> bool {
 
 /// The `claude` to start: `REHEARSAL_CLAUDE`, else `claude` on the `PATH` or where its
 /// installer puts it.
-fn program() -> Option<PathBuf> {
+pub(crate) fn program() -> Option<PathBuf> {
     if let Some(given) = std::env::var_os("REHEARSAL_CLAUDE") {
         let given = PathBuf::from(given);
         return given.is_file().then_some(given);
@@ -657,21 +665,41 @@ fn settle(v: &mut Session) {
     }
 }
 
+/// What a command that prints little and ends at once printed, or nothing if it is not done
+/// after [`STATUS_WAIT`].
+fn printed(cmd: &mut Command) -> Option<Vec<u8>> {
+    let mut child = cmd.stdout(Stdio::piped()).spawn().ok()?;
+    let began = Instant::now();
+    while matches!(child.try_wait(), Ok(None)) {
+        if began.elapsed() >= STATUS_WAIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut said = Vec::new();
+    child.stdout.take()?.read_to_end(&mut said).ok()?;
+    Some(said)
+}
+
 /// Ask Claude Code who is signed in on one account: `claude auth status` answers at once
 /// and calls no model.
-fn auth(root: &Path, other: bool) -> Auth {
+pub(crate) fn auth(root: &Path, other: bool) -> Auth {
+    // The folder it runs in: a hand-off can ask before the panel was ever used.
+    let _ = fs::create_dir_all(folder(root));
     let said = program()
         .and_then(|claude| on_account(&claude, other).ok())
         .and_then(|mut cmd| {
-            cmd.args(["auth", "status"])
-                .current_dir(folder(root))
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-                .ok()
+            printed(
+                cmd.args(["auth", "status"])
+                    .current_dir(folder(root))
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null()),
+            )
         });
     let status: Value = said
-        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .and_then(|out| serde_json::from_slice(&out).ok())
         .unwrap_or_default();
     let text = |k: &str| {
         status[k]
@@ -707,7 +735,7 @@ fn read_accounts(s: &Shared, me: &Handle, run: u64, other: bool) {
     let (s, me) = (s.clone(), me.clone());
     std::thread::spawn(move || {
         let used = auth(s.root(), other);
-        let there = other || other_folder().is_some_and(|d| d.is_dir());
+        let there = other || other_made();
         let beside = there
             .then(|| auth(s.root(), !other))
             .filter(|b| !same(b, &used))
@@ -722,6 +750,27 @@ fn read_accounts(s: &Shared, me: &Handle, run: u64, other: bool) {
         v.beside = beside;
         publish(&s, &mut v, true);
     });
+}
+
+/// Whether the other account's folder was ever made, so someone may be signed in there.
+pub(crate) fn other_made() -> bool {
+    other_folder().is_some_and(|d| d.is_dir())
+}
+
+/// What the page calls one account: its email and organization, or which of the two it is
+/// when Claude Code does not say.
+pub(crate) fn called(other: bool, to: &Auth) -> String {
+    to.account.as_ref().map_or_else(
+        || {
+            if other {
+                "the other Claude account"
+            } else {
+                "your usual Claude Code account"
+            }
+            .into()
+        },
+        named,
+    )
 }
 
 /// An account's email and organization. One person's organization is named after the email
@@ -751,17 +800,7 @@ fn change(s: &Shared, v: &mut Session, me: &Handle, other: bool, to: Auth) -> Re
         v.reading.clear();
         v.beside = None;
         if !v.items.is_empty() {
-            let who = to.account.as_ref().map_or_else(
-                || {
-                    if other {
-                        "the other Claude account"
-                    } else {
-                        "your usual Claude Code account"
-                    }
-                    .into()
-                },
-                named,
-            );
+            let who = called(other, &to);
             push(
                 v,
                 "note",

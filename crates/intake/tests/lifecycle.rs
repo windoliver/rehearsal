@@ -5,8 +5,11 @@ use kernel::engine::{Forms, Frame, simulate_run};
 use kernel::ledger::SetupKey;
 use kernel::nouns::{Change, Choice, Event, Time, Value};
 use kernel::schema::Schema;
+use privacy::erase::{Subject, erase};
 use serde_json::json;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use store::Db;
 
 fn open(db: &Db) -> Intake<'_> {
@@ -478,4 +481,55 @@ fn a_reply_releases_a_held_address_and_invalidates_the_old_team_choice() {
     assert!(i.confirm(&held.id).is_err());
     i.confirm(&person.id).unwrap();
     assert_eq!(i.profiles["rae-example-org"].sources, ["chat", "mail"]);
+}
+
+/// A page or a scheduled job may open the cards at any moment of an erasure, and each
+/// opening stores what it finds in `kinds/`. One that read the person's file after their
+/// rows were erased, and before the file was gone, brought them back (seen in issue 334).
+#[test]
+fn a_person_forgotten_while_the_cards_are_opened_stays_forgotten() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    let kinds = dir.path().join("kinds");
+    fs::write(
+        kinds.join("contact.yaml"),
+        "kind: contact\nabout: Someone you write to, such as Rae\nkeys: [email]\n",
+    )
+    .unwrap();
+    let people = ["ana", "ben", "cy", "dee", "eli", "fay"];
+    for id in people {
+        fs::write(
+            kinds.join(format!("{id}.yaml")),
+            format!(
+                "name: {id}\nentity: {{id: {id}, kind: yours/contact, \
+                 keys: {{email: {id}@example.org}}, stated: {{}}}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    assert_eq!(open(&db).profiles.len(), people.len());
+    // An erasure rewrites each snapshot, so these make it last while the cards are opened.
+    for at in 1..=3 {
+        db.snapshot(Time(at)).unwrap();
+    }
+    for id in people {
+        let done = AtomicBool::new(false);
+        let (erased, opened) = thread::scope(|on| {
+            let page = on.spawn(|| {
+                let mut opened = 0;
+                while !done.load(Ordering::SeqCst) {
+                    open(&db);
+                    opened += 1;
+                }
+                opened
+            });
+            let erased = erase(&db, &Subject::Person(vec![id.into()]), Time(100));
+            done.store(true, Ordering::SeqCst);
+            (erased.unwrap(), page.join().unwrap())
+        });
+        assert!(opened > 0, "the cards were opened beside the erasure");
+        assert_eq!(erased.files, [format!("kinds/{id}.yaml")]);
+        assert!(erased.left.is_empty(), "{id}: {:?}", erased.left);
+        assert!(!open(&db).profiles.contains_key(id), "{id} is back");
+    }
 }

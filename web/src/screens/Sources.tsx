@@ -560,7 +560,7 @@ export function Sources({ which }: { which: string }) {
         <Panel id="sources.automated" title="Automated senders" panel={p((v) => v.panels.automated)}
           heading={(d) => ({ note: d.rows.length > 0 ? d.summary : undefined })}
           isEmpty={(d) => !live && d.rows.length === 0}
-          empty="No record is marked automated. Mail with an Auto-Submitted, List-Id or Precedence: bulk header, a no-reply or bot sender, or a bot's chat message is marked as it arrives.">
+          empty="No record is marked automated. Mail with an Auto-Submitted, List-Id, List-Unsubscribe or Precedence: bulk header, a no-reply or bot sender, or a bot's chat message is marked as it arrives.">
           {(d) => <Automated d={d} live={live} busy={busy} run={run} />}
         </Panel>
         <div className={over ? "drop over" : "drop"} data-drop={live ? "" : undefined} {...drop}>

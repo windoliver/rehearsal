@@ -301,6 +301,87 @@ fn adding_a_person_reads_the_asks_already_stored_from_them() {
     running.stop();
 }
 
+/// Issue #330: a shop's offers say how to unsubscribe and a building office writes to all
+/// its residents. World offers the office and not the shop, until you say the shop is a
+/// person, and Today lists what the office asks of you and not its notice.
+#[test]
+fn issue_330_an_offer_is_no_persons_mail_and_a_notice_is_nothing_you_owe() {
+    let root = people("asks-offers");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::ingest_routes::routes::<Unwired>(),
+        server::screens::routes::<Unwired>(),
+        server::situations::routes::<Unwired>(),
+        server::commitments_routes::routes(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+        server::intake_routes::routes(server::context_items::ContextItems::Absent),
+    ]));
+    let file = running.info();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = send_json(file, "POST", path, &body);
+        assert_eq!(code, 200, "{body} → {reply}");
+        reply
+    };
+    let mailbox = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mail/offers.mbox");
+    let added = post(
+        "/add",
+        json!({"path": mailbox, "format": "mbox", "source": "mail", "me": [YOU], "account": YOU}),
+    );
+    assert_eq!(added["counts"]["added"], 6, "{added}");
+
+    // Sources names the header each offer was marked for.
+    let shop = "offers@lantern-shop.test";
+    let automated = || read(file, "/view/sources")["panels"]["automated"]["data"]["rows"].clone();
+    assert_eq!(
+        automated(),
+        json!([{"sender": shop, "records": "3", "readsAs": "automated", "yours": false,
+                "why": "List-Unsubscribe-Post · List-Unsubscribe"}])
+    );
+
+    // World offers the office, whose mail carries neither header.
+    let offered = || -> Vec<(String, Value)> {
+        let drafts = post("/intake", json!({"action":"list"}));
+        let drafts = drafts.as_array().unwrap().iter();
+        drafts
+            .map(|d| {
+                (
+                    d["input"]["from"].as_str().unwrap().to_owned(),
+                    d["id"].clone(),
+                )
+            })
+            .collect()
+    };
+    let office = offered();
+    assert_eq!(office.len(), 1, "{office:?}");
+    assert_eq!(office[0].0, "office@maple-court.test");
+
+    // Added as a person, the office asks one thing of you, and its notice nothing.
+    post("/intake", json!({"action":"confirm","id":office[0].1}));
+    let asks = || -> Vec<String> {
+        let today = read(file, "/view/today");
+        let items = today["items"]["you_owe"].as_array().unwrap().iter();
+        let mut asks: Vec<String> = items
+            .map(|i| i["sentence"].as_str().unwrap().to_owned())
+            .collect();
+        asks.sort();
+        asks
+    };
+    let yours = [
+        "Could you bring the yard keys on Friday?",
+        "Could you collect it from the office?",
+    ];
+    tick(&root, t("2026-11-30T12:00:00Z"));
+    assert_eq!(asks(), yours);
+
+    // Your word on the shop stands over its headers.
+    post("/senders", json!({"sender": shop, "as": "person"}));
+    assert_eq!(automated()[0]["readsAs"], "person");
+    let people: Vec<String> = offered().into_iter().map(|(from, _)| from).collect();
+    assert_eq!(people, [shop]);
+    running.stop();
+}
+
 #[test]
 fn sentences_2_and_5_a_replayed_mailbox_owes_the_ask_at_once_and_raises_both_triggers() {
     let root = people("asks-mailbox");

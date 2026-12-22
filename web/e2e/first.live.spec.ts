@@ -8,10 +8,11 @@ import { test as base, expect, type Locator, type Page } from "@playwright/test"
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdtempSync, readFileSync, renameSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 import { agentRequest, checkAgentLinks } from "./agentLinks";
 import { searchFor } from "./walk";
@@ -40,7 +41,7 @@ const test = base.extend<{ up: Up; seen: Seen }>({
       await use({ link, origin: new URL(link).origin, data });
     } finally {
       await rehearsal("down").catch(() => undefined);
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+      removeFolder(dir);
     }
   },
   baseURL: async ({ up }, use) => use(up.origin),
@@ -273,7 +274,7 @@ async function withLauncher(page: Page, mode: "personal" | "demo" | "map" | "cal
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) await run(BINARY, ["--data", join(dir, entry.name), "down"]);
     }
-    rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 }
 
@@ -699,7 +700,7 @@ test("configure a work source, inspect its scope and keep sensitive hand-off off
   await page.getByLabel("Source type").selectOption("handoff");
   await page.getByRole("button", { name: "Add a source" }).click();
   await page.getByLabel("Source name").fill("office");
-  await page.getByLabel("Account").fill("me@example.test");
+  await page.getByLabel("Account", { exact: true }).fill("me@example.test");
   await page.getByLabel("Read access").selectOption("person");
   await page.getByLabel("Allowed person").fill("ann@example.test");
   await page.getByLabel("Sensitive").check();
@@ -1293,7 +1294,7 @@ test("agent snapshots stay in scope and a new message appears on Today without a
       expect(seen.failed).toEqual([]);
     } finally {
       await run(BINARY,[...cli,"stop"]);
-      rmSync(dir,{recursive:true,force:true});
+      removeFolder(dir);
     }
   });
 });
@@ -1587,7 +1588,11 @@ test("the draft and its plan use the completed comparison's reply timing", async
     const share = await table.locator("tbody tr").first().locator("td").nth(1).locator(".cell b").innerText();
     const median = await table.locator("tr").filter({hasText:/how long until they reply/i}).locator("td").nth(1).locator("b").innerText();
     expect(median).toMatch(/^(\d+ minutes?|about \d+ (hours|days))$/);
+    // Opened from a choice, the page asks once for a first draft, and Practise draft is off
+    // until the answer. A press that lands in between does nothing.
+    const opened = page.waitForResponse("**/rehearse/draft");
     await page.getByRole("link",{name:"Rehearse",exact:true}).click();
+    await opened;
     await page.getByLabel("Your draft").fill("Can you review this by Friday?");
     await page.getByRole("button",{name:"Practise draft"}).click();
     const timing = page.locator(".reply-timing summary");

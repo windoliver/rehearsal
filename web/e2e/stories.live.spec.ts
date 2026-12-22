@@ -1,9 +1,10 @@
 // Recreate the tour's policy and packing stories in an isolated checkout demo.
 // TOUR_SHOTS=1 additionally saves the displays that the offline guide references.
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { walkTo } from "./walk";
@@ -147,6 +148,6 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.isDirectory() && e.name.startsWith("rehearsal-demo.")) execFileSync(binary, ["--data", join(dir, e.name), "down"]);
     }
-    rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 });

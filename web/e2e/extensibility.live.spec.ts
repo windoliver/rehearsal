@@ -1,8 +1,9 @@
 // The real field demo. Only the fixed, invented example authorizes automatic import.
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 import { expect, test, type Locator } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -44,7 +45,7 @@ test("a local station pack can run a previewed world while the field guide remai
     for (const statement of statements) expect(statement.state).toBe("draft");
   } finally {
     await cli("down");
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -169,6 +170,6 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) await run(bin, ["--data", join(dir, entry.name), "down"]);
     }
-    rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 });
