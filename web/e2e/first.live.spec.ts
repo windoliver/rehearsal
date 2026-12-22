@@ -227,13 +227,18 @@ test("add a person by keyboard, review the draft and describe the first decision
   expect(seen.failed).toEqual([]);
 });
 
-/** An example's mail, dated as `start` dates it: from Monday of last week (#235). */
-function recent(file: string) {
+/** A day of the examples' week, whose Monday is 7 December 2026, moved to last week as
+ * `start` moves it (#235). */
+function lastWeek(day: string) {
   const back = ((new Date().getUTCDay() + 6) % 7) + 7;
-  const day = (ago: number) => new Date(Date.now() - ago * 86400_000).toISOString().slice(0, 10);
+  const since = Date.parse(day) - Date.parse("2026-12-07");
+  return new Date(Date.now() - back * 86400_000 + since).toISOString().slice(0, 10);
+}
+
+/** An example's mail, dated as `start` dates it. */
+function recent(file: string) {
   return readFileSync(join(ROOT, "integrations/examples", file), "utf8")
-    .replaceAll("2026-12-07", day(back))
-    .replaceAll("2026-12-08", day(back - 1));
+    .replaceAll(/2026-12-0[78]/g, (day) => lastWeek(day));
 }
 
 async function withLauncher(page: Page, mode: "personal" | "demo" | "map" | "calibration" | "updates" | "field" | "case", check: (personal: string) => Promise<void>) {
@@ -365,7 +370,7 @@ test("Today cites the message behind the demo's unanswered ask", async ({ page }
     // two-day reply window so the actual unanswered-ask trigger can fire.
     const cli = ["--data", folder];
     execFileSync(BINARY, [...cli, "ingest", "--stdin"], {
-      input: JSON.stringify({ source: "demo-mail", records: [], cursor: { position: "end", watermark: "2026-12-10T00:00:00Z" } }),
+      input: JSON.stringify({ source: "demo-mail", records: [], cursor: { position: "end", watermark: lastWeek("2026-12-10") + "T00:00:00Z" } }),
     });
     await run(BINARY, [...cli, "recommend", "--wait", "0"]);
     await page.reload();
@@ -1315,7 +1320,7 @@ test("For you separates my sent activity from incoming evidence and remembers my
     await expect(me).toContainText("No choices recorded");
     await page.reload();
     await expect(focus).toHaveValue("review");
-    const snapshot = JSON.parse(readFileSync(join(ROOT,"integrations/examples/cedar-rescheduled.json"),"utf8"));
+    const snapshot = JSON.parse(recent("cedar-rescheduled.json"));
     const sent = {...snapshot.records[0],native_id:"own-follow-up",source_ts:new Date(Date.now()-60000).toISOString().slice(0,19)+"Z",body_text:"Would the map by itself be enough?"};
     const add = async (record:typeof sent)=>{
       const result = await page.request.post(new URL("/ingest",page.url()).href, {data:{...snapshot,records:[record]}});
@@ -1977,7 +1982,8 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     const map = page.getByRole("region",{name:"Knowledge map"});
     const detail = map.getByRole("region",{name:"Selected context"});
     await expect(detail).toContainText("Last record", {timeout:15000});
-    await expect(detail.locator(".km-state")).toContainText(/Last record [78] Dec/);
+    const last = new Date(JSON.parse(recent("cedar-review.json")).records[1].source_ts);
+    await expect(detail.locator(".km-state")).toContainText("Last record " + last.getDate() + " " + last.toLocaleDateString("en", {month:"short"}));
     await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
     await expect(map.getByRole("button",{name:/Reviews.*Cedar/}).last()).toHaveAccessibleDescription(/assumption/i);
     await detail.getByText("2 more model parts").click();
