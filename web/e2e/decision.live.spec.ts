@@ -287,6 +287,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page.locator("[data-grounded]")).toContainText("Ann · mail");
   await expect(page.locator("[data-grounded]")).not.toContainText("ann-1");
   await expect(page.locator("main")).toContainText("The later date works.");
+  await expect(page.locator("main")).toContainText("Ann · simulated");
   const scene = page.locator('[data-panel="runs.run"] .story-scene');
   await page.getByLabel("Through step").selectOption("2");
   await button(page, "Replay run").click({ timeout: 4000 });
@@ -351,11 +352,17 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await judge.getByRole("button", { name: /^5/ }).click();
   await expect(judge).toContainText("No replies need a review");
   await expect(judge).toContainText("Review a reply");
+  // Issue 329: a simulated line, and why a run is held back, use the name on the card.
+  expect(await change("names")).toBe(0);
+  for (const url of [run.href, fork]) {
+    await page.goto(url);
+    await expect(page.locator("main")).toContainText("Ann Okafor · simulated");
+  }
   // Ann still passes, but a second speaker in the job does not.
   expect(await change("second speaker")).toBe(0);
   for (const url of [run.href, fork]) {
     await page.goto(url);
-    await expect(page.locator("main")).toContainText("dee");
+    await expect(page.locator("main")).toContainText("Dee Marsh · ");
     await expect(page.locator("main")).not.toContainText("The later date works.");
   }
   const [, , situation, , seed] = run.pathname.split("/");

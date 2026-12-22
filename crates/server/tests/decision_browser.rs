@@ -242,6 +242,16 @@ fn decision_server() {
                 })
                 .unwrap();
             }
+            // Two of the people get a name on their card that is not their identifier (issue 329).
+            "names" => {
+                for (id, name) in [("ann", "Ann Okafor"), ("dee", "Dee Marsh")] {
+                    let mut e =
+                        rehearse_support::world().entities[&fidelity_support::e(id)].clone();
+                    e.stated
+                        .insert("name".into(), kernel::nouns::Value::Text(name.into()));
+                    db.put_entity(&e, clock.now()).unwrap();
+                }
+            }
             "restart" => {
                 running.stop();
                 running = start();

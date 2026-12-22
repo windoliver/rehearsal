@@ -58,7 +58,7 @@ async fn gated<V: Wire + 'static>(s: Shared, job: String, run: Option<(String, u
             );
             return Ok(json!({"link":link}));
         }
-        if let Some(why) = crate::decision::runs::withheld::<V>(&s, &plan, &job)? {
+        if let Some(why) = crate::decision::runs::withheld::<V>(&s, &world, &plan, &job)? {
             let mut withheld = progress;
             withheld["withheld"] = json!(why);
             return Ok(withheld);

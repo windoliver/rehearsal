@@ -65,7 +65,7 @@ fn shown<V: Wire>(s: &Shared, id: &str, door: bool) -> Result<serde_json::Value>
     };
     let runner = Runner::new(db, &w)?;
     let plan = runner.plan(job)?;
-    if let Some(why) = crate::decision::runs::withheld::<V>(s, &plan, job)? {
+    if let Some(why) = crate::decision::runs::withheld::<V>(s, &w, &plan, job)? {
         return Ok(json!({"withheld": why}));
     }
     match runner.rounds(job) {

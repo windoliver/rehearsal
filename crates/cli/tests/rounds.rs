@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use kernel::api::{Cursor, LogId, Row, Store};
-use kernel::nouns::{SourceId, Time};
+use kernel::nouns::{EntityId, SourceId, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
 use schedule::Clock;
@@ -390,6 +390,16 @@ fn spoke(root: &Path, job: &str, who: &str) {
     assert_eq!(changed, 1);
 }
 
+/// Put `name` on the card of `who`.
+fn named(root: &Path, who: &str, name: &str) {
+    let db = Db::open(root).unwrap();
+    let mut world = server::wire::world(&db).unwrap();
+    let mut entity = world.entities.remove(&EntityId::new(who)).unwrap();
+    let name = kernel::nouns::Value::Text(name.into());
+    entity.stated.insert("name".into(), name);
+    db.put_entity(&entity, t("2026-03-01T00:00:00Z")).unwrap();
+}
+
 /// Where what is known about a person may only reach a local model, and a person in the
 /// runs spoke through one, the terminal and the agent get the decision's address and
 /// nothing else, not even why the screen holds the rounds back. With no source kept here,
@@ -411,11 +421,23 @@ fn where_a_person_spoke_through_a_local_model_only_the_address_leaves() {
     assert_eq!(same_three(&root, &file, &id), shown);
 
     spoke(&root, &job, "maya");
+    named(&root, "maya", "Maya Haddad");
     let held = screen(&file, &id);
     let why = held["withheld"]
         .as_str()
         .unwrap_or_else(|| panic!("{held}"));
-    assert!(why.contains("maya"), "the screen says why: {held}");
+    assert!(
+        why.starts_with("Maya Haddad · "),
+        "the screen says why, with the name on her card (issue 329): {held}"
+    );
+    // The list of what is missing leaves this machine with no such check, so it has only
+    // her identifier.
+    let list = ask(&file, "GET", &format!("/missing/{id}"), Value::Null);
+    let waiting = &list["decisions"][0]["waiting"];
+    assert!(
+        waiting.as_str().is_some_and(|w| w.starts_with("maya · ")),
+        "{list}"
+    );
     let address = format!("http://127.0.0.1:{}/s/{id}", file.port);
     let door = same_three(&root, &file, &id);
     assert_eq!(door, json!({"local_only": true, "link": address}));

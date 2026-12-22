@@ -23,7 +23,12 @@ pub(crate) fn speakers(s: &Shared, job: &str) -> Result<BTreeSet<EntityId>> {
 /// A voice run is safe only if every speaker passed before the frame was
 /// frozen under the still-current activation. A later pass cannot unlock it.
 /// Rule-only runs (e.g. reply timing) have no personal speech to release.
-pub(crate) fn withheld<V: Wire>(s: &Shared, plan: &Plan, job: &str) -> Result<Option<String>> {
+/// Gives the person whose replies hold it back, and why.
+pub(super) fn closed<V: Wire>(
+    s: &Shared,
+    plan: &Plan,
+    job: &str,
+) -> Result<Option<(EntityId, String)>> {
     let mut people = speakers(s, job)?;
     if people.is_empty()
         && !plan
@@ -39,7 +44,7 @@ pub(crate) fn withheld<V: Wire>(s: &Shared, plan: &Plan, job: &str) -> Result<Op
     for p in people {
         let gate = fidelity.decide(&p, setup.as_ref(), s.now())?;
         if !gate.open {
-            return Ok(Some(format!("{p} · {}", gate.why())));
+            return Ok(Some((p, gate.why())));
         }
         if setup.is_none()
             || gate
@@ -47,12 +52,27 @@ pub(crate) fn withheld<V: Wire>(s: &Shared, plan: &Plan, job: &str) -> Result<Op
                 .result
                 .is_none_or(|r| r.at >= plan.frame.recorded_at)
         {
-            return Ok(Some(format!(
-                "{p} · this run predates a verified current pass"
+            return Ok(Some((
+                p,
+                "this run predates a verified current pass".into(),
             )));
         }
     }
     Ok(None)
+}
+
+/// Why a run may not be shown, if so, with the name on the person's card (issue 329).
+pub(crate) fn withheld<V: Wire>(
+    s: &Shared,
+    w: &World,
+    plan: &Plan,
+    job: &str,
+) -> Result<Option<String>> {
+    let Some((person, why)) = closed::<V>(s, plan, job)? else {
+        return Ok(None);
+    };
+    let name = situations::display_name(s.db(), w, &person)?;
+    Ok(Some(format!("{name} · {why}")))
 }
 
 pub(super) fn weakest<V: Wire>(s: &Shared, plan: &Plan, job: &str, world: &World) -> Result<Value> {
@@ -241,7 +261,7 @@ pub(crate) fn simulation<V: Wire>(
         "canRehearse":is_person(&w,who),
         "about":drafted.map(|c| &c.about),
         "text":sit.text,"partial":shown.partial,"failed":choice.failed,"asked":choice.asked});
-    if let Some(why) = withheld::<V>(s, &plan, job)? {
+    if let Some(why) = withheld::<V>(s, &w, &plan, job)? {
         data["withheld"] = json!(why);
         return Ok(data);
     }
@@ -281,13 +301,13 @@ pub(crate) fn simulation<V: Wire>(
             let cites = citation::messages(s.db(), &line.cites, s.now(), false)?;
             steps.push((
                 line.at,
-                json!({"speaker":line.entity,"speech":reply.says,"at":line.at,
+                json!({"speaker":line.entity,"name":situations::display_name(s.db(), &w, &line.entity)?,"speech":reply.says,"at":line.at,
                 "trigger":line.trigger,"cites":cites}),
             ));
         }
     }
     steps.sort_by_key(|(at, _)| *at);
-    if let Some(why) = withheld::<V>(s, &plan, job)? {
+    if let Some(why) = withheld::<V>(s, &w, &plan, job)? {
         data["withheld"] = json!(why);
         return Ok(data);
     }

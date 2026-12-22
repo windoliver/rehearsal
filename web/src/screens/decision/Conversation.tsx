@@ -27,9 +27,11 @@ type Turn = {
   timing: { summary?: string; basis: string };
   reply: { predictions?: Predictions; why?: string };
 };
+/** The name on a person's card. The server sends the identifier when the card has none. */
+const named = (id: string, name: string) => (name === id ? sentence(id) : name);
 type Step =
   | { at: string; engine: string; who: string[]; names?: string[]; fields: Record<string, unknown> }
-  | { at: string; speaker: string; speech: string; trigger: string; cites: (Source | null)[] };
+  | { at: string; speaker: string; name: string; speech: string; trigger: string; cites: (Source | null)[] };
 type Chat = Base & {
   person: string;
   /** The name on the person's card, or `person` when the card has none (issue 329). */
@@ -51,7 +53,6 @@ type Chat = Base & {
   ask?: Answering;
 };
 type Answering = { item: string; what: string; sentence: string; source: string; at: string };
-const named = (v: Chat) => (v.name === v.person ? sentence(v.person) : v.name);
 type Simulation = Base & {
   canRehearse: boolean;
   id: string;
@@ -167,7 +168,7 @@ function Timeline({ steps, run }: { steps: Step[]; run?: Simulation }) {
             </div>
           ) : (
             <div>
-              <b>{sentence(e.speaker)} · simulated</b>
+              <b>{named(e.speaker, e.name)} · simulated</b>
               <p>{e.speech}</p>
               <span className="src" data-grounded="">
                 Grounded in {pretty(e.trigger)} · {e.cites.length ? e.cites.map((c, n) => (
@@ -363,7 +364,7 @@ export function LiveRehearse({ person }: { person: string }) {
   // Kept while the view is read again, so the title and the buttons stay. Until the first
   // read lands they name no one.
   const known = useRef<string>(undefined);
-  if (v) known.current = named(v);
+  if (v) known.current = named(v.person, v.name);
   const name = known.current;
   // Issue #269: practice says once what it lacks. With no model that may read your records
   // it is timing practice only, and the one next step is setting one up in Sources.
@@ -929,7 +930,7 @@ export function LiveRuns({ id, seed }: { id: string; seed: string }) {
           <Section
             id="runs.run"
             title={run ? (index >= 0 ? "Run " + (index + 1) + " of " + seeds.length : "Run") : "Saved rehearsal"}
-            note={run ? "Seed " + seed : chat && named(chat)}
+            note={run ? "Seed " + seed : chat && named(chat.person, chat.name)}
           >
             {chat && (
               <>

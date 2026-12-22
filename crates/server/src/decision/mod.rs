@@ -231,7 +231,7 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             let mut verdict = sit.verdict.clone();
             if let Some(job) = &sit.job {
                 let plan = Runner::new(db, &w)?.plan(job)?;
-                if let Some(why) = runs::withheld::<V>(s, &plan, job)? {
+                if let Some(why) = runs::withheld::<V>(s, &w, &plan, job)? {
                     verdict = Some(situations::Verdict::NoPick { why });
                 }
             }
@@ -330,7 +330,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             } else {
                 None
             };
-            if let Some(why) = runs::withheld::<V>(s, &plan, job)?.or(card.withheld) {
+            if let Some(why) = runs::withheld::<V>(s, &w, &plan, job)?.or(card.withheld) {
                 data["withheld"] = json!(why);
             } else if let Some(ask) = ask {
                 data["guess"] = ask;

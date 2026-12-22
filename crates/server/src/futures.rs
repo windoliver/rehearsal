@@ -203,7 +203,7 @@ fn withheld<V: Wire>(
     let runner = Runner::new(s.db(), w)?;
     for job in sit.job.iter().chain(sit.futures.iter().map(|r| &r.job)) {
         let plan = runner.plan(job)?;
-        if let Some(why) = crate::decision::runs::withheld::<V>(s, &plan, job)? {
+        if let Some(why) = crate::decision::runs::withheld::<V>(s, w, &plan, job)? {
             return Ok(Some(why));
         }
     }
