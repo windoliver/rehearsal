@@ -677,3 +677,42 @@ fn an_erased_meeting_stays_erased_when_its_calendar_is_added_again() {
         assert!(versions(&db, PUMP).is_empty());
     }
 }
+
+/// The same mail with other words, as when its HTML is read as plain text (#330), is an
+/// edit of a mail you hold. It does not bring back one you had erased.
+#[test]
+fn an_erased_message_stays_erased_when_its_source_gives_it_in_other_words() {
+    let db = folder("message-erased");
+    open_source(&db, "mail");
+    let read = |id: &str, body: &str, now: &str| {
+        let record = serde_json::json!({
+            "type": "message", "native_id": id, "source_ts": "2026-12-08T10:00:00Z",
+            "thread_id": id, "sender_id": MAYA, "recipients": {"to": [ME], "cc": []},
+            "body_text": body,
+        });
+        let done = hand_in(&db, &one("mail", record), &NoHooks, t(now)).unwrap();
+        (done.stored[0].id.clone(), done.stored[0].outcome)
+    };
+    let (erased, _) = read("m-1", "<p>The keys?</p>", "2026-12-10T12:00:00Z");
+    read("m-2", "<p>The gate?</p>", "2026-12-10T12:00:00Z");
+    db.write_sql(|tx| {
+        tx.execute(
+            "UPDATE observed SET entities = '[]', fields = '{}', content_key = NULL, erased = 1
+             WHERE id = ?1",
+            [erased.as_ref().unwrap().as_str()],
+        )
+    })
+    .unwrap();
+
+    let (id, outcome) = read("m-1", "The keys?", "2026-12-10T13:00:00Z");
+    assert_eq!((id, outcome), (erased, Outcome::Unchanged));
+    assert_eq!(
+        read("m-2", "The gate?", "2026-12-10T13:00:00Z").1,
+        Outcome::Version
+    );
+    let words: Vec<String> = observed(&db)
+        .iter()
+        .map(|e| text(e, "body_text").to_owned())
+        .collect();
+    assert!(!words.iter().any(|w| w.contains("keys")), "{words:?}");
+}

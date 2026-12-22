@@ -7,6 +7,8 @@ pub struct Request {
     pub token: String,
     pub rpc: Option<Json>,
     pub session: Option<String>,
+    /// How the reply is wanted, as a `Prefer` header says it.
+    pub prefer: Option<&'static str>,
     pub public: bool,
 }
 #[derive(Default)]
@@ -77,6 +79,9 @@ impl Transport for Http {
         };
         if let Some(session) = r.session {
             req = req.header("Mcp-Session-Id", session);
+        }
+        if let Some(prefer) = r.prefer {
+            req = req.header("Prefer", prefer);
         }
         if !r.token.is_empty() {
             req = req.bearer_auth(r.token);
