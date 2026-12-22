@@ -1,6 +1,6 @@
 //! Match citations against a single section, including points already reviewed.
 //! Only the interpretation belongs to the agent. The document supplies the headings.
-use super::extract::{self, PER_GUIDE, PER_SECTION, Point};
+use super::extract::{self, PER_GUIDE, PER_SECTION, Point, Worth};
 use super::guide::{self, Section};
 use super::{Kind, Left, Origin, State, Statement, stance};
 use anyhow::{Context, Result, ensure};
@@ -10,7 +10,7 @@ use kernel::ledger::digest;
 struct Batch {
     section: Section,
     kept: Vec<Statement>,
-    pending: Vec<Point>,
+    pending: Vec<(Worth, Point)>,
 }
 
 /// What to draft from a text.
@@ -68,7 +68,7 @@ fn handoff(batches: &mut [Batch], points: Vec<Point>) -> Result<()> {
             batch.pending.len() < PER_SECTION,
             "Supply at most seven points per section"
         );
-        batch.pending.push(p);
+        batch.pending.push((Worth::Do, p));
     }
     Ok(())
 }
@@ -152,7 +152,7 @@ pub(super) fn prepare(
         for b in &mut batches {
             let kept = &b.kept;
             b.pending
-                .retain(|p| !kept.iter().any(|r| r.passage.as_ref() == Some(&p.passage)));
+                .retain(|(_, p)| !kept.iter().any(|r| r.passage.as_ref() == Some(&p.passage)));
         }
     }
     // The points a pass over a section may add to those it has.
@@ -161,6 +161,7 @@ pub(super) fn prepare(
         .map(|b| PER_SECTION.saturating_sub(if more { 0 } else { b.kept.len() }))
         .collect();
 
+    // What the guide says to do comes before what it says about it, in every section.
     // Give every section a turn before filling a second slot in any one section, and
     // every chapter before a second section of one. Restore source order below, so
     // neither a long opening checklist nor the first chapters can crowd out the book.
@@ -185,10 +186,14 @@ pub(super) fn prepare(
     };
     let mut drafted = 0;
     let mut added = vec![0; batches.len()];
-    for slot in 0..PER_SECTION {
+    let slots = [Worth::Do, Worth::Idea, Worth::Background]
+        .into_iter()
+        .flat_map(|worth| (0..PER_SECTION).map(move |slot| (worth, slot)));
+    for (worth, slot) in slots {
         for n in &order {
             let b = &mut batches[*n];
-            let Some(p) = b.pending.get(slot).filter(|_| drafted < PER_GUIDE) else {
+            let mut as_good = b.pending.iter().filter(|(w, _)| *w == worth);
+            let Some((_, p)) = as_good.nth(slot).filter(|_| drafted < PER_GUIDE) else {
                 continue;
             };
             // A point you reviewed keeps its place, so the same text gives the same points.
@@ -213,9 +218,10 @@ pub(super) fn prepare(
                 state: State::Draft,
                 compiled: None,
                 tie: None,
+                // One instruction takes a side. A method of several steps takes none.
                 stance: p.stance.clone().or_else(|| {
-                    (p.kind == Kind::Move || stance::advises(&p.text))
-                        .then(|| stance::read(&p.text))?
+                    let advice = p.kind == Kind::Move || stance::advises(&p.text);
+                    (advice && !p.text.contains('\n')).then(|| stance::read(&p.text))?
                 }),
                 sources: if given {
                     b.section.sources(&p.passage)
@@ -242,7 +248,7 @@ pub(super) fn prepare(
             };
             let out = found
                 .iter()
-                .filter(|p| {
+                .filter(|(_, p)| {
                     !b.kept
                         .iter()
                         .any(|r| r.passage.as_ref() == Some(&p.passage))

@@ -2,6 +2,7 @@
 //! review and usage are a separate stream, never input to memory or a source observer.
 mod draft;
 mod extract;
+pub mod fit;
 mod guide;
 mod pack;
 mod settle;
