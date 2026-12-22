@@ -5,6 +5,8 @@
 
 mod support;
 
+use std::path::Path;
+
 use kernel::nouns::{Event, SourceId, Value};
 use sources::files::{FileSource, Format, Options};
 use support::*;
@@ -32,7 +34,11 @@ fn read(mbox: &str) -> Vec<Event> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("inbox.mbox");
     std::fs::write(&path, mbox).unwrap();
-    FileSource::new(SourceId::new("mail"), &path, Format::Mbox, fetched())
+    import(&path, Format::Mbox)
+}
+
+fn import(path: &Path, format: Format) -> Vec<Event> {
+    FileSource::new(SourceId::new("mail"), path, format, fetched())
         .with_options(Options {
             me: vec!["sam@example.com".into()],
             ..Options::default()
@@ -114,5 +120,21 @@ fn mail_is_marked_when_its_headers_or_its_sender_say_a_machine_sent_it() {
     assert_eq!(
         keys, unmarked,
         "the mark is not part of a record's identity: one message is one record"
+    );
+}
+
+/// Outlook keeps a message's internet headers beside it, and they say the same (#330).
+#[test]
+fn mail_in_an_outlook_file_is_marked_by_the_headers_kept_with_it() {
+    let es = import(&fixture("mail/offers.pst"), Format::Pst);
+    let marks: Vec<(&str, Option<&str>)> =
+        es.iter().map(|e| (text(e, "sender_id"), why(e))).collect();
+    assert_eq!(
+        marks,
+        [
+            ("offers@lantern-shop.test", Some("List-Unsubscribe")),
+            ("offers@lantern-shop.test", Some("List-Unsubscribe-Post")),
+            ("ada@example.org", None),
+        ]
     );
 }

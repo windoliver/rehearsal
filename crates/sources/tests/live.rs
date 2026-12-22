@@ -287,13 +287,15 @@ fn history_and_delta_tokens_are_bounded_to_the_reader() {
             .is_err()
     );
     // Even a valid Graph URL must not change the folder or API being read.
-    start.position =
-        "https://graph.microsoft.com/v1.0/me/mailFolders/other/messages/delta?token=x".into();
-    assert!(
-        Reader::new(config(Kind::GraphMail), &empty, NOW)
-            .read(&start)
-            .is_err()
-    );
+    let other = "https://graph.microsoft.com/v1.0/me/mailFolders/other/messages/delta?token=x";
+    for position in [other.to_owned(), format!("headers:{other}")] {
+        start.position = position;
+        assert!(
+            Reader::new(config(Kind::GraphMail), &empty, NOW)
+                .read(&start)
+                .is_err()
+        );
+    }
 }
 
 /// #136, sentence 3. Graph has no `status` on an event: it marks a cancelled meeting with
@@ -463,6 +465,146 @@ fn bot_ids_and_machine_headers_mark_a_record_automated() {
             yes
         )]
     );
+}
+
+// ---------------------------------------------------------------------------
+// #330: the headers of Outlook mail. Every address and text is invented.
+
+const FOLDER: &str = "https://graph.microsoft.com/v1.0/me/mailFolders/box/messages/delta";
+
+/// A mail folder as Microsoft Graph answers for it. With `$select` a message has the
+/// fields named there and its id, and only then can it have its headers. A link keeps what
+/// its first request named: `token=old` named nothing, `token=new` the headers.
+struct Folder {
+    mail: Vec<Json>,
+    /// What has changed since `token=old`.
+    since: Vec<Json>,
+    asked: RefCell<Vec<String>>,
+}
+impl Transport for Folder {
+    fn send(&self, r: Request) -> Result<Response, String> {
+        let query = r.url.strip_prefix(FOLDER).expect("this folder").to_owned();
+        let named: Option<Vec<&str>> = query
+            .strip_prefix("?$select=")
+            .map(|names| names.split(',').collect());
+        let of = |item: &Json| {
+            let mut item = item.as_object().unwrap().clone();
+            item.retain(|k, _| match &named {
+                Some(named) => k == "id" || named.contains(&k.as_str()),
+                None => k != "internetMessageHeaders",
+            });
+            Json::from(item)
+        };
+        let (items, next) = match query.as_str() {
+            "?token=old" => (&self.since[..], "old2"),
+            "?token=new" => (&[][..], "new"),
+            _ if named.is_some() => (&self.mail[..], "new"),
+            _ => (&self.mail[..], "old"),
+        };
+        let page = json!({"value": items.iter().map(of).collect::<Vec<_>>(),
+            "@odata.deltaLink": format!("{FOLDER}?token={next}")});
+        self.asked.borrow_mut().push(query);
+        Ok(Response {
+            status: 200,
+            bytes: page.to_string().into_bytes(),
+            ..Default::default()
+        })
+    }
+}
+
+/// An offer from a shop, and a mail from Ann, whose message has no headers to give.
+fn folder() -> Folder {
+    let mail = |id: &str, from: &str, body: &str, headers: Json| {
+        json!({"id":id, "from":{"emailAddress":{"address":from}},
+            "toRecipients":[{"emailAddress":{"address":"me@example.test"}}],
+            "ccRecipients":[{"emailAddress":{"address":"dan@example.test"}}],
+            "conversationId":format!("t-{id}"), "subject":format!("About {id}"),
+            "sentDateTime":TS, "lastModifiedDateTime":"2026-01-01T00:05:00Z",
+            "body":{"contentType":"text","content":body}, "internetMessageHeaders":headers})
+    };
+    let offer = mail(
+        "offer",
+        "offers@lantern-shop.test",
+        "Two lanterns for one.",
+        json!([{"name":"MIME-Version","value":"1.0"},
+               {"name":"list-unsubscribe","value":"<https://lantern-shop.test/leave?u=1>"}]),
+    );
+    let note = mail("note", "ann@example.test", "Lunch?", Json::Null);
+    Folder {
+        since: vec![
+            json!({"id":"gone","@removed":{"reason":"deleted"}}),
+            offer.clone(),
+        ],
+        mail: vec![offer, note],
+        asked: RefCell::default(),
+    }
+}
+
+#[test]
+fn outlook_mail_is_marked_by_its_headers_and_keeps_every_field_it_had() {
+    let folder = folder();
+    let page = Reader::new(config(Kind::GraphMail), &folder, NOW)
+        .read(&cursor())
+        .unwrap();
+    let field = |n: usize, name: &str| {
+        let e = &page.events[n];
+        e.fields
+            .get(name)
+            .and_then(Value::as_text)
+            .map(str::to_owned)
+    };
+    let said = |s: &str| Some(s.to_owned());
+    assert_eq!(page.events.len(), 2);
+    assert_eq!(field(0, "automated_by"), said("List-Unsubscribe"));
+    assert_eq!(field(1, "automated_by"), None);
+    // A request that names fields gets no other, so each one read must be named.
+    assert_eq!(field(1, "sender_id"), said("ann@example.test"));
+    assert_eq!(field(1, "body_text"), said("Lunch?"));
+    assert_eq!(field(1, "subject"), said("About note"));
+    assert_eq!(field(1, "thread_id"), said("t-note"));
+    assert_eq!(field(1, "edited_at"), said("2026-01-01T00:05:00Z"));
+    let to: Json = serde_json::from_str(&field(1, "recipients").unwrap()).unwrap();
+    assert_eq!(
+        to,
+        json!({"to":["me@example.test"],"cc":["dan@example.test"]})
+    );
+    assert_eq!(page.events[1].at, Time::parse(TS).unwrap());
+}
+
+/// A link stored before the headers were read never gives them. What was deleted since is
+/// taken from it, then the folder is read whole, once.
+#[test]
+fn an_outlook_connection_made_before_the_headers_were_read_starts_to_get_them() {
+    let folder = folder();
+    let read = |from: &Cursor| {
+        Reader::new(config(Kind::GraphMail), &folder, NOW)
+            .read(from)
+            .unwrap()
+    };
+    let mut from = cursor();
+    from.position = format!("{FOLDER}?token=old");
+    let page = read(&from);
+    let seen: Vec<(bool, Option<&str>)> = page
+        .events
+        .iter()
+        .map(|e| {
+            let why = e.fields.get("automated_by").and_then(Value::as_text);
+            (e.deleted, why)
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (true, None),
+            (false, Some("List-Unsubscribe")),
+            (false, None)
+        ],
+        "the deletion, then each mail once"
+    );
+    assert!(read(&page.next).events.is_empty());
+    let asked = folder.asked.borrow();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert_eq!((&*asked[0], &*asked[2]), ("?token=old", "?token=new"));
 }
 
 // ---------------------------------------------------------------------------

@@ -16,6 +16,7 @@ use outlook_pst::messaging::store::{AnsiStore, EntryId, Store, UnicodeStore};
 use outlook_pst::ndb::node_id::{NID_ROOT_FOLDER, NodeId};
 use outlook_pst::{AnsiPstFile, UnicodePstFile};
 
+use super::automated;
 use super::envelope::{Body, Message, Recipients, Record, handle};
 use super::{Context, Parse, Parsed, Problem, is_me, time};
 
@@ -24,6 +25,8 @@ const MESSAGE_CLASS: u16 = 0x001A;
 const SUBJECT: u16 = 0x0037;
 const CLIENT_SUBMIT_TIME: u16 = 0x0039;
 const SENT_REPRESENTING_EMAIL: u16 = 0x0065;
+/// The internet headers of a message that came over the internet, as one text.
+const TRANSPORT_HEADERS: u16 = 0x007D;
 const SENDER_EMAIL: u16 = 0x0C1F;
 const MESSAGE_DELIVERY_TIME: u16 = 0x0E06;
 const MESSAGE_FLAGS: u16 = 0x0E07;
@@ -191,6 +194,8 @@ impl Walk<'_> {
             .or_else(|| text(IN_REPLY_TO).and_then(first_id))
             .or_else(|| message_id.clone())
             .unwrap_or_default();
+        let headers = text(TRANSPORT_HEADERS).unwrap_or_default();
+        let headers = mail_parser::MessageParser::default().parse_headers(&headers);
         let from_me = matches!(props.get(MESSAGE_FLAGS), Some(PropertyValue::Integer32(f)) if f & FROM_ME != 0);
         self.parsed.records.push(Record {
             source_ts: when,
@@ -207,7 +212,8 @@ impl Walk<'_> {
                 body_text: text(BODY)
                     .map(|b| b.replace("\r\n", "\n"))
                     .unwrap_or_default(),
-                automated: None,
+                automated: headers
+                    .and_then(|m| automated::by_headers(|n| m.header_raw(n).map(str::to_owned))),
             }),
         });
     }

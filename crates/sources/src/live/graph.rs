@@ -1,5 +1,5 @@
 use super::*;
-use crate::files::time;
+use crate::files::{automated, time};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 /// What to ask for of one series: the days of its cancelled sittings, and for each changed
@@ -7,6 +7,14 @@ const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 const EXCEPTIONS: &str = "$select=cancelledOccurrences,exceptionOccurrences,originalStart,\
     subject,body,organizer,attendees,start,end,isAllDay,location,isCancelled,\
     lastModifiedDateTime&$expand=exceptionOccurrences";
+
+/// What to ask for of a mail. Graph gives the headers only when they are named, and then
+/// nothing that is not, so each field read is here.
+const MAIL: &str = "$select=internetMessageHeaders,from,toRecipients,ccRecipients,subject,\
+    body,conversationId,sentDateTime,lastModifiedDateTime";
+/// Marks a mail link that gives the headers (issue #330). A link keeps what its first
+/// request named, so after one without the mark the folder is read whole once.
+const HEADERS_ASKED: &str = "headers:";
 
 /// The position in a Microsoft calendar: the series asked for at the last read. The list
 /// is the whole calendar each time, and leaves out an event that was deleted, so one of
@@ -24,10 +32,17 @@ impl Reader<'_> {
             Kind::GraphCalendar => format!("{GRAPH}/me/calendars/{id}/events"),
             _ => format!("{GRAPH}/chats/{id}/messages?$top=50"),
         };
-        let mut url = if kind == Kind::GraphMail && !from.position.is_empty() {
-            from.position.clone()
+        let whole = if kind == Kind::GraphMail {
+            format!("{base}?{MAIL}")
         } else {
             base.clone()
+        };
+        let (mut url, mut no_headers) = match from.position.strip_prefix(HEADERS_ASKED) {
+            Some(link) => (link.to_owned(), false),
+            None if kind == Kind::GraphMail && !from.position.is_empty() => {
+                (from.position.clone(), true)
+            }
+            None => (whole.clone(), false),
         };
         let mut events = vec![];
         let mut records = vec![];
@@ -40,8 +55,9 @@ impl Reader<'_> {
                 return Err("Invalid Graph continuation.".into());
             }
             let r = self.get(&url, &[])?;
-            if r.status == 410 && url != base && kind == Kind::GraphMail {
-                url = base.clone();
+            if r.status == 410 && url != whole && kind == Kind::GraphMail {
+                url = whole.clone();
+                no_headers = false;
                 events.clear();
                 continue;
             }
@@ -120,9 +136,10 @@ impl Reader<'_> {
                         cc: addresses("ccRecipients"),
                     };
                     m.subject = item["subject"].as_str().map(String::from);
+                    m.automated = automated::by_headers(|name| header(item, name));
                 }
                 if bot {
-                    m.automated = Some(crate::files::automated::BOT_ID.into());
+                    m.automated = Some(automated::BOT_ID.into());
                 }
                 events.push(self.event(from, id, at, edited, Body::Message(m)));
             }
@@ -131,7 +148,15 @@ impl Reader<'_> {
                 continue;
             }
             let position = match kind {
-                Kind::GraphMail => field(&v, "@odata.deltaLink")?.into(),
+                // Only this link knows what was deleted since. The mail it gave comes again
+                // with its headers.
+                Kind::GraphMail if no_headers => {
+                    events.retain(|e| e.deleted);
+                    url = whole.clone();
+                    no_headers = false;
+                    continue;
+                }
+                Kind::GraphMail => format!("{HEADERS_ASKED}{}", field(&v, "@odata.deltaLink")?),
                 Kind::GraphCalendar => {
                     let before: Asked = serde_json::from_str(&from.position).unwrap_or_default();
                     let gone = before.series.difference(&listed);
@@ -157,6 +182,19 @@ impl Reader<'_> {
             Body::Event(event),
         ))
     }
+}
+
+/// A header of a mail, by its name in any case.
+fn header(mail: &Json, name: &str) -> Option<String> {
+    let headers = mail["internetMessageHeaders"].as_array()?;
+    let named = |h: &&Json| {
+        h["name"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    headers.iter().find(named)?["value"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// The zone a listed event repeats in, if a later sitting of it can be read: it repeats by
