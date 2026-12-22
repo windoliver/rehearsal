@@ -7,6 +7,7 @@ import { RunTimeline } from "../../parts/RunTimeline";
 import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, request, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
 import { Citation, type Source } from "./Citation";
+import { Advice, type Guidance } from "./Guidance";
 import { StoryScene } from "./StoryScene";
 import { SET_UP, type LocalModelState } from "../LocalModel";
 
@@ -47,6 +48,8 @@ type Chat = Base & {
   prefixWhy?: string;
   /** The ask you owe this person that the rehearsal answers (issue 270). */
   ask?: Answering;
+  /** What the guidance you accepted says of the last draft (issue 337). */
+  guidance?: Guidance;
 };
 type Answering = { item: string; what: string; sentence: string; source: string; at: string };
 type Simulation = Base & {
@@ -68,7 +71,7 @@ type Simulation = Base & {
   withheld?: string;
 };
 /** A first draft: a suggestion for the draft box, never a forecast. */
-type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string };
+type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string; guidance?: Guidance };
 type EvidenceLine = Source & { record: string; text?: string | null };
 type Answer = {
   question: string;
@@ -86,6 +89,7 @@ type Answer = {
     records: EvidenceLine[];
   }[];
   words: EvidenceLine[];
+  guidance?: Guidance;
 };
 /** A card row in the app's words. The server's `line` says the same with UTC days, for a
  * reader with no screen. */
@@ -113,7 +117,7 @@ function Evidence({ lines }: { lines: EvidenceLine[] }) {
 
 // A card entry can have several citations. A separate matching message is
 // evidence in its own right, never a citation for the preceding entry.
-function PastEvidence({ answer }: { answer: Answer }) {
+function PastEvidence({ answer, again }: { answer: Answer; again?: () => void }) {
   const found = answer.rows.length > 0 || answer.words.length > 0;
   return (
     <section className="past-evidence" aria-label="Past evidence">
@@ -135,6 +139,7 @@ function PastEvidence({ answer }: { answer: Answer }) {
           <Evidence lines={answer.words} />
         </div>
       )}
+      <Advice guidance={answer.guidance} title="What your guides say" done={again} />
       <details>
         <summary>How was this found?</summary>
         <p>The card as of {day(answer.as_of)}: its active rows and the records behind them, read from your data folder. No model was asked.</p>
@@ -377,6 +382,7 @@ export function LiveRehearse({ person }: { person: string }) {
   const [question, setQuestion] = useState("");
   const [copied, copy] = useState("");
   const [first, setFirst] = useState<First>();
+  const askAbout = async () => show(await post<Answer>("/rehearse/ask", { person, question }, false));
   const askedFirst = useRef(false);
   // Undefined until the server says; null when it could not.
   const [sending, setSending] = useState<Sending | null>();
@@ -503,6 +509,8 @@ export function LiveRehearse({ person }: { person: string }) {
   const last = turns.at(-1),
     p = last?.reply.predictions;
   const base = "/rehearse/" + key(id ?? "");
+  // Of the last draft you practised, or of the suggested one before that.
+  const advice = last ? v?.guidance : first?.guidance;
   const plan = v?.plan;
   const canSample = v?.mode === "simulated" && v.resample?.allowed;
   const canTake = v?.take?.open && last;
@@ -586,7 +594,7 @@ export function LiveRehearse({ person }: { person: string }) {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     show(undefined);
-                    show(await post<Answer>("/rehearse/ask", { person, question }, false));
+                    await askAbout();
                   }}
                 >
                   <label>
@@ -619,7 +627,7 @@ export function LiveRehearse({ person }: { person: string }) {
                     </button>
                   </div>
                 </form>
-                {answer && <PastEvidence answer={answer} />}
+                {answer && <PastEvidence answer={answer} again={() => void askAbout()} />}
               </>
             ) : (
               <>
@@ -780,7 +788,9 @@ export function LiveRehearse({ person }: { person: string }) {
                 id="rehearse.notes"
                 title="Notes on your wording"
                 empty={
-                  pending ? "Wording notes will appear when this turn finishes." : last
+                  pending ? "Wording notes will appear when this turn finishes." : advice
+                    ? undefined
+                    : last
                     ? !last.notes.length
                       ? "No wording changes suggested."
                       : undefined
@@ -792,7 +802,7 @@ export function LiveRehearse({ person }: { person: string }) {
                 }
               >
                 {last ? (
-                  <ul className="learn">
+                  last.notes.length > 0 && <ul className="learn">
                     {last.notes.map((n, i) => (
                       <li key={i}>
                         {n.words && <q className="ev">{n.words}</q>} {n.note}
@@ -814,6 +824,8 @@ export function LiveRehearse({ person }: { person: string }) {
                     )}
                   </>
                 )}
+                <Advice guidance={advice} situation={situation} done={() => refresh()}
+                  title={last ? "Check your draft against your guides" : "Guidance this draft follows"} />
               </Section>
               <Section id="rehearse.variations" title="Try a variation" empty={pending ? "You can type your follow-up now." : !last ? "Practise a draft to try other wording." : undefined}>
                 <div className="chips">

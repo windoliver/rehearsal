@@ -16,8 +16,11 @@ export type AgentView = {
   session?: string | null;
   resume?: string | null;
   items: Item[];
-  /** With `questions`, Claude asks you them (AskUserQuestion) and the card takes your answers. */
-  approvals: { id: number; tool: string; preview: string; questions?: Asked[] }[];
+  /**
+   * With `questions`, Claude asks you them (AskUserQuestion) and the card takes your answers.
+   * With `until_reply_ends`, a second yes covers that tool of that source until the reply ends.
+   */
+  approvals: { id: number; tool: string; preview: string; questions?: Asked[]; until_reply_ends?: { tool: string; source: string } }[];
   /** Questions a tool asks you through Claude, such as whether Rehearsal may read a source. */
   questions: { id: number; from: string; text: string }[];
   /** Claude Code's mail, chat and calendar connectors, and the common ones it lacks. */
@@ -206,7 +209,16 @@ export function AgentPanel() {
   return useAgentOpen() ? <Panel /> : null;
 }
 
-function Line({ item }: { item: Item }) {
+/** What Ask again sends: every card that ran out since your last message is meant. */
+const ASK_AGAIN = "I did not answer in time. Ask me again for what you still need, then carry on.";
+
+/** The last card that ran out, while you have written nothing since: Ask again shows there. */
+function ranOut(items: Item[]): number | undefined {
+  const last = items.filter((i) => i.state === "ran_out" || i.who === "you").at(-1);
+  return last?.state === "ran_out" ? last.id : undefined;
+}
+
+function Line({ item, again }: { item: Item; again?: ReactNode }) {
   if (item.who === "tool") {
     return (
       <p className="agent-tool" data-state={item.state ?? undefined}>
@@ -220,6 +232,7 @@ function Line({ item }: { item: Item }) {
     <div className={`agent-${item.who}`} data-who={item.who}>
       <span className="sr-only">{label}: </span>
       {item.who === "claude" ? <Said text={item.text} /> : item.text}
+      {again}
     </div>
   );
 }
@@ -492,6 +505,7 @@ function Panel() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [size]);
   const missing = data?.state === "missing";
+  const unanswered = data && ranOut(data.items);
   const check = () => void post("/agent/sources");
   async function send() {
     const words = text.trim();
@@ -527,7 +541,17 @@ function Panel() {
             computer, with your sign-in and Rehearsal&rsquo;s tools, and it sees which screen you have open.
           </p>
         )}
-        {data?.items.map((i) => <Line key={i.id} item={i} />)}
+        {data?.items.map((i) => (
+          <Line
+            key={i.id}
+            item={i}
+            again={i.id === unanswered && (
+              <button type="button" className="btn btn-s" disabled={busy || missing} onClick={() => post("/agent/say", { text: ASK_AGAIN, page: window.location.pathname })}>
+                Ask again
+              </button>
+            )}
+          />
+        ))}
         {data?.approvals.map((a) => a.questions ? <AskCard key={a.id} id={a.id} list={a.questions} post={post} /> : (
           <div key={a.id} className="agent-approval" role="group" aria-label={`Permission for ${a.tool}`} data-approval={a.id}>
             <p>
@@ -541,6 +565,11 @@ function Panel() {
               <button type="button" className="btn btn-s" onClick={() => post(`/agent/approvals/${a.id}`, { allow: false })}>
                 Decline
               </button>
+              {a.until_reply_ends && (
+                <button type="button" className="btn btn-s agent-until" onClick={() => post(`/agent/approvals/${a.id}`, { allow: true, until_reply_ends: true })}>
+                  Allow {a.until_reply_ends.tool} from {a.until_reply_ends.source} until this reply ends
+                </button>
+              )}
             </div>
           </div>
         ))}
@@ -599,8 +628,8 @@ function Panel() {
       <details className="agent-more">
         <summary>About this session</summary>
         <p>
-          Claude Code runs on this computer with your sign-in, settings and connectors, and with Rehearsal&rsquo;s own tools. A step
-          that needs your permission, and any yes a tool asks you, waits here for your answer. Claude is told never to send a message, post or move money.
+          Claude Code runs on this computer with your sign-in, settings and connectors, and with Rehearsal&rsquo;s own tools. Those
+          that only read run without asking. Any other step that needs your permission, and any yes a tool asks you, waits here for your answer. Claude is told never to send a message, post or move money.
         </p>
         {data && !data.signing_in && !data.signed_out && !missing && (
           <>

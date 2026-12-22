@@ -63,6 +63,11 @@
 .method-chapter { display:grid; gap:4px; }
 .method-chapter h4 { margin:0; font:600 var(--t-md)/1.3 var(--f-display); }
 .method-chapter h5 { margin:8px 0 0; font-size:var(--t-sm); color:var(--ink-2); }
+.accept-chapter summary, .left-out summary { color:var(--accent); font-size:var(--t-sm); cursor:pointer; width:fit-content; }
+.accept-chapter ul, .left-out ul { margin:6px 0; padding-left:18px; display:grid; gap:4px; }
+.accept-chapter .interview { display:block; margin:8px 0; min-width:0; }
+.accept-chapter .interview label { margin:9px 0; min-width:0; }
+.left-out { font-size:var(--t-sm); }
 .method-uses { margin:14px 0; border-top:1px solid var(--rule); padding-top:12px; }
 .method-uses ul { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:12px; }
 .method-uses li > small { display:block; color:var(--ink-2); font-size:var(--t-sm); }

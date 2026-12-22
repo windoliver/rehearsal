@@ -4,9 +4,10 @@
 // `claude` (crates/server/tests/fixtures/fake-claude) and its connectors.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const FAKE = join(ROOT, "crates/server/tests/fixtures/fake-claude");
@@ -86,7 +87,7 @@ test("Today's first run tells you how to connect Gmail and says when it is conne
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -190,6 +191,6 @@ test("the steps can use another Claude account, which signs in beside yours and 
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

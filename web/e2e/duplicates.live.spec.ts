@@ -1,9 +1,10 @@
 // Issue 186, on an isolated folder and the real CLI. Every project is invented.
 import { expect as check, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 
 const expect = check.configure({ timeout: 15_000 });
@@ -72,6 +73,6 @@ test("two names for one project wait for a choice, and a merge can be undone", a
     expect(await nodes()).toEqual(["Harbor billing", "Harbor billing migration", "Kestrel", "Kestrel dashboard"]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });

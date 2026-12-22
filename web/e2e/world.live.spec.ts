@@ -1,9 +1,10 @@
 // #23 · an invented supplier, an estimate and the link between them, on a fresh store.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 test("a new quoted order reaches a four-choice delivery simulation", async ({ page }) => {
   test.setTimeout(150_000);
@@ -78,7 +79,7 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect(warning).toHaveCount(0);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });
 
@@ -165,7 +166,7 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await expect(page.locator("main")).not.toContainText(/Fidelity|Between you|in their own words|enough messages/i);
   } finally {
     cli("down");
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -224,7 +225,7 @@ test("World shows both directions of open asks and the records behind a possible
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -279,7 +280,7 @@ test("an answer from the terminal opens on the map with its selection, filters a
     await expect(page.locator('[data-panel="world.graph"] .relation-list')).toContainText("Relays to");
   } finally {
     cli("down");
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -339,6 +340,6 @@ test("review a project identifier, tie a recurring thread and remove it on the c
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

@@ -4,12 +4,18 @@ import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
 import type { At, LedgerRow } from "../../view";
 import { Result } from "../Outcome";
+import { Sources, type Cited } from "./Guidance";
 import { date, key, pretty, sentence, useRemote } from "./shared";
 
 type Counts = { text: string; helped: number; harmed: number };
 type ClaimTie = { type: "kind" | "trigger" | "person" | "question"; id: string };
 /** What a point in use is tied to. A choice is what a move was linked to. */
 export type Target = { type: ClaimTie["type"] | "choice"; id: string };
+/** What a point speaks for or against: a side of a topic, or a choice (issue 337). */
+type Stance = { on: string; way: string; against?: boolean };
+type Topic = { id: string; about: string; ways: { id: string; about: string }[] };
+/** A section the caps left points out of. */
+type Left = { chapter: string | null; section: string | null; drafted: number; points: number };
 type Standing = { drafts: number; accepted: number; notes: number; rejected: number; retired: number; used: number };
 export type Guide = {
   name: string;
@@ -33,6 +39,8 @@ export type Library = {
     tie: ClaimTie | null;
     target: Target | null;
     legacy: boolean;
+    stance: Stance | null;
+    sources: Cited[];
     /** The decisions in which you ticked it, newest first, with each forecast that can credit it. */
     decisions: { id: string; text: string; at: At; choice: string | null; results: { address: string; row: LedgerRow }[] }[];
   })[];
@@ -40,6 +48,9 @@ export type Library = {
   templates: Record<string, string[]>;
   people: Record<string, string>;
   lessons: Lesson[];
+  /** By guide. */
+  left: Record<string, Left[]>;
+  topics: Topic[];
 };
 export type Statement = Library["statements"][number];
 /** `too_few`: fewer than ten scored uses, so not yet judged. */
@@ -84,10 +95,87 @@ function Counted({ counts: c, all = false }: { counts: Standing; all?: boolean }
   return <small>{words.filter(Boolean).join(" · ")}</small>;
 }
 
-function PointList({ library, selected, select }: {
+type Post = <R = object>(path: string, body: unknown, reload?: boolean) => Promise<R | undefined>;
+
+/** Accept every draft of a chapter, once you have read them here. */
+function AcceptChapter({ title, drafts, library, busy, post }: {
+  title: string;
+  drafts: Statement[];
+  library: Library;
+  busy: boolean;
+  post: Post;
+}) {
+  const [selection, choose] = useState("");
+  const [open, show] = useState(false);
+  if (drafts.length < 2) return null;
+  const all = counted(drafts.length, "draft", "drafts");
+  return (
+    <details className="accept-chapter" onToggle={(e) => show(e.currentTarget.open)}>
+      <summary>Accept all {all}</summary>
+      {open && (
+        <form
+          className="interview"
+          aria-label={"Accept " + title}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void post("/methods/accept", { ids: drafts.map((s) => s.id), tie: selectedTie(selection) });
+          }}
+        >
+          <ul>
+            {drafts.map((s) => <li key={s.id}>{s.text}</li>)}
+          </ul>
+          <Scope library={library} value={selection} choose={choose} label="All of them apply to" />
+          <p className="src">
+            {!selection && "They are kept as notes, and no answer uses them. "}You can change where each one applies later.
+          </p>
+          <button className="btn btn-p" disabled={busy}>Accept {all}</button>
+        </form>
+      )}
+    </details>
+  );
+}
+
+/** The sections a cap left points out of, and a way to draft them. */
+function LeftOut({ name, left, busy, post, select }: {
+  name: string;
+  left: Left[];
+  busy: boolean;
+  post: Post;
+  select: (id: string) => void;
+}) {
+  const points = left.reduce((n, l) => n + l.points, 0);
+  return (
+    <details className="left-out">
+      <summary>{counted(points, "point", "points")} left out in {counted(left.length, "section", "sections")}</summary>
+      <ul>
+        {left.map((l, i) => (
+          <li key={i}>
+            {[l.chapter, l.section].filter(Boolean).join(" › ") || name} · {l.points} left out
+            {l.drafted ? ", " + l.drafted + " drafted" : ", none drafted"}
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="btn btn-s"
+        disabled={busy}
+        onClick={async () => {
+          const result = await post<{ first: string | null }>("/methods/more", { name });
+          if (result?.first) select(result.first);
+        }}
+      >
+        Draft what was left out
+      </button>
+    </details>
+  );
+}
+
+function PointList({ library, selected, select, busy, post }: {
   library: Library;
   selected: string;
   select: (id: string) => void;
+  busy: boolean;
+  post: Post;
 }) {
   const byId = new Map(library.statements.map((s) => [s.id, s]));
   return (
@@ -98,6 +186,9 @@ function PointList({ library, selected, select }: {
             <h3>{guideName(g)}</h3>
             <Counted counts={g.counts} all />
           </header>
+          {g.origin === "given" && library.left[g.name] && (
+            <LeftOut name={g.name} left={library.left[g.name]!} busy={busy} post={post} select={select} />
+          )}
           {g.chapters.map(({ chapter, counts, points: ids }) => {
             const points = ids.flatMap((id) => byId.get(id) ?? []);
             return (
@@ -108,6 +199,8 @@ function PointList({ library, selected, select }: {
                     <Counted counts={counts} />
                   </header>
                 )}
+                <AcceptChapter title={chapter ?? g.name} drafts={points.filter((s) => s.state === "draft")}
+                  library={library} busy={busy} post={post} />
                 {points.map((s, i) => (
                   <Fragment key={s.id}>
                     {s.section && s.section !== points[i - 1]?.section && <h5>{s.section}</h5>}
@@ -157,9 +250,9 @@ export function Uses({ s }: { s: Statement }) {
 
 const mapping = {
   claim: ["Assumption", "Choose which decisions this claim applies to. You can change this later."],
-  move: ["Possible choice", "Link to an existing choice or keep as a note."],
-  cue: ["Trigger", "Link to an existing situation trigger or keep as a note."],
-  measure: ["Outcome question", "Link to a question with a resolution rule or keep as a note."],
+  move: ["Possible choice", "Choose where it applies, link it to an existing choice or keep it as a note."],
+  cue: ["Trigger", "Choose where it applies, link it to an existing situation trigger or keep it as a note."],
+  measure: ["Outcome question", "Choose where it applies, link it to a question with a resolution rule or keep it as a note."],
 };
 
 function tieValue(tie: ClaimTie) {
@@ -172,10 +265,11 @@ function selectedTie(value: string): ClaimTie | null {
   return { type: value.slice(0, colon) as ClaimTie["type"], id: value.slice(colon + 1) };
 }
 
-function ClaimScope({ library, value, choose }: {
+function Scope({ library, value, choose, label = "Applies to" }: {
   library: Library;
   value: string;
   choose: (value: string) => void;
+  label?: string;
 }) {
   const { templates, people } = library;
   const targets = {
@@ -187,7 +281,7 @@ function ClaimScope({ library, value, choose }: {
   const tie = selectedTie(value);
   return (
     <label>
-      Applies to
+      {label}
       <select value={value} onChange={(e) => choose(e.target.value)}>
         {value === "legacy" && <option value="legacy" disabled>All decisions · choose a tie</option>}
         {tie && !targets[tie.type].includes(tie.id) && <option value={value} disabled>Previous tie unavailable</option>}
@@ -206,6 +300,46 @@ function ClaimScope({ library, value, choose }: {
   );
 }
 
+const stanceValue = (s: Stance | null) => (s ? JSON.stringify([s.on, s.way, !!s.against]) : "");
+function stanceOf(value: string): Stance | null {
+  if (!value) return null;
+  const [on, way, against] = JSON.parse(value) as [string, string, boolean];
+  return against ? { on, way, against } : { on, way };
+}
+/** The one side of a choice: to take it. */
+const TAKE = "take";
+
+function stanceWords({ on, way, against }: Stance, topics: Topic[]) {
+  const topic = topics.find((t) => t.id === on);
+  const side = topic?.ways.find((w) => w.id === way)?.about ?? templateName(on);
+  return (against ? "Against " : "For ") + side;
+}
+
+/** What two points are compared on. A plain rule compares them, so you can correct it. */
+function StancePicker({ library: { topics, templates }, value, choose }: {
+  library: Library;
+  value: string;
+  choose: (value: string) => void;
+}) {
+  const sides = [
+    ...topics.map((t) => ({ label: t.about, options: t.ways.flatMap((w) => [false, true].map((against) => ({ on: t.id, way: w.id, against }))) })),
+    { label: "Choice", options: (templates.move ?? []).flatMap((on) => [false, true].map((against) => ({ on, way: TAKE, against }))) },
+  ];
+  return (
+    <label>
+      Speaks for or against
+      <select value={value} onChange={(e) => choose(e.target.value)}>
+        <option value="">Nothing another point can go against</option>
+        {sides.map(({ label, options }) => (
+          <optgroup key={label} label={label}>
+            {options.map((s) => <option key={stanceValue(s)} value={stanceValue(s)}>{stanceWords(s, topics)}</option>)}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function MethodPoint({
   s,
   library,
@@ -215,7 +349,7 @@ function MethodPoint({
   s: Library["statements"][number];
   library: Library;
   busy: boolean;
-  post: <R = object>(path: string, body: unknown, reload?: boolean) => Promise<R | undefined>;
+  post: Post;
 }) {
   const [kind, change] = useState(s.kind);
   const [text, write] = useState(s.text);
@@ -227,7 +361,12 @@ function MethodPoint({
   const saved = s.legacy ? "legacy" : s.tie ? tieValue(s.tie) : "";
   const [selection, choose] = useState(saved);
   const tie = selectedTie(selection);
-  const applies = current === "claim" && <ClaimScope library={library} value={selection} choose={choose} />;
+  const [target, link] = useState("");
+  const [stance, side] = useState(stanceValue(s.stance));
+  const speaks = draft ? stanceOf(stance) : s.stance;
+  // A point linked to a template applies where the template does.
+  const tieable = s.state === "note" || (s.state === "in_use" && (s.kind === "claim" || !!s.tie));
+  const applies = <Scope library={library} value={selection} choose={choose} />;
   return (
     <div className="method">
       <div className="method-head">
@@ -239,6 +378,7 @@ function MethodPoint({
       <div className="mapping">
         <b>{sentence(current)}</b> → {mapping[current][0]}
       </div>
+      {speaks && <p className="src">{stanceWords(speaks, library.topics)}</p>}
       {s.passage ? (
         <details className="method-source">
           <summary>Source passage</summary>
@@ -246,6 +386,7 @@ function MethodPoint({
           <p>
             <q>{s.passage}</q>
           </p>
+          <Sources sources={s.sources} />
         </details>
       ) : (
         <p className="src">{s.label}</p>
@@ -259,13 +400,14 @@ function MethodPoint({
               accept: true,
               kind,
               text: text !== s.text ? text : undefined,
-              tie: kind === "claim" ? tie : undefined,
-              target: new FormData(e.currentTarget).get("target") || undefined,
+              tie: target ? undefined : tie,
+              target: target || undefined,
+              stance: stance !== stanceValue(s.stance) ? stanceOf(stance) : undefined,
             });
           }}
         >
           <p className="src">{mapping[kind][1]}</p>
-          {applies}
+          {!target && applies}
           <details>
             <summary>Edit mapping</summary>
             <label>
@@ -274,7 +416,10 @@ function MethodPoint({
             </label>
             <label>
               Map as
-              <select value={kind} onChange={(e) => change(e.target.value as keyof typeof mapping)}>
+              <select value={kind} onChange={(e) => {
+                change(e.target.value as keyof typeof mapping);
+                link("");
+              }}>
                 {Object.entries(mapping).map(([k, [dest]]) => (
                   <option key={k} value={k}>
                     {sentence(k)} → {dest}
@@ -285,8 +430,8 @@ function MethodPoint({
             {kind !== "claim" && (
               <label>
                 Pack template
-                <select key={kind} name="target">
-                  <option value="">Keep as a note</option>
+                <select value={target} onChange={(e) => link(e.target.value)}>
+                  <option value="">No template</option>
                   {library.templates[kind]?.map((k) => (
                     <option key={k} value={k}>
                       {templateName(k)}
@@ -295,6 +440,7 @@ function MethodPoint({
                 </select>
               </label>
             )}
+            <StancePicker library={library} value={stance} choose={side} />
           </details>
           <div className="actions">
             <button className="btn btn-p" disabled={busy || !text.trim()}>
@@ -309,7 +455,7 @@ function MethodPoint({
         <>
           <p className="src">Helped {s.helped} · harmed {s.harmed}</p>
           {(s.state === "in_use" || s.decisions.length > 0) && <Uses s={s} />}
-          {s.kind === "claim" && s.state !== "retired" && (
+          {tieable && (
             <form className="interview" onSubmit={(e) => {
               e.preventDefault();
               void post(path + "/tie", { tie });
@@ -371,6 +517,9 @@ function MethodPoint({
   );
 }
 
+/** The most one guide can be, in bytes, as the server takes it. */
+const LARGEST = 64 << 20;
+
 // Only server-provided paths enter this shell command.
 const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
 
@@ -379,6 +528,8 @@ export function Methods() {
   const [selected, select] = useState(() => new URLSearchParams(location.search).get("claim") ?? "");
   const [given, fromText] = useState(true);
   const [adding, open] = useState(false);
+  const [file, attach] = useState<File>();
+  const [called, call] = useState("");
   return (
     <Panel
       id="world.methods"
@@ -401,12 +552,12 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Review up to seven points per section, with up to 200 new drafts per guide.
-              Tie a claim to a kind, trigger, person or question to see it in Compare. Claims remain assumptions until scored.
+              Every section is read. Up to seven points per section and 200 per guide are drafted at once, and what is left out is listed.
+              Tie a point to a kind, trigger, person or question to see it in Compare and Rehearse. Claims remain assumptions until scored.
               Link other points to installed templates or keep them as notes to draft a pack.
             </p>
             <div className={listed && current ? "point-review" : undefined}>
-              {listed && <PointList library={v} selected={current?.id ?? ""} select={select} />}
+              {listed && <PointList library={v} selected={current?.id ?? ""} select={select} busy={busy} post={post} />}
               {current && (
                 <MethodPoint
                   key={current.id + current.state + (current.tie ? tieValue(current.tie) : "")}
@@ -422,32 +573,57 @@ export function Methods() {
                 className="interview"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const result = await post<{ first: string }>("/methods", Object.fromEntries(new FormData(e.currentTarget)));
+                  const { file: _, ...fields } = Object.fromEntries(new FormData(e.currentTarget));
+                  const text = file ? await file.text() : fields.text;
+                  const result = await post<{ first: string }>("/methods", { ...fields, text });
                   if (result) {
                     select(result.first);
                     open(false);
                   }
                 }}
               >
+                {given && (
+                  <label>
+                    Guide as saved <small>HTML, Markdown or text, up to {LARGEST >> 20} MB</small>
+                    <input
+                      type="file"
+                      name="file"
+                      accept=".html,.htm,.md,.markdown,.txt,text/html,text/markdown,text/plain"
+                      onChange={(e) => {
+                        const chosen = e.target.files?.[0];
+                        const large = !!chosen && chosen.size > LARGEST;
+                        e.target.setCustomValidity(large ? `This guide is larger than ${LARGEST >> 20} MB. Save it without its pictures, or split it by chapter.` : "");
+                        if (large) e.target.reportValidity();
+                        attach(chosen);
+                        if (chosen) call((typed) => typed || chosen.name.replace(/\.[^.]+$/, ""));
+                      }}
+                    />
+                  </label>
+                )}
                 <label>
                   Method name
-                  <input name="name" required autoFocus />
+                  <input name="name" required autoFocus value={called} onChange={(e) => call(e.target.value)} />
                 </label>
                 <label>
                   Source of guidance
-                  <select name="origin" onChange={(e) => fromText(e.target.value === "given")}>
+                  <select name="origin" onChange={(e) => {
+                    fromText(e.target.value === "given");
+                    attach(undefined);
+                  }}>
                     <option value="given">From the text</option>
                     <option value="named">Named text · recalled</option>
                     <option value="model">Model · no source</option>
                   </select>
                 </label>
-                <label>
-                  Text or recalled guidance
-                  <textarea required={given} name="text" rows={5} />
-                </label>
+                {!file && (
+                  <label>
+                    Text or recalled guidance
+                    <textarea required={given} name="text" rows={5} />
+                  </label>
+                )}
                 <span className="src">
                   {given
-                    ? "Paste HTML, Markdown or plain text. Reuse the method name for an edited guide. Accepted points stay only where their passages still match. "
+                    ? "Choose a file, or paste HTML, Markdown or plain text. Only the text is kept. Reuse the method name for an edited guide. Accepted points stay only where their passages still match. "
                     : "With a connected model, leave this blank to recall guidance. "}
                   A measure needs a count or a rule for settling the outcome. For a precise mapping, start each line with Claim, Move, Cue or Measure
                   followed by a colon.
@@ -466,6 +642,8 @@ export function Methods() {
                 className="btn"
                 onClick={() => {
                   fromText(true);
+                  attach(undefined);
+                  call("");
                   open(true);
                 }}
               >
