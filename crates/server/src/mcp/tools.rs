@@ -230,6 +230,28 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
     }
     tools
 }
+/// Whether this use of a tool stores, confirms and erases nothing. A tool not named here
+/// asks the person first.
+pub(super) fn only_reads(name: &str, input: &Value) -> bool {
+    match name {
+        "get_scope"
+        | "job_status"
+        | "get_run"
+        | "get_rounds"
+        | "get_confirmed_draft"
+        | "get_context"
+        | "list_action_items"
+        | "list_forecasts"
+        | "score_summary"
+        | "list_drafts"
+        | "list_missing" => true,
+        // In words, it stores a new decision.
+        "list_situations" => !input["text"].is_string(),
+        _ => name
+            .strip_prefix("map_")
+            .is_some_and(|question| SHAPES.iter().any(|q| q.name == question)),
+    }
+}
 fn key(v: &Value) -> Result<&str, String> {
     v.as_str()
         .filter(|s| {
