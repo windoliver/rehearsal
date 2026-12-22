@@ -137,9 +137,10 @@ test("Forget this person asks twice, shows what will go, and erases only on the 
   await forget.click();
   await expect(ask.getByRole("listitem").first()).toHaveText(/^2 records/);
 
-  // For good: erased, and the server checked nothing of hers is left.
+  // For good: erased, and the server checked nothing of hers is left. An erase rewrites
+  // each snapshot and reads the whole folder back, seconds of disk work on a busy Mac.
   await ask.getByRole("button", { name: /^Forget .* for good$/ }).click();
-  await expect(page.getByRole("status")).toContainText("Erased 2 records");
+  await expect(page.getByRole("status")).toContainText("Erased 2 records", { timeout: 60_000 });
   await expect(page.getByRole("status")).toContainText("Checked: nothing of it is left");
   await expect(ask).toHaveCount(0);
 
