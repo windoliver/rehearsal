@@ -249,7 +249,7 @@ impl<'a> Model<'a> {
         Ok((0..self.records.len())
             .filter(|n| {
                 let e = &self.records[*n];
-                self.source_of(e).is_none() && !automated.is(e)
+                !self.is_reading(e) && !automated.is(e)
             })
             .collect())
     }
@@ -478,7 +478,7 @@ impl<'a> Model<'a> {
                 continue;
             }
             let none = if said.is_none() {
-                " It has no statement."
+                " No statement added yet."
             } else {
                 ""
             };
@@ -530,7 +530,7 @@ impl<'a> Model<'a> {
         let mut out: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for (e, parties) in self.records.iter().zip(&self.parties) {
             let title = topic(e);
-            if title.is_empty() || self.source_of(e).is_some() {
+            if title.is_empty() || self.is_reading(e) {
                 continue;
             }
             for (id, part) in parties {

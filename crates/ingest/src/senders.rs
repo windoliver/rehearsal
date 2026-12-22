@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use kernel::nouns::Time;
 use serde::Serialize;
-use sources::files::envelope::handle;
+use sources::files::{automated, envelope::handle};
 use store::Db;
 use store::rusqlite::params;
 
@@ -88,7 +88,8 @@ impl<'a> Senders<'a> {
     }
 
     /// Every sender with a record ingest marked automated, and every sender you
-    /// overruled: most records read as automated first.
+    /// overruled: most records read as automated first. Someone who writes to you, and
+    /// whose mail program answered while they were away, is not among them.
     pub fn list(&self) -> Result<Vec<Sender>> {
         let rows: Vec<(Option<String>, bool, Option<String>)> = self.db.read_sql(|c| {
             let mut q = c.prepare(
@@ -119,7 +120,10 @@ impl<'a> Senders<'a> {
         }
         let mut out: Vec<Sender> = senders
             .into_iter()
-            .filter(|(sender, (_, marked, _))| *marked > 0 || overrules.contains_key(sender))
+            .filter(|(sender, (records, marked, why))| {
+                let away = marked < records && why.keys().all(|w| automated::is_answer(w));
+                *marked > 0 && !away || overrules.contains_key(sender)
+            })
             .map(|(sender, (records, marked, why))| {
                 let mut why: Vec<(String, usize)> =
                     why.into_iter().filter(|(w, _)| !w.is_empty()).collect();

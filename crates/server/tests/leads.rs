@@ -383,7 +383,7 @@ fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
     assert_eq!(w.totals(), [0, 0, 1, 0], "{leads}");
     assert_eq!(ends(lead), ["noor"]);
     assert_eq!(lead["count"], 3);
-    assert_eq!(lead["why"], "3 links point to it. It has no statement.");
+    assert_eq!(lead["why"], "3 links point here. No statement added yet.");
     assert_eq!(w.behind(lead), (1, vec!["Lighthouse".to_owned()]));
 
     let said = json!({"action":"observe","entity":"noor","when":"asked about the lighthouse",
@@ -395,7 +395,7 @@ fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
     w.clock.set(t("2027-03-01T09:00:00Z"));
     let leads = w.leads();
     let lead = &rows(&leads["much_depends"])[0];
-    assert_eq!(lead["why"], "3 links point to it.");
+    assert_eq!(lead["why"], "3 links point here.");
     let said = lead["said"].as_str().unwrap();
     assert!(said.starts_with("2026-12-01T"), "a time, not words: {said}");
 }

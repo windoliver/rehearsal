@@ -187,7 +187,7 @@ impl<'a> Model<'a> {
             .iter()
             .enumerate()
             .filter_map(|(n, e)| Some((e, part(n)?)))
-            .filter(|(e, _)| self.source_of(e).is_none())
+            .filter(|(e, _)| !self.is_reading(e))
             .collect();
         mine.sort_by(|(a, _), (b, _)| (b.at, &b.id).cmp(&(a.at, &a.id)));
         mine

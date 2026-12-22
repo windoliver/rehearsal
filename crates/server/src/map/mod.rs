@@ -37,8 +37,8 @@ use serde::{Deserialize, Serialize};
 pub use attached::{Attached, Wanted};
 use common::Both;
 pub use common::Common;
-pub(crate) use detail::excerpt;
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
+pub(crate) use detail::{excerpt, topic};
 use join::{Join, Part, Parties};
 pub use levels::{Subject, Subjects};
 pub use records::{Page, Place, PlaceList, Places};
@@ -545,6 +545,12 @@ impl<'a> Model<'a> {
         join::read_off(e).and_then(|id| Some(*self.ids.get_key_value(id)?.0))
     }
 
+    /// Whether the app made this event itself, off a record the log holds or off the clock.
+    /// It is no record of its own.
+    fn is_reading(&self, e: &'a Event) -> bool {
+        self.source_of(e).is_some() || join::by_the_app(e)
+    }
+
     /// A reading names whom its record is about. Give the record those names.
     fn fold_readings(&mut self) {
         let mut read: HashMap<&str, BTreeSet<&str>> = HashMap::new();
@@ -576,7 +582,7 @@ impl<'a> Model<'a> {
         let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
         let lately = now.plus(Span(-rank::RECENT * 86_400));
         for (row, (e, parties)) in self.records.iter().zip(&self.parties).enumerate() {
-            if parties.is_empty() || self.source_of(e).is_some() {
+            if parties.is_empty() || self.is_reading(e) {
                 continue;
             }
             let (at, sources) = (when(e), intake::sources(e));

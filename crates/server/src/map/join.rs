@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use advisor::situations::APP_READING;
 use intake::Intake;
 use intake::identifiers;
 use kernel::nouns::{Event, Value};
@@ -159,6 +160,11 @@ impl<'a> Join<'a> {
         }
         found
     }
+}
+
+/// Whether the app made this event by itself: it read a record, or the clock.
+pub(super) fn by_the_app(e: &Event) -> bool {
+    text(e, "source") == Some(APP_READING)
 }
 
 /// The record this event was read off, when the app made the event from one. It says

@@ -402,6 +402,7 @@ impl Advisor<'_> {
 
     /// An ask as a person reads it. Each chat mention in it is a name: "you" for you, the
     /// name of someone you confirmed, else "@" and the name the record or the mention has.
+    /// In a mail, no address stands behind the words of a link.
     fn named(&self, ask: Ask, from: &Event, you: &You, handles: &Handles) -> Ask {
         let names = quoted::mentioned(from);
         let name = |id: &str, label: Option<&str>| {
@@ -417,10 +418,22 @@ impl Advisor<'_> {
                     format!("@{}", known.or(label).unwrap_or(id))
                 })
         };
-        let read = |text: &str| quoted::written_out(&rule::mentions_named(text, &name), &names);
+        let read = |text: &str| {
+            let mut text = rule::mentions_named(text, &name);
+            if !quoted::of_a_chat(from) {
+                text = quoted::without_addresses(&text);
+            }
+            quoted::written_out(&text, &names)
+        };
+        let sentence = read(&ask.sentence);
+        // Shortened once it is read: the address of a link can be longer than the ask.
+        let what = match ask.what == rule::in_short(&ask.sentence) {
+            true => rule::in_short(&sentence),
+            false => read(&ask.what),
+        };
         Ask {
-            sentence: read(&ask.sentence),
-            what: read(&ask.what),
+            sentence,
+            what,
             ..ask
         }
     }

@@ -109,10 +109,7 @@ impl Model<'_> {
         for (e, parties) in self.records.iter().zip(&self.parties) {
             let title = topic(e);
             let holds = title.to_lowercase();
-            if title.is_empty()
-                || self.source_of(e).is_some()
-                || !wanted.iter().all(|w| holds.contains(w))
-            {
+            if title.is_empty() || self.is_reading(e) || !wanted.iter().all(|w| holds.contains(w)) {
                 continue;
             }
             for (id, _) in parties.iter().filter(|(_, part)| part.evidence(e)) {

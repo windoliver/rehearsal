@@ -89,6 +89,9 @@ pub fn by_address(sender: &str) -> Option<&'static str> {
     bot.then_some("bot address")
 }
 
+/// The reason a message is marked whose subject says a mail program answered by itself.
+const ANSWER: &str = "automatic reply";
+
 /// What a mail program puts before the subject it answers by itself.
 pub(super) const ANSWERED: [&str; 6] = [
     "automatic reply",
@@ -105,7 +108,13 @@ pub fn by_subject(subject: &str) -> Option<&'static str> {
     let (before, _) = subject.split_once([':', '：'])?;
     ANSWERED
         .contains(&before.trim().to_lowercase().as_str())
-        .then_some("automatic reply")
+        .then_some(ANSWER)
+}
+
+/// Whether a record was marked for this because a mail program answered for its sender,
+/// such as while they are away. The sender can still be a person.
+pub fn is_answer(why: &str) -> bool {
+    why == ANSWER || why == "Auto-Submitted: auto-replied"
 }
 
 #[cfg(test)]

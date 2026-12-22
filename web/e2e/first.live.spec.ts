@@ -510,7 +510,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(personal).toContainText("1 choice");
     await expect(personal).toContainText("1 move");
     // Maya's request is an open item you owe, so it comes before your latest choice.
-    await expect(personal).toContainText(/still meet this commitment\.\s*Please send the river survey/);
+    await expect(personal).toContainText(/still do this in time\.\s*Please send the river survey/);
     await personal.getByLabel("My priority").selectOption("review");
     await expect(personal).toContainText("You chose");
     await capture("tour-personal", ".personal");

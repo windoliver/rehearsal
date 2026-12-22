@@ -40,7 +40,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
       };
     return {
       label,
-      step: promise.late ? "Confirm a new date for this overdue commitment." : "Check that you can still meet this commitment.",
+      step: promise.late ? "This is overdue. Reply, or agree a new date." : "Check that you can still do this in time.",
       why: promise.what + " · " + (due(promise) ?? "No due date"),
       link: "Review action items",
       href: "#my-actions",
@@ -149,7 +149,7 @@ export function ForYou({
             </small>
           )}
           <small>
-            {v.items.you_owe.length} open commitment{v.items.you_owe.length === 1 ? "" : "s"}
+            You owe {v.items.you_owe.length} item{v.items.you_owe.length === 1 ? "" : "s"}
           </small>
           {v.people.length > 0 && <Link href="/world?me">My connections</Link>}
         </div>

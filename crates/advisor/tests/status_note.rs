@@ -767,6 +767,82 @@ fn an_ask_made_of_you_reads_as_an_answer_you_owe() {
     );
 }
 
+/// What you answered in a chat is talk, and the note is about work: it has no line for it.
+/// An answer to an ask with a date has one, and so has what you have not answered.
+#[test]
+fn a_question_you_answered_in_a_chat_is_no_news() {
+    let (db, mut world, _, _) = the_week("chat");
+    let maya = world.entities.get_mut(&EntityId::new("maya")).unwrap();
+    maya.keys.insert("mail".into(), "maya".into());
+    let text = |s: &str| Value::Text(s.to_owned());
+    let says = |id: &str, at: &str, thread: &str, words: &str, yours: bool| {
+        record(
+            &db,
+            id,
+            "message",
+            t(at),
+            &["maya"],
+            &[
+                ("channel_id", text("D0MAYA")),
+                ("thread_id", text(thread)),
+                ("body_text", text(words)),
+                ("is_from_self", Value::Bool(yours)),
+                ("sender_id", text(if yours { "you" } else { "maya" })),
+                ("recipients", text(r#"{"to":["you"]}"#)),
+            ],
+        );
+    };
+    says(
+        "m-join",
+        "2026-03-18T11:00:00Z",
+        "join",
+        "Are you joining?",
+        false,
+    );
+    says(
+        "m-plan",
+        "2026-03-18T12:00:00Z",
+        "plan",
+        "Can you send the plan by Friday?",
+        false,
+    );
+    says(
+        "m-hall",
+        "2026-03-19T11:00:00Z",
+        "hall",
+        "Can you book the hall?",
+        false,
+    );
+    let read = Advisor::new(&db, &world, Vec::new())
+        .unwrap()
+        .read_asks(None, now())
+        .unwrap();
+    assert_eq!(read.asks, 3, "{read:?}");
+    says("m-yes", "2026-03-18T11:01:00Z", "join", "On my way.", true);
+    says(
+        "m-sent",
+        "2026-03-18T12:30:00Z",
+        "plan",
+        "Here it is.",
+        true,
+    );
+    Commitments::open(&db).unwrap().read(None, now()).unwrap();
+
+    let mut parts: Vec<(Part, Vec<String>)> = lines(&draft(&db, &world, status_note::LINES))
+        .into_iter()
+        .filter(|l| ["m-join", "m-plan", "m-hall"].contains(&l.3[0].as_str()))
+        .map(|l| (l.1, l.3))
+        .collect();
+    parts.sort();
+    assert_eq!(
+        parts,
+        [
+            (Part::Landed, vec!["m-plan".to_owned()]),
+            (Part::Next, vec!["m-hall".to_owned()]),
+        ]
+    );
+}
+
 /// Issue #264: an ask that names a weekday is due that day, and the note says the date was
 /// read from the message.
 #[test]

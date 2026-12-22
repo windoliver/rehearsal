@@ -218,12 +218,17 @@ fn sure(sentence: &str) -> Option<f64> {
     }
 }
 
+/// The "what" of an ask that the rule finds: the start of its sentence.
+pub fn in_short(sentence: &str) -> String {
+    sentence.chars().take(WHAT_CHARS).collect()
+}
+
 /// The asks the rule finds in a message's own text, in order.
 pub fn by_rule(text: &str) -> impl Iterator<Item = Ask> {
     sentences(&own_text(text)).into_iter().filter_map(|s| {
         let confidence = sure(&s)?;
         Some(Ask {
-            what: s.chars().take(WHAT_CHARS).collect(),
+            what: in_short(&s),
             sentence: s,
             confidence,
             by: By::Rule,

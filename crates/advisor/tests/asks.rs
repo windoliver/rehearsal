@@ -533,6 +533,26 @@ fn a_question_outlook_quotes_under_a_reply_is_not_asked_again() {
     assert_eq!(owed(&db, early), ["Can you print it?"]);
 }
 
+/// Outlook writes where a link leads behind its words, and that is often longer than the
+/// ask: the list showed the address and not what was asked.
+#[test]
+fn an_ask_in_a_mail_is_listed_without_the_address_behind_its_words() {
+    let db = empty("link-in-an-ask");
+    let world = world();
+    let a = advisor(&db, &world);
+    let address = format!("https://links.example.invalid/?url={}", "x".repeat(200));
+    let body = format!("Can you read the plan<{address}> and send @Dan<mailto:{DAN}> a note?");
+    message(&db, "m-link", start(), MAYA, &[YOU], "plan", &body);
+    let early = start().plus(HOUR);
+    read_to(&db, early, early);
+
+    a.pass(early).unwrap();
+    assert_eq!(
+        owed(&db, early),
+        ["Can you read the plan and send @Dan a note?"]
+    );
+}
+
 /// Issue #127, sentence 3, in a chat: a hand-in names the people a channel message
 /// mentions, and gives no one when it mentions no one.
 #[test]

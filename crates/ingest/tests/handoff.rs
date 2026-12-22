@@ -71,6 +71,9 @@ fn an_automatic_reply_handed_in_without_headers_is_marked_by_its_subject() {
     let rows = observed(&db);
     assert_eq!(text(&rows[0], "automated_by"), "automatic reply");
     assert!(!rows[1].fields.contains_key("automated"));
+    // Sources lists the machines that write to you, and Maya was only away.
+    let machines = ingest::Senders::open(&db).unwrap().list().unwrap();
+    assert_eq!(machines, []);
 }
 
 /// A chat names people by user ID and mail by address, so one person was two on the map.

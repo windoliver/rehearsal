@@ -471,7 +471,7 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
     let why = a["entity"]["why"].as_str().unwrap();
     assert_eq!(
         why,
-        "1 of 10. 3 links point to it. 1 outgoing link. 1 record in 30 days."
+        "1 of 10. 3 links point here. 1 outgoing link. 1 record in 30 days."
     );
     assert_eq!((&a["matched"], &a["withheld"]), (&json!(4), &json!(1)));
     let text = String::from_utf8(w.cli(&["map", "about", "kestrel"]).stdout).unwrap();

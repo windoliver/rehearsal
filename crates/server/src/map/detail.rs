@@ -289,7 +289,7 @@ impl<'a> Model<'a> {
                 }
                 mine.push(e);
             }
-            if self.source_of(e).is_some() || !part.evidence(e) {
+            if self.is_reading(e) || !part.evidence(e) {
                 continue;
             }
             for item in recent(i, e, part, subject(e)) {

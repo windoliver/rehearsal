@@ -2,7 +2,8 @@
 //! under a reply. Each program marks those in its own way: ">" before every line, a line
 //! such as "On Mon, 30 Mar 2026, Sam wrote:", or, in Outlook, a block that says who sent
 //! the earlier message and when ("From: …", "Sent: …"), in the language Outlook runs in.
-//! A chat has marks of its own, which [`written_out`] writes as its screen shows them.
+//! A chat has marks of its own, which [`written_out`] writes as its screen shows them, and
+//! a mail program puts the address of a link after its words ([`without_addresses`]).
 //! What a program puts before a subject ("Re:", "Canceled:") is not the author's either.
 
 use std::collections::BTreeMap;
@@ -75,8 +76,10 @@ pub fn by_program(subject: &str, body: &str) -> bool {
 
 /// The text without what it quotes, its signature and a meeting's joining details.
 pub fn own_text(text: &str) -> String {
+    // A chat hands over its ">" as "&gt;".
+    let quoted = |line: &str| line.starts_with('>') || line.starts_with("&gt;");
     let own = above_quote(text).lines();
-    own.filter(|line| !line.trim().starts_with('>'))
+    own.filter(|line| !quoted(line.trim()))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -101,15 +104,21 @@ fn joining(line: &str) -> bool {
 }
 
 /// What a message's author wrote, as a person reads it: [`said`], with a chat's marks
-/// written out and the people it mentions named. `None` when it holds no words.
+/// written out, the people it mentions named, and no address behind a mail's words. `None`
+/// when it holds no words.
 pub fn words_of(e: &Event) -> Option<String> {
     let body = said(e.fields.get("body_text")?.as_text()?);
-    let words = if e.fields.contains_key("channel_id") {
+    let words = if of_a_chat(e) {
         written_out(&body, &mentioned(e))
     } else {
-        body
+        without_addresses(&body)
     };
     (!words.trim().is_empty()).then_some(words)
+}
+
+/// Whether a message was written in a chat.
+pub fn of_a_chat(e: &Event) -> bool {
+    e.fields.contains_key("channel_id")
 }
 
 /// The names a record gives the people its text mentions, by user ID.
@@ -124,27 +133,56 @@ pub fn mentioned(e: &Event) -> BTreeMap<String, String> {
 /// between "<" and ">", often with the words to show after a "|", and "&", "<" and ">"
 /// of the author's own as "&amp;", "&lt;" and "&gt;". `names` are the people by user ID.
 pub fn written_out(text: &str, names: &BTreeMap<String, String>) -> String {
+    // "&amp;" last, so that "&amp;lt;" stays the "&lt;" its author wrote.
+    marks(text, |inside, _| mark(inside, names))
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// A mail's text without the address a mail program puts after the words of a link: "the
+/// plan<https://…>" reads "the plan". An address that follows no words is shown, as there
+/// is nothing else to see. A link with words of its own, "<https://…|the plan>", is a
+/// chat's.
+pub fn without_addresses(text: &str) -> String {
+    marks(text, |inside, before| {
+        let address = address(inside).filter(|a| !a.contains('|'))?;
+        let alone = |c: char| c.is_whitespace() || "([\"'“‘（【".contains(c);
+        let alone = before.is_empty() || before.ends_with(alone);
+        Some(if alone { address } else { "" }.to_owned())
+    })
+}
+
+/// A text in which each mark, a "<" to the next ">", is written as `shown` gives it from
+/// what is inside and from the text before it. One it gives nothing for stays as it is.
+fn marks(text: &str, shown: impl Fn(&str, &str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find('<') {
         let (before, from) = rest.split_at(start);
         out.push_str(before);
-        let Some(shown) = from
+        let written = from
             .find('>')
-            .and_then(|end| Some((mark(&from[1..end], names)?, end)))
-        else {
+            .and_then(|end| Some((shown(&from[1..end], &out)?, end)));
+        if let Some((written, end)) = written {
+            out.push_str(&written);
+            rest = &from[end + 1..];
+        } else {
             out.push('<');
             rest = &from[1..];
-            continue;
-        };
-        out.push_str(&shown.0);
-        rest = &from[shown.1 + 1..];
+        }
     }
     out.push_str(rest);
-    // "&amp;" last, so that "&amp;lt;" stays the "&lt;" its author wrote.
-    out.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
+    out
+}
+
+/// The address a link leads to, as a person writes it.
+fn address(link: &str) -> Option<&str> {
+    let is = |scheme: &&str| link.starts_with(*scheme);
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(is)
+        .then(|| link.trim_start_matches("mailto:"))
 }
 
 /// What one mark shows, or `None` when it is not one.
@@ -166,14 +204,7 @@ fn mark(inside: &str, names: &BTreeMap<String, String>) -> Option<String> {
         // "<!here>", "<!subteam^S1|@survey>", "<!date^1^…|3 May>".
         return Some(label.map_or_else(|| format!("@{what}"), str::to_owned));
     }
-    ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|scheme| what.starts_with(scheme))
-        .then(|| {
-            label
-                .unwrap_or(what.trim_start_matches("mailto:"))
-                .to_owned()
-        })
+    address(what).map(|address| label.unwrap_or(address).to_owned())
 }
 
 /// The text down to the earlier message it quotes, its signature or a meeting's joining
@@ -312,6 +343,8 @@ mod tests {
             own_text("> Is it done?\nYes.\n> When?\nToday."),
             "Yes.\nToday."
         );
+        // Slack hands over the mark of a quoted line as "&gt;".
+        assert_eq!(own_text("&gt; Is it done?\nYes."), "Yes.");
         // A message that only passes another one on has no words of its author's.
         let passed_on = "From: Sam <sam@example.com>\nSent: Monday\n\nDone?";
         assert_eq!(own_text(passed_on), "");
@@ -340,6 +373,36 @@ mod tests {
             ("a < b and b > c", "a < b and b > c"),
         ] {
             assert_eq!(written_out(stored, &names), shown);
+        }
+    }
+
+    /// "Kim Lee<mailto:kim@example.com>" was shown as it is stored, and in the words of an
+    /// ask the address ran into the name.
+    #[test]
+    fn a_mail_reads_without_the_addresses_behind_its_words() {
+        for (stored, shown) in [
+            (
+                "@Kim Lee<mailto:kim@example.com> has the plan<https://example.com/a?b=1>.",
+                "@Kim Lee has the plan.",
+            ),
+            // Nothing else shows where it leads.
+            (
+                "See <https://example.com/doc> (<https://example.com/old>)",
+                "See https://example.com/doc (https://example.com/old)",
+            ),
+            ("<mailto:kim@example.com>", "kim@example.com"),
+            // An address of the author's own, a sign and a mark that never ends stay.
+            (
+                "Kim <kim@example.com>, a < b & c > d",
+                "Kim <kim@example.com>, a < b & c > d",
+            ),
+            ("the plan<https://exa", "the plan<https://exa"),
+            (
+                "see <https://example.com/7|the plan>",
+                "see <https://example.com/7|the plan>",
+            ),
+        ] {
+            assert_eq!(without_addresses(stored), shown);
         }
     }
 

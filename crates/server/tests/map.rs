@@ -1395,6 +1395,18 @@ fn a_reading_of_a_record_is_not_counted_as_another_record() {
         sent["count"], 1,
         "the event its kind declares is still counted"
     );
+
+    // An entry the app makes off the clock names Maya too. It is no record of hers.
+    let clock = [("source", advisor::situations::APP_READING)];
+    let due = advisor::delivery::links::ITEM_DUE;
+    w.saw(due, "2026-11-30T09:00:00Z", &["maya"], &clock);
+    let later = w.card("maya");
+    for part in ["records", "sent"] {
+        assert_eq!(later["node"]["totals"][part], 1, "{part}");
+    }
+    assert_eq!(later["node"]["last"], maya["node"]["last"]);
+    assert_eq!(later["node"]["sources"], maya["node"]["sources"]);
+    assert_eq!(later["recent"], maya["recent"]);
     w.running.stop();
 }
 
@@ -1420,7 +1432,7 @@ fn a_hypothesis_ranks_above_its_supporting_and_challenging_sources() {
         let source = w.card(id);
         assert_eq!(source["node"]["totals"]["links"], 1);
         assert_eq!(source["node"]["score"], 0);
-        assert!(!source["why"].as_str().unwrap().contains("points to it"));
+        assert!(!source["why"].as_str().unwrap().contains("points here"));
     }
     w.running.stop();
 }
@@ -1440,7 +1452,7 @@ fn a_dependency_and_a_link_to_evidence_count_at_opposite_ends() {
     assert_eq!(report["node"]["score"], 2);
     assert_eq!(
         report["why"],
-        "1 of 3. 1 link points to it. 1 link to evidence."
+        "1 of 3. 1 link points here. 1 link to evidence."
     );
     w.running.stop();
 }
