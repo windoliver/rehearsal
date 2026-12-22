@@ -4,9 +4,10 @@
 // other. Each test leaves the world as the next one expects it, so they run as one list.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -134,7 +135,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   if (!data) return;
   cli(["down"]);
-  rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  removeFolder(data);
 });
 
 /** Sign in, and open an address of the map. */
@@ -219,8 +220,10 @@ test("a group shows its entities with those of other groups at its edge, and eve
   // Both kinds of link are drawn, and the filter takes the confirmed ones away.
   const confirmed = board(page, "person").locator('path[data-tone="model"]');
   expect((await confirmed.getAttribute("d"))!.length).toBeGreaterThan(20);
+  // The server says which links a filter keeps. It answers one read of World at a time, so
+  // the links go once a read that is already out has ended and this one has too.
   await map(page).getByRole("button", { name: "Model links" }).click();
-  await expect(confirmed).toHaveCount(0);
+  await expect(confirmed).toHaveCount(0, { timeout: 60_000 });
   await map(page).getByRole("button", { name: "Model links" }).click();
 
   // 2. One at the edge leads to its own group, where it is marked and has the focus.
@@ -501,6 +504,6 @@ test("a link goes around the items it does not join, and showing the quiet ones 
   await map(page).getByRole("switch", { name: "Show quiet ones" }).check();
   expect(await places(inside(page, "dock"))).toEqual(before);
   await map(page).getByRole("button", { name: "Model links" }).click();
-  await expect(board(page, "dock").locator("svg path")).toHaveCount(0);
+  await expect(board(page, "dock").locator("svg path")).toHaveCount(0, { timeout: 60_000 });
   expect(await places(inside(page, "dock"))).toEqual(before);
 });

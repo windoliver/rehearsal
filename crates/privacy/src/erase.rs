@@ -18,7 +18,10 @@
 //!    left is reported, never hidden.
 //!
 //! No snapshot is taken from the first step to the last: one asked for meanwhile, by the
-//! daily job or by you, waits ([`store::Db::hold_snapshots`]).
+//! daily job or by you, waits ([`store::Db::hold_snapshots`]). While a person is
+//! forgotten, nothing reads `kinds/` from the first step to the fourth: a page or a job
+//! that opens the cards waits ([`store::Db::hold_kinds`]), or it would store the person
+//! again from the file that is about to go.
 //!
 //! Exports are yours: the app lists the ones it made, and says they still hold it. Files
 //! in `inbox/` are yours too, until they are imported.
@@ -780,6 +783,8 @@ pub fn erase_as_first_worded(
 }
 
 fn erase_with(db: &Db, subject: &Subject, now: Time, w: Wording) -> Result<Done> {
+    // Only a person has a file in `kinds/`.
+    let kinds = matches!(subject, Subject::Person(_)).then(|| db.hold_kinds());
     let _held = db.hold_snapshots();
     let needles = needles(db, subject)?;
     let cards = db.read_sql(|c| {
@@ -884,6 +889,7 @@ fn erase_with(db: &Db, subject: &Subject, now: Time, w: Wording) -> Result<Done>
             Err(e) => return Err(EraseError::Failed(format!("{file}: {e}"))),
         }
     }
+    drop(kinds);
 
     // 5. Others' cards, rebuilt without it.
     let own: BTreeSet<&str> = match subject {

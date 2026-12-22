@@ -1,9 +1,10 @@
 // Issue 183, on an isolated folder and the real CLI. All records are invented.
 import { expect as check, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const expect = check.configure({ timeout: 15_000 });
 
@@ -88,6 +89,6 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
     expect(note()[0].name).toBe(title);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

@@ -3,9 +3,10 @@
 // hand. The production binary on a fresh folder of invented records.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 test("an ask you owe opens Tomas's card at that ask, and Rehearse answering it", async ({ page }) => {
   test.setTimeout(180_000);
@@ -65,6 +66,6 @@ test("an ask you owe opens Tomas's card at that ask, and Rehearse answering it",
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });
