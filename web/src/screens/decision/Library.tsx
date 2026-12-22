@@ -81,7 +81,7 @@ function methodTitle(title: string) {
 
 /** A text and a recollection of it are two sources, even under one name. */
 export const guideName = (g: Guide) => g.name + { given: "", named: " · recalled", model: " · from a model" }[g.origin];
-export const counted = (n: number, one: string, many = one) => n + " " + (n === 1 ? one : many);
+export const counted = (n: number, one: string, many = one) => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 
 /** A source says all four, zero too. A chapter says only what it has. */
 function Counted({ counts: c, all = false }: { counts: Standing; all?: boolean }) {

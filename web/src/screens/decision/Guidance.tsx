@@ -256,7 +256,7 @@ export function Closest({ given, more }: { given: number; more?: number }) {
   if (!more) return null;
   return (
     <p className="src">
-      The closest fits of {given + more} points you accepted. <Link href="/world?methods=1">See all in Methods</Link>
+      The closest fits of {(given + more).toLocaleString("en")} points you accepted. <Link href="/world?methods=1">See all in Methods</Link>
     </p>
   );
 }
