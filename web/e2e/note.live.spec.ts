@@ -5,9 +5,10 @@
 // no model is set up.
 import { test, expect as check, type Request } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const expect = check.configure({ timeout: 15000 });
 test.describe.configure({ timeout: 240_000 });
@@ -76,7 +77,7 @@ test("Today drafts the week's status note by project, and you edit and copy it w
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -114,6 +115,6 @@ test("a status note keeps record keys out of the editable draft but retains loca
     await expect(page.getByText(key, { exact: true })).toBeVisible({ timeout: 1500 });
   } finally {
     cli("down");
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

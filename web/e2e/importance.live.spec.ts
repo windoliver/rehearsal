@@ -2,9 +2,10 @@
 // records. Search lists what matters most first, and the map says how that is worked out.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -101,6 +102,6 @@ test("search lists what matters most first, and the map says how importance work
     await expect(limit).toBeHidden();
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

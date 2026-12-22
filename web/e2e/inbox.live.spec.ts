@@ -4,10 +4,11 @@
 // no model is set up, so text is held as unclassified until you say what it is.
 import { test as base, expect, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { removeFolder } from "./folder";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const EXAMPLE = join(ROOT, "target", "debug", "examples", "live_screens");
@@ -28,7 +29,7 @@ const test = base.extend<{ live: { url: string; token: string }; guard: void }>(
     // Our own child, by its process id.
     child.kill("SIGTERM");
     await exited;
-    rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   },
   baseURL: async ({ live }, use) => use(live.url),
   // Nothing leaves 127.0.0.1, and nothing errs in the page.

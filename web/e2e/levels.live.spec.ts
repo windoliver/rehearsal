@@ -4,9 +4,10 @@
 // other. Each test leaves the world as the next one expects it, so they run as one list.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -106,7 +107,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   if (!data) return;
   cli(["down"]);
-  rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  removeFolder(data);
 });
 
 /** Sign in, and open an address of the map. */

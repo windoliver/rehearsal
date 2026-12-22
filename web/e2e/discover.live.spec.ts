@@ -1,9 +1,10 @@
 // A normal session, an existing source and nothing entered in the interview.
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { walkTo } from "./walk";
 
 test("a two-way exchange becomes a reviewable contact, a relationship and a comparison", async ({ page }) => {
@@ -89,7 +90,7 @@ test("a two-way exchange becomes a reviewable contact, a relationship and a comp
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
 
@@ -146,6 +147,6 @@ test("paste a transcript, review the speakers and inspect their shared context",
     await expect(page.locator("main")).not.toContainText("Open decision");
   } finally {
     cli("down");
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

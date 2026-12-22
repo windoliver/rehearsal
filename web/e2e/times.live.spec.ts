@@ -2,9 +2,10 @@
 // of invented records, in a browser set to Los Angeles whatever this machine's zone is.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const DAY = 86_400_000;
@@ -95,6 +96,6 @@ test("one record has the same local time on Today, the card, the map and the Led
     await expect(page.locator('[data-panel="ledger.tiles"]')).toContainText("next due " + moment(due));
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

@@ -4,9 +4,10 @@
 // REHEARSAL_RECORD_DEMOS=1 records it with the time each caption starts.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { film } from "./film";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -32,7 +33,7 @@ function folder(name: string) {
     try {
       cli(["down"]);
     } finally {
-      rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+      removeFolder(data);
     }
   };
   return { data, cli, interview, put, open, close };

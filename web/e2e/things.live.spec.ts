@@ -2,9 +2,10 @@
 // document and a status, and each waits in World for a yes. All records are invented.
 import { expect as check, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const expect = check.configure({ timeout: 15_000 });
 const repo = join(import.meta.dirname, "../..");
@@ -109,6 +110,6 @@ test("Harbor, its team and its status are added only after review", async ({ pag
     expect([again.drafted, again.statuses, again.skipped.length]).toEqual([[], [], 4]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });

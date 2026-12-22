@@ -4,9 +4,10 @@
 // fresh folder of invented people and records.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { everyJobRan, removeFolder } from "./folder";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const DAY = 86_400_000;
@@ -41,12 +42,7 @@ test("World lists what is untouched for 180 days and forgets one only on the sec
     }));
 
     const link = cli(["up"]).match(/Open the screens: (\S+)/)![1];
-    // Every scheduled job is due at a folder's first start. One that runs between the two
-    // asks, such as the snapshot, changes what would go, and then nothing is erased. Each
-    // has run once when `status` gives it a last run.
-    const waiting = () => cli(["status"]).split("\n").filter((l) => /^ {2}\S+ {2}every /.test(l) && !l.includes("last run"));
-    await expect.poll(waiting, { timeout: 120_000 }).toEqual([]);
-    expect(cli(["status"])).toMatch(/^ {2}snapshot {2}every .* last run /m);
+    await everyJobRan(() => cli(["status"]));
     await page.goto(link);
     await page.goto(new URL("/world", page.url()).href);
     const map = page.getByRole("region", { name: "Knowledge map" });
@@ -83,6 +79,6 @@ test("World lists what is untouched for 180 days and forgets one only on the sec
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true });
+    removeFolder(data);
   }
 });
