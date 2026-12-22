@@ -31,6 +31,9 @@ struct Saved {
     config: Config,
     error: Option<String>,
     generation: u64,
+    /// The Claude account a hand-off reads with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude: Option<handoff::Account>,
 }
 fn path(root: &Path, id: &SourceId) -> PathBuf {
     root.join(format!(
@@ -100,7 +103,12 @@ pub fn describe(
     } else {
         "Connected"
     };
-    row.how_note = Some(format!("{state} · {endpoint}"));
+    row.how_note = Some(if c.kind == Kind::Handoff {
+        let account = s.claude.clone().unwrap_or_default().name;
+        format!("{state} · {account} · {endpoint}")
+    } else {
+        format!("{state} · {endpoint}")
+    });
     if !scope.enabled {
         row.state_note = Some(if scope.marks.work {
             "Work source".into()
@@ -193,7 +201,10 @@ impl Source for Connected {
 pub fn routes() -> RouteModule {
     RouteModule {
         name: "live",
-        routes: vec![Route::post("/live/connect", connect)],
+        routes: vec![
+            Route::post("/live/connect", connect),
+            Route::get("/live/accounts", accounts),
+        ],
     }
 }
 async fn work(
@@ -222,11 +233,62 @@ struct Connect {
     on: On,
     value: String,
     endpoint: String,
+    /// For a hand-off, the Claude account it reads with: `usual` or `other`. Without it a
+    /// new source takes the one the Claude panel uses, and one set up again keeps its own.
+    #[serde(default)]
+    claude: Option<String>,
+}
+
+/// The Claude accounts a hand-off can read with, the usual one and the other if you made
+/// one; which of them the panel uses, and which each hand-off source has.
+async fn accounts(State(s): State<Shared>) -> Response {
+    let read = move || -> Result<Value, String> {
+        let root = s.root();
+        let mut list = vec![];
+        for other in [false, true] {
+            if other && !crate::agent::other_made() {
+                continue;
+            }
+            let now = crate::agent::auth(root, other);
+            list.push(json!({
+                "use": handoff::which(other),
+                "name": crate::agent::called(other, &now),
+                "signed_out": now.signed_in == Some(false),
+            }));
+        }
+        let mut sources = serde_json::Map::new();
+        for scope in Book::stored(s.db()).map_err(|e| e.0)? {
+            if let Ok(Some(saved)) = load(root, &scope.source)
+                && saved.config.kind == Kind::Handoff
+            {
+                let account = saved.claude.unwrap_or_default();
+                sources.insert(scope.source.to_string(), account.which().into());
+            }
+        }
+        let panel = handoff::which(crate::agent::uses_other(&s));
+        Ok(json!({"panel": panel, "accounts": list, "sources": sources}))
+    };
+    match tokio::task::spawn_blocking(read).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(why)) => (StatusCode::BAD_REQUEST, Json(json!({"error":why}))).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 async fn connect(State(s): State<Shared>, Json(q): Json<Connect>) -> Response {
     work(s, move |s| configure(s, q)).await
 }
 fn configure(s: &Shared, q: Connect) -> Result<Value, String> {
+    let other = match q.claude.as_deref() {
+        _ if q.config.kind != Kind::Handoff => None,
+        Some("usual") => Some(false),
+        Some("other") => Some(true),
+        Some(_) => return Err("Say which Claude account to use: usual or other.".into()),
+        None if configured(s.root(), &SourceId::new(&q.source)).unwrap_or(false) => None,
+        None => Some(crate::agent::uses_other(s)),
+    };
+    let claude = other
+        .map(|other| handoff::Account::chosen(s.root(), other))
+        .transpose()?;
     let _guard = EDIT.lock().unwrap();
     let mut c = q.config;
     if q.source.is_empty()
@@ -323,7 +385,8 @@ fn configure(s: &Shared, q: Connect) -> Result<Value, String> {
             .oauth()
             .then(|| "Finish signing in from Add a source.".into()),
         config: c,
-        generation: prev.map_or(1, |s| s.generation + 1),
+        generation: prev.as_ref().map_or(1, |s| s.generation + 1),
+        claude: claude.or_else(|| prev.and_then(|s| s.claude)),
     };
     if let Some(scope) = existing {
         // Reconnection cannot silently weaken an existing privacy mark.

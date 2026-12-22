@@ -1,4 +1,5 @@
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
+import { request } from "./decision/shared";
 
 export const connectors = {
   file: "Export file", handoff: "Hand-off", gmail: "Gmail", calendar: "Google Calendar",
@@ -15,11 +16,38 @@ const containers: Record<string, [string, string]> = {
 const handoffTools = {
   mcp__gmail__get_message: "Gmail · read a message",
   mcp__gmail__list_messages: "Gmail · list messages",
+  mcp__claude_ai_Gmail__search_threads: "Gmail · connected on claude.ai",
   mcp__slack__slack_get_channel_history: "Slack · read channel history",
   mcp__slack__conversations_history: "Slack · read conversations",
   mcp__outlook__list_messages: "Outlook · list messages",
   mcp__teams__list_chat_messages: "Teams · list messages",
 };
+
+/** The Claude accounts a hand-off can read with, and which one the panel and each source use. */
+type Accounts = {
+  panel: string;
+  accounts: { use: string; name: string; signed_out: boolean }[];
+  sources: Record<string, string>;
+};
+
+/** Starts at the account this source already has, or else at the panel's. */
+function ClaudeAccount({ source }: { source: string }) {
+  const [found, find] = useState<Accounts | "unknown" | null>(null);
+  const [picked, pick] = useState("");
+  useEffect(() => {
+    const gone = new AbortController();
+    request<Accounts>("/live/accounts", { signal: gone.signal }).then(find, () => gone.signal.aborted || find("unknown"));
+    return () => gone.abort();
+  }, []);
+  const known = found && found !== "unknown" ? found : null;
+  const own = known && Object.hasOwn(known.sources, source) ? known.sources[source] : known?.panel;
+  return (
+    <label>Claude account<select name="claude" value={picked || own || ""} onChange={(e) => pick(e.target.value)}>
+      {known ? known.accounts.map((a) => <option key={a.use} value={a.use}>{a.name}{a.signed_out && " · signed out"}</option>)
+        : <option value="">{found ? "The one the Claude panel uses" : "Finding your Claude accounts…"}</option>}
+    </select></label>
+  );
+}
 
 export function LiveSource({ kind, close }: { kind: keyof typeof connectors; close: (note?: string) => void }) {
   const graph = ["graph_mail", "graph_calendar", "teams"].includes(kind);
@@ -30,6 +58,7 @@ export function LiveSource({ kind, close }: { kind: keyof typeof connectors; clo
   const [error, report] = useState("");
   const [busy, wait] = useState(false);
   const [authorize, signIn] = useState("");
+  const [name, call] = useState("");
   const container = containers[kind];
   async function save(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -46,7 +75,7 @@ export function LiveSource({ kind, close }: { kind: keyof typeof connectors; clo
     try {
       const res = await fetch("/live/connect", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source, config, work, sensitive: form.has("sensitive"), endpoint: value("endpoint"), on, value: value("value") }),
+        body: JSON.stringify({ source, config, work, sensitive: form.has("sensitive"), claude: value("claude") || undefined, endpoint: value("endpoint"), on, value: value("value") }),
       });
       const data = await res.json();
       if (!res.ok) report(data.error || "Check the account details and try again.");
@@ -70,12 +99,13 @@ export function LiveSource({ kind, close }: { kind: keyof typeof connectors; clo
     <form className="interview live-source" onSubmit={save} autoComplete="off" aria-label={`Add ${connectors[kind]}`}>
       <b>{connectors[kind]}</b>
       <div className="interview-fields">
-        <label>Source name<input name="source" autoFocus required pattern="[a-z0-9_\-]+" maxLength={64} placeholder="e.g. office" /></label>
+        <label>Source name<input name="source" onChange={(e) => call(e.target.value.trim())} autoFocus required pattern="[a-z0-9_\-]+" maxLength={64} placeholder="e.g. office" /></label>
         <label>Account<input name="account" required placeholder={kind === "slack" || kind === "teams" ? "Your user ID" : "Your email or account ID"} /></label>
         {container && <label>{container[0]}<input name="container" required defaultValue={container[1]} /></label>}
         {kind === "handoff" && <label>Agent read tool<select name="tool">
           {Object.entries(handoffTools).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select></label>}
+        {kind === "handoff" && <ClaudeAccount source={name} />}
         {kind === "mcp" && <label>Read-only tool<select name="tool">
           {["list_issues", "list_notes", "list_tasks", "list_projects", "list_pages", "list_documents"].map((id) => <option key={id}>{id}</option>)}
         </select></label>}
@@ -93,7 +123,7 @@ export function LiveSource({ kind, close }: { kind: keyof typeof connectors; clo
           <label>{kind === "slack" ? "History-only user token" : "Read token (optional)"}<input name="token" type="password" required={kind === "slack"} /></label>
         )}
       </div>
-      {kind === "handoff" && <span className="src">This form sets up Sync now through Claude Code. It needs the Rehearsal sync plugin and a signed-in connector. It uses your plan at most once per source every 30 minutes. For a one-time import with Claude Code or Codex, use the instructions above.</span>}
+      {kind === "handoff" && <span className="src">This form sets up Sync now through Claude Code. It needs the Rehearsal sync plugin and a signed-in connector on the Claude account you choose. The source keeps that account when the Claude panel changes to another. It uses your plan at most once per source every 30 minutes. For a one-time import with Claude Code or Codex, use the instructions above.</span>}
       {kind === "imessage" && <span className="src">Allow Full Disk Access on this Mac to read the local Messages database.</span>}
       {kind === "agent_sessions" && <span className="src">Enter the full path of one project folder. Rehearsal reads the Claude Code and Codex logs for it and keeps what you typed and the question a session waits on. A session waiting for your answer is listed under You owe. Nothing else the agent writes, no tool call and no output is kept. The logs do not show when an agent waits for permission to run a tool, so Rehearsal cannot tell you.</span>}
       {kind === "slack" && <span className="src">Use your workspace’s internal app with read scopes only: channels, groups, im and mpim history, im:read and search:read. Enter one channel ID, direct for your direct messages, or mentions for messages that mention you.</span>}

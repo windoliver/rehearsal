@@ -36,6 +36,11 @@ the browser, until `fake-claude.browser` holds the account you signed in to ther
 signs that folder in to it; `null` there is a sign-in that failed. It records its folder and
 its process id in `fake-claude.login`. In another settings folder the conversations and
 connectors are that folder's own: `--resume` finds only one begun there.
+
+The hand-off, `-p /rehearsal:sync`, reads nothing and ends: it records its source, its settings
+folder and what the environment brought in `fake-claude.sync` in the data folder. One that gets
+`/rehearsal:sync` as a message instead also records the connectors connected by then. Its
+control requests are in `fake-claude.control` there.
 """
 import json
 import os
@@ -76,6 +81,22 @@ if args[:2] == ["auth", "login"]:
     sys.exit(0)
 
 
+brought = sorted(k for k in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK") if k in os.environ)
+HANDING_OFF = "REHEARSAL_HANDOFF_SOURCE" in os.environ
+if HANDING_OFF:
+    os.chdir(os.environ["REHEARSAL_HOME"])
+
+
+def handed_off(**more):
+    with open("fake-claude.sync", "a") as log:
+        log.write(json.dumps({"source": os.environ["REHEARSAL_HANDOFF_SOURCE"], "config": config, "brought": brought, **more}) + "\n")
+
+
+if "/rehearsal:sync" in args:
+    handed_off()
+    sys.exit(0)
+
+
 def after(flag):
     return args[args.index(flag) + 1] if flag in args else None
 
@@ -86,7 +107,6 @@ with open("fake-claude.log", "a") as log:
 begun = os.path.join(config or ".", "fake-claude.sessions")
 elsewhere = bool(config) and session not in (read(begun, []))
 with open("fake-claude.env", "a") as log:
-    brought = sorted(k for k in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK") if k in os.environ)
     log.write(json.dumps({"config": config, "brought": brought}) + "\n")
 if "--resume" in args and (elsewhere or os.path.exists("fake-claude.gone")):
     sys.stderr.write("No conversation found with session ID: %s\n" % session)
@@ -241,6 +261,9 @@ for line in sys.stdin:
         text = content
     else:
         text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
+    if HANDING_OFF:
+        handed_off(said=text, connected=sorted(s["name"] for s in servers if now(s) == "connected"))
+        continue
     with open("fake-claude.said", "a") as said:
         said.write(json.dumps(text) + "\n")
     n += 1

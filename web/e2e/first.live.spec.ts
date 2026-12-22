@@ -700,7 +700,7 @@ test("configure a work source, inspect its scope and keep sensitive hand-off off
   await page.getByLabel("Source type").selectOption("handoff");
   await page.getByRole("button", { name: "Add a source" }).click();
   await page.getByLabel("Source name").fill("office");
-  await page.getByLabel("Account").fill("me@example.test");
+  await page.getByLabel("Account", { exact: true }).fill("me@example.test");
   await page.getByLabel("Read access").selectOption("person");
   await page.getByLabel("Allowed person").fill("ann@example.test");
   await page.getByLabel("Sensitive").check();
