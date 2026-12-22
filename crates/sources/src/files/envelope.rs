@@ -65,6 +65,8 @@ pub enum Body {
 pub struct Message {
     pub thread_id: String,
     pub sender_id: String,
+    /// The name the message gives its sender, "Maya Lin" in `Maya Lin <maya@example.org>`.
+    pub sender_name: Option<String>,
     pub recipients: Recipients,
     pub subject: Option<String>,
     pub body_text: String,
@@ -349,6 +351,11 @@ pub fn envelope(record: Record, occurrence: usize, origin: &Origin) -> Event {
         Body::Message(m) => {
             fields.insert("thread_id".into(), text(&m.thread_id));
             fields.insert("sender_id".into(), text(&m.sender_id));
+            let named = m.sender_name.as_deref().map(str::trim);
+            if let Some(name) = named.filter(|n| !n.is_empty() && handle(n) != handle(&m.sender_id))
+            {
+                fields.insert("sender_name".into(), text(name));
+            }
             fields.insert(
                 "recipients".into(),
                 json(serde_json::to_value(&m.recipients).expect("recipients serialise")),

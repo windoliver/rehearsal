@@ -99,6 +99,8 @@ messages, so read it like this:
 - `native_id`: the message's `id`. `thread_id`: the thread's `id`.
 - `sender_id`, `recipients.to` and `recipients.cc`: the email addresses alone,
   as `get_thread` gives them, in lower case.
+- `sender_name`: the sender's name, only when the connector gives one with the
+  address.
 - `is_from_self`: true when `labelIds` has `SENT`.
 - `source_ts`: the `date`, in UTC. `subject`: as it is. `body_text`: the
   `plaintextBody`, exactly as the connector returns it.

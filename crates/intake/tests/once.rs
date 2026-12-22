@@ -122,6 +122,29 @@ fn a_sender_who_recurs_is_reviewed_first_and_a_known_one_leaves_the_rest_out() {
     assert_eq!(counted(&db), (0, String::new(), vec![]));
 }
 
+/// A mail says "Maya Lin <mlin@example.org>". World offered to add "Mlin".
+#[test]
+fn a_sender_is_offered_by_the_name_their_mail_gives() {
+    let (_dir, db) = folder();
+    let named = |name: &str| [("sender_name", Value::Text(name.into()))];
+    message(&db, "one", "mlin@example.org", &named("Maya Lin"));
+    let once = open(&db).current_counts().unwrap().once.senders;
+    assert_eq!(
+        (&*once[0].input.name, &*once[0].input.from),
+        ("Maya Lin", "mlin@example.org")
+    );
+    // Whoever writes twice too, and by the name of their newest message that gives one.
+    message(&db, "two", "mlin@example.org", &named("Maya Lin-Ortiz"));
+    message(&db, "three", "mlin@example.org", &[]);
+    message(&db, "four", "mlin@example.org", &named("Maya\u{7}"));
+    let drafts = open(&db).current_counts().unwrap().drafts;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(
+        (&*drafts[0].input.name, &*drafts[0].input.from),
+        ("Maya Lin-Ortiz", "mlin@example.org")
+    );
+}
+
 /// A suggestion that lost a record to an erasure is a sender who wrote once.
 #[test]
 fn an_older_draft_of_the_same_sender_does_not_block_the_pick() {

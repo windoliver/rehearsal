@@ -126,6 +126,9 @@ impl Problem {
     }
 }
 
+/// What a failed receipt says before it lists the problems.
+pub const NOT_READ: &str = "What was not read:";
+
 /// What an import did with one file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Receipt {
@@ -154,7 +157,7 @@ impl fmt::Display for Receipt {
         if self.failed() {
             write!(
                 f,
-                "{} ({}): not read, and nothing from it was stored. What was not read:",
+                "{} ({}): not read, and nothing from it was stored. {NOT_READ}",
                 self.file, self.format
             )?;
             for p in &self.not_read {

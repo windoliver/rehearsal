@@ -38,12 +38,8 @@ pub(crate) fn mbox(bytes: &[u8], cx: &Context, takeout: bool) -> Parse {
                 continue;
             }
         };
-        let Some(sender) = m
-            .from()
-            .and_then(|a| a.first())
-            .and_then(|a| a.address())
-            .map(handle)
-        else {
+        let from = m.from().and_then(|a| a.first());
+        let Some(sender) = from.and_then(|a| a.address()).map(handle) else {
             parsed
                 .skipped
                 .push(Problem::new(&at, "it has no sender, as a draft has none"));
@@ -90,6 +86,7 @@ pub(crate) fn mbox(bytes: &[u8], cx: &Context, takeout: bool) -> Parse {
                 is_from_self: labelled_sent || super::is_me(cx.options, &sender),
                 channel_id: None,
                 sender_id: sender,
+                sender_name: from.and_then(|a| a.name()).map(str::to_owned),
                 recipients,
                 subject: m.subject().map(str::to_owned),
                 body_text,

@@ -34,12 +34,11 @@ fn m(native: &str, at: &str, body: &str) -> serde_json::Value {
 fn a_page_returns_the_ids_it_stored_and_sending_it_again_stores_nothing_new() {
     let db = folder("handoff-ids");
     open_source(&db, "chat");
+    let mut named = m("1", "2026-12-08T09:00:00Z", "First.");
+    named["sender_name"] = "Maya Lin".into();
     let p = page(
         "chat",
-        serde_json::json!([
-            m("1", "2026-12-08T09:00:00Z", "First."),
-            m("2", "2026-12-08T09:01:00Z", "Second."),
-        ]),
+        serde_json::json!([named, m("2", "2026-12-08T09:01:00Z", "Second.")]),
     );
     let first = hand_in(&db, &p, &NoHooks, t("2026-12-10T12:00:00Z")).unwrap();
     let ids: Vec<_> = first.stored.iter().map(|s| s.id.clone().unwrap()).collect();
@@ -47,6 +46,8 @@ fn a_page_returns_the_ids_it_stored_and_sending_it_again_stores_nothing_new() {
     let rows = observed(&db);
     assert_eq!(rows.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), ids);
     assert_eq!(text(&rows[0], "method"), "agent");
+    assert_eq!(text(&rows[0], "sender_name"), "Maya Lin");
+    assert!(!rows[1].fields.contains_key("sender_name"));
 
     let again = hand_in(&db, &p, &NoHooks, t("2026-12-10T13:00:00Z")).unwrap();
     let same: Vec<_> = again.stored.iter().map(|s| s.id.clone().unwrap()).collect();

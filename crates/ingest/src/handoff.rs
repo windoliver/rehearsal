@@ -12,8 +12,9 @@
 //! ```
 //!
 //! Record types and their fields are those of section 10: `message` (`thread_id`,
-//! `sender_id`, `recipients {to, cc}`, `subject`, `body_text`, `is_from_self`,
-//! `automated` when a machine sent it, #128, and for a chat message `channel_id`, #130),
+//! `sender_id`, `sender_name` when the source gives one, `recipients {to, cc}`, `subject`,
+//! `body_text`, `is_from_self`, `automated` when a machine sent it, #128, and for a chat
+//! message `channel_id`, #130),
 //! `event` (`organiser`, `start`, `end`, `all_day`, `title`, `description`, `location`,
 //! `attendees`, `responses`, `recurrence`, `status`), `transaction` (`account`, `date`,
 //! `amount`, `currency`, `counterparty`, `memo`, `pending`) and `document` (`title`,
@@ -224,6 +225,7 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
             Body::Message(Message {
                 thread_id: optional(item, "thread_id")?.unwrap_or_default(),
                 sender_id: string(item, "sender_id")?,
+                sender_name: optional(item, "sender_name")?,
                 recipients,
                 subject: optional(item, "subject")?,
                 body_text: string(item, "body_text")?,

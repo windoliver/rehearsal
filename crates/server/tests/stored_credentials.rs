@@ -59,6 +59,7 @@ fn line() -> Event {
         body: Body::Message(Message {
             thread_id: "kites".into(),
             sender_id: "maya@example.org".into(),
+            sender_name: None,
             recipients: Recipients {
                 to: vec!["me@example.com".into()],
                 cc: vec![],

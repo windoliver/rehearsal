@@ -240,6 +240,35 @@ fn a_known_export_is_recognised_by_its_content_and_filed_at_once() {
     assert_eq!(inbox.items().unwrap().len(), 1);
 }
 
+/// A WhatsApp export was held with the path and hash it is kept under and no way on.
+#[test]
+fn an_export_it_cannot_read_is_held_with_what_to_do() {
+    let db = folder("inbox-unread");
+    let inbox = Inbox::open(&db).unwrap();
+    let (never, heard) = (Names::as_(None), Heard::nothing());
+    let chat = "[13/12/2025, 10:43:12] Ada Quill: Is the pump running?\n\
+                [13/12/2025, 10:45:30] Sam Ferro: Not yet.\n";
+    let now = t("2026-01-05T09:00:00Z");
+    let take = |name: &str, body: &str| {
+        inbox
+            .take(arrival(name, body), &deps(&never, &heard), now)
+            .unwrap()
+    };
+    let item = take("chat.txt", chat);
+    assert_eq!(item.state, State::Unclassified);
+    assert_eq!(count_records(&db), 0);
+    for part in ["which name is yours", "time zone", "--as whatsapp --me"] {
+        assert!(item.stored.contains(part), "{part}: {}", item.stored);
+    }
+
+    // Any other export says what stopped it, and nothing about where it is held.
+    let item = take("bank.ofx", "OFXHEADER:100\nDATA:OFXSGML\n<OFX>");
+    assert_eq!(item.state, State::Unclassified);
+    assert!(item.stored.contains("could not be read"), "{}", item.stored);
+    assert!(!item.stored.contains(&item.sha256), "{}", item.stored);
+    assert!(!item.stored.contains(".held"), "{}", item.stored);
+}
+
 #[test]
 fn an_item_of_an_unknown_type_is_held_as_unclassified_not_guessed() {
     let db = folder("inbox-unknown");

@@ -465,6 +465,7 @@ const ENVELOPE: &[&str] = &[
     "responses",
     "seen_via",
     "sender_id",
+    "sender_name",
     "sha256",
     "source",
     "source_line",
