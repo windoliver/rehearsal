@@ -14,7 +14,9 @@
 //! Record types and their fields are those of section 10: `message` (`thread_id`,
 //! `sender_id`, `sender_name` when the source gives one, `recipients {to, cc}`, `subject`,
 //! `body_text`, `is_from_self`, `automated` when a machine sent it, #128, and for a chat
-//! message `channel_id`, #130),
+//! message `channel_id`, #130; beside the records, a page's `people` says who each of a
+//! chat's user IDs is, `{"U0MAYA": {"name": "Maya Lin", "email": "maya@example.com"}}`,
+//! and its `channels` what each channel is called, `{"C0CEDAR": "cedar-survey"}`),
 //! `event` (`organiser`, `start`, `end`, `all_day`, `title`, `description`, `location`,
 //! `attendees`, `responses`, `recurrence`, `status`), `transaction` (`account`, `date`,
 //! `amount`, `currency`, `counterparty`, `memo`, `pending`) and `document` (`title`,
@@ -32,19 +34,19 @@ use std::collections::{BTreeMap, HashMap};
 use base64::Engine;
 use kernel::api::Cursor;
 use kernel::nouns::{Event, EventId, EventType, SourceId, Time, Value};
-use privacy::{Book, Route};
+use privacy::{Book, On, Route, SourceScope};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sources::files::automated;
 use sources::files::envelope::{
     self, Body, CalendarEvent, Document, Message, Origin, Recipients, Record, Transaction, hex,
 };
+use sources::files::{automated, quoted};
 
 use crate::attach::{self, Attachment};
 use crate::commit::{Counts, Outcome};
 use crate::job::{self, Claim};
 use crate::stage::{Part, Raw, Staged};
-use crate::{Hooks, Ingest, IngestError, Line, Result};
+use crate::{Hooks, Identities, Ingest, IngestError, Line, Result};
 
 /// How records handed in by an agent arrived.
 pub const METHOD: &str = "agent";
@@ -58,7 +60,22 @@ pub struct Page {
     /// Where the agent read to, if the source has a cursor.
     #[serde(default)]
     pub cursor: Option<PageCursor>,
+    /// Who each user ID in a chat's records is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub people: BTreeMap<String, Profile>,
+    /// What each channel in a chat's records is called.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub channels: BTreeMap<String, String>,
     pub records: Vec<serde_json::Value>,
+}
+
+/// What the connector's user lookup says of a chat's user ID.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct Profile {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -89,7 +106,8 @@ pub struct HandedIn {
 /// Check a page and stage it. Nothing is written.
 pub fn stage(ingest: &Ingest, page: &Page, now: Time) -> Result<Part> {
     let source = SourceId::new(page.source.as_str());
-    may_hand_in(ingest, &source)?;
+    let scope = may_hand_in(ingest, &source)?;
+    let addresses = addresses(ingest, page, &scope)?;
     let start = ingest.cursor(&source)?;
     let end = match &page.cursor {
         None => None,
@@ -103,7 +121,7 @@ pub fn stage(ingest: &Ingest, page: &Page, now: Time) -> Result<Part> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut staged = Vec::with_capacity(page.records.len());
     for (n, item) in page.records.iter().enumerate() {
-        let s = stage_item(ingest, page, &source, item, now, &mut seen)
+        let s = stage_item(ingest, page, &addresses, item, now, &mut seen)
             .map_err(|why| IngestError::Invalid(format!("record {}: {why}", n + 1)))?;
         staged.push(s);
     }
@@ -157,13 +175,93 @@ pub fn hand_in(db: &store::Db, page: &Page, hooks: &dyn Hooks, now: Time) -> Res
     })
 }
 
-fn may_hand_in(ingest: &Ingest, source: &SourceId) -> Result<()> {
+fn may_hand_in(ingest: &Ingest, source: &SourceId) -> Result<SourceScope> {
     let scope = Book::open(ingest.db())?.get(source)?.ok_or_else(|| {
         IngestError::Refused(format!(
             "there is no source {source}; add it first: rehearsal scope add {source}"
         ))
     })?;
-    scope.may_read(Route::Handoff).map_err(IngestError::Refused)
+    scope
+        .may_read(Route::Handoff)
+        .map_err(IngestError::Refused)?;
+    Ok(scope)
+}
+
+/// The email address to keep in place of each user ID the page says one for, so that a
+/// person's chat and their mail are one person. An ID your scope or a card already names
+/// stays as it is, and so does your own.
+fn addresses(
+    ingest: &Ingest,
+    page: &Page,
+    scope: &SourceScope,
+) -> Result<BTreeMap<String, String>> {
+    if page.people.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let links = Identities::open(ingest.db())?.links()?;
+    let named = |id: &str| {
+        let mut rules = scope.allow.iter().chain(&scope.block);
+        id == privacy::handle(&page.account_id)
+            || rules.any(|r| r.on == On::Person && r.value == id)
+            || links.iter().any(|(h, e)| h == id && e.is_some())
+    };
+    let people = page.people.iter().filter_map(|(id, p)| {
+        let email = privacy::handle(p.email.as_deref()?);
+        let whole = email.contains('@') && !email.contains(' ');
+        (whole && !named(&privacy::handle(id))).then(|| (id.clone(), email))
+    });
+    Ok(people.collect())
+}
+
+/// Name the people of a message as the page's `people` does, and its channel as
+/// `channels` does. It runs on the finished envelope, so a record keeps the key its user
+/// IDs give and is the one the app's own reader stores.
+fn name_people(e: &mut Event, page: &Page, addresses: &BTreeMap<String, String>) {
+    let held = |e: &Event, field: &str| -> Option<String> {
+        e.fields.get(field)?.as_text().map(str::to_owned)
+    };
+    let name = |id: &str| {
+        let name = page.people.get(id)?.name.as_deref()?.trim();
+        (!name.is_empty()).then_some(name)
+    };
+    if let Some(sender) = held(e, "sender_id") {
+        if let Some(name) = name(&sender) {
+            e.fields
+                .entry("sender_name".into())
+                .or_insert_with(|| Value::Text(name.into()));
+        }
+        if let Some(address) = addresses.get(&sender) {
+            e.fields
+                .insert("sender_id".into(), Value::Text(address.clone()));
+        }
+    }
+    if let Some(mut to) =
+        held(e, "recipients").and_then(|json| serde_json::from_str::<Recipients>(&json).ok())
+    {
+        for id in to.to.iter_mut().chain(&mut to.cc) {
+            if let Some(address) = addresses.get(id) {
+                id.clone_from(address);
+            }
+        }
+        let json = serde_json::json!(to).to_string();
+        e.fields.insert("recipients".into(), Value::Text(json));
+    }
+    let channel = held(e, "channel_id").and_then(|id| page.channels.get(&id));
+    if let Some(name) = channel.map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        e.fields
+            .insert("channel_name".into(), Value::Text(name.into()));
+    }
+    let body = held(e, "body_text").unwrap_or_default();
+    let mentions: BTreeMap<&str, &str> = page
+        .people
+        .keys()
+        .filter(|id| body.contains(&format!("<@{id}>")))
+        .filter_map(|id| Some((id.as_str(), name(id)?)))
+        .collect();
+    if !mentions.is_empty() {
+        let json = serde_json::json!(mentions).to_string();
+        e.fields.insert(quoted::MENTIONS.into(), Value::Text(json));
+    }
 }
 
 type Fields<'a> = &'a serde_json::Map<String, serde_json::Value>;
@@ -308,7 +406,7 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
 fn stage_item(
     ingest: &Ingest,
     page: &Page,
-    source: &SourceId,
+    addresses: &BTreeMap<String, String>,
     item: &serde_json::Value,
     now: Time,
     seen: &mut HashMap<String, usize>,
@@ -321,7 +419,7 @@ fn stage_item(
     }
     let source_ts = time(fields, "source_ts")?;
     let line = Line {
-        source: source.to_string(),
+        source: page.source.clone(),
         account_id: page.account_id.clone(),
         native_id: native_id.clone(),
     };
@@ -392,11 +490,12 @@ fn stage_item(
         record,
         occurrence,
         &Origin {
-            source: source.to_string(),
+            source: page.source.clone(),
             fetched_at: now,
             raw_ref: format!("blob://{}", hex(&Sha256::digest(&raw))),
         },
     );
+    name_people(&mut e, page, addresses);
     e.fields.insert("method".into(), Value::Text(METHOD.into()));
     let mut staged = ingest.staged(e, line.clone(), Raw::Bytes(raw), false);
     if !attachments.is_empty() {
