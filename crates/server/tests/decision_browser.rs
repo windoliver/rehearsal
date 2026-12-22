@@ -242,14 +242,22 @@ fn decision_server() {
                 })
                 .unwrap();
             }
-            // Two of the people get a name on their card that is not their identifier (issue 329).
+            // Two of the people get a name on their card that is not their identifier (issue
+            // 329): a new version of the card, which is where a reviewed name is kept.
             "names" => {
                 for (id, name) in [("ann", "Ann Okafor"), ("dee", "Dee Marsh")] {
-                    let mut e =
-                        rehearse_support::world().entities[&fidelity_support::e(id)].clone();
-                    e.stated
-                        .insert("name".into(), kernel::nouns::Value::Text(name.into()));
-                    db.put_entity(&e, clock.now()).unwrap();
+                    let changed = db
+                        .write_sql(|tx| {
+                            tx.execute(
+                                "INSERT INTO intake_versions(object,file,body,recorded_at)
+                                 SELECT object,file,json_set(body,'$.name',?2),?3
+                                 FROM intake_versions WHERE object='entity:'||?1
+                                 ORDER BY seq DESC LIMIT 1",
+                                (id, name, clock.now().0),
+                            )
+                        })
+                        .unwrap();
+                    assert_eq!(changed, 1, "{id} has a card");
                 }
             }
             "restart" => {
