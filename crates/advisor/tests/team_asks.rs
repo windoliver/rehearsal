@@ -343,9 +343,30 @@ fn taking_a_team_commits_its_forecasts_only_and_the_others_go_void() {
 fn a_pick_needs_the_record_of_every_question_the_candidates_are_ranked_on() {
     let db = fresh("team-gate");
     let world = world_with(&["design"]);
-    asked_before(&db, "design", &[false, false]);
+    // Enough asks on each side for a clear lead: Maya's fortnight holds two.
+    asked_before(&db, "design", &[false; 20]);
+    for i in 0..18 {
+        let at = raised().plus(Span(-(20 + i) * 86_400));
+        record(
+            &db,
+            &format!("ask-{i}"),
+            "people/message",
+            at,
+            &["maya"],
+            &[],
+        );
+        record(
+            &db,
+            &format!("back-{i}"),
+            "people/replied",
+            at.plus(HOUR),
+            &["maya"],
+            &[],
+        );
+    }
     let advisor = advisor(&db, &world, Runs { first: 40, max: 40 });
     let s = described(&advisor, &["maya", "design"]);
+    assert_eq!((own(&s, MAYA), own(&s, DESIGN)), ((20, 20), (20, 0)));
     let verdict = s.verdict.clone().unwrap();
     assert!(matches!(verdict, Verdict::HeldBack { .. }), "{verdict:?}");
     assert!(verdict.why().contains("no scored record"), "{verdict:?}");

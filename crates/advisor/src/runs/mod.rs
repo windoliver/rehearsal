@@ -116,6 +116,11 @@ pub struct Ask {
 pub struct Candidate {
     pub subject: EntityId,
     pub rate: f64,
+    /// How many asks the rate is counted from. The fewer, the further off it could be, and
+    /// the wider a gap has to be to read as a clear lead. An older plan has none, and its
+    /// rate is taken as exact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<u32>,
     /// The question this choice is ranked on, when that is not the lead's, or when its
     /// template does not open it: then its runs open this one alone. It has the lead's
     /// outcome, so the choices are ranked on one outcome.

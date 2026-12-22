@@ -289,6 +289,10 @@ export function simulationNote(why: string) {
     : why;
 }
 
+/** Whether a comparison has a lead. A wide gap can rest on too few asks to be one, so it is not called close. */
+export const leadWord = (order: { low: number; rates?: boolean }) =>
+  order.low > 0 ? "Clear lead" : order.rates ? "No clear lead" : "Too close to call";
+
 export function verdictReason(why: string) {
   const reason =
     why === "no scored record under this set-up yet"

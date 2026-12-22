@@ -3,7 +3,7 @@
 // are played again under it, only when you ask, and each future gets one row that says
 // whether the lead holds.
 import { useState } from "react";
-import { key, percent, pretty, sentence, Section, useRemote } from "./shared";
+import { key, leadWord, percent, pretty, sentence, Section, useRemote } from "./shared";
 
 type Change =
   | { set: { behaviour: string; input: string; value: number } }
@@ -14,7 +14,7 @@ type Says =
   | { says: "holds"; leader: string }
   | { says: "changes"; from: string | null; to: string }
   | { says: "no_lead"; tied: string[] };
-type Order = { leader: string; runner_up: string; pairs: number; low: number; identical: boolean };
+type Order = { leader: string; runner_up: string; pairs: number; low: number; identical: boolean; rates?: boolean };
 type Row = {
   future: Future;
   job: string;
@@ -112,7 +112,7 @@ export function Futures({ id, name }: { id: string; name: (choice: string) => st
     const pair = order
       ? order.identical
         ? "Same score in all " + order.pairs + " paired runs"
-        : (order.low > 0 ? "Clear lead" : "Too close to call") + " after " + order.pairs + " paired runs"
+        : leadWord(order) + " after " + order.pairs + " paired runs"
       : null;
     // Each choice plays the same number of runs; `asked` counts them all.
     const each = r.shares.length ? Math.round(r.asked / r.shares.length) : 0;
