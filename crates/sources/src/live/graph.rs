@@ -79,6 +79,11 @@ impl Reader<'_> {
                     changed.insert(id.to_owned());
                     continue;
                 }
+                // What happened in a chat, such as a new name. Nobody wrote it.
+                let written = |kind| kind == "message";
+                if kind == Kind::Teams && !item["messageType"].as_str().is_none_or(written) {
+                    continue;
+                }
                 let edited = item["lastModifiedDateTime"]
                     .as_str()
                     .map(instant)

@@ -636,6 +636,37 @@ fn a_teams_message_is_read_as_plain_text_and_one_that_is_plain_is_left_as_writte
     );
 }
 
+/// A chat also lists what happened in it, such as a new name, mostly with no sender. A
+/// plain request is given the kind of those as `unknownFutureValue`. Nobody wrote them.
+#[test]
+fn what_happened_in_a_teams_chat_is_passed_over_and_its_messages_are_read() {
+    let item = |id: &str, kind: &str, from: Json, words: &str| {
+        json!({"id":id,"messageType":kind,"from":from,"createdDateTime":TS,
+            "body":{"contentType":"html","content":words}})
+    };
+    let ann = || json!({"user":{"id":"ann"}});
+    let event = "<systemEventMessage/>";
+    let tape = Tape(RefCell::new(vec![(
+        "/chats/box/messages",
+        json!({"value":[
+            item("m1", "message", ann(), "<p>First</p>"),
+            item("s1", "unknownFutureValue", Json::Null, event),
+            item("s2", "systemEventMessage", Json::Null, event),
+            item("s3", "systemEventMessage", ann(), event),
+            item("m2", "message", ann(), "<p>Second</p>"),
+        ]}),
+    )]));
+    let page = Reader::new(config(Kind::Teams), &tape, NOW)
+        .read(&cursor())
+        .unwrap();
+    let words: Vec<&str> = page
+        .events
+        .iter()
+        .map(|e| e.fields["body_text"].as_text().unwrap().trim())
+        .collect();
+    assert_eq!(words, ["First", "Second"]);
+}
+
 #[test]
 fn what_a_request_prefers_is_sent_with_it() {
     use std::io::{BufRead, BufReader, Write};
