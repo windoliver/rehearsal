@@ -23,8 +23,8 @@ use axum::extract::{Path, Request, State};
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use ingest::inbox::{
-    Arrival, CONSENT, Deps, Hold, Inbox, Item, Namer, NoModel, Place, Route, State as ItemState,
-    Way,
+    Arrival, By, CONSENT, Deps, Hold, Inbox, Item, Namer, NoModel, Place, Route,
+    State as ItemState, Way,
 };
 use ingest::{Hooks, IngestError};
 use kernel::nouns::{EntityId, Time};
@@ -88,6 +88,11 @@ impl ingest::inbox::sweep::Wire for Live {
 pub struct Library;
 
 impl Place for Library {
+    /// The library keeps the text of a guide.
+    fn keeps(&self, route: Route) -> bool {
+        route == Route::Method
+    }
+
     fn place(
         &self,
         db: &Db,
@@ -602,6 +607,9 @@ fn row(inbox: &Inbox<'_>, item: &Item) -> Value {
     let route = item.route.map(Route::name).unwrap_or_default();
     let detail = match item.state {
         ItemState::Filed => sentence(&filed(item).unwrap_or_else(|| "filed".into())),
+        ItemState::Proposed if item.by == Some(By::Code) => {
+            "It reads like a guide. File it in Methods to draft its points for your review".into()
+        }
         ItemState::Proposed => format!("Proposed: {route} · it waits for your yes"),
         _ => sentence(&item.stored),
     };
