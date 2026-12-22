@@ -53,6 +53,23 @@ struct Count {
     turns: usize,
 }
 
+/// Who and what the records suggest, and who wrote once.
+pub struct Counts {
+    pub drafts: Vec<Draft>,
+    pub once: Once,
+}
+
+/// The senders who wrote once, when that leaves no person to suggest (issue 332): none is
+/// suggested, and no one in World recurs. In a larger mailbox a person is suggested from
+/// the second message, and this is empty.
+#[derive(Default)]
+pub struct Once {
+    /// Why no one is suggested, in the words both screens use.
+    pub why: &'static str,
+    /// Counted on each read and never stored. Each is yours to add or ignore.
+    pub senders: Vec<Draft>,
+}
+
 /// One correspondent per message. A group send does not establish a
 /// one-to-one exchange with each copied address.
 pub fn correspondent(e: &Event) -> Option<String> {
@@ -103,14 +120,14 @@ impl Intake<'_> {
         Ok(history(events, Time::LATEST, self.now))
     }
 
-    pub fn discover(&self) -> Result<Vec<Draft>> {
+    pub fn discover(&self) -> Result<Counts> {
         self.count(|_| Ok(Outcome::Failed(vec![])), true)
     }
 
     pub fn discover_with(
         &self,
         name: impl FnMut(Request) -> Result<Outcome<Naming>>,
-    ) -> Result<Vec<Draft>> {
+    ) -> Result<Counts> {
         self.count(name, true)
     }
 
@@ -131,7 +148,7 @@ impl Intake<'_> {
     }
 
     /// The names that recur and no entity has, as they are now. Nothing is written.
-    pub fn current_counts(&self) -> Result<Vec<Draft>> {
+    pub fn current_counts(&self) -> Result<Counts> {
         self.count(|_| Ok(Outcome::Failed(vec![])), false)
     }
 
@@ -139,13 +156,15 @@ impl Intake<'_> {
         &self,
         mut name: impl FnMut(Request) -> Result<Outcome<Naming>>,
         save: bool,
-    ) -> Result<Vec<Draft>> {
+    ) -> Result<Counts> {
         let mut known: BTreeSet<_> = self
             .profiles
             .values()
             .flat_map(|p| p.entity.keys.values().chain([&p.name]))
             .map(|s| handle(s))
             .collect();
+        let world = known.clone();
+        let mut in_world: BTreeMap<String, usize> = BTreeMap::new();
         let automated = Automated::new(Senders::open(self.db)?.overrules()?);
         // A duplicate arrival adds a route without rewriting the original envelope.
         let accounts: Vec<String> = self.db.read_sql(|c| {
@@ -186,6 +205,11 @@ impl Intake<'_> {
                 }
             }
             let contact = correspondent(e);
+            if let Some(who) = contact.as_deref().map(handle)
+                && world.contains(&who)
+            {
+                *in_world.entry(who).or_default() += 1;
+            }
             for (key, kind) in [
                 ("contact", "person"),
                 ("name", "name"),
@@ -247,17 +271,28 @@ impl Intake<'_> {
                 out.push(d);
             }
         }
+        let mut once = Once {
+            why: "Each sender wrote once",
+            senders: vec![],
+        };
+        let mut recurs = in_world.values().any(|n| *n > 1);
         for ((category, key), c) in counts {
+            let single = c.n < 2 && c.turns < 2;
+            let wrote = c.messages - c.sent;
             // Even the last record can identify an earlier sender as you.
-            if known.contains(&key) || (c.n < 2 && c.turns < 2) {
+            if known.contains(&key) || (single && wrote == 0) {
                 continue;
             }
             let held_back = c.sent == c.n;
             // Keep earlier dismissals, including ones made before lists were held back.
             let met = recurring(category, &key);
             if matches!(log.get(&met), Some(None)) {
+                if wrote > 1 {
+                    once.why = "Every other sender wrote once";
+                }
                 continue;
             }
+            recurs |= category == "person" && !single && !held_back;
             // A reply must not turn an outstanding "Add as team" into "Add person".
             let id = if held_back {
                 let id = recurring("recipient", &key);
@@ -282,12 +317,14 @@ impl Intake<'_> {
                 "Only receives your messages. A list or a group?".into()
             } else if c.turns > 0 {
                 format!("{} turns · speaker in this transcript only", c.turns)
+            } else if single {
+                "1 message".into()
             } else if c.messages == c.n {
                 format!("{} messages", c.n)
             } else {
                 format!("Recurring {category} in {} records", c.n)
             };
-            if !held_back && !c.records.is_empty() {
+            if !single && !held_back && !c.records.is_empty() {
                 let mut request = Request::new(naming_prompt().name, 0);
                 for (source, record) in c.records {
                     request =
@@ -320,10 +357,20 @@ impl Intake<'_> {
                 unclassified: kind.is_none(),
                 sources: c.sources.into_iter().collect(),
             };
+            if single {
+                // World offers Add on these, so each needs a kind to be added as.
+                if !d.unclassified {
+                    once.senders.push(d);
+                }
+                continue;
+            }
             keep(&d)?;
             out.push(d);
         }
-        Ok(out)
+        if recurs || once.senders.is_empty() {
+            once = Once::default();
+        }
+        Ok(Counts { drafts: out, once })
     }
 
     pub(crate) fn refresh_merges(&mut self) -> Result<()> {

@@ -367,8 +367,8 @@ export function Sources({ which }: { which: string }) {
   const vs = useView<SourcesView>("sources", undefined, which);
   const p = <T,>(f: (v: SourcesView) => PanelState<T>) => pick(vs, f);
   const live = isLive();
-  const review = live && vs.status === "ready" && vs.view.panels.sources.status === "ready" &&
-    vs.view.panels.sources.data.rows.some(r => /[1-9]/.test(r.records)) && served("world");
+  const sources = live && vs.status === "ready" && vs.view.panels.sources.status === "ready" ? vs.view.panels.sources.data : undefined;
+  const review = sources?.rows.some(r => /[1-9]/.test(r.records)) && served("world");
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -488,8 +488,10 @@ export function Sources({ which }: { which: string }) {
         {live && record && <CitedRecord key={record} record={record} />}
         {review && (
           <div className="review-next">
-            <div><b>What did the import reveal?</b><p>Review recurring contacts and see how your conversations connect. You decide who to add.</p></div>
-            <Link className="btn btn-p" href="/world">Review in World</Link>
+            {sources?.once
+              ? <div><b>No one to review yet</b><p>{sources.once}, and a person is suggested from the second message. You can still choose who to add.</p></div>
+              : <div><b>What did the import reveal?</b><p>Review recurring contacts and see how your conversations connect. You decide who to add.</p></div>}
+            <Link className="btn btn-p" href="/world">{sources?.once ? "Choose in World" : "Review in World"}</Link>
           </div>
         )}
         {live && <WatchStatus />}

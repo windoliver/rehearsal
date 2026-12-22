@@ -10,7 +10,7 @@ use kernel::schema::{Grounding, Target};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<Vec<intake::Draft>> {
+pub(super) fn proposals<D: Door>(s: &Shared, i: &Intake) -> Result<intake::Counts> {
     match D::gateway(s.db()).map_err(anyhow::Error::msg)? {
         None => i.discover(),
         Some(gateway) => i.discover_with(|request| {
@@ -94,7 +94,10 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     let records = i.records()?;
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
-    let proposals = proposals::<D>(s, i)?;
+    let intake::Counts {
+        drafts: proposals,
+        once,
+    } = proposals::<D>(s, i)?;
     let leads = model.discover(s, i, &proposals)?;
     let crate::map::Model { map, scored, .. } = model;
     let world = i.world();
@@ -156,12 +159,13 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     new.extend(offered.things.iter().map(|t| t.adds()));
     let alike = i.alike(&new)?;
     let flagged = |id: &str| alike.iter().any(|p| p.draft.as_deref() == Some(id));
+    let row = |d: &intake::Draft| json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
     for d in proposals {
         // It is listed with the entity it may be.
         if flagged(&d.id) {
             continue;
         }
-        let mut item = json!({"id":d.id,"name":d.input.name,"detail":d.input.sentence,"sources":d.sources,"identifier":d.input.from});
+        let mut item = row(&d);
         if d.held_back {
             item["detail"] = json!(format!("{} · {} messages", d.input.sentence, d.count));
             item["actions"] = if d.unclassified {
@@ -179,6 +183,13 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
             item["actions"] = json!(["Add", "Ignore"]);
             items.push(item);
         }
+    }
+    let mut picks = vec![];
+    for d in &once.senders {
+        let mut item = row(d);
+        item["kind"] = json!(d.input.kind);
+        item["actions"] = json!(["Add", "Ignore"]);
+        picks.push(item);
     }
     let targets = i.identifier_targets()?;
     let identifiers = i.identifier_suggestions(&records, &targets)?;
@@ -245,11 +256,15 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
         count(drafts.len(), "draft", "drafts"),
     ]
     .join(" · ");
+    let mut found = json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets,"things":things,"statuses":statuses});
+    if !picks.is_empty() {
+        found["once"] = json!({"why":once.why,"items":picks});
+    }
     Ok(
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
             "graph":Panel::ready(json!(map)),
             "kinds":Panel::ready(json!({"items":kinds})),
-            "found":Panel::ready(json!({"items":items,"held":held,"merges":merges,"unclassified":unclassified,"leads":leads,"identifiers":identifiers,"targets":targets,"things":things,"statuses":statuses})),
+            "found":Panel::ready(found),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
             "packs":crate::pack_routes::panel(db, &i.schema)?,"methods":Panel::ready(json!({"items":[],"playbook":[]})),
         }}),

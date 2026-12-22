@@ -94,7 +94,7 @@ function byKind(items: Proposal[]) {
 }
 
 const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
-const foundIn = (d: Found) => d.items.length + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + (d.things?.length ?? 0) + (d.statuses?.length ?? 0) + leadsOf(d);
+const foundIn = (d: Found) => d.items.length + (d.once?.items.length ?? 0) + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + (d.things?.length ?? 0) + (d.statuses?.length ?? 0) + leadsOf(d);
 
 export function World({ which }: { which: string }) {
   const live = isLive();
@@ -149,6 +149,7 @@ export function World({ which }: { which: string }) {
   );
   const found = p((v) => v.panels.found);
   const hasProposals = found.status !== "ready" || foundIn(found.data) > 0;
+  const once = found.status === "ready" && !guided ? found.data.once : undefined;
   const leading = {
     nodes: graph.status === "ready" ? graph.data.nodes : [],
     busy,
@@ -177,8 +178,13 @@ export function World({ which }: { which: string }) {
               <Leads title="Should talk" list={d.leads.should_talk} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
             </>}
+            {d.once && <>
+              {(d.items.length > 0 || leadsOf(d) + things.length > 0) && <div className="hr" />}
+              <h3 className="ai-h">Wrote once</h3>
+              <Proposals decide={decide} items={d.once.items} look />
+            </>}
             {!!d.held?.length && <>
-              {(d.items.length > 0 || leadsOf(d) > 0) && <div className="hr" />}
+              {(d.items.length > 0 || leadsOf(d) > 0 || d.once) && <div className="hr" />}
               <h3 className="ai-h">Held back</h3>
               <Proposals decide={decide} items={d.held} look />
             </>}
@@ -258,7 +264,7 @@ export function World({ which }: { which: string }) {
           note={/[?&](focus|me|ask|guides)\b/.test(location.search) ? "Select a node to show details"
             : graph.status === "ready" && graph.data.nodes.length <= FEW ? "Choose a person, project or thing" : "Choose a group, then a person, project or thing"}
           panel={graph} isEmpty={(d) => d.nodes.length === 0}
-          empty={live && /[?&](focus|group)=/.test(location.search) ? "This card is unavailable." : live && hasProposals ? "Your connections appear here after you add a person." : "No people, projects or things yet. Add a source or describe something to add."}>
+          empty={live && /[?&](focus|group)=/.test(location.search) ? "This card is unavailable." : once ? `${once.why}, so no one is suggested yet. Choose who to add under “Wrote once”.` : live && hasProposals ? "Your connections appear here after you add a person." : "No people, projects or things yet. Add a source or describe something to add."}>
           {(d) => <KnowledgeMap graph={d} />}
         </Panel>
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&
