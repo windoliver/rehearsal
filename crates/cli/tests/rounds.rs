@@ -480,17 +480,23 @@ fn where_a_person_spoke_through_a_local_model_only_the_address_leaves() {
     let text = ok(&root, &["rounds", &id]);
     assert!(text.contains(&address), "{text}");
     assert!(!text.contains("maya"), "{text}");
-    // The agent's list of decisions is Today's cards, with no such check. Today says who by
-    // the name on the card, and the list by the identifier.
+    // Today says who by the name on the card. The agent's list of decisions only counts it.
     let today = ask(&file, "GET", "/view/today", Value::Null);
     let why = reason(&today["cards"], &id);
     assert!(why.starts_with("Maya Haddad · "), "{why}");
     let listed = both(call(&root, "list_situations", json!({})));
-    let why = reason(&listed["situations"], &id);
-    assert!(why.starts_with("maya · "), "{why}");
+    assert_eq!(listed["situations"], json!([]), "{listed}");
+    assert!(
+        !listed.to_string().to_lowercase().contains("maya"),
+        "{listed}"
+    );
 
+    // With no source kept here the list has it, and says who by the identifier.
     fs::write(root.join("settings.toml"), HOSTED).unwrap();
     assert_eq!(same_three(&root, &file, &id), held);
+    let listed = both(call(&root, "list_situations", json!({})));
+    let why = reason(&listed["situations"], &id);
+    assert!(why.starts_with("maya · "), "{why}");
 
     // One who has not spoken yet, and may only under the set-up of a question other than
     // the lead's, is kept here too.

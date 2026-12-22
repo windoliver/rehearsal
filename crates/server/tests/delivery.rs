@@ -474,9 +474,11 @@ fn before_a_meeting_on_an_imported_calendar_its_batch_lists_what_is_open_with_th
     deliver(&root, storage);
 
     let clock: Arc<ManualClock> = Arc::new(ManualClock::new(planning));
-    let running = start(
-        options(&root, &clock).routes(vec![server::core_routes(), server::delivery::routes()]),
-    );
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::delivery::routes(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+    ]));
     let file = running.info().clone();
     let (code, board) = read(&file, "/delivery");
     assert_eq!(code, 200, "{board}");
@@ -517,6 +519,32 @@ fn before_a_meeting_on_an_imported_calendar_its_batch_lists_what_is_open_with_th
             .all(|c| c["meeting"]["title"] != "Storage sync"),
         "a cancelled meeting delivers nothing: {all:#}"
     );
+
+    // Issue #263: the agent's list of decisions gives the check-in only where nothing about
+    // the people in the meeting is kept on this machine. A new folder keeps every source.
+    let agent = || {
+        let door = server::mcp::Door::new(&root, None).unwrap();
+        let call = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_situations","arguments":{}}}"#;
+        let reply = door.request(call, &mut |_| Err("no question".into()));
+        reply.unwrap()["result"]["structuredContent"].clone()
+    };
+    let v = agent();
+    let fired = board["check_ins"].as_array().unwrap().len();
+    assert_eq!(v["withheld"]["check_ins"], fired, "{v:#}");
+    for words in ["rollout", "venue", "Weekly planning", "maya", "tomas"] {
+        assert!(!v.to_string().contains(words), "{words}: {v:#}");
+    }
+    let set = |key: &str, value: &str| server::settings::set(&root, key, value).unwrap();
+    set("endpoints.default", "hosted");
+    let v = agent();
+    assert_eq!(v["withheld"]["check_ins"], 0, "{v:#}");
+    assert!(v.to_string().contains("review the rollout plan"), "{v:#}");
+    // Maya's mail stays here, and the calendar does not.
+    set("endpoints.mbox", "local");
+    let v = agent();
+    for words in ["rollout", "venue", "Weekly planning"] {
+        assert!(!v.to_string().contains(words), "{words}: {v:#}");
+    }
     running.stop();
 }
 

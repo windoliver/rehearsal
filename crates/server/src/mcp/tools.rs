@@ -114,7 +114,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         );
         tool(
             "list_situations",
-            "List waiting situations and picks, or frame a situation in words: about one entity, or one ask put to two to four candidates, each a person or a team.",
+            "List waiting situations and picks, or frame a situation in words: about one entity, or one ask put to two to four candidates, each a person or a team. What is kept on this machine is only counted under withheld, with the page's address.",
             &["text", "about", "candidates"],
             &[],
         );
@@ -428,7 +428,12 @@ impl Door {
                 } else {
                     Value::Null
                 };
-                let mut v = get("/view/today?door=terminal")?;
+                // What is kept on this machine is counted there, but for these words.
+                let mut path = "/view/today?door=terminal".to_owned();
+                if let Some(id) = described.as_str() {
+                    path += &format!("&described={id}");
+                }
+                let mut v = get(&path)?;
                 // Who else each touches, by the map's rule for what stays on this machine.
                 // It is information only: a card whose answer cannot be read goes without.
                 for card in v["cards"].as_array_mut().into_iter().flatten() {
@@ -437,7 +442,10 @@ impl Door {
                         card["touches"] = touches;
                     }
                 }
-                Ok(json!({"described":described,"situations":v["cards"],"board":v["board"]}))
+                Ok(
+                    json!({"described":described,"situations":v["cards"],"board":v["board"],
+                    "withheld":v["withheld"],"address":v["address"]}),
+                )
             }
             "get_context" => post("/context", &a),
             "take_choice" | "dismiss" => {

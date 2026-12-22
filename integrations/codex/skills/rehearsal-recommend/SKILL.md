@@ -16,7 +16,9 @@ disable-model-invocation: true
    the situation and starts simulating its choices. If it returns a job, call
    `job_status` with that job until it is done.
 3. Print what the tools returned: what is waiting, any pick, the later,
-   held-back and missed lists, and the link to the page. Do not add advice.
+   held-back and missed lists, and the link to the page. What is kept on this
+   machine is only counted under `withheld`: say how many, give the `address`,
+   and never guess what they are. Do not add advice.
 4. Only when the user then says which choice they took, call `take_choice`
    with the situation and that choice. Only when they close a situation, call
    `dismiss`. Only when they answer a check-in, call `answer_checkin` with its
