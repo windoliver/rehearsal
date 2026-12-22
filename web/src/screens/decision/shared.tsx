@@ -63,12 +63,8 @@ export function fidelityReason(why: string) {
 export function rationale(c: Choice) {
   if (c.role === "do_nothing") return "This becomes your choice if you take no action by the deadline.";
   if (c.role === "ask_first") return "Check your assumptions before you decide.";
-  if (c.why.startsWith("a move the pack lists for ")) {
-    const trigger = c.why.slice("a move the pack lists for ".length);
-    // A choice in a situation you described needs no line to say it is a choice.
-    return trigger === "advisor/described" ? "" : "Available for " + pretty(trigger) + ".";
-  }
-  return sentence(c.why);
+  // That a pack lists a choice for this kind of decision says nothing about it.
+  return c.why.startsWith("a move the pack lists for ") ? "" : sentence(c.why);
 }
 export { date } from "../../time";
 

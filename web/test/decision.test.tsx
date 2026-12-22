@@ -268,12 +268,13 @@ test("a check-in about a message says whom you wait for and shows the message", 
   expect(renderToStaticMarkup(<Waits who="Dan Ortiz" />)).toBe("");
 });
 
-// UI audit: every choice of a situation you described read "One option to compare.", and
+// UI audit: every choice of a situation you described read "One option to compare.", each
+// other one the name of the rule that raised it ("Available for unanswered ask."), and
 // the Today subtitle repeated the held-back note that each card already gives.
-test("a choice you described has no filler line, and Today's subtitle counts", () => {
+test("a choice has no filler line, and Today's subtitle counts", () => {
   const move = (trigger: string) => ({ choice: "wait", about: "Wait", why: "a move the pack lists for " + trigger, role: "move", opens: [], not_forecast: [] });
   expect(rationale(move("advisor/described"))).toBe("");
-  expect(rationale(move("delivery/late"))).toBe("Available for late.");
+  expect(rationale(move("delivery/late"))).toBe("");
   expect(todayCounts(0, 1, 1)).toBe("1 held back · 1 open action item.");
   expect(todayCounts(2, 0, 3)).toBe("2 to decide · 3 open action items.");
   expect(todayCounts(0, 0, 0)).toBe("Nothing to decide · 0 open action items.");
