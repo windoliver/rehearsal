@@ -23,7 +23,12 @@ export const recordName = (r: Overview["recent"][number]) => r.direction === "Ev
 export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
 
 /** A link in words. One you stated also says what the records of both ends show. */
-export const linkLabel = (l: Linked) => (l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · "));
+export const linkLabel = (l: Pick<Linked, "known" | "label" | "records" | "common">) =>
+  l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · ");
+
+/** The same, with what its records are in and, for a draft, that it is one. */
+export const tieWords = (l: Parameters<typeof linkLabel>[0] & Pick<Linked, "on">) =>
+  [linkLabel(l), l.on && `${l.records > 1 ? "latest in" : "in"} “${l.on}”`, l.known === "assumed" && "assumed, not confirmed"].filter(Boolean).join(" · ");
 
 /** What is behind a link: the records that name both ends, then what others of them both hold. */
 export const inRecords = (l: Pick<Linked, "records" | "common">) => [
@@ -45,7 +50,7 @@ export const howKnown = (l: Pick<Linked, "known" | "since">) => KNOWN[l.known] +
 export const since = (l: Pick<Linked, "known" | "since">) =>
   l.known === "confirmed" && l.since.endsWith("T00:00:00Z") ? l.since.slice(0, 10) : l.since;
 
-function Exchange({ data: a, name }: { data: Totals; name: string }) {
+export function Exchange({ data: a, name }: { data: Totals; name: string }) {
   const total = a.sent + a.received;
   return (
     <div className="exchange">

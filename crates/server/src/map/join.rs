@@ -8,6 +8,7 @@ use intake::Intake;
 use intake::identifiers;
 use kernel::nouns::{Event, Value};
 use kernel::schema::records::{EVENT, MESSAGE};
+use sources::files::by_program;
 
 /// The part an entity has in a record.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,7 +21,8 @@ pub(super) enum Part<'e> {
     Invited,
     /// They speak in it, with these turns.
     Spoke(Vec<&'e str>),
-    /// A confirmed identifier says this message is about the entity.
+    /// This message is about the entity: a confirmed identifier says so, or a calendar or a
+    /// mail program wrote it in their name, or to them in yours.
     Subject,
     /// The record names them some other way.
     Named,
@@ -116,7 +118,15 @@ impl<'a> Join<'a> {
                 }
             }
         } else if let Some(id) = intake::correspondent(e).and_then(|h| self.owner(&h)) {
-            found.insert(id, if yours { Part::Sent } else { Part::Received });
+            let written = |field| text(e, field).unwrap_or_default();
+            let part = if by_program(written("subject"), written("body_text")) {
+                Part::Subject
+            } else if yours {
+                Part::Sent
+            } else {
+                Part::Received
+            };
+            found.insert(id, part);
         }
         // Whatever the record's type: the entities a pack's event names, the other ends
         // of the record, and any field named like a key of some kind.

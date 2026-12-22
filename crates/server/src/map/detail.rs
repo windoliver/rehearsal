@@ -7,11 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use advisor::situations::DESCRIBED_EVENT;
 use anyhow::{Context, Result};
 use intake::Intake;
+use intake::identifiers::chat_name;
 use intake::packs::map::Tuning;
 use kernel::nouns::{Event, EventType, RelationTypeId, Time, Value};
 use kernel::questions::read_attribute;
 use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE, is_record_type, record_types};
 use serde::Serialize;
+use sources::files::{topic_of, words_of};
 
 use super::join::Part;
 use super::records::{self, Places};
@@ -30,6 +32,9 @@ pub struct Entity {
     pub links: Vec<Linked>,
     /// Its newest records.
     pub recent: Vec<Recent>,
+    /// The newest message between you, which can be older than all of those.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<Recent>,
     /// The subjects of its records, most used first.
     pub topics: Vec<Topic>,
     /// The threads, files and links its records name.
@@ -89,6 +94,8 @@ pub struct Linked {
     pub since: String,
     pub records: usize,
     pub common: Option<Common>,
+    /// What the records behind it are in, by name.
+    pub on: Option<String>,
     /// The filters in the address keep it.
     pub drawn: bool,
     /// The relation type of a link a pack declares and the store holds.
@@ -132,7 +139,7 @@ pub(super) fn text<'a>(e: &'a Event, field: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-pub(super) fn excerpt(raw: &str, n: usize) -> String {
+pub(crate) fn excerpt(raw: &str, n: usize) -> String {
     let mut chars = raw.trim().chars();
     let mut s: String = chars.by_ref().take(n).collect();
     if chars.next().is_some() {
@@ -149,22 +156,40 @@ pub(super) fn sentence(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The subject of a record that has one.
-pub(crate) fn subject(e: &Event) -> String {
+fn titled(e: &Event) -> &str {
     let field = if e.kind.as_str() == MESSAGE {
         "subject"
     } else {
         "title"
     };
-    let raw = text(e, field).trim();
+    match text(e, field).trim() {
+        "pasted text" => "",
+        title => title,
+    }
+}
+
+/// The subject of a record that has one.
+pub(super) fn subject(e: &Event) -> String {
+    let raw = titled(e);
     let bare = raw
         .strip_prefix("Re: ")
         .or_else(|| raw.strip_prefix("RE: "));
-    let title = excerpt(bare.unwrap_or(raw), 100);
-    if title == "pasted text" {
-        String::new()
-    } else {
-        title
+    excerpt(bare.unwrap_or(raw), 100)
+}
+
+/// What that subject is about. A reply, a message passed on and what a calendar writes of an
+/// event are all about the same thing.
+pub(crate) fn topic(e: &Event) -> String {
+    excerpt(topic_of(titled(e)), 100)
+}
+
+/// What a record is in, by name: what its subject or title is about, or the chat it was said
+/// in. Empty when that has no name.
+pub(super) fn setting(e: &Event) -> String {
+    let title = topic(e);
+    match chat_name(e) {
+        Some(name) if title.is_empty() => excerpt(name, 100),
+        _ => title,
     }
 }
 
@@ -280,13 +305,21 @@ impl<'a> Model<'a> {
         let mut topics = self.topics_of(id);
         topics.truncate(CAPS.topics);
         let (signals, place) = &self.standing[id];
+        let all = self.records_of(id, None);
+        let mut messages = all
+            .iter()
+            .filter(|(_, part)| matches!(part, Part::Sent | Part::Received));
+        let last_message = messages
+            .next()
+            .and_then(|(e, part)| recent(i, e, part, subject(e)).pop());
         Ok(Entity {
             why: rank::why(signals, *place, self.map.nodes.len()),
             details: details(i, &self.tuning, &node, &happened, &mine, s.now()),
             links: self.links_of(i, id),
-            places: records::places(&self.records_of(id, None)),
+            places: records::places(&all),
             node,
             recent: newest.into_iter().map(|(_, _, item)| item).collect(),
+            last_message,
             topics,
             observation,
         })
@@ -296,7 +329,7 @@ impl<'a> Model<'a> {
     pub(super) fn topics_of(&self, id: &str) -> Vec<Topic> {
         let mut topics: BTreeMap<String, usize> = BTreeMap::new();
         for (e, part) in self.records_of(id, None) {
-            let title = subject(e);
+            let title = topic(e);
             if part.evidence(e) && !title.is_empty() {
                 *topics.entry(title).or_default() += 1;
             }
@@ -327,6 +360,7 @@ impl<'a> Model<'a> {
                 since: l.since.clone(),
                 records: l.records,
                 common: l.common.clone(),
+                on: l.on.clone(),
                 drawn: l.drawn,
                 relation_type: l.relation_type.clone(),
             }
@@ -373,7 +407,12 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
     } else {
         "body_text"
     };
-    let own = [text(e, words)];
+    let own = if words == "body_text" {
+        words_of(e).unwrap_or_default()
+    } else {
+        text(e, words).to_owned()
+    };
+    let own = [own.as_str()];
     let lines: &[&str] = match part {
         Part::Spoke(turns) => turns,
         _ => &own,

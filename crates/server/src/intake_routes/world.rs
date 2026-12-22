@@ -199,7 +199,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
         .map(|s| {
             let mut item = json!(s);
             let newest = s.records.iter().max_by_key(|e| (e.at, &e.id));
-            let about = newest.map_or_else(String::new, |e| crate::map::detail::subject(e));
+            let about = newest.map_or_else(String::new, |e| crate::map::detail::topic(e));
             if s.key.field == "thread_id" && !about.is_empty() && about != s.key.value {
                 item["about"] = json!(about);
             }

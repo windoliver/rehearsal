@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::ask::Named;
-use super::detail::subject;
+use super::detail::topic;
 use super::{CAPS, Group, Known, Model, Node, State, most_important};
 use serde::Serialize;
 
@@ -107,7 +107,7 @@ impl Model<'_> {
             self.map.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut on: BTreeMap<String, BTreeMap<&str, usize>> = BTreeMap::new();
         for (e, parties) in self.records.iter().zip(&self.parties) {
-            let title = subject(e);
+            let title = topic(e);
             let holds = title.to_lowercase();
             if title.is_empty()
                 || self.source_of(e).is_some()

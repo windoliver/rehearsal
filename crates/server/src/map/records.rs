@@ -11,7 +11,7 @@ use kernel::nouns::Event;
 use kernel::schema::records::DOCUMENT;
 use serde::Serialize;
 
-use super::detail::{Recent, excerpt, recent, subject, text};
+use super::detail::{Recent, excerpt, recent, setting, subject, text};
 use super::join::Part;
 use super::{CAPS, Model};
 
@@ -135,13 +135,10 @@ impl Found {
         }
     }
 
-    fn newest(self, unnamed: &str) -> PlaceList {
+    fn newest(self) -> PlaceList {
         let total = self.places.len();
         let mut items = self.places;
         items.truncate(CAPS.places);
-        for place in items.iter_mut().filter(|p| p.name.is_empty()) {
-            place.name = unnamed.into();
-        }
         PlaceList { total, items }
     }
 }
@@ -151,17 +148,22 @@ pub(super) fn places(records: &[(&Event, &Part<'_>)]) -> Places {
         (Found::default(), Found::default(), Found::default());
     let same = |name: String| (name.clone(), name);
     for (e, _) in records {
-        let thread = text(e, "thread_id").trim();
+        // A chat is one place, with every thread in it.
+        let (thread, unnamed) = match identifiers::chat(e) {
+            Some(chat) => (chat, "Unnamed chat"),
+            None => (text(e, "thread_id").trim(), "No subject"),
+        };
         if !thread.is_empty() {
-            threads.add(e, [(thread.to_owned(), subject(e))]);
+            let name = Some(setting(e)).filter(|name| !name.is_empty());
+            threads.add(e, [(thread.to_owned(), name.unwrap_or(unnamed.into()))]);
         }
         named.add(e, files(e).map(same));
-        linked.add(e, identifiers::links(e).map(|url| same(excerpt(url, 500))));
+        linked.add(e, identifiers::links(e).map(|url| same(excerpt(&url, 500))));
     }
     Places {
-        threads: threads.newest("No subject"),
-        files: named.newest(""),
-        links: linked.newest(""),
+        threads: threads.newest(),
+        files: named.newest(),
+        links: linked.newest(),
     }
 }
 

@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 pub use attached::{Attached, Wanted};
 use common::Both;
 pub use common::Common;
+pub(crate) use detail::excerpt;
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
 use join::{Join, Part, Parties};
 pub use levels::{Subject, Subjects};
@@ -46,7 +47,7 @@ use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -179,6 +180,9 @@ pub struct Node {
     pub totals: Totals,
     /// When its last record as of the app's clock happened ([`when`]). Empty if it has none yet.
     pub last: String,
+    /// When you last exchanged something with it, or others did. Left out if nobody has.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub exchanged: String,
     pub sources: BTreeSet<String>,
     /// When its quiet counts from: its last record or, with none yet, when you added it or
     /// last changed it. A quiet entity is quiet since then.
@@ -187,12 +191,10 @@ pub struct Node {
     /// that raised one.
     #[serde(skip)]
     pub open: bool,
-    /// The part of the open total you owe, and when you last exchanged something.
-    /// Both ways reads these without adding fields to every map response.
+    /// The part of the open total you owe.
+    /// Both ways reads it without adding a field to every map response.
     #[serde(skip)]
     you_owe: usize,
-    #[serde(skip)]
-    exchanged: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -253,6 +255,9 @@ pub struct Link {
     /// What other records of the two both hold. With no record that names both, this is
     /// what links them.
     pub common: Option<Common>,
+    /// What the records behind it are in, by name: the subject or the chat of the newest
+    /// that names both ends or, with none, what the two have in common.
+    pub on: Option<String>,
     /// The filters in the address keep it. Without any, every link is drawn.
     pub drawn: bool,
     /// Which end counts toward rank. The stored arrow stays the same.
@@ -305,6 +310,8 @@ struct Tally {
 struct Pair {
     records: usize,
     since: Time,
+    /// Where the newest of them is in the model's records.
+    newest: usize,
     /// On a record small enough to link each pair on it.
     listed: bool,
 }
@@ -364,6 +371,7 @@ impl Link {
             since: String::new(),
             records: 0,
             common: None,
+            on: None,
             drawn: true,
             credit: Credit::None,
             relation_type: None,
@@ -567,7 +575,7 @@ impl<'a> Model<'a> {
     fn tally(&mut self, now: Time) -> BTreeMap<&'a str, Tally> {
         let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
         let lately = now.plus(Span(-rank::RECENT * 86_400));
-        for (e, parties) in self.records.iter().zip(&self.parties) {
+        for (row, (e, parties)) in self.records.iter().zip(&self.parties).enumerate() {
             if parties.is_empty() || self.source_of(e).is_some() {
                 continue;
             }
@@ -599,10 +607,14 @@ impl<'a> Model<'a> {
                     let pair = self.pairs.entry((a, b)).or_insert(Pair {
                         records: 0,
                         since: e.at,
+                        newest: row,
                         listed,
                     });
                     pair.records += 1;
                     pair.since = pair.since.min(e.at);
+                    if e.at >= self.records[pair.newest].at {
+                        pair.newest = row;
+                    }
                     pair.listed |= listed;
                 }
             }
@@ -625,6 +637,15 @@ impl<'a> Model<'a> {
         Some(self.both(a, b)?.common(together))
     }
 
+    /// What the records behind a link between two entities are in, by name.
+    fn on(&self, a: &str, b: &str) -> Option<String> {
+        let name = match self.together(a, b) {
+            Some(pair) => detail::setting(&self.records[pair.newest]),
+            None => self.both(a, b)?.on.clone(),
+        };
+        Some(name).filter(|name| !name.is_empty())
+    }
+
     /// A link you stated: what it says, between the entities its ends are now. A merged
     /// entity's links are those of the one it was merged into, as the simulator plays them.
     fn stated(&self, join: &Join, from: &str, to: &str, link: Link) -> Option<Link> {
@@ -634,6 +655,7 @@ impl<'a> Model<'a> {
             to: to.to_owned(),
             records: self.together(from, to).map_or(0, |p| p.records),
             common: self.common(from, to),
+            on: self.on(from, to),
             ..link
         })
     }
@@ -727,6 +749,7 @@ impl<'a> Model<'a> {
             since: since.map(|t| t.to_string()).unwrap_or_default(),
             records: together.map_or(0, |p| p.records),
             common,
+            on: self.on(a, b),
             drawn: self.filter.keeps([a, b], Known::Observed, kind, None),
             ..Link::blank(Known::Observed)
         }

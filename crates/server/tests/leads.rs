@@ -640,6 +640,61 @@ fn people_share_a_subject_a_channel_or_a_file_that_both_wrote_about() {
         )
     );
     assert_eq!((&both["count"], w.behind(both).0), (&json!(5), 5));
+
+    // Once a record says what the channel is called, so does the row.
+    let text = |s: &str| Field::Text(s.to_owned());
+    let named = vec![
+        ("sender_id", text(&address("eli"))),
+        ("is_from_self", Field::Bool(false)),
+        ("channel_id", text("C-tide")),
+        ("channel_name", text("tide-watch")),
+        ("thread_id", text("four")),
+        ("body_text", text("All clear.")),
+        ("source", text("chat")),
+    ];
+    w.record("message", named);
+    let leads = w.leads();
+    let talk = rows(&leads["should_talk"]).iter();
+    let both = talk.clone().find(|l| ends(l) == ["dan", "eli"]).unwrap();
+    let why = both["why"].as_str().unwrap();
+    assert!(
+        why.starts_with("They share the chat “tide-watch”, the file"),
+        "{why}"
+    );
+}
+
+/// Issue 187, point 3: a link is shared by the people who wrote it. One in your own mail
+/// that both quote under a reply, and the help link of a Teams invitation, are not theirs.
+#[test]
+fn a_link_both_only_quote_or_invite_with_is_not_shared() {
+    let w = World::new("leads-quoted", &["ann", "cal", "maya", "pia"]);
+    let body = |s: &str| [("body_text", Field::Text(s.to_owned()))];
+    let quoted = format!(
+        "Thanks.\n\nFrom: Sam Lee <{}>\nSent: Monday, November 23, 2026 9:00 AM\n\
+         Subject: Plan\n\nThe plan is at {DOC}.",
+        address("sam")
+    );
+    let invite = "Agenda to follow.\n\n________________________________\n\
+                  Microsoft Teams Need help? <https://help.example.invalid/join/teams>\n\
+                  Join the meeting now";
+    for (n, who) in ["ann", "cal", "maya", "pia"].into_iter().enumerate() {
+        let said = if n < 2 { quoted.as_str() } else { invite };
+        w.message(who, &["sam"], &format!("Note {who}"), &body(said));
+    }
+    assert_eq!(rows(&w.leads()["should_talk"]).len(), 0, "{}", w.leads());
+
+    // Written by both, it is.
+    for who in ["ann", "cal"] {
+        w.message(
+            who,
+            &["sam"],
+            &format!("Plan {who}"),
+            &body(&format!("See {DOC}.")),
+        );
+    }
+    let leads = w.leads();
+    let talk = rows(&leads["should_talk"]);
+    assert_eq!(talk.iter().map(ends).collect::<Vec<_>>(), [["ann", "cal"]]);
 }
 
 /// Issue 187, point 3: what counts as a record between two people, and for how long.

@@ -1,5 +1,6 @@
 // The map in three levels (#164): every group, one group, and one entity with its
-// neighbourhood. MapLevels.tsx draws the first two. The entity view is the same local,
+// neighbourhood. MapLevels.tsx draws the first two, and SmallMap.tsx the first of a small
+// world, where it is the map of everything. The entity view is the same local,
 // access-checked projection as the card. No graph database, external layout service or
 // shadow copy. Choosing an entity expands it in place (#165): Attached.tsx draws what is
 // attached.
@@ -18,7 +19,8 @@ import { GuideMap } from "./GuideMap";
 import { Importance, markSize } from "./Importance";
 import { leadWhy } from "./Leads";
 import { useForgetting } from "./erase";
-import { AllGroups, Crumbs, everything, FEW, OneGroup, SPOT, useEscape, useMapUrl, useTopics, type Came } from "./MapLevels";
+import { AllGroups, Crumbs, FEW, OneGroup, SPOT, useEscape, useMapUrl, useTopics, type Came } from "./MapLevels";
+import { SmallMap } from "./SmallMap";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
 import { AboutLink, arrow, FILTERS, Legend, LinkFilters, mapUrl, useDrawn, useLegend, type Drawn } from "./links";
@@ -159,8 +161,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
     const at = params.get("at") ?? undefined;
     const address = (n: GraphNode) => (cards ? cardUrl(n) : to({ focus: n.id, open: true, quiet: keepQuiet }));
     drawing = depth === "map" ? (
-      <OneGroup graph={graph} group={everything(graph)} top visible={visible} all={false} quiet={keepQuiet} came={came}
-        address={address} onDraw={setDrawn} />
+      <SmallMap graph={graph} visible={visible} came={came} address={address} onDraw={setDrawn} />
     ) : (
       <OneGroup key={group!.id + "|" + at} graph={graph} group={group!} visible={visible} all={params.has("all")} at={at}
         quiet={keepQuiet} came={came} address={address} up={() => navigate(to({ quiet: keepQuiet }))} onDraw={setDrawn} />
@@ -502,9 +503,6 @@ function MyConnections({ contacts, caps, hidden, onDraw }: {
           <p>
             {a.sent} sent · {a.received} received
           </p>
-          <div className="my-exchange" aria-hidden="true">
-            <i style={{ width: (100 * a.sent) / (a.sent + a.received) + "%" }} />
-          </div>
           <p>Includes only messages matched to this contact. Missing threads can change these counts.</p>
           <Link href={cardUrl(contact)}>Open {name}’s card ↗</Link>
           <ReadEntity key={contact.id} id={contact.id} caps={caps} />
@@ -573,7 +571,6 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   if (!o) return <Link href={cardUrl(focus)}>Open {focus.name}</Link>;
   const visibleConnections = o.links.filter((l) => visible.has(l.id));
   const name = shortLabel(focus.name);
-  const totals = o.node.totals;
   const links = visibleConnections.filter((l) => l.drawn);
   // Keep the first landmark fixed. A selection outside the two slots takes the second one.
   const visibleLinks = links.slice(0, caps.links);
@@ -688,14 +685,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
             <b>{t.name}</b> · {t.count}
           </p>
         ))}
-        {totals.sent + totals.received > 0 && (
-          <p>
-            {totals.sent} sent · {totals.received} received
-          </p>
-        )}
-        {totals.turns > 0 && <p>{totals.turns} turns in this transcript</p>}
-        {totals.meetings > 0 && <p>{totals.meetings} calendar events</p>}
-        {o.recent[0]?.body && (
+        {o.recent[0]?.body && !["Sent", "Received"].includes(o.recent[0].direction) && (
           <blockquote>
             {o.recent[0].body}
             <small>

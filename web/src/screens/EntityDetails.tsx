@@ -1,13 +1,15 @@
-// The details beside the map (#166): is this still active, what is attached, and where to
-// read more. Read-only, from the same view as the card, for an entity of any kind. A
+// The details beside the map (#166): is this still active, what is between you and between
+// it and others, what is attached, and where to read more. Read-only, from the same view as the card, for an entity of any kind. A
 // thread, file or link is text from a record, so it is never made into something to open.
 import { Fragment, useCallback, useState, type ReactNode } from "react";
+import { Link } from "../app/Link";
 import { day } from "../time";
 import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Rich } from "../parts/Rich";
-import type { Details, EntityView, GraphNode, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
-import { howKnown, linkLabel, recordName, shortLabel } from "./Connections";
+import type { Details, EntityView, GraphNode, Linked, MapCaps, Overview, Places, RecordPage, Statement, Totals } from "../view";
+import { Exchange, howKnown, linkLabel, recordName, shortLabel, tieWords } from "./Connections";
+import { useMapUrl } from "./MapLevels";
 import { sentence } from "./decision/shared";
 
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
@@ -63,6 +65,57 @@ function Rows({ rows }: { rows: Row[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Between you and an entity: what you exchanged, who wrote last and in which words, and
+ * what one still owes the other. */
+export function WithYou({ overview: o, name }: { overview: Overview; name: string }) {
+  const { sent, received, meetings, turns } = o.node.totals;
+  const met = sent + received + meetings + turns > 0;
+  const last = o.last_message;
+  const open = o.attached.find((g) => g.type === "promises");
+  if (!met && !open?.total) return null;
+  return (
+    <>
+      <h4>You and {name}</h4>
+      {met && <Exchange data={o.node.totals} name={name} />}
+      {last && (
+        <blockquote>
+          {last.body || last.title || "No text in this record."}
+          <small>{line(last.direction === "Sent" ? "You wrote last" : name + " wrote last", day(last.at), last.body && last.title)}</small>
+        </blockquote>
+      )}
+      {open && open.total > 0 && (
+        <>
+          <Rows
+            rows={open.items.map((p) => ({
+              text: <><b>{p.way === "you_owe" ? "You owe" : name + " owes you"}</b> · {p.what}</>,
+              about: p.due ? "due " + day(p.due) : "no date",
+            }))}
+          />
+          {open.total > open.items.length && <small>{open.items.length} of {open.total.toLocaleString("en")} open</small>}
+        </>
+      )}
+    </>
+  );
+}
+
+/** What links an entity to others, and what their records share. */
+function WithOthers({ links, name, caps }: { links: Linked[]; name: string; caps: MapCaps }) {
+  const to = useMapUrl();
+  if (!links.length) return null;
+  return (
+    <>
+      <h4>{name} and others</h4>
+      <Rows
+        rows={links.slice(0, caps.shared).map((l) => ({
+          text: <>{l.known === "observed" ? "↔" : l.incoming ? "←" : "→"} <Link href={to({ focus: l.id, open: true })}>{shortLabel(l.name)}</Link></>,
+          about: tieWords(l),
+        }))}
+      />
+      {links.length > caps.shared && <small>{caps.shared} of {links.length.toLocaleString("en")}. All details has every one.</small>}
+    </>
   );
 }
 
@@ -180,6 +233,8 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
   const { node, why, details, links, places, statements } = view.overview;
   const t = node.totals;
   const facts = declared(details, false);
+  // What its kind takes for granted is no key statement: nobody said or showed it.
+  const key = statements.filter((s) => s.at).slice(0, caps.statements);
   return (
     <>
       <h3>{name}</h3>
@@ -189,16 +244,19 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
         <small>{node.last ? "Last record " + day(node.last) : t.records ? "No past record yet" : "No record yet"}</small>
       </div>
       <p><Tally totals={t} /></p>
+      <WithYou overview={view.overview} name={name} />
+      <WithOthers links={links} name={name} caps={caps} />
+      <h4>Importance</h4>
       <p>Ranks {why}</p>
-      {statements.length > 0 && (
+      {key.length > 0 && (
         <>
           <h4>Key statements</h4>
-          {statements.length > caps.statements && (
+          {statements.length > key.length && (
             <small>
-              {caps.statements} of {statements.length}, most confident first
+              {key.length} of {statements.length}, most confident first
             </small>
           )}
-          <Statements rows={statements.slice(0, caps.statements)} />
+          <Statements rows={key} />
         </>
       )}
       <ReadMore places={places} />

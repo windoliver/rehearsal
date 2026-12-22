@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 7,
+          "const": 8,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -518,6 +518,10 @@
           "type": "string",
           "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
         },
+        "exchanged": {
+          "type": "string",
+          "description": "When you last exchanged something with it (`At`). Left out if you have not."
+        },
         "since": {
           "type": "string",
           "description": "When its quiet counts from (`At`): its last record or, with none yet, when you added it or last changed it. A quiet entity is quiet since then."
@@ -680,6 +684,17 @@
           ],
           "description": "With no record that names both, this is what links them."
         },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the records behind it are in, by name: the subject or the chat of the newest that names both ends or, with none, what the two have in common."
+        },
         "drawn": {
           "type": "boolean",
           "description": "The filters in the address keep it. Without any, every link is drawn."
@@ -697,6 +712,7 @@
         "since",
         "records",
         "common",
+        "on",
         "drawn"
       ],
       "additionalProperties": false

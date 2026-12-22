@@ -5,6 +5,8 @@ use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
 use kernel::nouns::Event;
 use kernel::schema::Schema;
 use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE};
+use sources::files::quoted::above_quote;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 pub const FIELDS: &[&str] = &[
@@ -110,8 +112,11 @@ pub fn files(e: &Event) -> impl Iterator<Item = String> + '_ {
         .filter(|name| !name.trim().is_empty())
 }
 
-/// Only addresses in what the record says, never its envelope or routing fields.
-pub fn links(e: &Event) -> impl Iterator<Item = &str> {
+/// Only addresses in what the record says, never its envelope or routing fields. One in an
+/// earlier message that a reply quotes, or in a meeting's joining details, is not its own.
+/// A chat writes the "&" of an address as "&amp;".
+pub fn links(e: &Event) -> impl Iterator<Item = Cow<'_, str>> {
+    let chat = chat(e).is_some();
     [
         "subject",
         "title",
@@ -122,9 +127,23 @@ pub fn links(e: &Event) -> impl Iterator<Item = &str> {
         "link",
     ]
     .into_iter()
-    .filter_map(|field| text(e, field))
+    .filter_map(|field| {
+        let said = text(e, field)?;
+        Some(if field == "body_text" {
+            above_quote(said)
+        } else {
+            said
+        })
+    })
     .flat_map(addresses)
-    .chain(text(e, "link_address"))
+    .map(move |url| {
+        if chat && url.contains("&amp;") {
+            Cow::Owned(url.replace("&amp;", "&"))
+        } else {
+            Cow::Borrowed(url)
+        }
+    })
+    .chain(text(e, "link_address").map(Cow::Borrowed))
 }
 
 /// The chat thread a message is in. A chat message names only who wrote it, and whoever is
@@ -134,6 +153,18 @@ pub fn chat_thread(e: &Event) -> Option<&str> {
     // Some imports give every message of a channel one thread, with the channel's name.
     let own = |thread: &&str| text(e, "channel_id") != Some(*thread);
     text(e, "thread_id").filter(own).filter(|_| chat)
+}
+
+/// The chat a message was said in, by its id.
+pub fn chat(e: &Event) -> Option<&str> {
+    text(e, "channel_id").filter(|_| e.kind.as_str() == MESSAGE)
+}
+
+/// What that chat is called. Slack starts the id of one between two people with a D, and
+/// it has no name of its own.
+pub fn chat_name(e: &Event) -> Option<&str> {
+    let id = chat(e)?;
+    text(e, "channel_name").or(id.starts_with('D').then_some("Direct messages"))
 }
 
 /// Installed pack keys predate account scopes. A card statement with no account
@@ -231,7 +262,7 @@ impl<'a> Index<'a> {
                 }
                 "link_address" => {
                     for url in links(e) {
-                        see(field, url);
+                        see(field, &url);
                     }
                 }
                 _ => {}

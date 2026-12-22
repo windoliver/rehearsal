@@ -42,6 +42,17 @@
 /* A link leaves room for two lines (mapRoutes.ts). Screen readers get all of it. */
 .ml-label small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ml-node[data-outside] .ml-label { max-width: 12cqw; color: var(--ink-2); }
+/* The board of a small world (SmallMap.tsx): lines to choose, with their words on them. A
+   line that counts your messages has the colour of your mark, and is heavier with more. */
+.ml-you { border: none; padding: 0; background: none; cursor: pointer; }
+.ml-lines g { cursor: pointer; }
+.ml-board > .km-plane > .ml-lines path { stroke-width: var(--weight); }
+.ml-board > .km-plane > .ml-lines .ml-reach { stroke: transparent; stroke-width: 15; stroke-dasharray: none; pointer-events: stroke; }
+.ml-lines[data-lit] g:not([data-active]) { opacity: .4; }
+.ml-board > .km-plane > .ml-lines g:is(:hover, [data-active]) path:not(.ml-reach) { stroke: var(--tone); }
+.ml-board .km-edge { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ml-board .km-edge:is([data-active], [aria-pressed=true]) { color: var(--ink); border-color: var(--ink-2); }
+.km-index button small { display: block; }
 .ml-group:is(:hover, :focus-visible) .ml-size, .ml-node:is(:hover, :focus-visible, [aria-current]) .ml-dot {
   opacity: 1; border-width: 3px; background: var(--accent-wash);
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, var(--surface));
@@ -54,6 +65,7 @@
   .ml-node[data-outside] .ml-label { max-width: 14cqw; }
 }
 @container map (max-width: 520px) {
+  .ml-board .km-edge { display: none; }
   .ml-group { width: calc(var(--size) * .72); height: calc(var(--size) * .72); }
   .ml-node, .ml-dot { width: calc(var(--size) * .8); height: calc(var(--size) * .8); }
   .ml-name { max-width: 44cqw; }

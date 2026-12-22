@@ -1586,7 +1586,8 @@ fn a_drafted_link_is_assumed_until_you_confirm_or_ignore_it() {
         **draft,
         json!({"from":"maya","to":"dan","kind":"Supports","label":"Supports · up strong",
             "about":"Pushes dan up. Strength: strong.","known":"assumed","direction":"up",
-            "strength":"strong","since":"2026-12-01T09:00:00Z","records":2,"common":null,"drawn":true})
+            "strength":"strong","since":"2026-12-01T09:00:00Z","records":2,"common":null,
+            "on":"Second plan","drawn":true})
     );
     let seen = both.iter().find(|l| l["known"] == "observed").unwrap();
     assert_eq!(seen["kind"], "Seen together");
@@ -2013,6 +2014,88 @@ fn the_contacts_are_the_entities_with_messages_of_any_kind() {
     w.running.stop();
 }
 
+/// A calendar writes to people in your name and in theirs, and so does a mail program while
+/// someone is away. That is a record of what it is about, and no message between you.
+#[test]
+fn what_a_program_sends_for_someone_is_a_record_and_no_message_between_you() {
+    let w = world_of("map-programs", &people(2));
+    let (me, ann, bo) = (
+        "sam@example.invalid",
+        "p000@example.invalid",
+        "p001@example.invalid",
+    );
+    let mail = |day: usize, from: &str, to: &[&str], subject: &str, body: &str| {
+        w.saw(
+            "message",
+            &format!("2026-11-{day}T10:00:00Z"),
+            &[],
+            &[
+                ("sender_id", from),
+                ("recipients", &serde_json::to_string(to).unwrap()),
+                ("is_from_self", &(from == me).to_string()),
+                ("subject", subject),
+                ("body_text", body),
+                ("source", "mail"),
+            ],
+        );
+    };
+    let joining = "Microsoft Teams meeting\nJoin: https://meet.example.invalid/1";
+    mail(10, ann, &[me, bo], "Tide survey", "Here is the plan.");
+    mail(11, ann, &[me, bo], "Tide survey", joining);
+    for day in 12..17 {
+        mail(day, ann, &[me, bo], "Canceled: Tide survey", "");
+    }
+    mail(17, me, &[ann], "Accepted: Tide survey", "");
+    mail(18, ann, &[me], "Automatic reply: Tide survey", "I am away.");
+    let map = w.map();
+    let ann = node(&map, "p000");
+    let totals = &ann["totals"];
+    assert_eq!(
+        (&totals["received"], &totals["sent"], &totals["records"]),
+        (&json!(1), &json!(0), &json!(9)),
+        "one of the nine is a message somebody wrote"
+    );
+    assert_eq!(ann["exchanged"], "2026-11-10T10:00:00Z");
+    assert_eq!(ann["last"], "2026-11-18T10:00:00Z");
+    assert!(node(&map, "p001").get("exchanged").is_none());
+    // The event keeps one name: on the link between them, among topics and as a thread.
+    assert_eq!(links(&map, "p000", "p001")[0]["on"], "Tide survey");
+    let card = w.card("p000");
+    assert_eq!(card["topics"], json!([{"name": "Tide survey", "count": 9}]));
+    // Programs wrote the four newest records. What Ann wrote last is still there.
+    assert_eq!(card["recent"][2]["title"], "Canceled: Tide survey");
+    assert_eq!(card["last_message"]["body"], "Here is the plan.");
+    assert!(w.card("p001").get("last_message").is_none());
+    w.running.stop();
+}
+
+/// Slack writes the "&" of an address as "&amp;". What the map lists is the address itself.
+#[test]
+fn an_address_in_a_chat_is_listed_as_it_opens() {
+    let w = world_of("map-chat-address", &people(1));
+    w.saw(
+        "message",
+        LATELY,
+        &[],
+        &[
+            ("sender_id", "p000@example.invalid"),
+            ("recipients", r#"["sam@example.invalid"]"#),
+            ("channel_id", "D0TIDE"),
+            (
+                "body_text",
+                "See <https://example.invalid/map?x=1&amp;y=2|the map>",
+            ),
+            ("source", "chat"),
+        ],
+    );
+    let links = w.card("p000")["places"]["links"].clone();
+    assert_eq!(
+        column(&links, "name"),
+        ["https://example.invalid/map?x=1&y=2"]
+    );
+    w.running.stop();
+}
+
 /// Point 7, with what a pack declares today: the attributes its behaviours read lead.
 #[test]
 fn the_attributes_a_packs_behaviours_read_lead_the_details() {
@@ -2257,6 +2340,7 @@ fn no_word_of_a_pack_is_in_the_maps_code() {
         repo("web/src/screens/EntityDetails.tsx"),
         repo("web/src/screens/KnowledgeMap.tsx"),
         repo("web/src/screens/MapLevels.tsx"),
+        repo("web/src/screens/SmallMap.tsx"),
         repo("web/src/screens/Attached.tsx"),
         repo("web/src/screens/links.tsx"),
         repo("web/src/screens/Importance.tsx"),
@@ -2570,7 +2654,7 @@ fn what_is_attached_to_an_entity_lists_the_links_a_filter_draws() {
 
 /// Readers rely on these names. Change one, and the version goes up with it.
 #[test]
-fn version_seven_of_the_model_has_this_shape() {
+fn version_eight_of_the_model_has_this_shape() {
     let w = World::new(
         "map-shape",
         &["people"],
@@ -2608,14 +2692,14 @@ fn version_seven_of_the_model_has_this_shape() {
     assert_eq!(map["version"], server::map::VERSION);
     assert_eq!(
         server::map::VERSION,
-        7,
+        8,
         "write down the shape of the new version below"
     );
     let mut shape = BTreeMap::from([
         ("map", fields(&map)),
         ("caps", fields(&map["caps"])),
         ("group", fields(&map["groups"][0])),
-        ("node", fields(&map["nodes"][0])),
+        ("node", fields(node(&map, "maya"))),
         ("importance", fields(&map["importance"])),
         ("signal", fields(&map["importance"]["signals"][0])),
         ("totals", fields(&map["nodes"][0]["totals"])),
@@ -2677,8 +2761,20 @@ fn version_seven_of_the_model_has_this_shape() {
         (
             "node",
             vec![
-                "group", "id", "kind", "last", "local", "name", "place", "score", "scored",
-                "since", "sources", "state", "totals",
+                "exchanged",
+                "group",
+                "id",
+                "kind",
+                "last",
+                "local",
+                "name",
+                "place",
+                "score",
+                "scored",
+                "since",
+                "sources",
+                "state",
+                "totals",
             ],
         ),
         ("importance", vec!["about", "limits", "signals"]),
@@ -2709,6 +2805,7 @@ fn version_seven_of_the_model_has_this_shape() {
                 "kind",
                 "known",
                 "label",
+                "on",
                 "records",
                 "since",
                 "strength",
@@ -3272,6 +3369,7 @@ fn what_the_records_of_two_entities_both_hold_links_them() {
                 ("sender_id", &format!("{from}@example.invalid")),
                 ("is_from_self", "false"),
                 ("channel_id", "C-tide"),
+                ("channel_name", "tide-watch"),
                 ("thread_id", &format!("{from}-{at}")),
                 ("body_text", body),
                 ("source", source),
@@ -3358,11 +3456,17 @@ fn what_the_records_of_two_entities_both_hold_links_them() {
         "{}",
         map["links"]
     );
-    for (a, b, records, label) in [
-        ("maya", "dan", 3, "Same channel in 3 records"),
-        ("wren", "berth-4", 2, "Same link in 2 records"),
-        ("eli", "pia", 2, "Same meeting series in 2 records"),
-        ("noor", "rowan", 2, "Same file in 2 records"),
+    for (a, b, records, label, on) in [
+        ("maya", "dan", 3, "Same channel in 3 records", "tide-watch"),
+        ("wren", "berth-4", 2, "Same link in 2 records", DOC),
+        (
+            "eli",
+            "pia",
+            2,
+            "Same meeting series in 2 records",
+            "Harbour sync",
+        ),
+        ("noor", "rowan", 2, "Same file in 2 records", "depths.csv"),
     ] {
         let found = links(&map, a, b);
         assert_eq!(found.len(), 1, "{a} {b}");
@@ -3378,14 +3482,23 @@ fn what_the_records_of_two_entities_both_hold_links_them() {
             )
         );
         assert_eq!(l["common"]["records"], records);
+        assert_eq!(l["on"], on);
         assert_eq!(behind(a, b)["total"], records);
         assert_eq!(behind(b, a)["total"], records);
         for id in [a, b] {
             let card = w.card(id);
             assert_eq!(card["links"].as_array().unwrap().len(), 1);
             assert_eq!(card["links"][0]["label"], label);
+            assert_eq!(card["links"][0]["on"], on);
         }
     }
+    // A chat is one place to read more, by its name, with every thread in it.
+    assert_eq!(
+        w.card("maya")["places"]["threads"],
+        json!({"total":1,"items":[
+            {"name":"tide-watch","at":"2026-11-11T10:00:00Z","source":"chat","records":2}
+        ]})
+    );
     // It began when the second of them was there too.
     assert_eq!(
         links(&map, "maya", "dan")[0]["since"],
@@ -3424,6 +3537,7 @@ fn what_the_records_of_two_entities_both_hold_links_them() {
             &json!(1)
         )
     );
+    assert_eq!(found[0]["on"], "Plan", "the record that names both leads");
     assert_eq!(behind("maya", "dan")["total"], 4);
 
     // A link you confirm stays the only one, in your words.

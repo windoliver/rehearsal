@@ -66,7 +66,8 @@
 .km :is([data-kind="fact"],[data-kind="observed"]) { --tone: var(--s1); }
 .km :is([data-kind="model"],[data-kind="confirmed"],[data-kind="assumed"]) { --tone: var(--s2); }
 .km [data-kind="run"] { --tone: var(--s3); }
-.km-legend :is([data-kind="confirmed"],[data-kind="observed"],[data-kind="assumed"])::before {
+.km [data-kind="yours"] { --tone: var(--accent); }
+.km-legend :is([data-kind="yours"],[data-kind="confirmed"],[data-kind="observed"],[data-kind="assumed"])::before {
   width: 20px; height: 0; border-radius: 0; background: none; border-top: 2px solid var(--tone); vertical-align: middle;
 }
 .km-legend [data-kind="assumed"]::before { border-top-style: dashed; }
@@ -187,8 +188,6 @@
   .km-label small { white-space: normal; }
   .km-quiet span:last-child { margin-left: 0; }
 }
-.my-exchange { height: 7px; border-radius: 4px; overflow: hidden; background: var(--s2); }
-.my-exchange i { display: block; background: var(--s1); height: 100%; }
 .km-open[data-scored="false"] span { border: 1px dashed currentColor; border-radius: 4px; padding: 1px 5px; }
 
 /* Provenance uses a line pattern and a text explanation as well as colour. */

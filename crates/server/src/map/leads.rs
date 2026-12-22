@@ -11,7 +11,7 @@ use kernel::nouns::{Event, Time, Value};
 use serde::{Deserialize, Serialize};
 
 use super::ask::Named;
-use super::detail::{recent, subject};
+use super::detail::{recent, subject, topic};
 use super::join::Part;
 use super::records::{Page, attached, files, is_copy};
 use super::{CAPS, Known, Model, day, quiet_before, rank, when};
@@ -417,7 +417,7 @@ impl<'a> Model<'a> {
             if is_copy(e, &sent) {
                 continue;
             }
-            let said = [(subject(e), false)].into_iter();
+            let said = [(topic(e), false)].into_iter();
             // A file named like the subject is the same thing on the same record.
             let mut here: BTreeMap<String, (String, bool)> = BTreeMap::new();
             for (name, file) in said.chain(files(e).map(|name| (name, true))) {
@@ -529,7 +529,7 @@ impl<'a> Model<'a> {
     pub(super) fn subjects(&self) -> BTreeMap<&str, BTreeSet<String>> {
         let mut out: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for (e, parties) in self.records.iter().zip(&self.parties) {
-            let title = subject(e);
+            let title = topic(e);
             if title.is_empty() || self.source_of(e).is_some() {
                 continue;
             }

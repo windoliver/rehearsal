@@ -23,6 +23,11 @@ function folder() {
   return { data, cli, end: () => (cli(["down"]), removeFolder(data)) };
 }
 
+/** Someone you added and confirmed. */
+const person = (cli: ReturnType<typeof folder>["cli"], name: string, email: string) =>
+  cli(["intake"], [name + " works on the river survey.", "person", name, "I asked " + name + " for a date.", "When a date was asked for",
+    "Replied that afternoon", email, "demo-mail", "yes", ""].join("\n"));
+
 /** A link you drafted and have not confirmed. */
 const draft = (page: Page, input: { name: string; from: string; to: string; answers: [string, string] }) =>
   page.evaluate(async (input) => {
@@ -49,9 +54,6 @@ test("a link says what it is and how it is known, and the filters in the address
     type: "message", native_id: subject + days, source_ts: at(days), thread_id: subject, sender_id: maya, subject,
     body_text: "An invented note about the river.", recipients: { to: ["sam@example.com", to], cc: [] }, is_from_self: false,
   });
-  const person = (name: string, email: string) =>
-    cli(["intake"], [name + " works on the river survey.", "person", name, "I asked " + name + " for a date.", "When a date was asked for",
-      "Replied that afternoon", email, "demo-mail", "yes", ""].join("\n"));
   const matched = (...filters: string[]) => JSON.parse(cli(["map", "links", "maya", ...filters, "--json"])).matched as number;
   try {
     cli(["scope", "add", "demo-mail"]);
@@ -60,9 +62,9 @@ test("a link says what it is and how it is known, and the filters in the address
       source: "demo-mail", account_id: "sam@example.com",
       records: [message(tomas, 3, "Boats"), message(tomas, 5, "Oars"), ...[2, 4, 6].map((n) => message(eli, n, "Gauges"))],
     }));
-    person("Maya", maya);
-    person("Tomas", tomas);
-    person("Eli", eli);
+    person(cli, "Maya", maya);
+    person(cli, "Tomas", tomas);
+    person(cli, "Eli", eli);
     cli(["intake"], ["Cedar is the survey project.", "thing", "Cedar", "work/project", "A milestone slips", "Maya reviews the draft",
       "Will it land on time?", "demo-mail", "yes", ""].join("\n"));
     cli(["intake"], ["Maya reviews what Tomas writes.", "link", "Reviews", "maya", "tomas", "up", "medium", "yes", ""].join("\n"));
@@ -240,6 +242,70 @@ test("in a group a draft is dashed and a filter moves nothing, and a link opens 
     await expect(open).toContainText("No record names both.");
     await graph.getByRole("group", { name: "Attached to North Relay" }).locator(".km-row", { hasText: "West Relay" }).press(" ");
     await expect(open).toContainText("Confirmed by you · since ");
+  } finally {
+    end();
+  }
+});
+
+// The map of a small world was names on a board. No line went to you, a line did not say
+// what it stood for, and a person did not say what is between you.
+test("a small world has you in the middle, and a line or a person shows what is behind it", async ({ page }) => {
+  const { cli, end } = folder();
+  const [sam, maya, tomas] = ["sam@example.com", "maya@example.org", "tomas@example.org"];
+  const now = new Date().toISOString().slice(0, 19) + "Z";
+  const mail = (daysAgo: number, from: string, to: string[], subject: string, body_text: string) => ({
+    type: "message", native_id: "m" + daysAgo, source_ts: new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 19) + "Z",
+    thread_id: subject, sender_id: from, subject, body_text, recipients: { to, cc: [] }, is_from_self: from === sam,
+  });
+  try {
+    cli(["scope", "add", "demo-mail"]);
+    for (const who of [maya, tomas]) cli(["scope", "allow", "demo-mail", "person", who]);
+    cli(["ingest", "--stdin"], JSON.stringify({
+      source: "demo-mail", account_id: sam, cursor: { position: now, watermark: now },
+      records: [
+        mail(6, maya, [sam], "River notes", "The notes are in the shared folder."),
+        mail(5, sam, [maya], "River notes", "Thank you, I have them."),
+        mail(4, maya, [sam, tomas], "Weekly survey", "The agenda is below."),
+        mail(3, tomas, [sam], "Boats", "All six boats are back."),
+      ],
+    }));
+    person(cli, "Maya", maya);
+    person(cli, "Tomas", tomas);
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+    await page.goto(new URL("/world", page.url()).href);
+
+    const board = page.getByRole("region", { name: "Map", exact: true });
+    const context = page.getByRole("region", { name: "Selected context" });
+    await expect(board.getByRole("button", { name: "You", exact: true })).toBeVisible();
+    // Each line says on the board what it stands for, and the list beside it says it in full.
+    const between = board.getByRole("button", { name: "Maya ↔ Tomas · Weekly survey" });
+    const withTomas = board.getByRole("button", { name: "You ↔ Tomas · 1 message" });
+    await expect(board.getByRole("button", { name: "You ↔ Maya · 3 messages" })).toHaveText("3 messages");
+    await expect(withTomas).toHaveText("1 message");
+    await expect(between).toHaveText("Weekly survey");
+    await expect(context.getByRole("button", { name: /^Maya ↔ Tomas/ })).toContainText("1 shared record · in “Weekly survey”");
+    await shoot(page, "small");
+
+    // A chosen line shows the records behind it, and Escape gives the whole map back.
+    await between.click();
+    await expect(between).toHaveAttribute("aria-pressed", "true");
+    await expect(context).toContainText("Records that name both · 1");
+    await expect(context).toContainText("Received · demo-mail");
+    await withTomas.click();
+    await expect(context.getByRole("heading", { name: "You and Tomas" })).toBeVisible();
+    await expect(context.locator("blockquote")).toContainText("All six boats are back.");
+    await expect(context.locator("blockquote")).toContainText("Tomas wrote last");
+    await page.keyboard.press("Escape");
+    await expect(context.getByRole("heading", { name: "Who and what is linked" })).toBeVisible();
+
+    // A person says what is between you first, and then who else they are linked to.
+    await board.getByRole("link", { name: "Maya", exact: true }).click();
+    await expect(context.getByRole("heading", { name: "You and Maya" })).toBeVisible();
+    await expect(context).toContainText("1 sent");
+    await expect(context).toContainText("2 received");
+    await expect(context.locator("blockquote").first()).toContainText("The agenda is below.");
+    await expect(context.getByRole("heading", { name: "Maya and others" })).toBeVisible();
+    await expect(context).toContainText("1 shared record · in “Weekly survey”");
   } finally {
     end();
   }

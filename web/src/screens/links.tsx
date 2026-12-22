@@ -167,6 +167,7 @@ const LEGEND = [
   ["fact", "Observed"],
   ["model", "Model"],
   ["run", "Decision"],
+  ["yours", "Your messages"],
   ["scored", "Scored or exact"],
   ["unscored", "Assumed, not scored yet"],
   ["confirmed", "Confirmed link"],

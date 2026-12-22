@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 7,
+        "version": 8,
         "description": "6 groups. person, 4 entities. account, 2 entities. contract, 1 entity. project, 1 entity. vendor, 1 entity. team, 1 entity.",
         "start": "maya",
         "caps": {
@@ -447,6 +447,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -461,6 +462,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -475,6 +477,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -489,6 +492,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -503,6 +507,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -517,6 +522,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -531,6 +537,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -545,6 +552,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -559,6 +567,7 @@
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
             "common": null,
+            "on": null,
             "drawn": true
           }
         ],
