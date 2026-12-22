@@ -200,6 +200,6 @@ test("three senders with one message each: both screens say why, and World lets 
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });
