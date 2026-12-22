@@ -459,6 +459,24 @@ test("a future named in Compare is played when asked and its early sign shows on
 });
 // A few rounds: who did what in the runs, what came back after each move by the next
 // round, and each next move played from there on the same runs. Information only.
+test("a person who holds a comparison back is named by their card on Today and Compare", async ({ page, change }) => {
+  await button(page, "Describe what happened").click();
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Find people and decisions").click();
+  await button(page, "Confirm and save").click();
+  const today = page.url();
+  await link(page, "Compare choices").first().click();
+  await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
+  const compare = page.url();
+  // Issue 329: Dee, one of the people asked, has not passed. The identifier is "dee".
+  await change("names");
+  await change("candidate");
+  for (const url of [compare, today]) {
+    await page.goto(url);
+    await expect(page.locator("main")).toContainText("Dee Marsh · not tested yet");
+    await expect(page.locator("main")).not.toContainText("dee: ");
+  }
+});
 test("Compare plays a few rounds: who is involved, what came back and each next move", async ({ page, change: _ }) => {
   await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann needs a new launch date");

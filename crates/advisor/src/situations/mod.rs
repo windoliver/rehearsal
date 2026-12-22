@@ -78,6 +78,12 @@ pub use detect::{Classified, Classify, Label, NoModel};
 pub use gate::{Gap, Record, Verdict};
 pub use yours::{Predict, Unplayed};
 
+/// What [`Advisor::closed`] found, as it is stored and as the terminal and your agent read
+/// it: with the identifier. A screen shows the name on the card instead (issue 329).
+fn by_identifier((person, why): (EntityId, String)) -> String {
+    format!("{person}: {why}")
+}
+
 /// A card's reviewed name takes precedence over a pack name or local ID.
 /// Look up just this subject on comparison refreshes and practice turns.
 pub fn display_name(db: &Db, world: &World, id: &EntityId) -> Result<String> {
@@ -1089,14 +1095,14 @@ impl<'a> Advisor<'a> {
     ) -> Result<Verdict> {
         let plan = runner.plan(job)?;
         let record = Record::under(&plan, ledger);
-        let withheld = self.withheld(&plan, now)?;
+        let withheld = self.closed(&plan, now)?.map(by_identifier);
         Ok(gate::verdict(shown, &record, withheld.as_deref()))
     }
 
-    /// Why behavioural predictions about a person in the situation may not be shown, if
-    /// they may not: the run set's set-up has a person speak through a model, and the
-    /// fidelity gate of package 3.5 is closed for them.
-    fn withheld(&self, plan: &runs::Plan, now: Time) -> Result<Option<String>> {
+    /// The person in the situation whose behavioural predictions may not be shown, and
+    /// why, if there is one: the run set's set-up has a person speak through a model, and
+    /// the fidelity gate of package 3.5 is closed for them.
+    pub fn closed(&self, plan: &runs::Plan, now: Time) -> Result<Option<(EntityId, String)>> {
         let voiced = plan
             .behaviours()
             .any(|b| b.form == forms::voice::VOICE.form);
@@ -1113,7 +1119,7 @@ impl<'a> Advisor<'a> {
                 .decide(person, None, now)
                 .map_err(|e| Error::Store(e.to_string()))?;
             if !gate.open {
-                return Ok(Some(format!("{person}: {}", gate.why())));
+                return Ok(Some((person.clone(), gate.why())));
             }
         }
         Ok(None)

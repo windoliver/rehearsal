@@ -68,11 +68,15 @@ pub(crate) fn withheld<V: Wire>(
     plan: &Plan,
     job: &str,
 ) -> Result<Option<String>> {
-    let Some((person, why)) = closed::<V>(s, plan, job)? else {
-        return Ok(None);
-    };
+    closed::<V>(s, plan, job)?
+        .map(|found| by_name(s, w, found))
+        .transpose()
+}
+
+/// Who holds a run back and why, with the name on their card.
+pub(crate) fn by_name(s: &Shared, w: &World, (person, why): (EntityId, String)) -> Result<String> {
     let name = situations::display_name(s.db(), w, &person)?;
-    Ok(Some(format!("{name} · {why}")))
+    Ok(format!("{name} · {why}"))
 }
 
 pub(super) fn weakest<V: Wire>(s: &Shared, plan: &Plan, job: &str, world: &World) -> Result<Value> {

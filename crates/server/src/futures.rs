@@ -197,8 +197,8 @@ fn withheld<V: Wire>(
             "Compare asks for your own guess first. What a future shows waits until then.".into(),
         ));
     }
-    if let Some(why) = a.futures_withheld(sit, s.now())? {
-        return Ok(Some(why));
+    if let Some(found) = a.futures_closed(sit, s.now())? {
+        return Ok(Some(crate::decision::runs::by_name(s, w, found)?));
     }
     let runner = Runner::new(s.db(), w)?;
     for job in sit.job.iter().chain(sit.futures.iter().map(|r| &r.job)) {

@@ -260,6 +260,29 @@ fn decision_server() {
                     assert_eq!(changed, 1, "{id} has a card");
                 }
             }
+            // Ann passes and speaks for herself. Another of the choices asks Dee, who has not
+            // passed and says nothing in the runs: only the advisor's own gate holds it back.
+            "candidate" => {
+                let changed = db
+                    .write_sql(|tx| {
+                        tx.execute(
+                            "UPDATE advisor_run_sets SET plan = json_set(plan,
+                                 '$.frame.setup.behaviours[0].form', 'voice',
+                                 '$.choices[1].subject', 'dee')
+                             WHERE json_type(plan, '$.frame.setup.behaviours[0].form') = 'text'
+                               AND json_type(plan, '$.choices[1].subject') = 'text'",
+                            [],
+                        )?;
+                        tx.execute(
+                            "UPDATE advisor_situations SET body = json_set(body, '$.verdict',
+                                 json_object('shown', 'no_pick', 'why',
+                                 'behavioural predictions may not be shown: dee: not tested yet'))",
+                            [],
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(changed, 1);
+            }
             "restart" => {
                 running.stop();
                 running = start();

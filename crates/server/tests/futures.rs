@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kernel::api::{Cursor, LogId, Row, Store};
-use kernel::nouns::{SourceId, Span, Time};
+use kernel::nouns::{EntityId, SourceId, Span, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
 use schedule::{Clock, ManualClock};
@@ -383,4 +383,53 @@ fn while_compare_asks_for_your_guess_a_future_shows_nothing_it_found() {
     let (_, view) = read(&file, &view_path);
     assert_eq!(view["withheld"], Value::Null, "{view}");
     assert_eq!(view["rows"][0]["says"]["says"], "no_lead", "{view}");
+}
+
+/// Issue 329: a person who speaks through a model and has not passed holds back what the
+/// futures found. The screen names them by their card. The terminal's and the agent's
+/// card does not check what is kept on this machine, so it keeps the identifier.
+#[test]
+fn a_person_who_holds_the_futures_back_is_named_by_their_card_on_the_screen_only() {
+    let clock = clock();
+    let root = people_folder("futures-named", clock.now());
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let (code, fresh) = post(&file, "/recommend", &json!({"wait_ms": 0}));
+    assert_eq!(code, 200, "{fresh}");
+    let id = fresh["raised"][0].as_str().unwrap().to_owned();
+    let path = format!("/situations/{id}");
+    let card = until(&file, &path, |c| c["situation"]["state"] == "shown");
+    let who = card["situation"]["subject"].as_str().unwrap();
+    let job = card["situation"]["job"].as_str().unwrap();
+
+    // The run set as one in which they spoke through a model. No model is called.
+    let db = Db::open(&root).unwrap();
+    let changed = db
+        .write_sql(|tx| {
+            tx.execute(
+                "UPDATE advisor_run_sets
+                 SET plan = json_set(plan, '$.frame.setup.behaviours[0].form', 'voice')
+                 WHERE job = ? AND json_type(plan, '$.frame.setup.behaviours[0].form') = 'text'",
+                [job],
+            )
+        })
+        .unwrap();
+    assert_eq!(changed, 1);
+    let mut world = wire::world(&db).unwrap();
+    let mut entity = world.entities.remove(&EntityId::new(who)).unwrap();
+    let name = kernel::nouns::Value::Text("Noor Haddad".into());
+    entity.stated.insert("name".into(), name);
+    db.put_entity(&entity, clock.now()).unwrap();
+
+    let (_, view) = read(&file, &format!("/view/compare/{id}/futures"));
+    let why = view["withheld"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{view}"));
+    assert!(why.starts_with("Noor Haddad · "), "{why}");
+    let (_, card) = read(&file, &path);
+    let why = card["withheld"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{card}"));
+    assert!(why.starts_with(&format!("{who}: ")), "{why}");
+    assert!(!card.to_string().contains("Noor Haddad"), "{card}");
 }

@@ -236,8 +236,13 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             let mut verdict = sit.verdict.clone();
             if let Some(job) = &sit.job {
                 let plan = Runner::new(db, &w)?.plan(job)?;
-                if let Some(why) = runs::withheld::<V>(s, &w, &plan, job)? {
-                    verdict = Some(situations::Verdict::NoPick { why });
+                // The stored verdict has the identifier of a person who holds it back.
+                let found = match runs::closed::<V>(s, &plan, job)? {
+                    None if matches!(verdict, Some(situations::Verdict::NoPick { .. })) => a.closed(&plan, now)?,
+                    found => found,
+                };
+                if let Some(found) = found {
+                    verdict = Some(situations::Verdict::NoPick { why: runs::by_name(s, &w, found)? });
                 }
             }
             let signs = if sit.trigger == triggers::DESCRIBED {
@@ -341,8 +346,8 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             } else {
                 None
             };
-            if let Some(why) = runs::withheld::<V>(s, &w, &plan, job)?.or(card.withheld) {
-                data["withheld"] = json!(why);
+            if let Some(found) = runs::closed::<V>(s, &plan, job)?.or(card.closed) {
+                data["withheld"] = json!(runs::by_name(s, &w, found)?);
             } else if let Some(ask) = ask {
                 data["guess"] = ask;
             } else {
