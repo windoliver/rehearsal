@@ -430,8 +430,8 @@ fn where_a_person_spoke_through_a_local_model_only_the_address_leaves() {
         why.starts_with("Maya Haddad · "),
         "the screen says why, with the name on her card (issue 329): {held}"
     );
-    // The list of what is missing leaves this machine with no such check, so it has only
-    // her identifier.
+    // The list of what is missing names the subject, but its reason can be about a second
+    // speaker, whom it does not check for being kept here. So the reason has the identifier.
     let list = ask(&file, "GET", &format!("/missing/{id}"), Value::Null);
     let waiting = &list["decisions"][0]["waiting"];
     assert!(
