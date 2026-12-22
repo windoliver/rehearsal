@@ -6,6 +6,7 @@ pub(crate) mod feedback;
 pub(crate) mod guidance;
 mod guides;
 mod handed;
+mod listed;
 mod methods;
 mod missing;
 mod personal;
@@ -180,14 +181,21 @@ fn starters(db: &store::Db, w: &World, a: &Advisor<'_>, now: Time) -> Result<Val
     Ok(json!({"subjects":subjects, "examples":kinds, "questions":questions}))
 }
 
-async fn today<V: Wire>(State(s): State<Shared>) -> Response {
-    read(s, |s| {
+async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Response {
+    let agent = crate::rehearse::door_of(&uri) == crate::rehearse::Door::Terminal;
+    // The decision the agent has just put in words, which may go back to it.
+    let described = uri.query().and_then(|q| {
+        q.split('&').find_map(|kv| kv.strip_prefix("described=")).map(str::to_owned)
+    });
+    read(s, move |s| {
         let db = s.db();
         let now = s.now();
         let w = world(s)?;
         let a = advisor(s, &w)?;
-        let board = Delivery::new(db, &w, crate::delivery::config(&s.settings()))?.board(now)?;
+        let mut board = Delivery::new(db, &w, crate::delivery::config(&s.settings()))?.board(now)?;
         let all = a.situations()?;
+        let held = if agent { Some(listed::Held::read(s, &w)?) } else { None };
+        let mut withheld = 0;
         let mut cards = vec![];
         let memory = memory::Memory::open(db)?;
         let mut health = vec![];
@@ -234,11 +242,32 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
                 (None, None)
             };
             let mut verdict = sit.verdict.clone();
+            let mut closed = None;
             if let Some(job) = &sit.job {
                 let plan = Runner::new(db, &w)?.plan(job)?;
-                if let Some(why) = runs::withheld::<V>(s, &plan, job)? {
+                let found = runs::closed::<V>(s, &plan, job)?;
+                // The stored verdict has the identifier of a person who holds it back. The
+                // agent's list of decisions keeps it.
+                let why = if agent {
+                    closed = found.as_ref().map(|(who, _)| who.clone());
+                    found.map(runs::by_identifier)
+                } else {
+                    let found = match found {
+                        None if matches!(verdict, Some(situations::Verdict::NoPick { .. })) => a.closed(&plan, now)?,
+                        found => found,
+                    };
+                    found.map(|found| runs::by_name(s, &w, found)).transpose()?
+                };
+                if let Some(why) = why {
                     verdict = Some(situations::Verdict::NoPick { why });
                 }
+            }
+            if held.as_ref().is_some_and(|h| h.situation(sit, closed.as_ref())) {
+                if sit.trigger != triggers::DESCRIBED || described.as_ref() != Some(&sit.id) {
+                    withheld += 1;
+                    continue;
+                }
+                verdict = None;
             }
             let signs = if sit.trigger == triggers::DESCRIBED {
                 Vec::new()
@@ -253,6 +282,13 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
                 "deadline":sit.deadline,"trigger":sit.trigger,"quote":quote,"citation":citation,"record":sit.raised_by,
                 "choices":sit.choices,"verdict":verdict,"note":sit.note,"asked":sit.asked,
                 "signs":signs}));
+        }
+        if let Some(held) = held {
+            let fired = board.check_ins.len();
+            board.check_ins.retain(|c| !held.check_in(c, &all));
+            return Ok(json!({"cards":cards,
+                "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len()},
+                "address":format!("http://127.0.0.1:{}/today",s.info().port),"board":board}));
         }
         let titles = all.iter().map(|s| (s.id.as_str(), s.text.as_str())).collect::<std::collections::BTreeMap<_, _>>();
         let ledger = Ledger::read(db, now)?;
@@ -341,8 +377,8 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             } else {
                 None
             };
-            if let Some(why) = runs::withheld::<V>(s, &plan, job)?.or(card.withheld) {
-                data["withheld"] = json!(why);
+            if let Some(found) = runs::closed::<V>(s, &plan, job)?.or(card.closed) {
+                data["withheld"] = json!(runs::by_name(s, &w, found)?);
             } else if let Some(ask) = ask {
                 data["guess"] = ask;
             } else {

@@ -45,9 +45,10 @@ in it.
    few lines who and what the app now knows, who is waiting on whom and what
    is still missing. The user can stop here and keep the setup.
 6. Call `list_situations`. Offer up to three decisions it found, each with its
-   date, or one in the user's own words. Ask which to compare. For their own
-   words, call it again with `text` set to those words and `about` set to the
-   saved entity.
+   date, or one in the user's own words. Those kept on this machine are only
+   counted under `withheld`: say how many, give the `address`, and never guess
+   what they are. Ask which to compare. For their own words, call it again with
+   `text` set to those words and `about` set to the saved entity.
 7. Call `simulate` with that subject, that situation and its choices, then
    `job_status` with the job until it is done. Print what the tools returned.
    Lead with the verdict: if it is held back or the choices tie, say so first,

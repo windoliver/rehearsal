@@ -4,7 +4,7 @@
 //! beside the comparison as played. It writes no forecast and changes no share, ranking
 //! or recommendation of the comparison.
 
-use kernel::nouns::Time;
+use kernel::nouns::{EntityId, Time};
 
 use super::{Advisor, Error, FutureRun, Result, Situation};
 use crate::futures::{self, Future, Row};
@@ -86,14 +86,14 @@ impl Advisor<'_> {
         Ok(None)
     }
 
-    /// Why what the runs under its futures found may not be shown, if it may not: as for
-    /// the comparison itself, a run set that has a person speak through a model, whose
-    /// fidelity gate is closed.
-    pub fn futures_withheld(&self, s: &Situation, now: Time) -> Result<Option<String>> {
+    /// The person who holds back what the runs under its futures found, and why, if there
+    /// is one: as for the comparison itself, a run set that has a person speak through a
+    /// model, whose fidelity gate is closed.
+    pub fn futures_closed(&self, s: &Situation, now: Time) -> Result<Option<(EntityId, String)>> {
         let runner = Runner::new(self.db, self.world)?;
         for job in s.job.iter().chain(s.futures.iter().map(|r| &r.job)) {
-            if let Some(why) = self.withheld(&runner.plan(job)?, now)? {
-                return Ok(Some(why));
+            if let Some(found) = self.closed(&runner.plan(job)?, now)? {
+                return Ok(Some(found));
             }
         }
         Ok(None)

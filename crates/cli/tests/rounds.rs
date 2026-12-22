@@ -390,6 +390,52 @@ fn spoke(root: &Path, job: &str, who: &str) {
     assert_eq!(changed, 1);
 }
 
+/// Why decision `id` has no pick, in a list of cards.
+fn reason(cards: &Value, id: &str) -> String {
+    let card = cards.as_array().unwrap().iter().find(|c| c["id"] == id);
+    let card = card.unwrap_or_else(|| panic!("no {id}: {cards}"));
+    card["verdict"]["why"].as_str().unwrap().to_owned()
+}
+
+/// No one has spoken in the runs, and a person may under the set-up of a question that is
+/// not the lead's.
+fn may_speak_elsewhere(root: &Path, job: &str) {
+    let db = Db::open(root).unwrap();
+    let changed = db
+        .write_sql(|c| {
+            c.execute("UPDATE advisor_runs SET said = '[]' WHERE job = ?1", [job])?;
+            c.execute(
+                "UPDATE advisor_run_sets SET plan = json_set(plan, '$.also', json_array(json_set(
+                     json_extract(plan, '$.frame.setup'), '$.behaviours[0].form', 'voice')))
+                 WHERE job = ?1 AND json_type(plan, '$.frame.setup.behaviours[0].form') = 'text'",
+                [job],
+            )
+        })
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+/// Put `name` on the card of `who`: a new version of it, which is where a reviewed name is
+/// kept.
+fn named(root: &Path, who: &str, name: &str) {
+    let db = Db::open(root).unwrap();
+    let schema = server::wire::world(&db).unwrap().schema;
+    // Everyone has a saved card once the app reads them.
+    intake::Intake::open(&db, schema, t("2026-03-01T00:00:00Z")).unwrap();
+    let changed = db
+        .write_sql(|c| {
+            c.execute(
+                "INSERT INTO intake_versions (object, file, body, recorded_at)
+                 SELECT object, file, json_set(body, '$.name', ?2), recorded_at
+                 FROM intake_versions WHERE object = 'entity:' || ?1
+                 ORDER BY seq DESC LIMIT 1",
+                (who, name),
+            )
+        })
+        .unwrap();
+    assert_eq!(changed, 1, "{who} has a card");
+}
+
 /// Where what is known about a person may only reach a local model, and a person in the
 /// runs spoke through one, the terminal and the agent get the decision's address and
 /// nothing else, not even why the screen holds the rounds back. With no source kept here,
@@ -411,19 +457,56 @@ fn where_a_person_spoke_through_a_local_model_only_the_address_leaves() {
     assert_eq!(same_three(&root, &file, &id), shown);
 
     spoke(&root, &job, "maya");
+    named(&root, "maya", "Maya Haddad");
     let held = screen(&file, &id);
     let why = held["withheld"]
         .as_str()
         .unwrap_or_else(|| panic!("{held}"));
-    assert!(why.contains("maya"), "the screen says why: {held}");
+    assert!(
+        why.starts_with("Maya Haddad · "),
+        "the screen says why, with the name on her card (issue 329): {held}"
+    );
+    // The list of what is missing names the subject, but its reason can be about a second
+    // speaker, whom it does not check for being kept here. So the reason has the identifier.
+    let list = ask(&file, "GET", &format!("/missing/{id}"), Value::Null);
+    let waiting = &list["decisions"][0]["waiting"];
+    assert!(
+        waiting.as_str().is_some_and(|w| w.starts_with("maya · ")),
+        "{list}"
+    );
     let address = format!("http://127.0.0.1:{}/s/{id}", file.port);
     let door = same_three(&root, &file, &id);
     assert_eq!(door, json!({"local_only": true, "link": address}));
     let text = ok(&root, &["rounds", &id]);
     assert!(text.contains(&address), "{text}");
     assert!(!text.contains("maya"), "{text}");
+    // Today says who by the name on the card. The agent's list of decisions only counts it.
+    let today = ask(&file, "GET", "/view/today", Value::Null);
+    let why = reason(&today["cards"], &id);
+    assert!(why.starts_with("Maya Haddad · "), "{why}");
+    let listed = both(call(&root, "list_situations", json!({})));
+    assert_eq!(listed["situations"], json!([]), "{listed}");
+    assert!(
+        !listed.to_string().to_lowercase().contains("maya"),
+        "{listed}"
+    );
 
+    // With no source kept here the list has it, and says who by the identifier.
     fs::write(root.join("settings.toml"), HOSTED).unwrap();
     assert_eq!(same_three(&root, &file, &id), held);
+    let listed = both(call(&root, "list_situations", json!({})));
+    let why = reason(&listed["situations"], &id);
+    assert!(why.starts_with("maya · "), "{why}");
+
+    // One who has not spoken yet, and may only under the set-up of a question other than
+    // the lead's, is kept here too.
+    fs::write(root.join("settings.toml"), LOCAL).unwrap();
+    may_speak_elsewhere(&root, &job);
+    assert_eq!(
+        screen(&file, &id)["withheld"],
+        held["withheld"],
+        "the screen still says why"
+    );
+    assert_eq!(same_three(&root, &file, &id), door);
     running.stop();
 }

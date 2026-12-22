@@ -123,13 +123,13 @@ async fn body<T: serde::de::DeserializeOwned>(request: Request) -> Result<T, Res
 /// Which door a request came by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Door {
+pub(crate) enum Door {
     #[default]
     Page,
     Terminal,
 }
 
-fn door_of(uri: &Uri) -> Door {
+pub(crate) fn door_of(uri: &Uri) -> Door {
     let terminal = uri
         .query()
         .is_some_and(|q| q.split('&').any(|kv| kv == "door=terminal"));

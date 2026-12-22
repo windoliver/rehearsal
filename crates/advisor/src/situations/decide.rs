@@ -32,7 +32,9 @@ use kernel::engine::Frame;
 use kernel::ledger::{
     Correction, Forecast, Origin, Resolution, Resolved, SettledBy, SetupKey, digest,
 };
-use kernel::nouns::{BeliefId, ChoiceTemplateId, Event, EventId, ForecastId, Span, Time, Value};
+use kernel::nouns::{
+    BeliefId, ChoiceTemplateId, EntityId, Event, EventId, ForecastId, Span, Time, Value,
+};
 use kernel::questions::{Distribution, VoidReason};
 use scoring::ledger::Ledger;
 use serde::{Deserialize, Serialize};
@@ -163,6 +165,9 @@ pub struct Card {
     pub record: Option<Record>,
     /// Why predictions about a person in it are not shown, when they are not.
     pub withheld: Option<String>,
+    /// The same, with the person apart, for a screen to name.
+    #[serde(skip)]
+    pub closed: Option<(EntityId, String)>,
     /// Beliefs a choice you passed over cited, with nothing settled against them since.
     pub untested_beliefs: Vec<BeliefId>,
     /// The message the app asks about: which choice did it carry out?
@@ -914,6 +919,7 @@ impl Advisor<'_> {
             gaps: Vec::new(),
             record: None,
             withheld: None,
+            closed: None,
             untested_beliefs: s
                 .choices
                 .iter()
@@ -939,7 +945,8 @@ impl Advisor<'_> {
         let plan = runner.plan(job)?;
         let ledger = Ledger::read(self.db, now)?;
         card.record = Some(Record::under(&plan, &ledger));
-        card.withheld = self.withheld(&plan, now)?;
+        card.closed = self.closed(&plan, now)?;
+        card.withheld = card.closed.clone().map(super::by_identifier);
         if card.withheld.is_none() {
             for c in &mut card.choices {
                 let Some(cs) = shown.choices.iter().find(|x| x.choice == c.choice) else {
