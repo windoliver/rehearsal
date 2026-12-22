@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/Compare";
 import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
-import { Items, ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
+import { Items, ModelHealth, Waits, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
 import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
@@ -257,6 +257,15 @@ test("check-ins say due now only when one is due, and the review line says it is
   expect(nextReview("2026-12-21T09:00:00Z", monday)).toMatch(/^Next weekly review · \w{3} 2\d Dec/);
   expect(nextReview("2026-12-14T09:00:00Z", monday)).toMatch(/^Weekly review due · \w{3} 1\d Dec/);
   expect(nextReview(undefined)).toBe("No weekly review scheduled.");
+});
+
+// "Your message is still awaiting a reply." said neither whose reply nor to which message.
+test("a check-in about a message says whom you wait for and shows the message", () => {
+  const citation = { record: "m1", from: "You", source: "outlook", at: "2026-12-20T17:20:00Z" };
+  const html = renderToStaticMarkup(<Waits on={{ quote: "Did the relay parts arrive?", citation }} who="Dan Ortiz" />);
+  expect(html.replace(/<[^>]+>/g, "")).toMatch(/^Dan Ortiz · Did the relay parts arrive\? · You · outlook · \d+ Dec/);
+  expect(html).toContain('href="/sources?record=m1"');
+  expect(renderToStaticMarkup(<Waits who="Dan Ortiz" />)).toBe("");
 });
 
 // UI audit: every choice of a situation you described read "One option to compare.", and

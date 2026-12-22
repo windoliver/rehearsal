@@ -12,7 +12,8 @@
 //!   by the judge of 3.3 against this package's rubric (`rubrics/kept.yaml`).
 //! - [`review`]: an item past its date and 3 days of grace ends broken, only when the
 //!   sources where it would show were read past that; otherwise unobserved. An item with
-//!   no date is reviewed 14 days out and never counts in a kept rate.
+//!   no date is reviewed 14 days out, or 7 for an ask in a chat, and never counts in a
+//!   kept rate.
 //! - [`kept`]: each open item with a date carries its owner's kept-by-date forecast,
 //!   committed and settled through the kernel's verbs and scored like any other.
 //! - [`mask_sentences`]: a credential in a promise read before ingest masked them is
@@ -59,6 +60,9 @@ pub const APP_SOURCE: &str = "you, in the app";
 pub const GRACE: Span = Span(3 * 86_400);
 /// An item with no date is reviewed this long after it was made.
 pub const REVIEW_AFTER: Span = Span(14 * 86_400);
+/// An ask in a chat is reviewed sooner. A week on, one you did not answer there was
+/// settled some other way.
+pub const CHAT_REVIEW_AFTER: Span = Span(7 * 86_400);
 /// An item stays in "maybe" this long unless you answer it.
 pub const MAYBE_FOR: Span = Span(14 * 86_400);
 /// Extraction confidence at or above this can show as open.

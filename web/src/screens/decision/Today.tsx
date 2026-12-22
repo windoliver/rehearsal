@@ -98,6 +98,8 @@ type Check = {
   situation?: string;
   subject?: string;
   kind: string;
+  /** What raised it, when a pack's trigger did. */
+  trigger?: string;
   question?: { text: string; answers: string[]; voids_at: string };
   compared: { text: string; said: string; happened?: string }[];
   meeting?: Meeting;
@@ -107,9 +109,13 @@ type Check = {
     changes?: { reason: string; change: { to: string; fields?: string[]; prompt?: string; instructions?: string }; state: string };
   };
 };
+/** The message a card or a check-in is about. */
+type Raised = Pick<Situation, "quote" | "citation">;
 export type TodayData = Base & {
   personal?: Personal;
   cards: Situation[];
+  /** Your message each check-in waits on, by the check-in. */
+  raised?: Record<string, Raised>;
   titles: Record<string, string>;
   people: string[];
   hasRecords?: boolean;
@@ -165,6 +171,15 @@ export const checkInNote = (due: number) => (due > 0 ? "Due now" : undefined);
 /** The weekly review line says whether it is ahead or already due. */
 export const nextReview = (at?: string, now = Date.now()) =>
   at ? (Date.parse(at) > now ? "Next weekly review · " : "Weekly review due · ") + date(at) : "No weekly review scheduled.";
+
+/** Whom a check-in says you wait for, and your message to them, as on a decision's card. */
+export const Waits = ({ on, who }: { on?: Raised; who?: string | null }) =>
+  on?.quote ? (
+    <p className="sit-why">
+      {who} · <q className="ev">{on.quote}</q>
+      {on.citation && <> · <Citation source={on.citation} /></>}
+    </p>
+  ) : null;
 
 /** The last 30 days of scores, the people models and the triggers. Figures appear once
  * something is scored. A trigger gets a row of its own only when it is not simply active
@@ -634,10 +649,11 @@ export function LiveToday() {
               {board.check_ins.map((c) => (
                 <div key={c.id} className="ask">
                   <h3 className="ai-h">
-                    {date(c.fires_at)} · {pretty(c.kind)}
+                    {date(c.fires_at)} · {pretty(c.trigger ?? c.kind)}
                   </h3>
                   {/* A review's own headings say what it holds. */}
                   {!c.review && <p>{c.meeting ? before(c.meeting) : c.text}</p>}
+                  <Waits on={v.raised?.[c.id]} who={c.subject && (v.starters.subjects[c.subject]?.name ?? sentence(c.subject))} />
                   {c.compared.map((f, i) => (
                     <p key={i}>
                       {f.text} · forecast {f.said} · {f.happened ?? "No result yet"}
@@ -647,7 +663,7 @@ export function LiveToday() {
                   {c.review && <Review review={c.review} />}
                   {c.question && (
                     <>
-                      <p>{c.question.text}</p>
+                      <p>{sentence(c.question.text)}</p>
                       <div className="actions">
                         {c.question.answers.map((answer) => (
                           <button

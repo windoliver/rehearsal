@@ -523,7 +523,12 @@ impl<'a> Advisor<'a> {
             if !state.fires(since_trial) {
                 continue;
             }
-            for f in triggers::fire(t, self.world, &events, read_to, now) {
+            // The newest first: of several asks from one person, the decision is about the
+            // last one.
+            for f in triggers::fire(t, self.world, &events, read_to, now)
+                .into_iter()
+                .rev()
+            {
                 let all = self.situations()?;
                 // Answered after the window, and the app read both at once: nothing is
                 // left to decide.
@@ -1202,7 +1207,12 @@ impl<'a> Advisor<'a> {
         let (Some(t), Some(from)) = (self.template(&s.trigger), s.raised_by_at) else {
             return Ok(());
         };
-        if closed_since(t, &s.subject, from, events, read_to, now) {
+        // One you dismissed stays so: that takes the ask back too.
+        let taken_back = s.state != State::Dismissed
+            && s.raised_by
+                .as_ref()
+                .is_some_and(|id| asks::taken_back(id, &s.subject, from, events));
+        if taken_back || closed_since(t, &s.subject, from, events, read_to, now) {
             self.end(s, How::ClosedByItself, None, now)?;
             passed.closed.push(s.id.clone());
         }

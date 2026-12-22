@@ -20,6 +20,7 @@ pub mod automated;
 pub mod decimal;
 pub mod envelope;
 pub mod notices;
+pub mod quoted;
 pub mod session;
 pub mod sniff;
 pub mod table;
@@ -35,6 +36,7 @@ pub(crate) mod time;
 
 use envelope::{Origin, Record, envelope, hex};
 pub use notices::Notices;
+pub use quoted::{by_program, topic_of, words_of};
 pub use table::{Mapping, pack_mappings};
 
 /// What kind of file a source reads.

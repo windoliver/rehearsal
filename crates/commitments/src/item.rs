@@ -187,7 +187,8 @@ pub struct Item {
     /// The date is the day an ask named, read from its text, and no one has corrected it
     /// since: it carries no forecast and counts in no kept rate (issue #264).
     pub due_from_text: bool,
-    /// For an item with no date: when it is reviewed, 14 days after it was made.
+    /// For an item with no date: when it is reviewed, 14 days after it was made, or 7 for
+    /// an ask in a chat.
     pub review_at: Option<Time>,
     pub shows_as: ShowsAs,
     pub confidence: f64,

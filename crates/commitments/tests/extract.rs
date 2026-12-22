@@ -459,6 +459,35 @@ fn the_promises_between_you_and_an_entity_are_found_by_its_handles() {
     );
 }
 
+/// A promise of yours that a reply quotes is not read again as the sender's.
+#[test]
+fn the_model_reads_a_reply_without_the_message_it_quotes() {
+    let folder = Folder::graduated("extract-quoted");
+    let model = Stored::default();
+    let gateway = gateway(folder.db.clone(), &model);
+    let reply = message(
+        "m1",
+        start(),
+        MAIL,
+        MAYA,
+        &[YOU],
+        THREAD,
+        "Thanks, that works.\n\nFrom: Sam Lee <sam@example.invalid>\n\
+         Sent: Monday, January 5, 2026 9:12 AM\nSubject: Train\n\nI'll book the train.",
+    );
+    model.finds("m1", &[]);
+    put(&folder, &reply, start());
+    let c = folder.commitments();
+    c.extract(&ByGateway(&gateway), &NoPeople, start().plus(hours(2)))
+        .unwrap();
+    let calls = model.calls();
+    let [call] = calls.as_slice() else {
+        panic!("one message, one call: {}", calls.len());
+    };
+    assert!(call.prompt.contains("that works"), "{}", call.prompt);
+    assert!(!call.prompt.contains("book the train"), "{}", call.prompt);
+}
+
 /// Issue #128, sentence 2: a message a machine sent is passed over without a model call,
 /// and is kept as passed over, so the next pass does not read it either.
 #[test]

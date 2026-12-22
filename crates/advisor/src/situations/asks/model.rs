@@ -95,7 +95,11 @@ impl Recognise for ByGateway<'_> {
         let request = Request::new(ASKS, seed).with(Content::record(
             SourceId::new(record.source.clone()),
             record.id().as_str(),
-            format!("{who} wrote on {} to {to}:\n{}", record.at(), record.text),
+            format!(
+                "{who} wrote on {} to {to}:\n{}",
+                record.at(),
+                sources::files::quoted::own_text(&record.text)
+            ),
         ));
         let answer = match self.0.call::<FoundAsks>(&request) {
             Ok(a) => a,

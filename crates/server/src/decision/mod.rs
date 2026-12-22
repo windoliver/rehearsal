@@ -215,9 +215,25 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
         // The futures a trigger is an early sign of (issue 258), read once a card was
         // raised by a trigger: a decision you described is a sign of none.
         let mut futures = None;
+        // The message a card or a check-in is about: its words, and where they came from.
         // A situation can surface before the memory job has stored its episode.
         // Use only visible observed text for that fallback, never a method document.
         let mut observed = None;
+        let mut evidence = |id: &kernel::nouns::EventId| -> Result<(Option<String>, Option<Value>)> {
+            if let Some(line) = memory.record_text(id)? {
+                let source = citation::remembered(&line);
+                return Ok((Some(citation::quoted(line.text)), Some(source)));
+            }
+            if observed.is_none() {
+                observed = Some(triggers::observed(db, now)?.0);
+            }
+            let record = citation::raised_by(observed.as_deref().unwrap_or_default(), id);
+            let quote = record.and_then(|e| {
+                let other = || ["sentence", "title"].iter().find_map(|field| e.fields.get(*field)?.as_text());
+                sources::files::words_of(e).or_else(|| other().map(str::to_owned))
+            });
+            Ok((quote.map(citation::quoted), record.map(citation::observed)))
+        };
         for sit in all.iter().filter(|s| s.state.pending()) {
             if sit.deadline < now || sit.state == situations::State::Dismissed {
                 continue;
@@ -225,19 +241,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
             let (quote, citation) = if sit.trigger == triggers::DESCRIBED {
                 (Some(sit.text.clone()), None)
             } else if let Some(id) = &sit.raised_by {
-                if let Some(line) = memory.record_text(id)? {
-                    let source = citation::remembered(&line);
-                    (Some(line.text), Some(source))
-                } else {
-                    if observed.is_none() {
-                        observed = Some(triggers::observed(db, now)?.0);
-                    }
-                    let record = citation::raised_by(observed.as_deref().unwrap_or_default(), id);
-                    let quote = record
-                        .and_then(|e| ["body_text", "sentence", "title"].iter().find_map(|field| e.fields.get(*field)?.as_text()))
-                        .map(str::to_owned);
-                    (quote, record.map(citation::observed))
-                }
+                evidence(id)?
             } else {
                 (None, None)
             };
@@ -290,6 +294,13 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len()},
                 "address":format!("http://127.0.0.1:{}/today",s.info().port),"board":board}));
         }
+        let mut raised = std::collections::BTreeMap::new();
+        for c in &board.check_ins {
+            if let Some(id) = &c.raised_by {
+                let (quote, citation) = evidence(id)?;
+                raised.insert(c.id.as_str(), json!({"quote":quote,"citation":citation}));
+            }
+        }
         let titles = all.iter().map(|s| (s.id.as_str(), s.text.as_str())).collect::<std::collections::BTreeMap<_, _>>();
         let ledger = Ledger::read(db, now)?;
         let summary = ledger.summary(now, 30);
@@ -307,7 +318,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 [now.0], |row| row.get::<_, bool>(0),
             )
         })?;
-        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"board":board,"titles":titles,"starters":starters(db,&w,&a,now)?,
+        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,

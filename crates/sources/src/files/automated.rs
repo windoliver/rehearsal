@@ -1,7 +1,8 @@
 //! Machine senders (issue #128, sentence 1): a message is marked automated when its mail
 //! headers say a machine sent it (`Auto-Submitted`, `List-Id`, `Precedence: bulk`, how to
 //! unsubscribe: issue #330, or a code host's own header: issue #233), when
-//! its sender is a no-reply or bot address, or when a chat message carries a bot id.
+//! its sender is a no-reply or bot address, when its subject says a mail program answered
+//! by itself, or when a chat message carries a bot id.
 //!
 //! The mark is the reason in a few words. The envelope keeps it on the record as
 //! `automated: true` and `automated_by: <reason>`. A marked record is stored and can be
@@ -88,9 +89,49 @@ pub fn by_address(sender: &str) -> Option<&'static str> {
     bot.then_some("bot address")
 }
 
+/// What a mail program puts before the subject it answers by itself.
+pub(super) const ANSWERED: [&str; 6] = [
+    "automatic reply",
+    "auto-reply",
+    "autoreply",
+    "out of office autoreply",
+    "自动答复",
+    "自動回覆",
+];
+
+/// Why a subject says a mail program answered by itself, if it does. Some connectors hand
+/// over no headers, and the subject is then all that tells.
+pub fn by_subject(subject: &str) -> Option<&'static str> {
+    let (before, _) = subject.split_once([':', '：'])?;
+    ANSWERED
+        .contains(&before.trim().to_lowercase().as_str())
+        .then_some("automatic reply")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subject_that_says_a_mail_program_answered() {
+        for said in [
+            "Automatic reply: Station keys",
+            "AUTOMATIC REPLY: Station keys",
+            "Out of Office AutoReply: Station keys",
+            "自动答复: Station keys",
+            "自動回覆：Station keys",
+        ] {
+            assert_eq!(by_subject(said), Some("automatic reply"), "{said}");
+        }
+        for person in [
+            "Re: Station keys",
+            "Automatic reply settings",
+            "Re: Automatic reply: Station keys",
+            "",
+        ] {
+            assert_eq!(by_subject(person), None, "{person}");
+        }
+    }
 
     fn headers<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&'static str) -> Option<String> {
         move |name| {

@@ -185,9 +185,13 @@ impl Commitments<'_> {
                 (_, false) => lists.owed_to_you.push(shown),
             }
         }
+        // The soonest date first. Then those with none, the newest first: what someone
+        // asked two weeks ago and named no day for matters least.
         let by_date = |a: &Shown, b: &Shown| {
-            let when = |s: &Shown| s.item.due.or(s.item.review_at).unwrap_or(Time::LATEST);
-            when(a).cmp(&when(b))
+            let due = |s: &Shown| s.item.due.unwrap_or(Time::LATEST);
+            due(a)
+                .cmp(&due(b))
+                .then(b.item.found_at.cmp(&a.item.found_at))
         };
         lists.you_owe.sort_by(by_date);
         lists.owed_to_you.sort_by(by_date);

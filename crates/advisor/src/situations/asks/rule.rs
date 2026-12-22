@@ -6,16 +6,17 @@
 //! are, a polite closing ("let me know if you have any questions") and a "please" that
 //! asks nothing ("please find attached", "please note") are not, and neither is a bare
 //! approval ("please go ahead"): it answers what you asked. Text quoted from an earlier
-//! message is not read: a line that starts with ">", and everything after a line
-//! such as "On Mon, 30 Mar 2026, Sam wrote:".
+//! message is not read ([`own_text`]). Chinese is read by the same rule: a question by its
+//! mark or a closing 吗, a request by 请, 麻烦 or 帮我. Any other language waits for a model.
 //!
 //! An ask that says "by Friday" or "before Wednesday" is due on the next such day after
-//! the message's own day (issue #264), and a chat mention in it, `<@id>`, is written as a
-//! name.
+//! the message's own day (issue #264), and one that says "today" or "tomorrow" is due
+//! then. A chat mention in it, `<@id>`, is written as a name.
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use kernel::nouns::Time;
+use sources::files::quoted::own_text;
 
 use super::{Ask, By};
 
@@ -48,6 +49,9 @@ const REQUESTS: &[&str] = &[
 /// What starts a request: "please send", "Sam, please send", "pls check".
 const PLEASE: &[&str] = &["please ", "pls ", "kindly "];
 
+/// What starts a request in Chinese: "please", "may I trouble you" and "help me".
+const PLEASE_CHINESE: &[&str] = &["请", "麻烦", "帮我"];
+
 /// Phrases that look like a request and ask for nothing.
 const NOT_ASKS: &[&str] = &[
     "please find",
@@ -67,6 +71,14 @@ const NOT_ASKS: &[&str] = &[
     "let me know if there's anything",
     "let me know if anything",
     "let me know if i can",
+    "请查收",
+    "请注意",
+    "请见",
+    "请参",
+    "请忽略",
+    "请放心",
+    "请勿",
+    "请假",
 ];
 
 /// What an approval says after "please", with nothing asked beside it.
@@ -96,6 +108,9 @@ const PLEASANTRIES: &[&str] = &[
     "hope you",
     "hope all is well",
     "any questions",
+    "你好吗",
+    "还好吗",
+    "最近怎么样",
 ];
 
 /// What a greeting starts with.
@@ -138,26 +153,6 @@ const GROUPS: &[&str] = &[
     "volunteers",
 ];
 
-/// The text the author wrote, without what it quotes.
-fn own_text(text: &str) -> String {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let t = line.trim();
-        let lower = t.to_lowercase();
-        let quote_starts = (lower.starts_with("on ") && lower.ends_with("wrote:"))
-            || lower.starts_with("-----original message")
-            || lower == "--";
-        if quote_starts {
-            break;
-        }
-        if t.starts_with('>') {
-            continue;
-        }
-        out.push(line);
-    }
-    out.join("\n")
-}
-
 /// The sentences of a text, each with the mark that ends it.
 pub fn sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -169,9 +164,10 @@ pub fn sentences(text: &str) -> Vec<String> {
             continue;
         }
         current.push(c);
-        let ends = matches!(c, '?' | '!' | '？' | '！' | '。')
-            || (c == '.' && chars.peek().is_none_or(|n| n.is_whitespace()));
-        if ends && chars.peek().is_none_or(|n| n.is_whitespace()) {
+        // Chinese puts no space after a mark.
+        let ends = matches!(c, '？' | '！' | '。')
+            || matches!(c, '?' | '!' | '.') && chars.peek().is_none_or(|n| n.is_whitespace());
+        if ends {
             push(&mut out, &mut current);
         }
     }
@@ -201,7 +197,7 @@ fn approves(lower: &str) -> bool {
 /// How sure the rule is that one sentence asks the reader for something.
 fn sure(sentence: &str) -> Option<f64> {
     let s = sentence.to_lowercase();
-    let question = s.ends_with('?') || s.ends_with('？');
+    let question = s.ends_with(['?', '？', '吗']);
     if question && PLEASANTRIES.iter().any(|p| s.contains(p)) {
         return None;
     }
@@ -210,7 +206,10 @@ fn sure(sentence: &str) -> Option<f64> {
         && (REQUESTS.iter().any(|r| s.contains(r))
             || PLEASE
                 .iter()
-                .any(|p| s.starts_with(p) || s.contains(&format!(", {p}"))));
+                .any(|p| s.starts_with(p) || s.contains(&format!(", {p}")))
+            || PLEASE_CHINESE
+                .iter()
+                .any(|p| s.starts_with(p) || s.contains(&format!("，{p}"))));
     match (question, request) {
         (true, true) => Some(REQUEST_QUESTION),
         (true, false) => Some(QUESTION),
@@ -236,6 +235,9 @@ pub fn by_rule(text: &str) -> impl Iterator<Item = Ask> {
 /// "Team,". With no greeting word it must name the group and nothing else.
 fn greets_group(line: &str) -> bool {
     let lower = line.to_lowercase();
+    if lower.starts_with("大家") || lower.starts_with("各位") {
+        return true;
+    }
     let opening = lower
         .split([',', '.', ':', ';', '!', '?', '–', '—'])
         .next()
@@ -302,6 +304,10 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// Friday", "before Wednesday", "until this Monday".
 const BY: &[&str] = &["by", "before", "until", "till", "due"];
 
+/// Words for the message's own day, and for the next.
+const TODAY: &[&str] = &["today", "tonight", "eod", "今天", "今晚"];
+const TOMORROW: &[&str] = &["tomorrow", "明天", "明早"];
+
 /// A weekday, Monday first from 0, by its name or a short form of it.
 fn weekday(word: &str) -> Option<i8> {
     Some(match word {
@@ -317,9 +323,9 @@ fn weekday(word: &str) -> Option<i8> {
 }
 
 /// When an ask that names a weekday is due: the next such day after the day it was sent
-/// in `zone`, kept until the end of that day as every due date is. None when no weekday
-/// follows a word such as "by" or "before".
-pub fn due_by_weekday(sentence: &str, sent: Time, zone: &TimeZone) -> Option<Time> {
+/// in `zone`, kept until the end of that day as every due date is. An ask with no such
+/// weekday that names today or tomorrow is due then. None otherwise.
+pub fn due_by_day(sentence: &str, sent: Time, zone: &TimeZone) -> Option<Time> {
     let lower = sentence.to_lowercase();
     let words: Vec<&str> = lower
         .split(|c: char| !c.is_alphanumeric())
@@ -334,20 +340,40 @@ pub fn due_by_weekday(sentence: &str, sent: Time, zone: &TimeZone) -> Option<Tim
             next => next,
         };
         weekday(next?)
-    })?;
+    });
     let on = Timestamp::from_second(sent.0)
         .ok()?
         .to_zoned(zone.clone())
         .date();
-    let ahead = (day - on.weekday().to_monday_zero_offset()).rem_euclid(7);
-    let days = if ahead == 0 { 7 } else { i64::from(ahead) };
+    // "today's notes" is no day to have them by.
+    let names = |day: &[&str]| {
+        words
+            .iter()
+            .enumerate()
+            .any(|(n, w)| day.contains(w) && words.get(n + 1) != Some(&"s"))
+            || day.iter().any(|d| !d.is_ascii() && lower.contains(d))
+    };
+    let days = match day {
+        Some(day) => match (day - on.weekday().to_monday_zero_offset()).rem_euclid(7) {
+            0 => 7,
+            ahead => i64::from(ahead),
+        },
+        None if names(TOMORROW) => 1,
+        None if names(TODAY) => 0,
+        None => return None,
+    };
     let due = on.checked_add(days.days()).ok()?;
     commitments::extract::parse_due(&due.to_string())
 }
 
+/// What follows a mention of you that starts a text when the mention is part of the
+/// sentence: "<@you> and <@dan> can you".
+const JOINED: &[&str] = &["and ", "& ", "<@", "'", "’"];
+
 /// A chat text with each mention, `<@id>` or `<@id|name>`, written as `name` gives it
-/// from the id and the name the mention carries. A mention that starts the text starts
-/// with a capital, and one cut off where the text was shortened still counts.
+/// from the id and the name the mention carries. A mention of you that starts the text
+/// says only who it is for, and is left out. A text that starts with a mention starts with
+/// a capital, and a mention cut off where the text was shortened still counts.
 pub fn mentions_named(text: &str, name: &dyn Fn(&str, Option<&str>) -> String) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -363,17 +389,22 @@ pub fn mentions_named(text: &str, name: &dyn Fn(&str, Option<&str>) -> String) -
             Some((id, label)) => name(id, Some(label)),
             None => name(&inside[..end], None),
         };
-        if out.is_empty() {
-            let mut chars = said.chars();
-            out.extend(chars.next().into_iter().flat_map(char::to_uppercase));
-            out.extend(chars);
+        rest = inside.get(end + 1..).unwrap_or("");
+        let after = rest.trim_start_matches([',', ':', '，', '：', ' ']);
+        let joined = after.is_empty() || JOINED.iter().any(|j| after.starts_with(j));
+        if out.is_empty() && said == "you" && !joined {
+            rest = after;
         } else {
             out.push_str(&said);
         }
-        rest = inside.get(end + 1..).unwrap_or("");
     }
     out.push_str(rest);
-    out
+    if !text.starts_with("<@") {
+        return out;
+    }
+    let mut chars = out.chars();
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars).collect()
 }
 
 #[cfg(test)]
@@ -387,6 +418,36 @@ mod tests {
             ["Sam, can you send it?", "I need it.", "Thanks!", "Done"]
         );
         assert_eq!(sentences("It is 10.30 now."), ["It is 10.30 now."]);
+        // Chinese puts no space after a mark.
+        assert_eq!(
+            sentences("收到，谢谢！你能把预算表也发给我吗？多谢。"),
+            ["收到，谢谢！", "你能把预算表也发给我吗？", "多谢。"]
+        );
+    }
+
+    #[test]
+    fn a_question_or_a_request_in_chinese_is_an_ask() {
+        assert_eq!(sure("你能把预算表也发给我吗？"), Some(QUESTION));
+        // A chat message often leaves the mark out.
+        assert_eq!(sure("另外，明天一点半可以开会吗"), Some(QUESTION));
+        for asked in [
+            "请把预算表发给我",
+            "麻烦你看一下第二部分。",
+            "Sam，请确认一下时间",
+            "帮我看一下这张图",
+        ] {
+            assert_eq!(sure(asked), Some(REQUEST), "{asked}");
+        }
+        for said in [
+            "收到，谢谢！",
+            "看过了，没问题。",
+            "附件是预算表，请查收。",
+            "请注意，周一放假。",
+            "我周五请假。",
+            "你好吗？",
+        ] {
+            assert_eq!(sure(said), None, "{said}");
+        }
     }
 
     #[test]
@@ -427,7 +488,7 @@ mod tests {
     fn a_weekday_after_by_or_before_is_the_next_such_day_after_the_message() {
         // Tuesday 15 December 2026, at noon.
         let tuesday = t("2026-12-15T12:00:00Z");
-        let due = |s: &str| due_by_weekday(s, tuesday, &TimeZone::UTC);
+        let due = |s: &str| due_by_day(s, tuesday, &TimeZone::UTC);
         let end_of = |day: &str| Some(t(&format!("{day}T23:59:59Z")));
         assert_eq!(
             due("<@sam> schema review for Kestrel, batch 6: can you look before Wednesday?"),
@@ -444,17 +505,41 @@ mod tests {
         assert_eq!(due("Can you send the notes by then?"), None);
     }
 
+    /// "Lunch today?" had no date, so it was still owed two weeks later.
+    #[test]
+    fn an_ask_that_names_today_or_tomorrow_is_due_then() {
+        let tuesday = t("2026-12-15T12:00:00Z");
+        let due = |s: &str| due_by_day(s, tuesday, &TimeZone::UTC);
+        let end_of = |day: &str| Some(t(&format!("{day}T23:59:59Z")));
+        for today in [
+            "Can you approve the budget today?",
+            "Lunch today?",
+            "Could you send it by EOD?",
+            "今天能看一下吗？",
+        ] {
+            assert_eq!(due(today), end_of("2026-12-15"), "{today}");
+        }
+        for tomorrow in ["Are you free today or tomorrow?", "明天有空吗？"] {
+            assert_eq!(due(tomorrow), end_of("2026-12-16"), "{tomorrow}");
+        }
+        // A deadline it states is the date, and a day it only mentions is not.
+        let friday = "Can you send today's numbers, or tomorrow's, by Friday?";
+        assert_eq!(due(friday), end_of("2026-12-18"));
+        assert_eq!(due("Can you send today's numbers?"), None);
+        assert_eq!(due("Can you send today’s numbers?"), None);
+    }
+
     #[test]
     fn the_messages_own_day_is_the_one_in_your_time_zone() {
         // Tuesday 23:00 in New York is already Wednesday in UTC.
         let sent = t("2026-12-16T04:00:00Z");
         let new_york = TimeZone::get("America/New_York").unwrap();
         assert_eq!(
-            due_by_weekday("Can you look by Wednesday?", sent, &new_york),
+            due_by_day("Can you look by Wednesday?", sent, &new_york),
             Some(t("2026-12-16T23:59:59Z"))
         );
         assert_eq!(
-            due_by_weekday("Can you look by Wednesday?", sent, &TimeZone::UTC),
+            due_by_day("Can you look by Wednesday?", sent, &TimeZone::UTC),
             Some(t("2026-12-23T23:59:59Z"))
         );
     }
@@ -471,7 +556,24 @@ mod tests {
                 "<@sam> schema review for Kestrel, batch 6: can you look before Wednesday?",
                 &name
             ),
-            "You schema review for Kestrel, batch 6: can you look before Wednesday?"
+            "Schema review for Kestrel, batch 6: can you look before Wednesday?"
+        );
+        // It was read "You can you approve the budget today?".
+        for said in ["<@sam> can you approve it?", "<@sam>, can you approve it?"] {
+            assert_eq!(mentions_named(said, &name), "Can you approve it?");
+        }
+        assert_eq!(
+            mentions_named("<@U0INES> is off", &name),
+            "Ines Vale is off"
+        );
+        assert_eq!(mentions_named("<@sam>", &name), "You");
+        assert_eq!(
+            mentions_named("<@sam> can you ask <@U0INES>?", &name),
+            "Can you ask Ines Vale?"
+        );
+        assert_eq!(
+            mentions_named("<@sam> and <@U0INES> can you look?", &name),
+            "You and Ines Vale can you look?"
         );
         assert_eq!(
             mentions_named(
@@ -504,6 +606,8 @@ mod tests {
             "To all residents:",
             "Team, can you send your figures?",
             "All residents:",
+            "大家好，",
+            "各位同事：",
         ] {
             assert!(greets_group(group), "{group}");
         }

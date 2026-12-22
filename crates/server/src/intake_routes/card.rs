@@ -24,6 +24,7 @@ use learn::{
 use memory::{BeliefOrigin, Memory};
 use scoring::ledger::Ledger;
 use serde_json::{Value, json};
+use sources::files::quoted::own_text;
 use std::collections::{BTreeMap, BTreeSet};
 use store::rusqlite::params;
 
@@ -527,7 +528,7 @@ fn base(
                 .fields
                 .get("body_text")
                 .and_then(kernel::nouns::Value::as_text)
-                .map_or(0, |v| v.split_whitespace().count());
+                .map_or(0, |v| own_text(v).split_whitespace().count());
             hours[e.at.0.rem_euclid(86400) as usize / 3600] += 1.;
         }
     }

@@ -368,7 +368,8 @@ pub fn envelope(record: Record, occurrence: usize, origin: &Origin) -> Event {
             let why = m
                 .automated
                 .clone()
-                .or_else(|| automated::by_address(&m.sender_id).map(str::to_owned));
+                .or_else(|| automated::by_address(&m.sender_id).map(str::to_owned))
+                .or_else(|| automated::by_subject(m.subject.as_deref()?).map(str::to_owned));
             if let Some(why) = why {
                 fields.insert("automated".into(), Value::Bool(true));
                 fields.insert("automated_by".into(), text(&why));

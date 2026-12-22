@@ -26,6 +26,19 @@ pub(crate) fn observed(e: &Event) -> Value {
     label
 }
 
+/// How many characters of a message a card or a check-in quotes.
+const QUOTED: usize = 240;
+
+/// What a card quotes of a message: all of a short one, and of a longer one what it asks,
+/// or how it starts. The citation opens the whole message.
+pub(super) fn quoted(text: String) -> String {
+    if text.chars().count() <= QUOTED {
+        return text;
+    }
+    let ask = situations::asks::by_rule(&text).next().map(|a| a.sentence);
+    crate::map::excerpt(ask.as_deref().unwrap_or(&text), QUOTED)
+}
+
 /// An unanswered ask points at the app's reading, which names the actual message.
 /// Only follow a reference made by the app, and only within the current history.
 pub(super) fn raised_by<'a>(events: &'a [Event], id: &EventId) -> Option<&'a Event> {
@@ -95,6 +108,17 @@ pub(super) async fn record(State(s): State<Shared>, Path(id): Path<String>) -> R
             .unwrap_or(Value::Null))
     })
     .await
+}
+
+#[test]
+fn a_card_quotes_what_a_long_message_asks_and_all_of_a_short_one() {
+    let news = "The north crates came on Monday and are stacked by the door. ".repeat(6);
+    let short = "Two crates are still missing. Can you call the carrier?";
+    assert_eq!(quoted(short.into()), short);
+    let long = format!("Hi Sam,\n\n{news}\n\nCan you call the carrier about the last two?\n\nAna");
+    assert_eq!(quoted(long), "Can you call the carrier about the last two?");
+    let start: String = news.chars().take(QUOTED).collect();
+    assert_eq!(quoted(news), start + "…");
 }
 
 #[test]

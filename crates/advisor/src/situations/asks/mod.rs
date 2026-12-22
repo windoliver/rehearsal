@@ -28,17 +28,23 @@
 //! the account each record was read for, and the sender of each message you wrote.
 //!
 //! A message older than an item's review date when it is first read is not read for an ask
-//! either (issue #235): a first import of old mail lists and raises nothing.
+//! either (issue #235): a first import of old mail lists and raises nothing. Nor does an
+//! ask that would have ended by then: "lunch today?" from last week.
 //!
-//! An ask that names a weekday, "before Wednesday", is due on it, and the item marks the
-//! date as read from the text; a chat mention in it reads as "you" or as the name of a
+//! A message of yours waits for a reply only while it asks something of the person, by the
+//! same rule and for as long ([`Advisor::waits_for`]). "Thanks, got it" waits for nothing.
+//!
+//! An ask that names a day, "before Wednesday" or "today", is due on it, and the item marks
+//! the date as read from the text; a chat mention in it reads as "you" or as the name of a
 //! person you confirmed (issue #264).
 //!
 //! An ask is found by the rule in [`rule`], or, in a message the rule found none in, by a
 //! model through the gateway ([`Recognise`]). The pass never calls a model: the server's
 //! scheduled job does, before the pass. How the ask was found and how sure is kept with
 //! the event (`how`, `confidence`). Only an ask at 0.8 or more is an event; one less sure
-//! waits in "maybe" as an item.
+//! waits in "maybe" as an item. While an item the rule found is open, each pass reads its
+//! message again: one an earlier version took for an ask, and the rule does not now, is
+//! no longer owed.
 //!
 //! Each event names the record it was read off (`record`) and holds no text from it. The
 //! events follow the records: when a record is deleted, erased or replaced, its events
@@ -57,7 +63,7 @@ pub mod rule;
 use std::collections::{BTreeMap, BTreeSet};
 
 use commitments::Commitments;
-use commitments::extract::Failed;
+use commitments::extract::{Failed, ask_ends};
 use commitments::records::Record;
 use jiff::tz::TimeZone;
 use kernel::api::{LogId, Row, Store};
@@ -67,6 +73,7 @@ use scoring::observe::{
     Automated, Handles, Lines, MESSAGE, conversation, handle, is_from_self, recipients, sent_by,
 };
 use sources::files::automated::by_address;
+use sources::files::quoted;
 use store::Db;
 use store::rusqlite::{OptionalExtension, params};
 
@@ -196,10 +203,36 @@ fn first_name(h: &str) -> Option<String> {
 }
 
 /// The ask must name you: the message went to someone besides you, unless who you are
-/// is unknown and it went to one person only.
+/// is unknown and it went to one person only. One in a channel that mentions no one went
+/// to everyone there.
 fn in_group(e: &Event, sender: &str, you: &You) -> bool {
     let to: Vec<String> = recipients(e).into_iter().filter(|h| h != sender).collect();
+    if to.is_empty() {
+        return text(e, "channel_id").is_some();
+    }
     to.iter().any(|h| !you.is(h)) && !(you.handles.is_empty() && to.len() == 1)
+}
+
+/// Whether an ask still counts at `now`, with its due date if it names a day. One with a
+/// date lasts a little past it, and any other until its review.
+fn counts(ask: &Ask, e: &Event, zone: &TimeZone, now: Time) -> (bool, Option<Time>) {
+    let due = rule::due_by_day(&ask.sentence, e.at, zone);
+    let ends = due.map_or_else(|| ask_ends(e), |d| d.plus(commitments::GRACE));
+    (now < ends, due)
+}
+
+/// Whether one person alone is the one a message is to, whoever is in copy.
+fn only_to(e: &Event, person: &EntityId, handles: &Handles) -> bool {
+    let sent = text(e, "recipients")
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .unwrap_or_default();
+    let to: BTreeSet<String> = sent["to"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(handle))
+        .collect();
+    to.len() == 1 && to.iter().all(|h| handles.owner(h) == Some(person))
 }
 
 /// The current messages, oldest first: neither erased, deleted nor replaced.
@@ -255,6 +288,16 @@ fn gone(id: &EventId) -> EventId {
 /// The id [`event_id`] gave an event, whichever time it was added.
 pub(super) fn first_id(id: &EventId) -> &str {
     id.as_str().split('~').next().unwrap_or_default()
+}
+
+/// Whether the ask that raised a decision about someone was taken back: its message was
+/// deleted, or is no ask of you after all. An edited message that still asks is another
+/// event of the same time.
+pub(super) fn taken_back(id: &EventId, by: &EntityId, at: Time, events: &[Event]) -> bool {
+    id.as_str().starts_with("people-")
+        && !events
+            .iter()
+            .any(|e| e.kind.as_str() == ASKED_YOU && e.at == at && e.entities.contains(by))
 }
 
 /// What one reading for asks did.
@@ -357,9 +400,10 @@ impl Advisor<'_> {
         out
     }
 
-    /// An ask with each chat mention in it written as a name: "you" for you, the name of
-    /// someone you confirmed, else "@" and the name the mention carries.
-    fn named(&self, ask: Ask, you: &You, handles: &Handles) -> Ask {
+    /// An ask as a person reads it. Each chat mention in it is a name: "you" for you, the
+    /// name of someone you confirmed, else "@" and the name the record or the mention has.
+    fn named(&self, ask: Ask, from: &Event, you: &You, handles: &Handles) -> Ask {
+        let names = quoted::mentioned(from);
         let name = |id: &str, label: Option<&str>| {
             if you.is(id) {
                 return "you".to_owned();
@@ -368,11 +412,15 @@ impl Advisor<'_> {
                 .owner(id)
                 .filter(|e| self.world.entities.contains_key(*e))
                 .and_then(|e| super::display_name(self.db, self.world, e).ok())
-                .unwrap_or_else(|| format!("@{}", label.unwrap_or(id)))
+                .unwrap_or_else(|| {
+                    let known = names.get(id).map(String::as_str);
+                    format!("@{}", known.or(label).unwrap_or(id))
+                })
         };
+        let read = |text: &str| quoted::written_out(&rule::mentions_named(text, &name), &names);
         Ask {
-            sentence: rule::mentions_named(&ask.sentence, &name),
-            what: rule::mentions_named(&ask.what, &name),
+            sentence: read(&ask.sentence),
+            what: read(&ask.what),
             ..ask
         }
     }
@@ -465,9 +513,11 @@ impl Advisor<'_> {
             if now >= e.at.plus(commitments::REVIEW_AFTER) {
                 continue;
             }
+            // In a chat that is sooner, and only an ask with a date ahead still counts.
+            let stale = now >= ask_ends(e);
             let before = known.get(e.id.as_str());
             let waits_for_model =
-                before.is_some_and(|r| r.how == "rule" && !r.found && r.tries < TRIES);
+                !stale && before.is_some_and(|r| r.how == "rule" && !r.found && r.tries < TRIES);
             if before.is_some() && !(waits_for_model && model.is_some()) {
                 continue;
             }
@@ -480,12 +530,13 @@ impl Advisor<'_> {
             let mut tries = before.map_or(0, |r| r.tries);
             if before.is_none() {
                 read.by_rule += 1;
-                found = by_rule(&record.text).find(of_you);
+                found = self.asks_you(e, &you);
             }
             if read.by_model + read.failed >= MODEL_READS {
                 model = None;
             }
             if found.is_none()
+                && !stale
                 && let Some(m) = model
             {
                 match m.recognise(&record, &you) {
@@ -508,10 +559,11 @@ impl Advisor<'_> {
                 }
             }
             // Its date and its mentions are read from the ask as it was written.
-            let due = found
-                .as_ref()
-                .and_then(|a| rule::due_by_weekday(&a.sentence, e.at, &zone));
-            let found = found.map(|a| self.named(a, &you, &handles));
+            let found = found.map(|a| (counts(&a, e, &zone, now), a));
+            let due = found.as_ref().and_then(|((_, due), _)| *due);
+            let found = found
+                .filter(|((lasts, _), _)| *lasts)
+                .map(|(_, a)| self.named(a, e, &you, &handles));
             let item = match &found {
                 Some(a) => Some(
                     Commitments::open(self.db)
@@ -553,11 +605,16 @@ impl Advisor<'_> {
         Ok(read)
     }
 
-    /// The pass's reading of your messages: asks by the rule, then the people events the
-    /// records call for, then what your dismissals of asks end.
+    /// The pass's reading of your messages: asks by the rule, the ones you have answered
+    /// since, then the people events the records call for, then what your dismissals of
+    /// asks end.
     pub(super) fn read_people(&self, now: Time) -> Result<()> {
         let (events, _) = triggers::observed(self.db, now)?;
         self.recognise(&events, None, now)?;
+        self.withdraw_misread(&events, now)?;
+        Commitments::open(self.db)
+            .and_then(|c| c.read(None, now))
+            .map_err(|e| super::Error::Store(e.to_string()))?;
         let known = readings(self.db)?;
         let dismissed = self.dismissed(&known)?;
         let automated = commitments::records::automated(self.db)
@@ -565,6 +622,103 @@ impl Advisor<'_> {
         let wanted = self.wanted(&events, &known, &dismissed, &automated);
         self.follow(&events, wanted, now)?;
         self.end_dismissed(&events, &known, &dismissed, now)
+    }
+
+    /// End each open item whose messages the rule finds no ask in any more, and forget
+    /// that it found one there. What a model found, or you confirmed, stays.
+    fn withdraw_misread(&self, events: &[Event], now: Time) -> Result<()> {
+        let known = readings(self.db)?;
+        if !known.values().any(|r| r.item.is_some()) {
+            return Ok(());
+        }
+        let c = Commitments::open(self.db).map_err(|e| super::Error::Store(e.to_string()))?;
+        let open: BTreeSet<String> = c
+            .all()
+            .map_err(|e| super::Error::Store(e.to_string()))?
+            .into_iter()
+            .filter(|i| i.state.live() && i.answered.is_none())
+            .map(|i| i.id)
+            .collect();
+        let messages = messages(events);
+        let you = You::of(messages.iter().copied());
+        // Each open item, with its messages the rule reads as no ask. One message that
+        // still asks keeps the item.
+        let mut misread: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut asked: BTreeSet<&str> = BTreeSet::new();
+        for e in messages {
+            let Some(r) = known.get(e.id.as_str()) else {
+                continue;
+            };
+            let Some(item) = r.item.as_deref().filter(|i| open.contains(*i)) else {
+                continue;
+            };
+            if r.how != By::Rule.name() || self.asks_you(e, &you).is_some() {
+                asked.insert(item);
+            } else {
+                misread.entry(item).or_default().push(e.id.as_str());
+            }
+        }
+        for (item, records) in misread {
+            if !asked.contains(item) {
+                c.withdraw(item, now)
+                    .map_err(|e| super::Error::Store(e.to_string()))?;
+            }
+            for record in records {
+                self.db.write_sql(|tx| {
+                    tx.execute(
+                        "UPDATE asks_read SET found = 0, confidence = NULL, item = NULL
+                         WHERE record = ?1",
+                        [record],
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The first ask the rule finds in a message that is put to you.
+    fn asks_you(&self, e: &Event, you: &You) -> Option<Ask> {
+        let body = text(e, "body_text").unwrap_or_default();
+        let sender = text(e, "sender_id").map(handle).unwrap_or_default();
+        let group = in_group(e, &sender, you);
+        by_rule(body).find(|a| rule::put_to_you(&a.sentence, body, group, &you.names))
+    }
+
+    /// Whether a message you sent still waits for this person to answer: it asks something
+    /// of them, as an ask of theirs would be put to you, and that has not ended by itself.
+    /// An event that was not read off a message waits, as it says.
+    pub(crate) fn waits_for(
+        &self,
+        sent: &Event,
+        person: &EntityId,
+        events: &[Event],
+        now: Time,
+    ) -> Result<bool> {
+        let Some(record) = text(sent, "record").filter(|_| ours(sent)) else {
+            return Ok(true);
+        };
+        let Some(e) = events.iter().find(|e| e.id.as_str() == record) else {
+            return Ok(false);
+        };
+        let said = quoted::words_of(e).unwrap_or_default();
+        let mut asks = by_rule(&said).peekable();
+        if asks.peek().is_none() {
+            return Ok(false);
+        }
+        let handles = Handles::of_world(self.world);
+        let group = !only_to(e, person, &handles);
+        // By their handles, and by the first word of their name or address.
+        let mut names = vec![super::display_name(self.db, self.world, person)?.to_lowercase()];
+        if let Some(entity) = self.world.entities.get(person) {
+            names.extend(entity.keys.values().map(|k| handle(k)));
+        }
+        let first = |n: &String| first_name(n.split_whitespace().next()?);
+        let first: Vec<String> = names.iter().filter_map(first).collect();
+        names.extend(first);
+        let zone = TimeZone::system();
+        Ok(asks.any(|a| {
+            rule::put_to_you(&a.sentence, &said, group, &names) && counts(&a, e, &zone, now).0
+        }))
     }
 
     /// The records whose ask's item you dismissed.

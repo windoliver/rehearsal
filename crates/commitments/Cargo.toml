@@ -23,6 +23,8 @@ judge = { path = "../judge" }
 # The kept-by-date forecast: its baselines, the ledger's rows, and working days.
 scoring = { path = "../scoring" }
 stats = { path = "../stats" }
+# What the author of a message wrote, without the messages it quotes.
+sources = { path = "../sources" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 # The extraction reply is typed: its schema comes from the output type.
@@ -35,8 +37,6 @@ serde-saphyr = "3.0.0"
 commitments = { path = ".", features = ["first-wording"] }
 spec = { path = "../../spec" }
 proptest = "1.12.0"
-# A decision in a coding-agent session is read through the real importer (issue 135).
-sources = { path = "../sources" }
 # Your word on a sender stands over the mark of an automatic reply (issue 234).
 ingest = { path = "../ingest" }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }

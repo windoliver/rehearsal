@@ -459,7 +459,7 @@ fn sentence_2_a_hand_off_raises_both_triggers_end_to_end() {
             {"type": "message", "native_id": "c3", "source_ts": "2026-11-30T10:00:00Z",
              "thread_id": "dm-tomas", "sender_id": "sam", "is_from_self": true,
              "recipients": {"to": ["tomas"], "cc": []},
-             "body_text": "The new oars arrived."},
+             "body_text": "Did the new oars arrive?"},
         ]),
     );
     let (code, done) = send_json(&file, "POST", "/ingest", &first);
@@ -492,6 +492,88 @@ fn sentence_2_a_hand_off_raises_both_triggers_end_to_end() {
     );
     assert_eq!(check_ins(&file), vec![pair("people/no_reply-v1", "tomas")]);
 
+    running.stop();
+}
+
+/// Outlook quotes the earlier message under a reply with nothing before its lines. Every
+/// place that shows or counts what Maya wrote leaves your own words out of it.
+#[test]
+fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
+    let root = people("asks-outlook-reply");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let maya = "maya@example.invalid";
+    for change in [
+        json!({"action": "add", "source": "outlook"}),
+        json!({"action": "allow", "source": "outlook", "on": "person", "value": maya}),
+    ] {
+        let (code, body) = send_json(&file, "POST", "/scope", &change);
+        assert_eq!(code, 200, "{change} → {body}");
+    }
+    let yours = "Hi Maya,\n\nCould you tell me whether the survey map is done yet?\n\nSam";
+    let hers = "It is done. Can you print it?\n\nMaya";
+    let reply = format!(
+        "{hers}\n\n________________________________\n\nFrom: Sam Lee <{YOU}>\n\
+         Sent: Sunday, November 29, 2026 9:00 AM\nTo: Maya Quill <{maya}>\n\
+         Subject: Survey map\n\n{yours}"
+    );
+    let mail = |id: &str, at: &str, from: &str, to: &str, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": at, "thread_id": "map",
+               "sender_id": from, "is_from_self": from == YOU, "subject": "Survey map",
+               "recipients": {"to": [to], "cc": []}, "body_text": body})
+    };
+    let page = |read_to: &str, records: Value| {
+        json!({"source": "outlook", "account_id": YOU, "records": records,
+               "cursor": {"position": read_to, "watermark": read_to}})
+    };
+    let mails = json!([
+        mail("o1", "2026-11-29T09:00:00Z", YOU, maya, yours),
+        mail("o2", "2026-11-30T09:00:00Z", maya, YOU, &reply),
+    ]);
+    let first = page("2026-11-30T12:00:00Z", mails);
+    let (code, done) = send_json(&file, "POST", "/ingest", &first);
+    assert_eq!(code, 200, "{done}");
+    let record = done["stored"][1]["id"].as_str().unwrap();
+    tick(&root, t("2026-11-30T12:00:00Z"));
+    let list = read(&file, "/view/today")["items"]["you_owe"].clone();
+    let owed: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["what"].as_str().unwrap())
+        .collect();
+    assert_eq!(owed, ["Can you print it?"]);
+
+    // The decision, once the ask has waited two days with no answer read.
+    let later = t("2026-12-02T12:00:00Z");
+    clock.set(later);
+    let next = page("2026-12-02T12:00:00Z", json!([]));
+    let (code, body) = send_json(&file, "POST", "/ingest", &next);
+    assert_eq!(code, 200, "{body}");
+    tick(&root, later);
+    let today = read(&file, "/view/today");
+    assert_eq!(today["cards"].as_array().unwrap().len(), 1, "{today}");
+    assert_eq!(today["cards"][0]["quote"], hers);
+
+    // Her card: the newest message, and how long her messages are.
+    let card = read(&file, "/view/entity/maya");
+    assert_eq!(card["overview"]["recent"][0]["body"], hers);
+    let figures = card["panels"]["communicates"]["data"]["figures"].clone();
+    let length = figures
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["label"] == "Mean message length")
+        .unwrap();
+    assert_eq!(length["value"], "8.0 words", "{figures}");
+
+    // What memory holds as hers.
+    let db = Db::open(&root).unwrap();
+    server::remember::remember(&db, None, later).unwrap();
+    let memory = memory::Memory::open(&db).unwrap();
+    let line = memory.record_text(&record.into()).unwrap().unwrap();
+    assert_eq!((line.from.as_str(), line.text.as_str()), ("maya", hers));
     running.stop();
 }
 
@@ -545,7 +627,7 @@ fn issue_263_the_agents_list_counts_the_decisions_kept_on_this_machine() {
          "body_text": "@sam can you check the trailer lights before Saturday?"},
         {"type": "message", "native_id": "c2", "source_ts": "2026-11-30T10:00:00Z",
          "thread_id": "dm-tomas", "sender_id": "sam", "is_from_self": true,
-         "recipients": {"to": ["tomas"], "cc": []}, "body_text": "The new oars arrived."},
+         "recipients": {"to": ["tomas"], "cc": []}, "body_text": "Did the new oars arrive?"},
     ]);
     post("/ingest", chat("2026-11-30T12:00:00Z", records));
     tick(&root, t("2026-11-30T12:00:00Z"));
@@ -569,7 +651,19 @@ fn issue_263_the_agents_list_counts_the_decisions_kept_on_this_machine() {
     // A new folder keeps every source here. Today shows both, each with its message.
     let today = read(&file, "/view/today");
     assert_eq!(sorted(&today["cards"]), ["maya", "tomas"], "{today}");
+    let waiting = today["board"]["check_ins"].as_array().unwrap();
     assert_eq!(sorted(&today["board"]["check_ins"]), ["maya", "tomas"]);
+    // Each check-in with your message that waits, as the screen shows it.
+    let raised = |who: &str| {
+        let c = waiting.iter().find(|c| c["subject"] == who).unwrap();
+        let about = &today["raised"][c["id"].as_str().unwrap()];
+        let from = about["citation"]["from"].as_str().unwrap().to_owned();
+        (about["quote"].as_str().unwrap().to_owned(), from)
+    };
+    let boat = "Is the boat booked for the twelfth?";
+    let oars = "Did the new oars arrive?";
+    assert_eq!(raised("maya"), (boat.to_owned(), "You".to_owned()));
+    assert_eq!(raised("tomas"), (oars.to_owned(), "You".to_owned()));
     for words in ["cedar survey notes", "trailer lights"] {
         assert!(today["cards"].to_string().contains(words), "{words}");
     }
@@ -725,7 +819,8 @@ fn issue_264_an_ask_before_wednesday_is_due_the_next_day_and_its_mentions_read_a
         })
         .collect();
     let wednesday = json!("2026-12-16T23:59:59Z");
-    let schema = "You schema review for Kestrel, batch 6: can you look before Wednesday?";
+    // A message that opens by naming you says nothing by it.
+    let schema = "Schema review for Kestrel, batch 6: can you look before Wednesday?";
     let export = "Could you send Ines Vale the batch 6 export?";
     assert_eq!(
         shown,

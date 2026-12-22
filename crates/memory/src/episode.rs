@@ -22,7 +22,7 @@ pub struct Line {
     pub at: Time,
     /// Who wrote it: an entity id, or `me`.
     pub from: String,
-    /// Its text, exactly as the record holds it.
+    /// Its text as the record holds it, without an earlier message it quotes.
     pub text: String,
 }
 

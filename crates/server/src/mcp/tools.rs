@@ -9,6 +9,12 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         for &field in fields {
             props[field] = match field {
                 "records" => json!({"type":"array","items":{"type":"object"}}),
+                "people" => {
+                    json!({"type":"object","description":"For a chat, who each user ID in the records is: {\"<ID>\": {\"name\": …, \"email\": …}}"})
+                }
+                "channels" => {
+                    json!({"type":"object","description":"For a chat, what each channel in the records is called: {\"<ID>\": \"<name>\"}"})
+                }
                 "choices" | "candidates" => json!({"type":"array","items":{"type":"string"}}),
                 "cursor" | "runs" | "weights" => json!({"type":"object"}),
                 "turn" | "seed" | "from" => json!({"type":"integer","minimum":0}),
@@ -39,10 +45,28 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
     );
     // A restricted hand-off reads no list, so it names no entry of one (#300).
     let (fields, named): (&[&str], &str) = if restricted {
-        (&["source", "account_id", "cursor", "records"], "")
+        (
+            &[
+                "source",
+                "account_id",
+                "cursor",
+                "people",
+                "channels",
+                "records",
+            ],
+            "",
+        )
     } else {
         (
-            &["source", "account_id", "cursor", "records", "entry"],
+            &[
+                "source",
+                "account_id",
+                "cursor",
+                "people",
+                "channels",
+                "records",
+                "entry",
+            ],
             " Name the list_missing entry they are for as entry: the receipt repeats it, and an entry no open decision lists refuses the call.",
         )
     };

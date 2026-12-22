@@ -254,6 +254,8 @@ function OtherName({ unclear }: { unclear: Unclear }) {
   );
 }
 
+const NAMES = new Intl.ListFormat("en-GB");
+
 /** When the page last checked the sources on your return, from the panel or from Today. */
 let checked = 0;
 
@@ -360,7 +362,8 @@ function ConnectSteps({ source, account, unclear, finding, checks = true, childr
 /**
  * Today's one way to connect a source: Connect Gmail opens the steps on the page. Today
  * reads nothing more until you press it; then it asks Claude Code which account it uses,
- * checks again on your return, and says when Gmail is connected.
+ * says which sources Claude can read already, checks again on your return, and says when
+ * Gmail is connected.
  */
 export function ConnectGmail() {
   const [open, show] = useState(false);
@@ -402,12 +405,15 @@ function GmailSteps({ open, finish }: { open: boolean; finish: (done: boolean) =
   });
   useEffect(() => finish(connected), [connected, finish]);
   const where = data?.account ? accountName(data.account) : "the account Claude Code uses";
+  // What Claude can read already, so nobody waits for Gmail to begin.
+  const ready = (data?.sources ?? []).filter((s) => s.status === "connected").map((s) => s.name);
+  const begin = ready.length > 0 && `Claude can already read ${NAMES.format(ready)}. To use ${ready.length > 1 ? "them" : "it"} now, open Start with an agent and choose Ask Claude here.`;
+  const checkedGmail = tried && (gmail?.status === "needs-auth" ? `Checked. Gmail is on ${where} but still needs its Google sign-in.` : `Checked. Gmail is not on ${where} yet.`);
   const said = signing ? "Waiting for your sign-in."
     : connected ? "Gmail connected. Next, open Start with an agent and choose Ask Claude here."
     : checking ? "Checking Gmail…"
-    : !tried || out ? ""
-    : gmail?.status === "needs-auth" ? `Checked. Gmail is on ${where} but still needs its Google sign-in.`
-    : `Checked. Gmail is not on ${where} yet.`;
+    : out ? ""
+    : [checkedGmail, begin].filter(Boolean).join(" ");
   const own = gmail?.via === "Claude Code" && gmail.status === "needs-auth";
   return (
     <>

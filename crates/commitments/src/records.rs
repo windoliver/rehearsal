@@ -3,6 +3,8 @@
 //! reads. Transcripts are filed as a meeting whose turns are messages (design §10), so a
 //! turn is read like any message, and a speaker named only "speaker 3" is unnamed.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
 use kernel::nouns::{Event, EventId, EventType, SourceId, Time, Value};
 use scoring::observe::{Automated, handle, is_from_self, recipients, sources_of, thread_of};
 use store::Db;
@@ -171,14 +173,70 @@ pub fn automated(db: &Db) -> Result<Automated> {
     })?)
 }
 
-/// The messages of a thread made after `from` and by `to`, earliest first.
-pub(crate) fn in_thread(db: &Db, thread: &str, from: Time, to: Time) -> Result<Vec<Record>> {
+/// Which threads are one conversation: a thread, those above it and those below, as the
+/// reply observer follows them. A chat files a reply written under a message in a thread
+/// of its own, apart from the chat that message is in.
+#[derive(Default)]
+pub(crate) struct Conversations(BTreeMap<String, BTreeSet<String>>);
+
+impl Conversations {
+    pub(crate) fn read(db: &Db) -> Result<Conversations> {
+        let lines: Vec<(String, Option<String>)> = db.read_sql(|c| {
+            let mut q = c.prepare(&format!(
+                "SELECT json_extract(o.fields, '$.thread_id'), json_extract(o.fields, '$.seen_via')
+                 FROM observed o
+                 WHERE {CURRENT} AND ifnull(json_extract(o.fields, '$.thread_id'), '') != ''"
+            ))?;
+            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        })?;
+        let threads: HashSet<&str> = lines.iter().map(|(t, _)| t.as_str()).collect();
+        let mut joined = Conversations::default();
+        for (thread, seen_via) in &lines {
+            let via: Vec<serde_json::Value> = seen_via
+                .as_deref()
+                .and_then(|json| serde_json::from_str(json).ok())
+                .unwrap_or_default();
+            for id in via.iter().filter_map(|v| v["native_id"].as_str()) {
+                if id != thread && threads.contains(id) {
+                    for (a, b) in [(id, thread.as_str()), (thread.as_str(), id)] {
+                        joined.0.entry(a.into()).or_default().insert(b.into());
+                    }
+                }
+            }
+        }
+        Ok(joined)
+    }
+
+    /// This thread and each one of the same conversation.
+    fn of(&self, thread: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        let mut next = vec![thread.to_owned()];
+        while let Some(t) = next.pop() {
+            if found.insert(t.clone()) {
+                next.extend(self.0.get(&t).into_iter().flatten().cloned());
+            }
+        }
+        found
+    }
+}
+
+/// The messages of a thread's conversation made after `from` and by `to`, earliest first.
+pub(crate) fn in_conversation(
+    db: &Db,
+    joined: &Conversations,
+    thread: &str,
+    from: Time,
+    to: Time,
+) -> Result<Vec<Record>> {
+    let threads = serde_json::to_string(&joined.of(thread)).expect("ids are JSON");
     Ok(db.read_sql(|c| {
         records(
             c,
-            "json_extract(o.fields, '$.thread_id') = ?1 AND o.at > ?2 AND o.at <= ?3
+            "json_extract(o.fields, '$.thread_id') IN (SELECT value FROM json_each(?1))
+             AND o.at > ?2 AND o.at <= ?3
              ORDER BY o.at, o.seq",
-            &[&thread, &from.0, &to.0],
+            &[&threads, &from.0, &to.0],
         )
     })?)
 }

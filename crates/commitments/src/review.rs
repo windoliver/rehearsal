@@ -3,8 +3,8 @@
 //! record has closed ends after its date plus 3 days of grace: broken once the source
 //! where it would show was read past that and every later record was read. It waits for
 //! that at most 3 days more, then ends unobserved; so does an item nothing could read.
-//! An item with no date ends unobserved at its review date, 14 days after it was made,
-//! and is never counted in a kept rate.
+//! An item with no date ends unobserved at its review date, 14 days after it was made or
+//! 7 for an ask in a chat, and is never counted in a kept rate.
 
 use kernel::nouns::Time;
 use serde::Serialize;

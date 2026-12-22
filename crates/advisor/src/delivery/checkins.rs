@@ -10,7 +10,9 @@
 //!   with the week's one proposal (package 3.2), which you approve or decline;
 //! - a plan record (package 4.2): at its cue, its question; at its expiry, it lapses. The
 //!   stop line kept with a choice (#255) is one, asked on its day;
-//! - a pack's trigger that raises a check-in, one open check-in per trigger and subject;
+//! - a pack's trigger that raises a check-in, one open check-in per trigger and subject.
+//!   One about a message of yours is raised only while that waits for an answer
+//!   ([`Advisor::waits_for`]), and for the newest that does;
 //! - before a meeting on your calendar, in the batch before it starts: what is open with
 //!   each person in it ([`super::meetings`], #136).
 //!
@@ -313,7 +315,7 @@ impl Delivery<'_> {
         self.review(&ledger, now, moved)?;
         let calendar = Calendar::read(self.db(), &events, now, &self.config().zone)?;
         self.before_meeting(advisor, &calendar, &events, now, moved)?;
-        self.trigger_check_ins(templates, &events, read_to, now, moved)?;
+        self.trigger_check_ins(advisor, templates, &events, read_to, now, moved)?;
         self.close_check_ins(
             advisor, templates, &ledger, &calendar, &events, read_to, now, moved,
         )
@@ -596,7 +598,14 @@ impl Delivery<'_> {
         now: Time,
     ) -> Result<Vec<String>> {
         let mut moved = Moved::default();
-        self.trigger_check_ins(templates, events, read_to, now, &mut moved)?;
+        self.trigger_check_ins(
+            &self.advisor()?,
+            templates,
+            events,
+            read_to,
+            now,
+            &mut moved,
+        )?;
         Ok(moved.fired)
     }
 
@@ -604,6 +613,7 @@ impl Delivery<'_> {
     /// and raises one open check-in per trigger and subject.
     fn trigger_check_ins(
         &self,
+        advisor: &Advisor<'_>,
         templates: &[Template],
         events: &[Event],
         read_to: Time,
@@ -613,8 +623,11 @@ impl Delivery<'_> {
         for t in templates.iter().filter(|t| t.raises == Raises::CheckIn) {
             let mut firing = t.clone();
             firing.raises = Raises::Situation;
-            for f in triggers::fire(&firing, self.world(), events, read_to, now) {
-                if self.covered(&self.check_ins()?, &f) {
+            let fired = triggers::fire(&firing, self.world(), events, read_to, now);
+            for f in fired.into_iter().rev() {
+                if self.covered(&self.check_ins()?, &f)
+                    || !advisor.waits_for(&f.raised_by, &f.subject, events, now)?
+                {
                     continue;
                 }
                 let key = format!("trigger:{}:{}:{}", t.trigger, f.subject, f.raised_by.id);
@@ -716,8 +729,14 @@ impl Delivery<'_> {
                     moved.lapsed.push(c.id.clone());
                 }
                 CheckInKind::Trigger => {
-                    let closed = self.loop_closed(&c, templates, events, read_to, now);
-                    if closed {
+                    let raised_by = c.raised_by.as_ref();
+                    let from = events.iter().find(|e| Some(&e.id) == raised_by);
+                    let waits = match (from, &c.subject) {
+                        (Some(e), Some(who)) => advisor.waits_for(e, who, events, now)?,
+                        // The event of a message that was edited or deleted is taken back.
+                        _ => !raised_by.is_some_and(|id| id.as_str().starts_with("people-")),
+                    };
+                    if !waits || self.loop_closed(&c, templates, events, read_to, now) {
                         c.close(CheckInState::Closed, "closed by itself", now);
                     } else if now >= c.due {
                         c.close(CheckInState::Closed, "unanswered", now);
