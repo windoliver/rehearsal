@@ -6,7 +6,7 @@ import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/
 import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
 import { Items, ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
-import { Pick, date, due, fidelityReason, pretty, rationale, said, worded } from "../src/screens/decision/shared";
+import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
@@ -26,6 +26,12 @@ test("a missing track record and a close result give different explanations", ()
   expect(explanation("no scored record under this set-up yet")).toContain("no past results");
   expect(explanation("the choices' 80% intervals overlap")).toContain("too close to call");
   expect(explanation("still waiting for the last run")).toContain("still waiting for the last run");
+});
+
+test("a wide gap that rests on too few asks is no clear lead, and is not called close", () => {
+  expect(leadWord({ low: 0.2, rates: true })).toBe("Clear lead");
+  expect(leadWord({ low: -0.1, rates: true })).toBe("No clear lead");
+  expect(leadWord({ low: -0.1 })).toBe("Too close to call");
 });
 
 test("a choice that asks one candidate reads as its choice, without the person's id", () => {

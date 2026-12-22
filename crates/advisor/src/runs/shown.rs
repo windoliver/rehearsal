@@ -33,7 +33,7 @@ use kernel::nouns::{ChoiceTemplateId, Event, QuestionTemplateId, Value};
 use kernel::questions::AnswerShape;
 use schedule::SeedState;
 use serde::{Deserialize, Serialize};
-use stats::resample::{INTERVAL_LEVEL, RESAMPLES, share_interval};
+use stats::resample::{INTERVAL_LEVEL, RESAMPLES, counted_interval, paired_gap, share_interval};
 use stats::shrink;
 
 use super::Lead;
@@ -231,17 +231,27 @@ pub struct Sensitivity {
     pub survives_weights: bool,
 }
 
+/// The share the interval on a paired gap is meant to hold.
+const PAIR_LEVEL: f64 = 0.99;
+
 /// Weighted base-world scores on matching random streams. The interval
-/// describes Monte Carlo error for this pair at this look only.
+/// describes Monte Carlo error for this pair at this look and, between
+/// candidates, how far off the reply rates their runs play at could be.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PairedOrder {
     pub leader: ChoiceTemplateId,
+    /// The second highest score. Between candidates, the highest one the
+    /// leader does not clear, if there is one.
     pub runner_up: ChoiceTemplateId,
     pub pairs: u32,
     pub estimate: f64,
     pub low: f64,
     pub high: f64,
     pub identical: bool,
+    /// The interval also holds how far off the two reply rates could be. False on older
+    /// results, whose interval held the runs' own error alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rates: bool,
 }
 
 impl PairedOrder {
@@ -567,10 +577,40 @@ fn runs_range(p: f64, n: usize, seed: u64) -> Option<(f64, f64)> {
     Some((low.unwrap_or(0) as f64 / n as f64, 1.0))
 }
 
+/// How far off choice `i`'s score could be, below and above, because its runs play at a
+/// candidate's reply rate and that rate is counted from only so many asks. None when the
+/// choice asks no candidate, or its plan is older and kept no count.
+fn rate_error(input: &Inputs, i: usize) -> Option<(f64, f64)> {
+    let c = input.plan.ask.candidates.get(i)?;
+    let asks = c.asks?;
+    let replied = (c.rate * f64::from(asks)).round() as u32;
+    let rate = counted_interval(replied, asks, PAIR_LEVEL).ok()?;
+    let weights = input.plan.weights_for(i);
+    let score = |rate: f64| -> f64 {
+        let of =
+            |(t, o, w): &(QuestionTemplateId, String, f64)| w * shrunk(input.records, t, o, rate);
+        weights.iter().map(of).sum()
+    };
+    let at = score(rate.estimate);
+    Some((at - score(rate.low), score(rate.high) - at))
+}
+
+/// The order shown, and the one a pick needs.
+pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
+    order(input).map(|(pair, _)| pair)
+}
+
+/// The stop rule of a comparison: more runs would settle nothing.
+pub(crate) fn settled(input: &Inputs) -> bool {
+    order(input).is_some_and(|(_, settled)| settled)
+}
+
 /// Rank by the same weighted score as the result. Index by run number,
 /// since job seed ids differ across choices and batches. A missing score
 /// anywhere can change who ranks first or second, so never drop that pair.
-pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
+/// With the pair, whether it is settled: the two scored alike, the lead is
+/// clear, or only the few asks behind the candidates' rates hold it back.
+fn order(input: &Inputs) -> Option<(PairedOrder, bool)> {
     let plan = input.plan;
     if plan.choices.len() < 2 {
         return None;
@@ -616,19 +656,49 @@ pub(crate) fn paired_order(input: &Inputs) -> Option<PairedOrder> {
         }
         scores
     };
-    let a = scores(&ranked[0].2);
-    let b = scores(&ranked[1].2);
-    let identical = a == b;
-    let gap = stats::resample::paired_gap(&a, &b, 0.99, RESAMPLES, plan.frame.seed).ok()?;
-    Some(PairedOrder {
-        leader: ranked[0].1.clone(),
-        runner_up: ranked[1].1.clone(),
-        pairs: count?,
-        estimate: gap.estimate,
-        low: gap.low,
-        high: gap.high,
-        identical,
-    })
+    let (_, leader, top) = &ranked[0];
+    let a = scores(top);
+    let top_error = rate_error(input, top.choice);
+    // A candidate asked only a few times could be closer to the lead than the
+    // runner-up is, so the lead has to clear each of them.
+    let rivals = if top_error.is_some() {
+        &ranked[1..]
+    } else {
+        &ranked[1..2]
+    };
+    let mut second = None;
+    for (_, name, tally) in rivals {
+        let b = scores(tally);
+        let gap = paired_gap(&a, &b, PAIR_LEVEL, RESAMPLES, plan.frame.seed).ok()?;
+        let mut pair = PairedOrder {
+            leader: leader.clone(),
+            runner_up: name.clone(),
+            pairs: count?,
+            estimate: gap.estimate,
+            low: gap.low,
+            high: gap.high,
+            identical: a == b,
+            rates: false,
+        };
+        let mut settled = pair.identical || pair.clear();
+        if let (Some(top), Some(rival)) = (top_error, rate_error(input, tally.choice)) {
+            // The two records and the noise of the runs do not depend on each
+            // other, so their distances add up in squares (Newcombe 1998).
+            let (below, above) = (top.0.hypot(rival.1), top.1.hypot(rival.0));
+            pair.low = gap.estimate - (gap.estimate - gap.low).hypot(below);
+            // Candidates are ranked on one share, and no gap between two shares passes 1.
+            pair.high = (gap.estimate + (gap.high - gap.estimate).hypot(above)).min(1.0);
+            pair.rates = true;
+            // More runs shrink their own noise only. They cannot help once the
+            // whole of their interval is within what the records leave open.
+            settled &= pair.identical || pair.clear() || gap.high <= below;
+        }
+        if !pair.clear() {
+            return Some((pair, settled));
+        }
+        second.get_or_insert((pair, settled));
+    }
+    second
 }
 
 /// A standalone estimate has no runner-up. Keep its precision rule.
@@ -976,8 +1046,13 @@ fn words(plan: &Plan, s: &Shown) -> Vec<String> {
                 } else {
                     "No clear order"
                 };
+                let rates = if pair.rates {
+                    ", allowing for how many asks each reply rate rests on"
+                } else {
+                    ""
+                };
                 format!(
-                    "{result} after {} paired runs. {} minus {} scored {:+.4} on average (99% paired interval at this look {:+.4} to {:+.4})",
+                    "{result} after {} paired runs. {} minus {} scored {:+.4} on average (99% paired interval at this look {:+.4} to {:+.4}{rates})",
                     pair.pairs, pair.leader, pair.runner_up, pair.estimate, pair.low, pair.high
                 )
             }
@@ -1383,6 +1458,57 @@ mod tests {
         input.seeds[0].state = SeedState::Done;
         input.seeds[0].kept = Some(&missing);
         assert!(paired_order(&input).is_none());
+    }
+
+    /// One set of runs, a lead of 6 in 40, for two people asked this often. More runs are
+    /// played only while they could still settle who leads.
+    #[test]
+    fn runs_stop_when_only_the_few_asks_behind_the_rates_hold_the_lead_back() {
+        let mut plan = maya();
+        let who = plan.ask.subject.clone();
+        let (yes, no) = (run(&plan, &[], "yes"), run(&plan, &[], "no"));
+        let mut read = |asks: Option<u32>| {
+            let candidate = |rate| crate::runs::Candidate {
+                subject: who.clone(),
+                rate,
+                asks,
+                question: None,
+            };
+            plan.ask.candidates = vec![candidate(0.95), candidate(0.8)];
+            let seeds = (0..2).flat_map(|choice| (0..40).map(move |run| (choice, run)));
+            let seeds = seeds.map(|(choice, run)| SeedNow {
+                of: SeedOf {
+                    seed: choice as u32 * 40 + run as u32,
+                    choice,
+                    variant: Variant::Base,
+                    run,
+                },
+                state: SeedState::Done,
+                kept: Some(if run < [38, 32][choice] { &yes } else { &no }),
+            });
+            let input = Inputs {
+                job: "test",
+                state: "done".into(),
+                needs_budget: None,
+                plan: &plan,
+                seeds: seeds.collect(),
+                failures: &BTreeMap::new(),
+                records: &Records::new(),
+                models: vec![],
+                drop_failed: false,
+            };
+            (paired_order(&input).unwrap(), settled(&input))
+        };
+        // A plan from before the count was kept reads as it did: the runs' own interval.
+        let (older, settled) = read(None);
+        assert!(older.clear() && settled && !older.rates, "{older:?}");
+        // 19 of 20 and 16 of 20. No number of runs makes that clear.
+        let (few, settled) = read(Some(20));
+        assert!(!few.clear() && settled && few.rates, "{few:?}");
+        // 95 of 100 and 80 of 100. Here the noise of 40 runs is still in the way.
+        let (many, settled) = read(Some(100));
+        assert!(!many.clear() && !settled, "{many:?}");
+        assert!(few.low < many.low && many.low < older.low);
     }
 
     /// #120. 109 and 91 of 200 read "55%" and "46%".

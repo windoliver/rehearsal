@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use kernel::questions::{Distribution, Quantile};
 use proptest::prelude::*;
-use stats::resample::{mean_interval, paired_gap, share_interval};
+use stats::resample::{counted_interval, mean_interval, paired_gap, share_interval};
 use stats::shrink::{shrink, shrink_distribution, weight};
 
 #[test]
@@ -38,6 +38,33 @@ fn a_share_interval_is_widened_by_the_calibration_error_and_kept_within_0_and_1(
     assert!((1.0 - yes.low - no.high).abs() < 1e-12);
     assert!((all.low - (yes.low - 0.06)).abs() < 1e-12);
     assert_eq!(all.high, 1.0);
+}
+
+/// Whatever the true share is, the interval on a count holds it, with a single try too:
+/// summed exactly over every count that many tries can give. At 99% it is short by two
+/// points at most, for a share near 0 or 1.
+#[test]
+fn the_interval_on_a_count_holds_the_true_share_with_few_tries() {
+    for n in [1_u32, 2, 5, 20, 30] {
+        for percent in 1..100 {
+            let p = f64::from(percent) / 100.0;
+            let (mut chance, mut held) = ((1.0 - p).powi(n as i32), 0.0);
+            for hits in 0..=n {
+                let i = counted_interval(hits, n, 0.99).unwrap();
+                if (i.low..=i.high).contains(&p) {
+                    held += chance;
+                }
+                chance *= f64::from(n - hits) / f64::from(hits + 1) * p / (1.0 - p);
+            }
+            assert!(held > 0.969, "{n} tries at {p}: held {held}");
+        }
+    }
+    // And it is no wider than that takes.
+    let most = counted_interval(19, 20, 0.99).unwrap();
+    assert_eq!(most.estimate, 0.95);
+    assert!((0.65..0.651).contains(&most.low), "{most:?}");
+    assert!((0.998..1.0).contains(&most.high), "{most:?}");
+    assert!(counted_interval(0, 0, 0.99).is_err());
 }
 
 #[test]
