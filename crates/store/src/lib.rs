@@ -60,7 +60,7 @@ pub use cipher::{Encrypted, encrypt_in_place};
 pub use copies::read_blob;
 #[cfg(feature = "first-wording")]
 pub use erase::FirstWording;
-pub use erase::{Erased, Target};
+pub use erase::{Erased, Target, blobs_of};
 pub use mask::Masked;
 pub use migrate::SCHEMA_VERSION;
 pub use project::{Projections, kind_table};

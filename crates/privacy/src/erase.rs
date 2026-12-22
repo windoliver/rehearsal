@@ -2,16 +2,19 @@
 //! package 6.3, builds 2, 3, 10 and 11). "Forget this person", "purge this source" and a
 //! source's retention period are one operation on a [`Subject`]:
 //!
-//! 1. The store empties its rows, deletes the blobs only they held and rewrites every
-//!    snapshot, leaving content-free markers so the ledger still adds up
-//!    ([`store::Db::erase`]). The memory library loses its rows about the person
-//!    ([`memory::Memory::erase`]) and every episode that held one of the records.
+//! 1. The store empties its rows, deletes the blobs only they held and the files they were
+//!    read from, and rewrites every snapshot, leaving content-free markers so the ledger
+//!    still adds up ([`store::Db::erase`]). What was read out of a record goes with it: a
+//!    document attached to a message, an event in its text. The memory library loses its
+//!    rows about the person ([`memory::Memory::erase`]) and every episode that held one of
+//!    the records.
 //! 2. Every other table, here and in each snapshot, loses the rows that hold an erased
 //!    id, as a whole value or as a string inside JSON: the person, the records, and the
 //!    beliefs, forecasts and episodes about them. Rows that hang off those by a foreign
 //!    key go with them. Rows are found by id, never by their text.
 //! 3. The cache of model responses is emptied: a cache key has no lineage.
-//! 4. The person's entity file in `kinds/` is deleted.
+//! 4. The person's entity file in `kinds/` is deleted, and any copy still in `inbox/` of a
+//!    file step 1 deleted.
 //! 5. Cards that used the erased content are rebuilt without it, and the earlier versions
 //!    that held it are dropped.
 //! 6. The whole folder is read back, decrypted, for the erased text and ids. What is
@@ -68,12 +71,12 @@ pub struct Plan {
     pub rebuilt: usize,
     /// Runs that read it and will no longer replay.
     pub runs: usize,
-    /// Attached files only these records held.
+    /// Raw files only these records held, or that one of them was read from.
     pub blobs: usize,
     pub snapshots: usize,
     /// Cached model responses.
     pub cached: usize,
-    /// Entity files in the data folder, by their path inside it.
+    /// Entity files, and copies of a raw file that goes, by their path in the data folder.
     pub files: Vec<String>,
     /// Exports the app made. They still hold it, and are yours to delete.
     pub exports: Vec<Export>,
@@ -104,12 +107,15 @@ impl Plan {
                 n(self.records, "record", "records")
             ));
         }
-        if self.beliefs + self.episodes > 0 {
-            lines.push(format!(
-                "{} and {} in memory",
-                n(self.beliefs, "belief", "beliefs"),
-                n(self.episodes, "episode", "episodes")
-            ));
+        let mut memory = Vec::new();
+        if self.beliefs > 0 {
+            memory.push(n(self.beliefs, "belief", "beliefs"));
+        }
+        if self.episodes > 0 {
+            memory.push(n(self.episodes, "episode", "episodes"));
+        }
+        if !memory.is_empty() {
+            lines.push(format!("{} in memory", memory.join(" and ")));
         }
         if self.forecasts > 0 {
             lines.push(format!(
@@ -137,8 +143,9 @@ impl Plan {
         }
         if self.blobs > 0 {
             lines.push(format!(
-                "{} deleted from blobs/",
-                n(self.blobs, "attached file", "attached files")
+                "{} deleted from blobs/; anything else read from {} stays",
+                n(self.blobs, "raw file", "raw files"),
+                if self.blobs == 1 { "it" } else { "them" }
             ));
         }
         for file in &self.files {
@@ -150,14 +157,16 @@ impl Plan {
                 n(self.snapshots, "snapshot", "snapshots")
             ));
         }
-        lines.push(format!(
-            "{} cleared",
-            n(
-                self.cached,
-                "cached model response",
-                "cached model responses"
-            )
-        ));
+        if self.cached > 0 {
+            lines.push(format!(
+                "{} cleared",
+                n(
+                    self.cached,
+                    "cached model response",
+                    "cached model responses"
+                )
+            ));
+        }
         for e in &self.exports {
             lines.push(format!(
                 "Not erased: the export {} still holds it. It is yours to delete.",
@@ -353,8 +362,9 @@ fn records_of(
                 ));
             }
             // Ingested messages name a person by handle, not in their entity list.
-            let reached = by_handle(c, subject)?;
-            out[0].1.extend(reached);
+            let handles = handles_of(c, &ids)?;
+            out[0].1.extend(by_handle(c, &handles)?);
+            out[1].1.extend(proposals_about(c, &ids, handles)?);
         }
         Subject::Records(ids) => {
             let ids = json(&ids.iter().map(EventId::as_str).collect::<Vec<_>>());
@@ -369,8 +379,9 @@ fn records_of(
         }
     }
     let observed = &mut out[0].1;
+    let lines = lines_of(c)?;
     loop {
-        let more = ints(
+        let mut more = ints(
             c,
             &format!(
                 "SELECT seq FROM observed WHERE erased = 0 AND seq NOT {IN1} AND (
@@ -379,6 +390,7 @@ fn records_of(
             ),
             &json(observed),
         )?;
+        more.extend(&read_out_of(&lines, observed) - observed);
         if more.is_empty() {
             break;
         }
@@ -387,22 +399,17 @@ fn records_of(
     Ok(out)
 }
 
-/// Observed records whose author, recipients or attendees are one of a person's handles:
-/// how the app finds who a message is from (`server::wire::handles`: the entity's keys,
-/// then the identity links as they are now), since a message names its people by handle
-/// and not in its entity list.
-fn by_handle(c: &Connection, subject: &Subject) -> rusqlite::Result<BTreeSet<i64>> {
-    let Subject::Person(ids) = subject else {
-        return Ok(BTreeSet::new());
-    };
-    let who = json(&ids.iter().map(EntityId::as_str).collect::<Vec<_>>());
+/// The handles of a person, whose ids are a JSON array: how the app finds who a message is
+/// from (`server::wire::handles`: the entity's keys, then the identity links as they are
+/// now).
+fn handles_of(c: &Connection, who: &str) -> rusqlite::Result<BTreeSet<String>> {
     let mut handles: BTreeSet<String> = strings(
         c,
         &format!(
             "SELECT j.value FROM entities e, json_each(e.keys) j
              WHERE e.id {IN1} AND j.type = 'text'"
         ),
-        &who,
+        who,
     )?
     .iter()
     .map(|h| crate::handle(h))
@@ -416,9 +423,98 @@ fn by_handle(c: &Connection, subject: &Subject) -> rusqlite::Result<BTreeSet<i64
                    AND i.version = (SELECT max(version) FROM ingest_identity j
                                     WHERE j.handle = i.handle)"
             ),
-            &who,
+            who,
         )?);
     }
+    Ok(handles)
+}
+
+/// Review-queue entries about a person: the proposal that found them, what you wrote when
+/// you added them, and their links. Each names them as they were found, by an address, a
+/// name or an id, or by the name you typed. A namesake at another address is not them.
+fn proposals_about(
+    c: &Connection,
+    who: &str,
+    handles: BTreeSet<String>,
+) -> rusqlite::Result<BTreeSet<i64>> {
+    let mut names = strings(c, "SELECT value FROM json_each(?1)", who)?;
+    if has_table(c, "intake_versions")? {
+        names.extend(strings(
+            c,
+            "SELECT json_extract(body, '$.name') FROM intake_versions WHERE json_valid(body)
+             AND object IN (SELECT 'entity:' || value FROM json_each(?1))",
+            who,
+        )?);
+    }
+    let mut theirs = handles;
+    theirs.extend(names.iter().map(|n| crate::handle(n)));
+    theirs.remove("");
+    let mut found = BTreeSet::new();
+    let mut q = c.prepare(
+        "SELECT seq, json_extract(fields, '$.entry') FROM proposed
+         WHERE erased = 0 AND type = 'intake/draft'",
+    )?;
+    let mut rows = q.query([])?;
+    while let Some(r) = rows.next()? {
+        let entry: Option<String> = r.get(1)?;
+        let entry: serde_json::Value =
+            serde_json::from_str(entry.as_deref().unwrap_or("null")).unwrap_or_default();
+        let [name, from, to] = ["name", "from", "to"].map(|field| {
+            crate::handle(entry["draft"]["input"][field].as_str().unwrap_or_default())
+        });
+        let found_as = if from.is_empty() { name } else { from };
+        if theirs.contains(&found_as) || theirs.contains(&to) {
+            found.insert(r.get(0)?);
+        }
+    }
+    Ok(found)
+}
+
+/// A line a record came in by: the record, whether it is a message, and the line's source,
+/// account and id.
+type Line = (i64, bool, [String; 3]);
+
+fn lines_of(c: &Connection) -> rusqlite::Result<Vec<Line>> {
+    if !has_table(c, "ingest_lines")? {
+        return Ok(Vec::new());
+    }
+    let mut q = c.prepare(
+        "SELECT o.seq, o.type = 'message', l.source, l.account, l.native
+         FROM ingest_lines l JOIN observed o ON o.id = l.record WHERE o.erased = 0",
+    )?;
+    q.query_map([], |r| {
+        Ok((r.get(0)?, r.get(1)?, [r.get(2)?, r.get(3)?, r.get(4)?]))
+    })?
+    .collect()
+}
+
+/// Records read out of the messages that go: a document attached to one, an event in its
+/// text. Each came in by a line under its message's, `<message>#<part>`. One that came
+/// another way too, in someone else's message or as a file of its own, stays. So does one
+/// under a line that a message that stays also holds: a mail with no id is named by its
+/// place, and two files can each have one there.
+fn read_out_of(lines: &[Line], records: &BTreeSet<i64>) -> BTreeSet<i64> {
+    let held = |going: bool| -> BTreeSet<&[String; 3]> {
+        lines
+            .iter()
+            .filter(|(seq, message, _)| *message && records.contains(seq) == going)
+            .map(|(_, _, line)| line)
+            .collect()
+    };
+    let going = &held(true) - &held(false);
+    let (mut inside, mut apart) = (BTreeSet::new(), BTreeSet::new());
+    for (seq, _, [source, account, native]) in lines.iter().filter(|(_, message, _)| !message) {
+        let under = native.match_indices('#').any(|(at, _)| {
+            going.contains(&[source.clone(), account.clone(), native[..at].to_owned()])
+        });
+        if under { &mut inside } else { &mut apart }.insert(*seq);
+    }
+    &inside - &apart
+}
+
+/// Observed records whose author, recipients or attendees are one of a person's handles,
+/// since a message names its people by handle and not in its entity list.
+fn by_handle(c: &Connection, handles: &BTreeSet<String>) -> rusqlite::Result<BTreeSet<i64>> {
     let mut found = BTreeSet::new();
     if handles.is_empty() {
         return Ok(found);
@@ -462,6 +558,7 @@ const ENVELOPE: &[&str] = &[
     "pending",
     "raw_ref",
     "recipients",
+    "record",
     "responses",
     "seen_via",
     "sender_id",
@@ -612,7 +709,7 @@ pub fn plan(db: &Db, subject: &Subject) -> Result<Plan> {
     let needles = needles(db, subject)?;
     let mut plan = db.read_sql(|c| count(c, subject, &needles))?;
     plan.snapshots = db.snapshots()?.len();
-    plan.files = entity_files(db, subject)?;
+    plan.files = files_going(db, subject)?;
     plan.exports = exports::list(db)?;
     Ok(plan)
 }
@@ -691,14 +788,7 @@ fn count(c: &Connection, subject: &Subject, needles: &Needles) -> rusqlite::Resu
         params![observed, who],
         |r| r.get::<_, i64>(0),
     )? as usize;
-    plan.blobs = one(
-        &format!(
-            "SELECT count(DISTINCT a.blob) FROM attachments a WHERE a.record {IN1}
-             AND NOT EXISTS (SELECT 1 FROM attachments b JOIN observed o ON o.seq = b.record
-                             WHERE b.blob = a.blob AND o.erased = 0 AND o.seq NOT {IN1})"
-        ),
-        &observed,
-    )?;
+    plan.blobs = store::blobs_of(c, &observed)?.len();
     if has_table(c, "gateway_cache")? {
         plan.cached = one("SELECT count(*) FROM gateway_cache WHERE ?1 = ?1", "")?;
     }
@@ -795,32 +885,26 @@ fn erase_with(db: &Db, subject: &Subject, now: Time, w: Wording) -> Result<Done>
             Ok(BTreeMap::new())
         }
     })?;
-    let files = entity_files(db, subject)?;
+    let files = files_going(db, subject)?;
     let mut done = Done::default();
 
     // 1. The store's rows, blobs and snapshots, and the library's rows.
+    // What names a person in its entity list goes with the entity first.
     let mut targets: Vec<Target> = match subject {
         Subject::Person(ids) => ids.iter().cloned().map(Target::Entity).collect(),
-        Subject::Records(ids) => vec![Target::Records(ids.clone())],
+        Subject::Records(_) => Vec::new(),
     };
-    if let Subject::Person(_) = subject {
-        // The records that reach them by handle; those that name them go with the
-        // entity first.
-        let reached: BTreeSet<EventId> = db
-            .read_sql(|c| {
-                let seqs = json(&by_handle(c, subject)?);
-                strings(
-                    c,
-                    &format!("SELECT id FROM observed WHERE seq {IN1}"),
-                    &seqs,
-                )
-            })?
-            .into_iter()
-            .map(EventId::new)
-            .collect();
-        if !reached.is_empty() {
-            targets.push(Target::Records(reached));
+    let records: BTreeSet<String> = db.read_sql(|c| {
+        let mut ids = BTreeSet::new();
+        for (table, seqs) in records_of(c, subject)? {
+            let of = format!("SELECT id FROM {table} WHERE seq {IN1}");
+            ids.extend(strings(c, &of, &json(&seqs))?);
         }
+        Ok(ids)
+    })?;
+    if !records.is_empty() {
+        let records = records.into_iter().map(EventId::new).collect();
+        targets.push(Target::Records(records));
     }
     let memory_here = db.read_sql(|c| has_table(c, "memory_lines"))?;
     for target in &targets {
@@ -882,7 +966,7 @@ fn erase_with(db: &Db, subject: &Subject, now: Time, w: Wording) -> Result<Done>
     done.episodes = episodes;
     done.cached = cached;
 
-    // 4. The entity file.
+    // 4. The entity file, and copies in `inbox/`.
     for file in &files {
         match fs::remove_file(db.root().join(file)) {
             Ok(()) => done.files.push(file.clone()),
@@ -1123,6 +1207,48 @@ fn sweep(tx: &Transaction, needles: &Needles) -> rusqlite::Result<usize> {
         )?;
     }
     Ok(swept)
+}
+
+/// The files a subject's erasure deletes beside the database, by their path inside the data
+/// folder.
+fn files_going(db: &Db, subject: &Subject) -> Result<Vec<String>> {
+    let mut files = entity_files(db, subject)?;
+    files.extend(inbox_copies(db, subject)?);
+    Ok(files)
+}
+
+/// Copies in `inbox/` of a raw file that goes. One dropped on Sources stays there until the
+/// next sweep, which would read it, and keep it, again. Any other file there is yours.
+fn inbox_copies(db: &Db, subject: &Subject) -> Result<Vec<String>> {
+    let size = |p: &Path| {
+        p.symlink_metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let mut waiting = read_dir(&db.root().join("inbox"))?;
+    waiting.retain(|p| size(p).is_some());
+    if waiting.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (going, sizes) = db.read_sql(|c| {
+        let going = store::blobs_of(c, &json(&records_of(c, subject)?[0].1))?;
+        let sizes = format!("SELECT size FROM blobs WHERE hash {IN1}");
+        let sizes = ints(c, &sizes, &json(&going))?;
+        Ok((going, sizes))
+    })?;
+    let mut copies = Vec::new();
+    for path in waiting {
+        if !size(&path).is_some_and(|n| sizes.contains(&(n as i64))) {
+            continue;
+        }
+        let bytes = fs::read(&path).map_err(|e| EraseError::Failed(format!("inbox: {e}")))?;
+        if going.contains(&store::sha256_hex(&bytes)) {
+            copies.push(inside(db.root(), &path));
+        }
+    }
+    copies.sort();
+    Ok(copies)
 }
 
 /// The entity files a subject's erasure deletes, by their path inside the data folder.

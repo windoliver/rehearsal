@@ -71,7 +71,11 @@ test("World lists what is untouched for 180 days and forgets one only on the sec
     // The second yes erases her, and she leaves the list.
     await forget.click();
     await ask.getByRole("button", { name: "Forget Ana Reyes for good" }).click();
-    await expect(answer.getByRole("status")).toContainText("Erased 1 record");
+    // The receipt says what went, then names your own rule, which stays, and how to remove it.
+    const receipt = answer.getByRole("status");
+    await expect(receipt).toContainText("Erased 1 record. Deleted kinds/ana.yaml. Checked: nothing else of it is left in the data folder.");
+    await expect(receipt).toContainText("You still let demo-mail read ana@example.org. To stop that: rehearsal scope remove demo-mail allow person ana@example.org");
+    await expect(receipt).not.toContainText("privacy_rules");
     await expect(answer).toContainText("0 matched");
     await expect(answer).not.toContainText("days 180");
     await expect(answer.getByRole("button", { name: /^Forget / })).toHaveCount(0);

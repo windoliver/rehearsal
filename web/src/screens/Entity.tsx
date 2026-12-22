@@ -33,6 +33,13 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
   const nonPerson = live && v && v.kind !== "person";
   const between = p((x) => x.panels.between);
   const showBetween = !nonPerson || between.status !== "ready" || between.data.figures.length > 0;
+  if (forget.gone)
+    return (
+      <Frame vs={vs} title="Entity card">
+        <Head title="Entity card" summary="This card was erased." actions={served("world") && <Link href="/world">Open World</Link>} />
+        <div className="stack">{forget.dialog}</div>
+      </Frame>
+    );
   return (
     <Frame vs={vs} title={title} settings={v?.settings}>
       <Head

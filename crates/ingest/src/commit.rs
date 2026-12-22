@@ -405,7 +405,9 @@ impl Ingest<'_> {
             scope
                 .may_read(Route::Direct)
                 .map_err(IngestError::Refused)?;
-            let keep_archive = scope.may_keep_archive();
+            // A file that holds something you had erased is not kept whole: each record that
+            // may be read keeps its own evidence, as from a restricted source.
+            let keep_archive = scope.may_keep_archive() && !self.holds_erased(&part.staged)?;
             may_keep_archive &= keep_archive;
             for (index, mut staged) in part.staged.into_iter().enumerate() {
                 let verdict = if staged.delete {
@@ -444,6 +446,27 @@ impl Ingest<'_> {
             items,
             may_keep_archive,
         })
+    }
+
+    /// Whether any record read from a file is one you had erased.
+    fn holds_erased(&self, staged: &[Staged]) -> Result<bool> {
+        let ids: Vec<String> = staged
+            .iter()
+            .filter(|s| matches!(s.raw, Raw::File { .. }))
+            .filter_map(|s| s.record.content_key.as_deref().map(id_of))
+            .collect();
+        if ids.is_empty() {
+            return Ok(false);
+        }
+        let ids = serde_json::to_string(&ids).expect("ids are JSON");
+        Ok(self.db.read_sql(|c| {
+            c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM observed WHERE erased = 1
+                                AND id IN (SELECT value FROM json_each(?1)))",
+                [ids],
+                |r| r.get(0),
+            )
+        })?)
     }
 
     /// Decide what each record of the batch is, and list the writes, in order. First

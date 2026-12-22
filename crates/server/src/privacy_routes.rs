@@ -32,8 +32,8 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use intake::Intake;
 use kernel::nouns::{EntityId, SourceId, Span, Time};
-use privacy::erase::{self, Plan, Subject};
-use privacy::{Book, confirm, exports, keys, wipe};
+use privacy::erase::{self, Needles, Plan, Subject};
+use privacy::{Book, On, confirm, exports, keys, wipe};
 use schedule::{JobContext, JobModule, JobSpec, Stage, cadence};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -161,19 +161,44 @@ fn shown(subject: &str, what: &str, plan: &Plan) -> Value {
     })
 }
 
-fn done_lines(done: &erase::Done) -> Vec<String> {
-    let mut lines = vec![format!(
-        "Erased {} records, {} marks in the ledger, {} beliefs; {} runs will no longer replay.",
-        done.store.records, done.store.ledger, done.store.beliefs, done.store.runs
-    )];
-    if !done.rebuilt.is_empty() {
-        lines.push(format!("Rebuilt {} cards without it.", done.rebuilt.len()));
+/// What went, leaving out what there was none of, then what stays. `rules` are yours, each
+/// said in words.
+fn done_lines(done: &erase::Done, rules: Vec<String>) -> Vec<String> {
+    let counted = |n: usize, one: &str, many: &str| {
+        (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }))
+    };
+    let went: Vec<String> = [
+        counted(done.store.records, "record", "records"),
+        counted(
+            done.store.ledger,
+            "mark in the ledger",
+            "marks in the ledger",
+        ),
+        counted(done.store.beliefs, "belief", "beliefs"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut lines = Vec::new();
+    if !went.is_empty() {
+        lines.push(format!("Erased {}.", went.join(", ")));
+    }
+    if let Some(runs) = counted(done.store.runs, "run", "runs") {
+        lines.push(format!("{runs} will no longer replay."));
+    }
+    if let Some(cards) = counted(done.rebuilt.len(), "card", "cards") {
+        lines.push(format!("Rebuilt {cards} without it."));
     }
     for file in &done.files {
         lines.push(format!("Deleted {file}."));
     }
     if done.left.is_empty() {
-        lines.push("Checked: nothing of it is left in the data folder.".into());
+        let what = if rules.is_empty() {
+            "nothing"
+        } else {
+            "nothing else"
+        };
+        lines.push(format!("Checked: {what} of it is left in the data folder."));
     } else {
         lines.push("Still found after erasing, in:".into());
         lines.extend(done.left.iter().map(|h| format!("  {h}")));
@@ -184,7 +209,28 @@ fn done_lines(done: &erase::Done) -> Vec<String> {
             e.path
         ));
     }
+    lines.extend(rules);
     lines
+}
+
+/// The rules you set for a source that name the person. Erasing leaves them, since they are
+/// yours, and one that lets a source read the person would bring them back.
+fn rules_about(s: &Shared, person: &Needles) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for scope in Book::stored(s.db())? {
+        let source = &scope.source;
+        let theirs = |r: &&privacy::Rule| r.on == On::Person && person.exact.contains(&r.value);
+        for r in scope.allow.iter().filter(theirs) {
+            lines.push(format!(
+                "You still let {source} read {}. To stop that: rehearsal scope remove {source} allow {r}",
+                r.value
+            ));
+        }
+        for r in scope.block.iter().filter(theirs) {
+            lines.push(format!("You still keep {} out of {source}.", r.value));
+        }
+    }
+    Ok(lines)
 }
 
 #[derive(Deserialize)]
@@ -254,10 +300,17 @@ async fn forget(State(s): State<Shared>, Json(w): Json<Who>) -> Response {
             confirm::matches(token, &key, &plan),
             "What would be erased changed since it was shown. Nothing was erased; ask again"
         );
-        let done = erase::erase(s.db(), &subject, s.now())?;
+        let rules = rules_about(s, &erase::needles(s.db(), &subject)?)?;
+        let mut done = erase::erase(s.db(), &subject, s.now())?;
+        // The read-back finds your rules as rows of a table. They are said in words instead.
+        if !rules.is_empty() {
+            done.left
+                .retain(|h| h.table.as_deref() != Some("privacy_rules"));
+        }
         s.events().publish("intake", json!({}));
         s.events().publish("privacy", json!({}));
-        Ok(json!({ "what": p.name, "lines": done_lines(&done), "left": done.left }))
+        let lines = done_lines(&done, rules);
+        Ok(json!({ "what": p.name, "lines": lines, "left": done.left }))
     })
     .await
 }
@@ -304,7 +357,7 @@ async fn purge(State(s): State<Shared>, Json(w): Json<Which>) -> Response {
         }
         s.events().publish("scope", json!({}));
         s.events().publish("privacy", json!({}));
-        let mut lines = done_lines(&done);
+        let mut lines = done_lines(&done, Vec::new());
         lines.push(format!(
             "{} is off. Turn it on again to read it from now on.",
             w.source.trim()

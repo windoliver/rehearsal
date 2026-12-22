@@ -97,6 +97,8 @@ export function useErase() {
 export function useForget(entity: string, name: string) {
   const forget = useForgetting();
   return {
+    /** Erased from here: the card is gone, and the note says what came of it. */
+    gone: forget.gone === entity,
     button: forget.button(entity, name, "Forget this person", "btn"),
     dialog: (
       <>
@@ -114,6 +116,7 @@ export function useForget(entity: string, name: string) {
 export function useForgetting() {
   const { busy, run, note } = useErase();
   const [asked, setAsked] = useState<(Asked & { entity: string; name: string }) | null>(null);
+  const [gone, setGone] = useState<string>();
   const open = useRef<HTMLButtonElement | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const close = () => {
@@ -122,6 +125,7 @@ export function useForgetting() {
   };
   return {
     note,
+    gone,
     button: (entity: string, name: string, label: string, className: string) => (
       <button
         type="button"
@@ -156,6 +160,7 @@ export function useForgetting() {
             run(async () => {
               const done = await post<{ lines: string[] }>("/privacy/forget", { person: entity, token: asked.token });
               close();
+              setGone(entity);
               return done.lines.join(" ");
             })
           }
