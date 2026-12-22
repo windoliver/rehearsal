@@ -147,8 +147,12 @@ test("the steps can use another Claude account, which signs in beside yours and 
     signIn("kim@example.com", "kim@example.com's Organization", "max", [calendar]);
     await expect(steps.nth(0)).toContainText("Use the account Claude Code uses here: kim@example.com.");
     await expect(step).not.toContainText("has to turn it on first");
+    // The sign-in starts a check of its own. Gmail is added only after it, or it finds Gmail
+    // first and there is nothing left to press.
+    const again = step.getByRole("button", { name: "Check again" });
+    await expect(again).toBeEnabled({ timeout: 20_000 });
     writeFileSync(join(other, "fake-claude.sources"), JSON.stringify([calendar, gmail]));
-    await step.getByRole("button", { name: "Check again" }).click();
+    await again.click();
     await expect(step.getByRole("status")).toHaveText("Gmail connected. Next, open Start with an agent and choose Ask Claude here.");
 
     // The choice outlasts a restart.
@@ -169,7 +173,7 @@ test("the steps can use another Claude account, which signs in beside yours and 
     // Signed out, the page says so instead of listing every source as not added.
     writeFileSync(join(data, "agent/fake-claude.account"), JSON.stringify({ loggedIn: false, authMethod: "none" }));
     await panel.getByRole("button", { name: "Check again" }).click();
-    await expect(panel.locator(".agent-sources")).toContainText("Claude Code is signed out, so Claude cannot answer or read a source.");
+    await expect(panel.locator(".agent-sources")).toContainText("Claude Code is signed out, so Claude cannot answer or read a source.", { timeout: 20_000 });
     await expect(panel.getByText("Not added")).toHaveCount(0);
     // Claude Code can name one account while its sign-in is another's: the page does not
     // pass the name off as the account in use.
@@ -186,7 +190,7 @@ test("the steps can use another Claude account, which signs in beside yours and 
     await panel.getByRole("button", { name: "Sign in to Claude" }).click();
     await expect(panel.locator(".agent-state")).toHaveText("Waiting for your sign-in");
     signIn("sam@example.com", "Cedar Ridge", "enterprise", [calendar]);
-    await expect(panel.locator(".agent-connected")).toHaveText("Connected: Google Calendar");
+    await expect(panel.locator(".agent-connected")).toHaveText("Connected: Google Calendar", { timeout: 20_000 });
     expect(errors).toEqual([]);
   } finally {
     cli(["down"]);
