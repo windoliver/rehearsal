@@ -27,7 +27,7 @@ pub(crate) fn observed(e: &Event) -> Value {
 }
 
 /// How many characters of a message a card or a check-in quotes.
-const QUOTED: usize = 240;
+pub(super) const QUOTED: usize = 240;
 
 /// What a card quotes of a message: all of a short one, and of a longer one what it asks,
 /// or how it starts. The citation opens the whole message.
@@ -37,6 +37,104 @@ pub(super) fn quoted(text: String) -> String {
     }
     let ask = situations::asks::by_rule(&text).next().map(|a| a.sentence);
     crate::map::excerpt(ask.as_deref().unwrap_or(&text), QUOTED)
+}
+
+/// The words at hand where a reply or a decision is opened: theirs, in the message that
+/// asks, or yours, where you put the decision in your own words.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Asked {
+    pub theirs: String,
+    pub yours: String,
+    /// The message that asks.
+    pub record: Option<EventId>,
+}
+
+impl Asked {
+    /// The words of one message, as its author wrote them. None when it is gone.
+    fn message(db: &store::Db, id: &str, now: Time) -> Result<Option<Asked>> {
+        let found = standing(db, "o.at<=?1 AND o.id=?2", id, now)?.pop();
+        Ok(found.filter(|e| e.kind.as_str() == MESSAGE).map(|e| {
+            let words = sources::files::words_of(&e).map(quoted).unwrap_or_default();
+            let mut asked = Asked::default();
+            if scoring::observe::is_from_self(&e) {
+                asked.yours = words;
+            } else {
+                asked.theirs = words;
+            }
+            asked.record = Some(e.id);
+            asked
+        }))
+    }
+
+    /// The words of an ask on your list, found in `record` as `sentence`.
+    pub fn item(db: &store::Db, record: &str, sentence: &str, now: Time) -> Result<Asked> {
+        Ok(Asked::message(db, record, now)?.unwrap_or_else(|| Asked {
+            theirs: sentence.to_owned(),
+            yours: String::new(),
+            record: Some(EventId::new(record)),
+        }))
+    }
+
+    /// The words a decision is about.
+    pub fn of(db: &store::Db, sit: &situations::Situation, now: Time) -> Result<Asked> {
+        if sit.trigger == triggers::DESCRIBED {
+            return Ok(Asked {
+                yours: sit.text.clone(),
+                ..Asked::default()
+            });
+        }
+        let Some(id) = &sit.raised_by else {
+            return Ok(Asked::default());
+        };
+        // The app's own reading of an ask names the message it was read in.
+        let reading = standing(db, "o.id=?2", id.as_str(), now)?.pop();
+        let named = reading.as_ref().and_then(|e| {
+            let text = |name: &str| e.fields.get(name).and_then(|v| v.as_text());
+            text("record").filter(|_| text("source") == Some(situations::APP_READING))
+        });
+        Ok(Asked::message(db, named.unwrap_or(id.as_str()), now)?.unwrap_or_default())
+    }
+
+    pub fn hand(&self) -> intake::methods::fit::AtHand<'_> {
+        intake::methods::fit::AtHand {
+            theirs: &self.theirs,
+            yours: &self.yours,
+            about: "",
+        }
+    }
+}
+
+/// The records that `which` says, as they stand now: none that was taken back, corrected or
+/// erased since. `?1` in it is now, and `?2` is `with`.
+pub(super) fn standing(
+    db: &store::Db,
+    which: &str,
+    with: impl store::rusqlite::ToSql,
+    now: Time,
+) -> Result<Vec<Event>> {
+    let rows: Vec<(String, String, i64, String, String)> = db.read_sql(|c| {
+        c.prepare(&format!(
+            "SELECT o.id, o.type, o.at, o.entities, o.fields FROM observed o
+             WHERE o.recorded_at<=?1 AND o.erased=0 AND o.deleted=0 AND {which}
+               AND NOT EXISTS (SELECT 1 FROM observed v WHERE v.supersedes=o.id AND v.recorded_at<=?1)
+             ORDER BY o.seq"
+        ))?
+        .query_map(store::rusqlite::params![now.0, with], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect()
+    })?;
+    rows.into_iter()
+        .map(|(id, kind, at, entities, fields)| {
+            let (entities, fields) = (
+                serde_json::from_str(&entities)?,
+                serde_json::from_str(&fields)?,
+            );
+            let mut e = Event::draft(kind.as_str(), Time(at), entities, fields);
+            e.id = EventId::new(id);
+            Ok(e)
+        })
+        .collect()
 }
 
 /// An unanswered ask points at the app's reading, which names the actual message.

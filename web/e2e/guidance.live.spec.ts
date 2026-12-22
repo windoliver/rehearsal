@@ -1,9 +1,11 @@
 // Issue 337 on the production binary and a fresh folder of invented records: a saved guide
 // of 3 MB goes in from the page, a chapter is accepted at once, and Compare, Rehearse and a
-// person's card cite the points that apply and show what disagrees until it is settled.
+// person's card cite the points that apply and show what disagrees until it is settled. A
+// whole guide is accepted at once too, and a reply opens with the few of its methods that
+// fit the message and with what the records hold about the same thing.
 import { expect as check, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shotTheme } from "./shotTheme";
@@ -171,6 +173,121 @@ test("a saved guide is accepted by chapter, cited where it applies, and its conf
     await shoot(page, "card");
     await still(page, 375);
     await still(page, 320);
+    expect(errors).toEqual([]);
+  } finally {
+    try {
+      cli(["down"]);
+    } finally {
+      rmSync(data, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a reply opens with the method that fits it and with what your records hold about it", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const data = mkdtempSync(join(tmpdir(), "rehearsal-reply-"));
+  const cli = (args: string[], input?: string) =>
+    execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+  const ME = "sam@example.com";
+  const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString().slice(0, 19) + "Z";
+  const mail = (id: string, hours: number, from: string, body_text: string) => ({
+    type: "message", native_id: id, thread_id: id, source_ts: at(hours), sender_id: from, is_from_self: from === ME,
+    recipients: { to: [from === ME ? MAYA : ME], cc: [] }, body_text,
+  });
+  const asked = "When will the gauge survey be ready?";
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    cli(["scope", "add", "demo-mail"]);
+    cli(["scope", "allow", "demo-mail", "all"]);
+    cli(["ingest", "--stdin"], JSON.stringify({
+      source: "demo-mail", account_id: ME,
+      records: [
+        ...Array.from({ length: 60 }, (_, n) => mail("shelf-" + n, 200 + n, MAYA, `Shelf ${n} is dusted.`)),
+        mail("late", 72, "tomas@example.org", "The gauge survey starts a week late."),
+        mail("map", 20, MAYA, "Could you send me the river map?"),
+        mail("asked", 2, MAYA, asked),
+        { type: "event", native_id: "walk", source_ts: at(48), organiser: ME, title: "Harbour walk",
+          start: at(-26), end: at(-27), attendees: [MAYA, ME] },
+      ],
+    }));
+    cli(["intake"], ["Maya works on the river survey.", "person", "Maya", "I asked Maya for a date.", "When a date was asked for",
+      "Replied that afternoon", MAYA, "demo-mail", "yes", ""].join("\n"));
+    await page.goto(cli(["up"]).match(/Open the screens: (\S+)/)![1]);
+
+    // 1. A guide from the page, and all of it accepted at once, after seeing its points.
+    await page.goto(new URL("/world?methods=1", page.url()).href);
+    const methods = page.locator('[data-panel="world.methods"]');
+    await methods.getByRole("button", { name: "Add a method" }).click();
+    await methods.getByLabel(/Guide as saved/).setInputFiles({
+      name: "Reply field guide.html", mimeType: "text/html",
+      buffer: readFileSync(join(ROOT, "crates/intake/tests/fixtures/reply-guide.html")),
+    });
+    await methods.getByRole("button", { name: "Draft statements" }).click();
+    const guide = methods.getByRole("region", { name: "Reply field guide" });
+    await guide.getByText(/^Accept all \d+ drafts of this guide$/).click();
+    const whole = guide.getByRole("form", { name: "Accept Reply field guide" });
+    await expect(whole.locator(".accept-list > b")).toHaveText([
+      "Say when it will be done", "Say no and keep the door open", "Ask again without pressing",
+    ]);
+    await whole.getByLabel("All of them apply to").selectOption("kind:people/person");
+    await shoot(page, "whole-guide");
+    await whole.getByRole("button", { name: /^Accept \d+ drafts$/ }).click();
+    await expect(guide.locator("header").first()).toContainText(/^Reply field guide0 drafts · \d+ accepted/);
+    const points = Number((await guide.locator("header").first().innerText()).match(/(\d+) accepted/)![1]);
+    await still(page, 375);
+    await still(page, 320);
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // 2. Maya's ask on Today opens the reply with the method for it, whole and cited.
+    await page.goto(new URL("/", page.url()).href);
+    const row = page.locator("#my-actions li").filter({ hasText: asked });
+    await expect(row).toHaveCount(1, { timeout: 30_000 });
+    await row.getByRole("link", { name: "Rehearse a reply" }).click();
+    const suggested = page.getByRole("region", { name: "What your guides suggest here" });
+    await expect(page.locator('[data-panel="rehearse.notes"]').getByRole("heading").first()).toHaveText("Before you write");
+    const first = suggested.locator(".guide-points > li").first();
+    await expect(first.locator("> .src")).toHaveText("They ask when it will be done");
+    await expect(first.locator("ol > li")).toHaveText([
+      "Ask what waits for the date on their side.",
+      "Give the range, and the day you will know more.",
+      "Write to them on that day, also when nothing has changed.",
+    ]);
+    await expect(first).toContainText("You can say: I expect the gauges between the 10th and the 20th.");
+    await expect(first).toContainText("Avoid: Naming the hopeful day to end the conversation.");
+    await expect(first.locator(".guide-cite summary")).toContainText(
+      "Guide · Reply field guide › Say when it will be done › Typical situations / The mill asks when its gauges will be ready",
+    );
+    await expect(suggested).toContainText(`The closest fits of ${points} points you accepted.`);
+    expect(await suggested.locator(".guide-points > li").count()).toBeLessThanOrEqual(3);
+
+    // 3. What the records hold, without asking: each fact with its source and its day.
+    const facts = page.locator('[data-panel="rehearse.facts"]');
+    await expect(facts.getByRole("heading")).toHaveText(/^Worth knowing\s*From your records$/);
+    await expect(facts.getByRole("listitem")).toHaveText([
+      /^The gauge survey starts a week late\.Tomas@?.*demo-mail · \d+ \w+ · also about gauge, survey$/i,
+      /^You owe Maya: Could you send me the river map\?No date · Rehearse a reply$/,
+      /^You meet Maya on \w+ \d+ \w+ \d\d:\d\d\.Calendar · Harbour walk$/,
+    ]);
+    await shoot(page, "reply");
+    await still(page, 375);
+    await still(page, 320);
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // 4. A practised draft is checked against the point that fits what it does.
+    await page.getByLabel("Your draft").fill("Sorry, I cannot take this on before June.");
+    await page.getByRole("button", { name: "Practise draft" }).click();
+    const checked = page.getByRole("region", { name: "Check your draft against your guides" });
+    await expect(checked).toContainText("Say no in the first line, with the reason.", { timeout: 30_000 });
+    await expect(checked.getByText("You say no", { exact: true })).toHaveCount(1);
+    await expect(facts.getByRole("listitem")).toHaveCount(3);
+    await shoot(page, "reply-checked");
+
+    // 5. A fact leads to its record.
+    await facts.getByRole("link", { name: /demo-mail/ }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/sources" && url.searchParams.has("record"));
+    await expect(page.locator("main")).toContainText("The gauge survey starts a week late.");
     expect(errors).toEqual([]);
   } finally {
     try {

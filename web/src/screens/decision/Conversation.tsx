@@ -7,6 +7,7 @@ import { RunTimeline } from "../../parts/RunTimeline";
 import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, request, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
 import { Citation, type Source } from "./Citation";
+import { Facts, type Fact } from "./Facts";
 import { Advice, type Guidance } from "./Guidance";
 import { StoryScene } from "./StoryScene";
 import { SET_UP, type LocalModelState } from "../LocalModel";
@@ -52,8 +53,11 @@ type Chat = Base & {
   prefixWhy?: string;
   /** The ask you owe this person that the rehearsal answers (issue 270). */
   ask?: Answering;
-  /** What the guidance you accepted says of the last draft (issue 337). */
+  /** What the guidance you accepted says of the last draft, or of the ask before one
+   * (issue 337). */
   guidance?: Guidance;
+  /** What your records hold that helps here. */
+  facts?: Fact[];
 };
 type Answering = { item: string; what: string; sentence: string; source: string; at: string };
 type Simulation = Base & {
@@ -341,6 +345,11 @@ function ForYourAgent({ sending, choice, draft, busy, error, confirm, withdraw }
     </section>
   );
 }
+/** The query of these values, less the ones that are missing. */
+function search(values: Record<string, string | null>) {
+  const given = Object.entries(values).filter((v): v is [string, string] => !!v[1]);
+  return given.length ? "?" + new URLSearchParams(given) : "";
+}
 function go(result?: Rehearsal) {
   if (result) navigate(rehearsal(result.person, result.rehearsal));
 }
@@ -383,7 +392,7 @@ export function LiveRehearse({ person }: { person: string }) {
     // Opened from an ask you owe on Today: the rehearsal answers it. A saved one keeps it.
     asked = query.get("ask");
   const { vs, data: v, busy: posting, post, notice, refresh } = useRemote<Chat>(
-    "/view/rehearse/" + key(person) + (id ? "/" + key(id) : asked ? "?ask=" + key(asked) : ""), true);
+    "/view/rehearse/" + key(person) + (id ? "/" + key(id) : search({ ask: asked, situation: sit, choice })), true);
   // Kept while the view is read again, so the title and the buttons stay. Until the first
   // read lands they name no one.
   const known = useRef<string>(undefined);
@@ -539,8 +548,9 @@ export function LiveRehearse({ person }: { person: string }) {
   const last = turns.at(-1),
     p = last?.reply.predictions;
   const base = "/rehearse/" + key(id ?? "");
-  // Of the last draft you practised, or of the suggested one before that.
-  const advice = last ? v?.guidance : first?.guidance;
+  // Of the last draft you practised, or of the suggested one before that. With neither,
+  // what fits the ask or the decision itself.
+  const advice = last ? v?.guidance : first?.guidance ?? v?.guidance;
   const plan = v?.plan;
   const canSample = v?.mode === "simulated" && v.resample?.allowed;
   const canTake = v?.take?.open && last;
@@ -816,9 +826,14 @@ export function LiveRehearse({ person }: { person: string }) {
                   )}
                 </Section>
               )}
+              {!!v.facts?.length && (
+                <Section id="rehearse.facts" title="Worth knowing" note="From your records">
+                  <Facts facts={v.facts} person={person} name={name!} />
+                </Section>
+              )}
               <Section
                 id="rehearse.notes"
-                title="Notes on your wording"
+                title={last || first || !advice ? "Notes on your wording" : "Before you write"}
                 empty={
                   pending ? "Wording notes will appear when this turn finishes." : advice
                     ? undefined
@@ -857,7 +872,7 @@ export function LiveRehearse({ person }: { person: string }) {
                   </>
                 )}
                 <Advice guidance={advice} situation={situation} done={() => refresh()}
-                  title={last ? "Check your draft against your guides" : "Guidance this draft follows"} />
+                  title={last ? "Check your draft against your guides" : first?.guidance ? "Guidance this draft follows" : "What your guides suggest here"} />
               </Section>
               <Section id="rehearse.variations" title="Try a variation" empty={pending ? "You can type your follow-up now." : !last ? "Practise a draft to try other wording." : undefined}>
                 <div className="chips">

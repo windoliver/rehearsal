@@ -4,6 +4,7 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
+    decision::{citation::Asked, facts, guidance},
     map::{
         Wanted,
         filter::{self, Filter},
@@ -185,6 +186,8 @@ pub(super) fn view(
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
     let mut overview = json!(model.entity(s, i, p.entity.id.as_str())?);
+    // What the next step is about, for the guidance that fits it.
+    let mut asked = None;
     if advisor::situations::present(s.db())? {
         let world = i.world();
         let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
@@ -195,6 +198,7 @@ pub(super) fn view(
             .max_by_key(|sit| sit.raised_at)
         {
             overview["decision"] = json!({"id":existing.id,"text":existing.text,"at":existing.raised_at.to_string(),"simulated":existing.job.is_some()});
+            asked = Some(Asked::of(s.db(), existing, s.now())?);
         }
         if let Some(past) = for_entity()
             .filter(|sit| sit.taken.is_some())
@@ -214,9 +218,13 @@ pub(super) fn view(
     // The next step looks up the guidance you accepted, and what disagrees (issue 337).
     let world = i.world();
     if advisor::rehearse::is_person(&world, &p.entity.id) {
-        let about = crate::decision::guidance::About::Person(&p.entity.id);
-        let found = crate::decision::guidance::look(s, &world, about)?;
-        if let Some(found) = crate::decision::guidance::shown(&found) {
+        let asked = match asked {
+            Some(asked) => asked,
+            None => facts::newest_ask(s, &world, &p.entity.id)?,
+        };
+        let found = guidance::look(s, &world, guidance::About::Person(&p.entity.id))?
+            .fitting(&asked.hand(), guidance::MOST);
+        if let Some(found) = guidance::shown(&found) {
             overview["guidance"] = found;
         }
     }

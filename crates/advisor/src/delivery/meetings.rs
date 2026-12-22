@@ -25,9 +25,12 @@
 
 use commitments::view::Way;
 use commitments::{Commitments, State as ItemState};
+use jiff::tz::TimeZone;
+use kernel::engine::World;
 use kernel::nouns::{Change, EntityId, Event, EventId, Time, Value};
 use scoring::observe::{Handles, handle};
 use serde::{Deserialize, Serialize};
+use store::Db;
 
 use super::checkins::{CheckIn, CheckInKind, Moved};
 use super::sittings::Calendar;
@@ -187,6 +190,27 @@ pub(super) fn on_calendar(e: &Event) -> Option<OnCalendar> {
 
 fn store(e: impl std::fmt::Display) -> Error {
     Error::Store(e.to_string())
+}
+
+/// The next meeting in `events`, the calendar's records, that `person` is in and that starts
+/// no later than `until`: its title and its start.
+pub fn next_with(
+    db: &Db,
+    world: &World,
+    events: &[Event],
+    person: &EntityId,
+    zone: &TimeZone,
+    now: Time,
+    until: Time,
+) -> Result<Option<(String, Time)>> {
+    let handles = Handles::of_world(world);
+    let mut sittings = Calendar::read(db, events, now, zone)?.between(now, until);
+    sittings.sort_by_key(|s| s.start);
+    Ok(sittings.into_iter().find_map(|s| {
+        let m = on_calendar(s.event)?;
+        let mut owners = m.addresses.iter().filter_map(|a| handles.owner(a));
+        owners.any(|p| p == person).then_some((m.title, s.start))
+    }))
 }
 
 impl<'a> Delivery<'a> {

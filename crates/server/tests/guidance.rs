@@ -568,6 +568,194 @@ fn your_agent_is_not_told_what_is_kept_on_this_machine() {
     );
 }
 
+/// Draft an invented guide of many situations and accept all of it for everyone. How many
+/// points it gave.
+fn many(f: &Folder) -> usize {
+    let guide = include_str!("../../intake/tests/fixtures/reply-guide.html");
+    f.post(
+        "/methods",
+        json!({"name": "Reply field guide", "origin": "given", "text": guide}),
+    );
+    let view = f.read("/methods");
+    let drafts = ids(&view["statements"]);
+    f.post("/methods/accept", json!({"ids": drafts, "tie": everyone()}));
+    assert!(drafts.len() > 12, "{}", drafts.len());
+    drafts.len()
+}
+
+/// The heading each point given stands under, or its chapter or guide, with why it is given.
+fn given(points: &Value) -> Vec<(&str, &str)> {
+    let points = points.as_array().map_or(&[][..], Vec::as_slice);
+    points
+        .iter()
+        .map(|p| {
+            let under = [&p["section"], &p["chapter"], &p["name"]];
+            let under = under.iter().find_map(|v| v.as_str()).unwrap();
+            let why = p["why"].as_str().unwrap_or_default();
+            (under.rsplit(" / ").next().unwrap(), why)
+        })
+        .collect()
+}
+
+// Sentences 6 to 8: hundreds of accepted points can apply to one person. Each answer gives
+// the few that fit the words at hand, with why, and says how many others there are.
+#[test]
+fn from_many_points_an_answer_gives_the_few_that_fit_the_words_at_hand() {
+    let f = Folder::new("guide-many", HOSTED);
+    let all = many(&f);
+    const NO: &str = "A colleague asks you to take on a job you cannot carry";
+    const AGAIN: &str = "Nobody answers your note about the pumps";
+    let choice = "people/person_send_now";
+    let decision = f.decision("Any news on the valves? Ask Maya once more.", "maya");
+
+    // Before a draft: what fits the decision.
+    let opened = f.read(&format!(
+        "/view/rehearse/maya?situation={decision}&choice={choice}"
+    ));
+    let found = &opened["guidance"];
+    let points = given(&found["points"]);
+    assert_eq!(points[0], (AGAIN, "You follow up"), "{found}");
+    assert!(points.len() <= 3, "{points:?}");
+    assert_eq!(found["more"], all - points.len());
+    // The draft written for you is asked to follow five at most, whole methods included.
+    let draft = f.post(
+        "/rehearse/draft",
+        json!({"situation": decision, "choice": choice}),
+    );
+    let prompt = &f.prompts()[0];
+    assert!(prompt.contains("Name the pump in the subject."));
+    assert!(prompt.contains("Guidance 1: ") && !prompt.contains("Guidance 6: "));
+    assert_eq!(given(&draft["guidance"]["points"])[0].0, AGAIN, "{draft}");
+    // Compare has room for more, since you tick there what a choice used.
+    let view = f.compare(&decision);
+    let ticked = given(&view["methods"]);
+    assert_eq!(ticked[0].0, AGAIN, "{ticked:?}");
+    assert!(ticked.len() <= 8, "{ticked:?}");
+    assert_eq!(view["moreMethods"], all - ticked.len());
+
+    // Once you have written, what fits your words, and first what they go against.
+    let turn = f.post(
+        "/rehearse",
+        json!({"person": "maya", "situation": decision, "choice": choice,
+               "draft": "I can't take this on this month."}),
+    );
+    let points = given(&turn["guidance"]["points"]);
+    assert_eq!(points[0], (NO, "You say no"), "{points:?}");
+    assert!(points.len() <= 4, "{points:?}");
+    let practise = || {
+        let draft = "I can't take this on. Can you send the map? Could you also book the boat?";
+        f.post("/rehearse", json!({"person": "maya", "draft": draft}))
+    };
+    // A point under the heading of another occasion is no measure for this draft.
+    let elsewhere = "<html><body><h1>Winter work</h1><h2>The crew has met three times about \
+                     one lamp</h2><p>Move: Ask in two steps.</p></body></html>";
+    f.point("Crew guide", elsewhere, everyone());
+    let turn = practise();
+    let points = &turn["guidance"]["points"];
+    assert_eq!(given(points)[0], (NO, "You say no"), "{points}");
+    assert!(
+        points
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("draft").is_none()),
+        "{points}"
+    );
+    // One under no heading is for every draft.
+    let steps = f.point("Two steps", "Move: Ask in two steps.", everyone());
+    let turn = practise();
+    let points = &turn["guidance"]["points"];
+    assert_eq!(points[0]["id"], *steps, "{points}");
+    assert_eq!(points[0]["draft"]["fits"], false);
+    assert_eq!(given(points)[1], (NO, "You say no"), "{points}");
+
+    // A question about someone.
+    let asked = f.post(
+        "/rehearse/ask",
+        json!({"person": "maya", "question": "Does a second message help when nobody answers a note?"}),
+    );
+    let points = &asked["guidance"]["points"];
+    assert!(points.as_array().unwrap().len() <= 3, "{asked}");
+    assert!(
+        given(points).iter().any(|(under, _)| *under == AGAIN),
+        "{asked}"
+    );
+}
+
+// Your agent gives the words it answers or is about to send. Without them it learns how
+// many points there are, and not which fit words that may be kept on this machine.
+#[test]
+fn your_agent_gets_the_points_that_fit_the_words_it_gives() {
+    let f = Folder::new("guide-agent", LOCAL);
+    let all = many(&f);
+    let decision = f.decision("I can't take this on this month.", "maya");
+    let told = f.read(&format!("/guidance?situation={decision}"));
+    assert_eq!((&told["points"], &told["more"]), (&json!([]), &json!(all)));
+
+    let ask = |body: Value| f.post("/guidance", body);
+    let told = ask(json!({"person": "maya", "message": "When will the valves be ready?"}));
+    let points = given(&told["points"]);
+    assert_eq!(points[0].1, "They ask when it will be done", "{points:?}");
+    assert!(points.len() <= 5, "{points:?}");
+    assert_eq!(told["more"], all - points.len());
+    // Of a whole mail, only what its author wrote.
+    let mail = "Thanks, that was all.\n\nOn Mon, 30 Nov 2026 at 09:12, Sam wrote:\n\
+                > When will the valves be ready?";
+    let told = ask(json!({"person": "maya", "message": mail}));
+    assert_eq!(told["points"], json!([]), "{told}");
+    let told = ask(
+        json!({"situation": decision, "message": "Can you take this on?",
+                          "draft": "I can't take this on this month."}),
+    );
+    assert_eq!(given(&told["points"])[0].1, "You say no", "{told}");
+
+    // A point you tied to this very person is for every message to them.
+    let hers = f.point(
+        "Notes",
+        "Move: Write to Maya in the morning.",
+        person("maya"),
+    );
+    let told = f.read("/guidance?person=maya");
+    assert_eq!(ids(&told["points"]), [&*hers]);
+}
+
+// Sentence 12 with many points: a side is heard in a few voices, the ones given here
+// first, and the others are counted.
+#[test]
+fn a_side_of_a_conflict_with_many_points_is_heard_in_a_few_voices() {
+    let f = Folder::new("guide-voices", HOSTED);
+    for n in 0..6 {
+        f.point(
+            &format!("Steps {n}"),
+            &format!("Move: Ask in two steps, and wait {n} days between them."),
+            everyone(),
+        );
+    }
+    let whole = f.point(
+        "One message",
+        "Move: Put the whole request in one message.",
+        everyone(),
+    );
+    let turn = |draft: &str| {
+        let turn = f.post("/rehearse", json!({"person": "maya", "draft": draft}));
+        turn["guidance"].clone()
+    };
+    let found = turn("Can you send the map? Could you also book the boat?");
+    let sides = cited(&found["conflicts"][0]);
+    assert_eq!(
+        sides
+            .iter()
+            .map(|(way, guides)| (*way, guides.len()))
+            .collect::<Vec<_>>(),
+        [("steps", 3), ("whole", 1)],
+        "{found}"
+    );
+    assert_eq!(found["conflicts"][0]["sides"][0]["more"], 3, "{found}");
+    assert_eq!(sides[1].1, [&*whole]);
+    // A draft that does nothing they speak of does not bring it up.
+    assert_eq!(turn("Good morning."), Value::Null);
+}
+
 // Sentences 14 and 16: your statement and later records, each with its days.
 #[test]
 fn your_statement_and_the_later_records_against_it_are_shown_with_their_days() {

@@ -88,6 +88,7 @@ fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {
         server::commitments_routes::routes(),
         server::delivery::routes(),
         server::decision::routes::<advisor::rehearse::Unwired>(),
+        server::rehearse::routes::<Unwired, advisor::rehearse::Unwired>(),
         server::intake_routes::routes(server::context_items::ContextItems::Absent),
     ]))
 }
@@ -575,6 +576,280 @@ fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
     let line = memory.record_text(&record.into()).unwrap().unwrap();
     assert_eq!((line.from.as_str(), line.text.as_str()), ("maya", hers));
     running.stop();
+}
+
+/// A folder that reads a source called "outlook", and a sender of pages to it.
+fn reading<'a>(file: &'a ServerFile) -> impl Fn(&str, Value) -> Value + 'a {
+    for change in [
+        json!({"action": "add", "source": "outlook"}),
+        json!({"action": "allow", "source": "outlook", "on": "all"}),
+    ] {
+        let (code, body) = send_json(file, "POST", "/scope", &change);
+        assert_eq!(code, 200, "{change} → {body}");
+    }
+    move |read_to, records| {
+        let page = json!({"source": "outlook", "account_id": YOU, "records": records,
+                          "cursor": {"position": read_to, "watermark": read_to}});
+        let (code, done) = send_json(file, "POST", "/ingest", &page);
+        assert_eq!(code, 200, "{done}");
+        done
+    }
+}
+
+/// The id of the ask Today lists in these words.
+fn ask(file: &ServerFile, what: &str) -> String {
+    let list = read(file, "/view/today")["items"]["you_owe"].clone();
+    let found = list.as_array().unwrap().iter().find(|i| i["what"] == what);
+    let found = found.unwrap_or_else(|| panic!("{what}: {list}"));
+    found["id"].as_str().unwrap().to_owned()
+}
+
+/// What you see when you open a reply, without asking for it: what was said about the same
+/// thing, what else is open between you, and when you meet next. Each is from a record,
+/// and a message that only shares a word, quotes one or was written by a program is none.
+#[test]
+fn a_reply_opens_with_what_your_records_hold_about_it() {
+    let root = people("worth-knowing");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let page = reading(&file);
+    let maya = "maya@example.invalid";
+    let mail = |id: &str, at: &str, from: &str, body: &str| {
+        let to = if from == YOU { maya } else { YOU };
+        json!({"type": "message", "native_id": id, "source_ts": at, "thread_id": id,
+               "sender_id": from, "is_from_self": from == YOU,
+               "recipients": {"to": [to], "cc": []}, "body_text": body})
+    };
+    let meeting = |id: &str, title: &str, start: &str, with: &str| {
+        json!({"type": "event", "native_id": id, "source_ts": "2026-11-20T09:00:00Z",
+               "organiser": YOU, "title": title, "start": start, "end": start,
+               "attendees": [with, YOU]})
+    };
+    let told = "The boat shed is dry again and the oars are back in their rack. We counted the \
+                ropes twice, and both times one was missing. The relay budget went up to 40 \
+                crates. Everything else on the autumn list can wait until the days are longer \
+                and the quay is free again.";
+    let approve = "Can you approve the relay budget today?";
+    let keys = "The boat keys hang in the harbour office.";
+    let where_are = "Maya, where are the keys to the boat?";
+    // Two words that stand far apart in a long message are not about one thing, and an
+    // entry of its list says nothing by itself.
+    let list = "This is the autumn list for the shed. The relay goes to the hut on the hill, \
+                where Kim waits for it. The lamps are cleaned and the blankets are folded. \
+                The fence needs paint before the first snow. We have no budget for new ropes \
+                this winter, so the old ones stay in use until the spring.\n\
+                * Relay budget sheet\n* Shed plan";
+    let mut records = vec![
+        mail("told", "2026-11-20T09:00:00Z", "tomas", told),
+        mail(
+            "mine",
+            "2026-11-22T09:00:00Z",
+            YOU,
+            "I sent the relay budget to the harbour.",
+        ),
+        mail("one", "2026-11-25T09:00:00Z", maya, "The relay is dry."),
+        mail(
+            "hut",
+            "2026-11-25T10:00:00Z",
+            "tomas",
+            "The map is in the hut.",
+        ),
+        mail(
+            "quotes",
+            "2026-11-26T09:00:00Z",
+            "tomas",
+            "Fine by me.\n\nOn Wed, 25 Nov 2026 at 09:00, Sam wrote:\n> The relay budget is done.",
+        ),
+        mail("keys", "2026-11-26T10:00:00Z", "tomas", keys),
+        mail("list", "2026-11-26T11:00:00Z", "tomas", list),
+        mail(
+            "blue",
+            "2026-11-27T10:00:00Z",
+            "tomas",
+            "Maya painted her boat blue.",
+        ),
+        mail("sent", "2026-11-30T11:00:00Z", YOU, where_are),
+        mail(
+            "map",
+            "2026-11-29T09:00:00Z",
+            maya,
+            "Could you send me the survey map by Friday?",
+        ),
+        mail("asked", "2026-11-30T09:00:00Z", maya, approve),
+        mail("again", "2026-11-30T09:30:00Z", maya, approve),
+        meeting("theirs", "Shelf check", "2026-12-01T10:00:00Z", "tomas"),
+        meeting("next", "Harbour walk", "2026-12-02T10:00:00Z", maya),
+        meeting("late", "Winter plans", "2026-12-20T10:00:00Z", maya),
+    ];
+    let mut report = mail(
+        "report",
+        "2026-11-27T09:00:00Z",
+        "reports@example.invalid",
+        "The relay budget report is ready.",
+    );
+    report["automated"] = json!(true);
+    records.push(report);
+    // Enough other mail for "relay" and "budget" to be rare words.
+    records.extend((0..80).map(|n| {
+        let at = format!("2026-11-1{}T0{}:00:00Z", n % 9, n % 7);
+        mail(
+            &format!("note-{n}"),
+            &at,
+            "tomas",
+            &format!("Shelf {n} is dusted."),
+        )
+    }));
+    page("2026-11-30T12:00:00Z", json!(records));
+    tick(&root, clock.now());
+
+    let item = ask(&file, approve);
+    let opened = read(&file, &format!("/view/rehearse/maya?ask={item}"));
+    let facts = opened["facts"].as_array().unwrap();
+    let of = |kind: &str| -> Vec<&Value> { facts.iter().filter(|f| f["fact"] == kind).collect() };
+    let said: Vec<(&str, &str)> = of("said")
+        .iter()
+        .map(|f| {
+            let from = f["source"]["from"].as_str().unwrap();
+            (from, f["text"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("You", "I sent the relay budget to the harbour."),
+            ("tomas", "The relay budget went up to 40 crates."),
+        ]
+    );
+    let source = &of("said")[1]["source"];
+    assert_eq!(source["at"], "2026-11-20T09:00:00Z", "{source}");
+    assert!(
+        source["record"].is_string() && source["source"] == "outlook",
+        "{source}"
+    );
+    assert_eq!(of("said")[1]["shares"], json!(["relay", "budget"]));
+    let open: Vec<&Value> = of("open").iter().map(|f| &f["what"]).collect();
+    assert_eq!(open, ["Could you send me the survey map by Friday?"]);
+    assert_eq!(of("open")[0]["way"], "you_owe");
+    let meets: Vec<&Value> = of("meets").iter().map(|f| &f["title"]).collect();
+    assert_eq!(meets, ["Harbour walk"]);
+
+    // It stays beside the conversation once you have practised a line.
+    let (code, turn) = send_json(
+        &file,
+        "POST",
+        "/rehearse",
+        &json!({"person": "maya", "ask": item, "draft": "I will look today."}),
+    );
+    assert_eq!(code, 200, "{turn}");
+    let id = turn["rehearsal"].as_str().unwrap();
+    let saved = read(&file, &format!("/view/rehearse/maya/{id}"));
+    assert_eq!(saved["facts"], opened["facts"]);
+    // An answer is not told to ask for something.
+    assert_eq!(saved["turns"][0]["notes"], json!([]));
+    // And it is for your screen: what a rehearsal hands to the terminal and your agent has
+    // doors of its own to your records.
+    assert!(turn.get("facts").is_none(), "{turn}");
+
+    // What you write is about something too, also when nobody asked you anything. The same
+    // words once you have sent them are no news.
+    let practised = |body: Value| {
+        let (code, turn) = send_json(&file, "POST", "/rehearse", &body);
+        assert_eq!(code, 200, "{turn}");
+        let id = turn["rehearsal"].as_str().unwrap();
+        let saved = read(&file, &format!("/view/rehearse/maya/{id}"));
+        let facts = saved["facts"].as_array().unwrap().iter();
+        facts
+            .filter(|f| f["fact"] == "said")
+            .map(|f| f["text"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let found = practised(json!({"person": "maya", "draft": where_are}));
+    assert_eq!(found, [keys]);
+    // What was there for the ask stays first.
+    let found = practised(json!({"person": "maya", "ask": item, "draft": where_are}));
+    assert_eq!(found[2..], [keys], "{found:?}");
+    assert_eq!(found[0], "I sent the relay budget to the harbour.");
+    // A long message has two words in common with anything.
+    let long = "The keys to the winter lamps are with Kim, who counted the crates, the ropes \
+                and the blankets, painted the fence, fixed the pump and rowed the small boat.";
+    let found = practised(json!({"person": "maya", "draft": long}));
+    assert!(!found.iter().any(|text| text == keys), "{found:?}");
+
+    // Tomas's map shares one word with this ask, and that is not the same thing.
+    let map = ask(&file, "Could you send me the survey map by Friday?");
+    let opened = read(&file, &format!("/view/rehearse/maya?ask={map}"));
+    let kinds: Vec<&Value> = opened["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["fact"])
+        .collect();
+    assert_eq!(kinds, ["open", "meets"], "{opened}");
+
+    // A meeting more than a week away is none to bring up.
+    clock.set(t("2026-12-03T12:00:00Z"));
+    let later = read(&file, "/view/rehearse/maya");
+    let facts = later["facts"].as_array().unwrap();
+    assert!(facts.iter().all(|f| f["fact"] != "meets"), "{later}");
+}
+
+/// Many points of a guide apply to a person. The reply and the person's card give the few
+/// that fit what they ask, each with why, and count the others.
+#[test]
+fn a_reply_and_a_card_give_the_points_that_fit_the_ask() {
+    let root = people("guides-for-an-ask");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let send = |path: &str, body: Value| {
+        let (code, reply) = send_json(&file, "POST", path, &body);
+        assert_eq!(code, 200, "{path}: {reply}");
+        reply
+    };
+    let guide = include_str!("../../intake/tests/fixtures/reply-guide.html");
+    send(
+        "/methods",
+        json!({"name": "Reply field guide", "origin": "given", "text": guide}),
+    );
+    let drafts: Vec<Value> = read(&file, "/methods")["statements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].clone())
+        .collect();
+    let all = drafts.len();
+    send(
+        "/methods/accept",
+        json!({"ids": drafts, "tie": {"type": "kind", "id": "people/person"}}),
+    );
+    // Before anyone asks anything, no point is for the next step.
+    let card = read(&file, "/view/entity/maya");
+    assert!(card["overview"].get("guidance").is_none(), "{card}");
+
+    let page = reading(&file);
+    let when = "When will the gauges be ready?";
+    page(
+        "2026-11-30T12:00:00Z",
+        json!([{"type": "message", "native_id": "m1", "source_ts": "2026-11-30T09:00:00Z",
+                "thread_id": "m1", "sender_id": "maya@example.invalid", "is_from_self": false,
+                "recipients": {"to": [YOU], "cc": []}, "body_text": when}]),
+    );
+    tick(&root, clock.now());
+    let item = ask(&file, when);
+    let reply = read(&file, &format!("/view/rehearse/maya?ask={item}"));
+    let card = read(&file, "/view/entity/maya");
+    for found in [&reply["guidance"], &card["overview"]["guidance"]] {
+        let points = found["points"].as_array().unwrap();
+        assert!((1..=3).contains(&points.len()), "{found}");
+        let section = points[0]["section"].as_str().unwrap();
+        assert!(
+            section.ends_with("The mill asks when its gauges will be ready"),
+            "{found}"
+        );
+        assert_eq!(points[0]["why"], "They ask when it will be done");
+        assert_eq!(found["more"], all - points.len());
+    }
 }
 
 /// What the agent's tool `list_situations` gives, called as an agent calls it.

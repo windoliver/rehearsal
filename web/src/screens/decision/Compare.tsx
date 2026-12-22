@@ -39,7 +39,7 @@ import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
-import { Advice, GUIDE_NOTE, GuideCitation, type Conflict, type Point } from "./Guidance";
+import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
@@ -106,6 +106,8 @@ export type Comparison = Base & {
   predict?: { text: string; answered_by?: string; nearest?: string; why?: string } | null;
   /** The guidance you accepted that applies, less the side of a conflict not followed. */
   methods: Point[];
+  /** How many other points you accepted apply. */
+  moreMethods?: number;
   /** Where two points, or a point and what is known about a person, disagree (issue 337). */
   conflicts?: Conflict[];
   progress?: {
@@ -905,9 +907,9 @@ export function LiveCompare({ id }: { id: string }) {
                                   })
                                 }
                               />
-                              {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + m.text}
+                              {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + inShort(m)}
                             </label>
-                            <GuideCitation q={m} />
+                            <GuideCitation q={m} short />
                           </Fragment>
                         ))}
                         {!all && methods.length > GUIDANCE_LIMIT && (
@@ -916,6 +918,7 @@ export function LiveCompare({ id }: { id: string }) {
                             Show all
                           </button>
                         )}
+                        <Closest given={v.methods.length} more={v.moreMethods} />
                       </details>
                     )}
                     {v.open && (

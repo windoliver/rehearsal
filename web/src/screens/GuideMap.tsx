@@ -7,6 +7,7 @@ import { navigate, useLocation } from "../app/router";
 import { kindIcon, Pixel } from "../parts/Pixel";
 import type { GraphNode } from "../view";
 import { shortLabel } from "./Connections";
+import { PointText, inShort } from "./decision/Guidance";
 import { counted, guideName, shortName, Uses, type Guide, type Library, type Statement, type Target } from "./decision/Library";
 import { sentence, useRemote } from "./decision/shared";
 import { markSize } from "./Importance";
@@ -128,7 +129,7 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
   const open = (s: Statement) => (
     <button type="button" key={s.id} className="km-row" data-tone="model" onClick={() => select(s.id)}>
       <i aria-hidden="true">{SYMBOL[s.kind]}</i>
-      <span>{s.text}</span>
+      <span>{inShort(s)}</span>
     </button>
   );
   const waiting = [
@@ -166,10 +167,10 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
                 </header>
                 {c.points.map((s) => (
                   <button type="button" key={s.id} className="km-row" data-tone="model" title={s.text}
-                    aria-label={[s.text, tieWords(s), s.decisions.length > 0 && "used in " + counted(s.decisions.length, "decision", "decisions")].filter(Boolean).join(" · ")}
+                    aria-label={[inShort(s), tieWords(s), s.decisions.length > 0 && "used in " + counted(s.decisions.length, "decision", "decisions")].filter(Boolean).join(" · ")}
                     aria-pressed={selection === s.id} onClick={() => select(s.id)}>
                     <i aria-hidden="true">{SYMBOL[s.kind]}</i>
-                    <span>{s.text}</span>
+                    <span>{inShort(s)}</span>
                     {s.decisions.length > 0 && <small>Used {s.decisions.length}×</small>}
                     <em>{tieWords(s)}</em>
                   </button>
@@ -205,7 +206,8 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
         {point ? (
           <>
             <small className="km-kicker">{sentence(point.kind)}</small>
-            <h3>{point.text}</h3>
+            <h3>{inShort(point)}</h3>
+            {point.text.includes("\n") && <PointText text={point.text} />}
             <p>{[point.chapter, point.section].filter(Boolean).join(" › ")}</p>
             <p>{tieOf(point) ? <>Tied to <b>{tieWords(point)}</b>. You chose this. It stays an assumption until outcomes are scored.</> : "No tie yet. This earlier claim applies to all decisions."}</p>
             <Uses s={point} />

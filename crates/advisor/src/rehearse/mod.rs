@@ -835,7 +835,7 @@ impl<'a> Rehearse<'a> {
                 draft: t.draft.clone(),
                 channel: t.channel,
                 at: t.at,
-                notes: notes(&t.draft),
+                notes: notes(&t.draft, r.ask.is_some()),
                 timing: linked.clone().unwrap_or_else(|| {
                     let before: Vec<_> = history.iter().filter(|e| e.at < t.at).cloned().collect();
                     timing::timing(self.world, &before, message.as_ref(), &t.frame)

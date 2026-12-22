@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::Channel;
+use crate::situations::asks::{by_rule, rule::sentences};
 
 /// What a note is drawn from: your draft, never a prediction.
 pub const DRAFT: &str = "your draft";
@@ -68,17 +69,36 @@ const DAYS: &[&str] = &[
 /// Words a time follows: `by 5pm`, `before 3 March`.
 const BY: &[&str] = &["by", "before", "on", "at", "until"];
 
+/// Days in Chinese, and what a weekday or a date is written with: 周三, 星期三, 3月5号.
+const DAYS_CHINESE: &[&str] = &["今天", "今晚", "明天", "明早", "后天", "月底", "年底"];
+const WEEK: &[&str] = &["周", "星期", "礼拜"];
+const WEEKDAYS: &[char] = &['一', '二', '三', '四', '五', '六', '日', '天'];
+const DATED: &[char] = &['月', '号', '日', '点'];
+
+/// Whether a draft in Chinese names a day, a date or an hour.
+fn names_a_time_in_chinese(draft: &str) -> bool {
+    let after = |start: &str, of: &[char]| {
+        let ends = draft.match_indices(start).map(|(at, s)| at + s.len());
+        ends.into_iter().any(|end| draft[end..].starts_with(of))
+    };
+    let mut figures = (0..10).map(|n: u8| n.to_string());
+    DAYS_CHINESE.iter().any(|day| draft.contains(day))
+        || WEEK.iter().any(|week| after(week, WEEKDAYS))
+        || figures.any(|figure| after(&figure, DATED))
+}
+
 /// Whether the draft already names a time: a day or a month, or a figure after `by`,
 /// `before`, `on`, `at` or `until`.
 fn names_a_time(draft: &str) -> bool {
     let words = tokens(draft);
-    words.iter().enumerate().any(|(i, w)| {
-        DAYS.contains(&w.2.as_str())
-            || (BY.contains(&w.2.as_str())
-                && words
-                    .get(i + 1)
-                    .is_some_and(|next| next.2.starts_with(|c: char| c.is_ascii_digit())))
-    })
+    names_a_time_in_chinese(draft)
+        || words.iter().enumerate().any(|(i, w)| {
+            DAYS.contains(&w.2.as_str())
+                || (BY.contains(&w.2.as_str())
+                    && words
+                        .get(i + 1)
+                        .is_some_and(|next| next.2.starts_with(|c: char| c.is_ascii_digit())))
+        })
 }
 
 /// Words that make a figure a guess.
@@ -212,30 +232,10 @@ fn vague_times(draft: &str) -> Vec<(usize, usize, bool)> {
     kept
 }
 
-/// The sentences of a draft, each with its closing mark.
-fn sentences(draft: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    for c in draft.chars() {
-        current.push(c);
-        if matches!(c, '.' | '!' | '?' | '\n') {
-            let s = current.trim().to_owned();
-            if !s.is_empty() {
-                out.push(s);
-            }
-            current.clear();
-        }
-    }
-    let s = current.trim().to_owned();
-    if !s.is_empty() {
-        out.push(s);
-    }
-    out
-}
-
+/// The rule that finds an ask in a message also reads Chinese.
 fn asks(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    ASKS.iter().any(|a| !find_all(&lower, a).is_empty())
+    ASKS.iter().any(|a| !find_all(&lower, a).is_empty()) || by_rule(text).next().is_some()
 }
 
 /// What the words of a draft show, for a point of a guide to be checked against (issue
@@ -280,8 +280,9 @@ pub fn reading(draft: &str) -> Reading {
     }
 }
 
-/// Notes on the words of a draft, read from the draft alone.
-pub fn notes(draft: &str) -> Vec<Note> {
+/// Notes on the words of a draft, read from the draft alone. One that `answers` an ask of
+/// theirs needs no ask of its own.
+pub fn notes(draft: &str, answers: bool) -> Vec<Note> {
     let mut out = Vec::new();
     let note = |words: Option<&str>, text: String| Note {
         words: words.map(str::to_owned),
@@ -311,10 +312,12 @@ pub fn notes(draft: &str) -> Vec<Note> {
     }
     let said = sentences(draft);
     if !said.is_empty() && !asks(draft) {
-        out.push(note(
-            None,
-            "There is no ask in it. Say what you want them to do, and by when.".into(),
-        ));
+        if !answers {
+            out.push(note(
+                None,
+                "There is no ask in it. If you want something back, say what, and by when.".into(),
+            ));
+        }
     } else if said.len() >= 3
         && let Some(first) = said.iter().position(|s| asks(s))
         && first == said.len() - 1
@@ -513,6 +516,10 @@ pub fn vary(
 mod tests {
     use super::*;
 
+    fn notes(draft: &str) -> Vec<Note> {
+        super::notes(draft, false)
+    }
+
     fn words(notes: &[Note]) -> Vec<Option<String>> {
         notes.iter().map(|n| n.words.clone()).collect()
     }
@@ -543,6 +550,31 @@ mod tests {
             "{n:?}"
         );
         assert!(notes("Can you review the plan? The cutover slipped.").is_empty());
+        // An answer needs no ask of its own.
+        assert!(super::notes("I will send it on Friday.", true).is_empty());
+    }
+
+    #[test]
+    fn a_draft_in_chinese_is_read_for_its_ask_and_its_day() {
+        for asked in [
+            "预算表下周三给你可以吗？",
+            "预算我们什么时候对一下？",
+            "麻烦你看一下第二部分",
+        ] {
+            assert_eq!(notes(asked), [], "{asked}");
+        }
+        let n = notes("预算表已经发了。");
+        assert!(n[0].note.starts_with("There is no ask"), "{n:?}");
+        for dated in [
+            "下周三给你可以吗？",
+            "明天能看一下吗？",
+            "12月3号前可以吗？",
+        ] {
+            assert!(reading(dated).names_a_time, "{dated}");
+        }
+        assert!(!reading("这周能看一下吗？").names_a_time);
+        // Each sentence is counted by itself, though no space stands between them.
+        assert_eq!(reading("能看一下吗？能发给我吗？").asks, 2);
     }
 
     // Issue 337. What a point of a guide is checked against.

@@ -407,7 +407,7 @@ fn build_2_notes_come_from_the_draft_alone_in_either_mode() {
     let cal = r.start(&start("cal", DRAFTS[0]), at(0)).unwrap();
     assert_eq!(ann.mode, Mode::Simulated);
     assert_eq!(cal.mode, Mode::Practice);
-    assert_eq!(ann.turns[0].notes, notes(DRAFTS[0]));
+    assert_eq!(ann.turns[0].notes, notes(DRAFTS[0], false));
     assert_eq!(cal.turns[0].notes, ann.turns[0].notes);
     let said: Vec<&str> = ann.turns[0].notes.iter().map(|n| n.note.as_str()).collect();
     assert!(said.iter().any(|n| n.contains("soon")), "{said:?}");

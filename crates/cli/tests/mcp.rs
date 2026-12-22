@@ -552,6 +552,30 @@ fn check_guidance_gives_the_points_that_apply_with_their_passages() {
             .unwrap()
             .contains("A named date")
     );
+    // Of many points, the few that fit the words it is given, each with why.
+    let drafts = library
+        .draft(intake::methods::Source {
+            origin: intake::methods::Origin::Given,
+            name: "Reply field guide".into(),
+            text: include_str!("../../intake/tests/fixtures/reply-guide.html").into(),
+        })
+        .unwrap();
+    let ids: Vec<String> = drafts.iter().map(|d| d.id.clone()).collect();
+    let everyone = serde_json::from_value(json!({"type":"kind","id":"people/person"})).unwrap();
+    library.accept_all(&ids, &catalog, Some(&everyone)).unwrap();
+    let asked = json!({"person":"maya", "message":"When will the valves be ready?"});
+    let told = both(call(&root, "check_guidance", asked));
+    let why: Vec<&Value> = told["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["why"])
+        .collect();
+    assert!(
+        why.contains(&&json!("They ask when it will be done")),
+        "{told}"
+    );
+    assert!(why.len() <= 5 && told["more"].as_u64() > Some(5), "{told}");
     assert_eq!(call(&root, "check_guidance", json!({}))["isError"], true);
     assert_eq!(
         call(&root, "check_guidance", json!({"person":"nobody"}))["isError"],

@@ -19,6 +19,8 @@
 .guidance { padding: 12px; border-radius: var(--r); background: var(--paper); }
 .guidance > *:not(a) { margin-bottom: 9px; }
 .method .point { font-size: var(--t-md); font-weight: 500; margin: 8px 0; }
+.method .point p, .accept-list p { margin: 4px 0; }
+.method .point ol, .accept-list ol { margin: 4px 0; padding-left: 20px; }
 .method .interview { display: block; margin: 10px 0 0; min-width: 0; }
 .method .interview label { margin: 9px 0; min-width: 0; }
 .method .interview .pack-note { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
@@ -65,6 +67,7 @@
 .method-chapter h5 { margin:8px 0 0; font-size:var(--t-sm); color:var(--ink-2); }
 .accept-chapter summary, .left-out summary { color:var(--accent); font-size:var(--t-sm); cursor:pointer; width:fit-content; }
 .accept-chapter ul, .left-out ul { margin:6px 0; padding-left:18px; display:grid; gap:4px; }
+.accept-list { max-height:240px; overflow:auto; }
 .accept-chapter .interview { display:block; margin:8px 0; min-width:0; }
 .accept-chapter .interview label { margin:9px 0; min-width:0; }
 .left-out { font-size:var(--t-sm); }
@@ -83,6 +86,7 @@
 @container library (max-width:650px) {
   .point-review { grid-template-columns:minmax(0,1fr); gap:6px; }
   .point-list { max-height:260px; }
+  .point-list:has(.accept-chapter[open]) { max-height:530px; }
 }
 .personal { padding: 16px 18px; display:grid; grid-template-columns: minmax(166px,1fr) minmax(156px,1fr) minmax(0,1.65fr); gap:12px 18px; align-items:center; overflow-wrap:anywhere; }
 .personal h2 { display:flex; gap:9px; align-items:center; font:600 var(--t-lg)/1.4 var(--f-display); margin-bottom:9px; }

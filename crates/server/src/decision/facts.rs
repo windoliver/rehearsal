@@ -1,0 +1,319 @@
+//! What your own records hold that helps with a reply, brought up without being asked:
+//! what was said about the same thing, what else is open between you, and when you meet
+//! next. A few of each, each with where it comes from, and nothing when nothing fits. A
+//! plain rule finds it: no model is asked and nothing is stored.
+//!
+//! It is for your own screen. Your agent and the terminal have doors of their own to your
+//! records, which keep the rule for what stays on this machine (#263).
+
+use super::citation::{self, Asked, standing};
+use super::guidance::Practised;
+use super::*;
+use advisor::delivery::meetings;
+use advisor::situations::asks::rule::sentences;
+use commitments::{Commitments, Item, view::Way};
+use intake::methods::fit::{PART, rarity, telling, written};
+use kernel::nouns::{Event, Span, Value as Field};
+use scoring::observe::Handles;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One thing worth knowing before you answer.
+#[derive(Serialize)]
+#[serde(tag = "fact", rename_all = "snake_case")]
+pub(super) enum Fact {
+    /// A message about the same thing, with the words both share.
+    Said {
+        shares: Vec<String>,
+        text: String,
+        source: Value,
+    },
+    /// Something else that is open between you and them, as Today lists it.
+    Open {
+        way: Way,
+        what: String,
+        due: Option<Time>,
+        item: String,
+    },
+    /// The next meeting that they are in too.
+    Meets { title: String, at: Time },
+}
+
+impl Fact {
+    /// The message it quotes.
+    fn record(&self) -> Option<&Value> {
+        match self {
+            Fact::Said { source, .. } => source.get("record"),
+            _ => None,
+        }
+    }
+}
+
+/// How many messages are brought up for the ask and for your draft, how many open items,
+/// and how far ahead a meeting.
+const SAID: usize = 2;
+const OPEN: usize = 2;
+const AHEAD: Span = Span(7 * 86_400);
+/// How rare the words that a message shares with the ask must be, taken together.
+const SAME: f64 = 1.0;
+/// Of the many words of a long text, how many a message must share at most.
+const WORDS: usize = 4;
+/// How many messages are read to find those.
+const READ: usize = 200;
+
+/// What is worth knowing for a rehearsal: for the ask, and then for what you last wrote.
+pub(super) fn worth_knowing(s: &Shared, w: &World, of: &Practised) -> Result<Vec<Fact>> {
+    let handles = Handles::of_world(w);
+    let ask = format!("{}\n{}", of.asked.theirs, of.asked.yours);
+    let mut facts = said(s, w, &handles, of, &ask)?;
+    if let Some(draft) = &of.draft {
+        for found in said(s, w, &handles, of, draft)? {
+            if !facts.iter().any(|f| f.record() == found.record()) {
+                facts.push(found);
+            }
+        }
+        facts.truncate(SAID + 1);
+    }
+    facts.extend(open(s, &handles, of)?);
+    facts.extend(meets(s, w, &of.person)?);
+    Ok(facts)
+}
+
+/// Messages with a sentence that shares enough of the words that tell what `ask` is about,
+/// when few others have them. What a message quotes, and what a program wrote, is not read.
+fn said(s: &Shared, w: &World, handles: &Handles, of: &Practised, ask: &str) -> Result<Vec<Fact>> {
+    let (db, now) = (s.db(), s.now());
+    let mut about = telling(ask);
+    // Whom you write to is not what you write about.
+    let names = telling(&situations::display_name(db, w, &of.person)?);
+    about.retain(|start| !names.contains(start));
+    if about.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let (all, having) = db.read_sql(|c| {
+        let all: i64 = c.query_row("SELECT count(*) FROM observed", [], |r| r.get(0))?;
+        let mut having: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
+        for start in &about {
+            // The index does not split Chinese into words.
+            let chinese = start
+                .chars()
+                .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+            let (which, with) = if chinese {
+                ("text LIKE ?1", format!("%{start}%"))
+            } else {
+                ("search MATCH ?1", format!("\"{start}\"*"))
+            };
+            let mut q = c.prepare(&format!(
+                "SELECT rowid FROM search WHERE {which} ORDER BY rowid DESC LIMIT 2000"
+            ))?;
+            let found = q
+                .query_map([with], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            having.insert(start, found);
+        }
+        Ok((all as usize, having))
+    })?;
+    let weight: BTreeMap<&str, f64> = having
+        .iter()
+        .map(|(start, found)| (*start, rarity(all.max(found.len()), found.len())))
+        .collect();
+    let mut found: BTreeMap<i64, (usize, f64)> = BTreeMap::new();
+    for (start, rows) in &having {
+        for row in rows {
+            let sum = found.entry(*row).or_default();
+            *sum = (sum.0 + 1, sum.1 + weight[start]);
+        }
+    }
+    // Two words say little of a long text.
+    let enough = about.len().div_ceil(PART).clamp(2, WORDS);
+    let mut rows: Vec<(f64, i64)> = found
+        .into_iter()
+        .filter(|(_, (words, sum))| *words >= enough && *sum >= SAME)
+        .map(|(row, (_, sum))| (sum, row))
+        .collect();
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+    rows.truncate(READ);
+    let rows: Vec<i64> = rows.into_iter().map(|(_, row)| row).collect();
+
+    struct Same {
+        sum: f64,
+        shares: Vec<String>,
+        text: String,
+        e: Event,
+    }
+    let which = "o.type='message' AND o.at<=?1 AND o.seq IN (SELECT value FROM json_each(?2))";
+    let mut same: Vec<Same> = Vec::new();
+    for e in standing(db, which, json!(rows).to_string(), now)? {
+        let text = |name: &str| {
+            e.fields
+                .get(name)
+                .and_then(Field::as_text)
+                .unwrap_or_default()
+        };
+        let by_program = e.fields.get("automated") == Some(&Field::Bool(true))
+            || sources::files::by_program(text("subject"), text("body_text"));
+        let Some(words) = sources::files::words_of(&e).filter(|_| !by_program) else {
+            continue;
+        };
+        // The ask itself, also as it came by another way, and your answer once it is sent.
+        let repeats = |ask: &str| !ask.trim().is_empty() && words.contains(ask.trim());
+        let known = [&of.asked.theirs, &of.asked.yours]
+            .into_iter()
+            .chain(&of.draft);
+        if of.asked.record.as_ref() == Some(&e.id) || known.into_iter().any(|k| repeats(k)) {
+            continue;
+        }
+        let (text, shared) = passage(&words, &crate::map::topic(&e), &about);
+        let sum: f64 = shared.iter().map(|start| weight[start]).sum();
+        if shared.len() < enough || sum < SAME {
+            continue;
+        }
+        same.push(Same {
+            sum,
+            shares: written(ask, &shared),
+            text,
+            e,
+        });
+    }
+    same.sort_by(|a, b| b.sum.total_cmp(&a.sum).then(b.e.at.cmp(&a.e.at)));
+    let mut threads = BTreeSet::new();
+    same.retain(
+        |m| match m.e.fields.get("thread_id").and_then(Field::as_text) {
+            Some(thread) => threads.insert(thread.to_owned()),
+            None => true,
+        },
+    );
+    same.truncate(SAID);
+    same.into_iter()
+        .map(|m| {
+            let mut source = citation::observed(&m.e);
+            if !scoring::observe::is_from_self(&m.e) {
+                source["from"] = json!(name(s, w, handles, &m.e)?);
+            }
+            Ok(Fact::Said {
+                shares: m.shares,
+                text: m.text,
+                source,
+            })
+        })
+        .collect()
+}
+
+/// The sender's name: the one on their card, or the one the message gives.
+fn name(s: &Shared, w: &World, handles: &Handles, e: &Event) -> Result<Option<String>> {
+    let text = |name: &str| e.fields.get(name).and_then(Field::as_text);
+    let sender = text("sender_id");
+    if let Some(person) = sender.and_then(|handle| handles.owner(handle)) {
+        return Ok(Some(situations::display_name(s.db(), w, person)?));
+    }
+    let given = text("sender_name").filter(|name| !name.trim().is_empty());
+    Ok(given.or(sender).map(str::to_owned))
+}
+
+/// How many words a line has at least that is a sentence with no mark at its end. A shorter
+/// one is a heading or an entry of a list.
+const LINE: usize = 8;
+
+/// Where a message says it, and the words at hand it has there: all of a short message, and
+/// of a longer one the sentence with most of them. Its subject stands before it when that
+/// has others.
+fn passage<'a>(
+    words: &str,
+    topic: &str,
+    about: &'a BTreeSet<String>,
+) -> (String, BTreeSet<&'a str>) {
+    let shares = |text: &str| -> BTreeSet<&'a str> {
+        let own = telling(text);
+        let shared = about.iter().filter(|start| own.contains(*start));
+        shared.map(String::as_str).collect()
+    };
+    let words = words.trim();
+    let mut best = (words.to_owned(), shares(words));
+    if words.chars().count() > citation::QUOTED && !best.1.is_empty() {
+        let whole = |s: &String| {
+            s.ends_with(['.', '?', '!', ':', '。', '？', '！', '：'])
+                || s.split_whitespace().count() >= LINE
+        };
+        let of = sentences(words).into_iter().filter(whole);
+        // The first of those with as many.
+        let most = of.map(|s| (shares(&s), s)).rev();
+        let most = most.max_by_key(|(shared, _)| shared.len());
+        best = most.map(|(shared, s)| (s, shared)).unwrap_or_default();
+    }
+    let (mut text, mut shared) = best;
+    let titled = shares(topic);
+    if !titled.is_subset(&shared) {
+        text = format!("{topic}: {text}");
+        shared.extend(titled);
+    }
+    (crate::map::excerpt(&text, citation::QUOTED), shared)
+}
+
+/// What you owe them and they owe you, by the lists of Today.
+fn between(s: &Shared, handles: &Handles, person: &EntityId) -> Result<Vec<(Way, Item)>> {
+    if !commitments::present(s.db())? {
+        return Ok(Vec::new());
+    }
+    let all = Commitments::open(s.db())?;
+    let between: BTreeSet<String> = all
+        .between(person, handles)?
+        .into_iter()
+        .map(|b| b.item)
+        .collect();
+    if between.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lists = all.lists(&wire::yours(&s.settings()), s.now())?;
+    let you = lists.you_owe.into_iter().map(|i| (Way::YouOwe, i.item));
+    let they = lists
+        .owed_to_you
+        .into_iter()
+        .map(|i| (Way::OwedToYou, i.item));
+    Ok(you
+        .chain(they)
+        .filter(|(_, i)| between.contains(&i.id))
+        .collect())
+}
+
+/// Their newest ask on your list, in the words of its message.
+pub(crate) fn newest_ask(s: &Shared, w: &World, person: &EntityId) -> Result<Asked> {
+    let open = between(s, &Handles::of_world(w), person)?;
+    let asks = open.iter().filter(|(way, _)| *way == Way::YouOwe);
+    match asks.max_by_key(|(_, i)| i.found_at) {
+        Some((_, i)) => Asked::item(s.db(), i.record.as_str(), &i.sentence, s.now()),
+        None => Ok(Asked::default()),
+    }
+}
+
+/// What else is open between you, the next date first.
+fn open(s: &Shared, handles: &Handles, of: &Practised) -> Result<Vec<Fact>> {
+    let mut open = between(s, handles, &of.person)?;
+    let same = |i: &Item| {
+        of.item.as_ref() == Some(&i.id)
+            || of.asked.record.as_ref() == Some(&i.record)
+            || of.asked.theirs.contains(&i.sentence)
+    };
+    open.retain(|(_, i)| !same(i));
+    open.sort_by_key(|(_, i)| (i.due.is_none(), i.due, std::cmp::Reverse(i.found_at)));
+    // Asked again in the same words, it is one thing.
+    let mut seen = BTreeSet::new();
+    open.retain(|(way, i)| seen.insert((*way == Way::YouOwe, i.what.clone())));
+    open.truncate(OPEN);
+    Ok(open
+        .into_iter()
+        .map(|(way, i)| Fact::Open {
+            way,
+            what: i.what,
+            due: i.due,
+            item: i.id,
+        })
+        .collect())
+}
+
+fn meets(s: &Shared, w: &World, person: &EntityId) -> Result<Option<Fact>> {
+    let now = s.now();
+    let events = standing(s.db(), "o.type=?2", meetings::CALENDAR, now)?;
+    let zone = crate::delivery::config(&s.settings()).zone;
+    let next = meetings::next_with(s.db(), w, &events, person, &zone, now, now.plus(AHEAD))?;
+    Ok(next.map(|(title, at)| Fact::Meets { title, at }))
+}

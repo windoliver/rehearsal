@@ -4,6 +4,9 @@
 .guide-points { list-style: none; margin: var(--sp-2) 0; padding: 0; display: grid; gap: var(--sp-4); }
 .guide-advice > .src { margin: var(--sp-4) 0 0; }
 .guide-points p, .guide-conflict p { margin: var(--sp-1) 0; }
+.guide-advice ol { margin: var(--sp-1) 0; padding-left: 20px; display: grid; gap: 2px; }
+.guide-points > li > details > summary { cursor: pointer; font-weight: 500; }
+.guide-cite q { white-space: pre-line; }
 .guide-cite { border-left: 3px dashed var(--assumption); padding: 2px 0 2px 10px; font-size: var(--t-sm); min-width: 0; }
 .guide-cite summary { cursor: pointer; color: var(--ink-2); }
 .guide-cite summary b { color: var(--ink); }

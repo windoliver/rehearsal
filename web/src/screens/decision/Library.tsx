@@ -4,7 +4,7 @@ import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
 import type { At, LedgerRow } from "../../view";
 import { Result } from "../Outcome";
-import { Sources, type Cited } from "./Guidance";
+import { PointText, Sources, inShort, type Cited } from "./Guidance";
 import { date, key, pretty, sentence, useRemote } from "./shared";
 
 type Counts = { text: string; helped: number; harmed: number };
@@ -97,21 +97,23 @@ function Counted({ counts: c, all = false }: { counts: Standing; all?: boolean }
 
 type Post = <R = object>(path: string, body: unknown, reload?: boolean) => Promise<R | undefined>;
 
-/** Accept every draft of a chapter, once you have read them here. */
-function AcceptChapter({ title, drafts, library, busy, post }: {
+/** Accept every draft of a chapter, or of a guide by its chapters, once you have read them
+ * here. */
+function AcceptAll({ title, chapters, library, busy, post }: {
   title: string;
-  drafts: Statement[];
+  chapters: { chapter: string | null; drafts: Statement[] }[];
   library: Library;
   busy: boolean;
   post: Post;
 }) {
   const [selection, choose] = useState("");
   const [open, show] = useState(false);
+  const drafts = chapters.flatMap((c) => c.drafts);
   if (drafts.length < 2) return null;
   const all = counted(drafts.length, "draft", "drafts");
   return (
     <details className="accept-chapter" onToggle={(e) => show(e.currentTarget.open)}>
-      <summary>Accept all {all}</summary>
+      <summary>Accept all {all}{chapters.length > 1 && " of this guide"}</summary>
       {open && (
         <form
           className="interview"
@@ -121,9 +123,16 @@ function AcceptChapter({ title, drafts, library, busy, post }: {
             void post("/methods/accept", { ids: drafts.map((s) => s.id), tie: selectedTie(selection) });
           }}
         >
-          <ul>
-            {drafts.map((s) => <li key={s.id}>{s.text}</li>)}
-          </ul>
+          <div className="accept-list">
+            {chapters.map(({ chapter, drafts }) => (
+              <Fragment key={chapter}>
+                {chapters.length > 1 && <b>{chapter ?? title}</b>}
+                <ul>
+                  {drafts.map((s) => <li key={s.id}><PointText text={s.text} /></li>)}
+                </ul>
+              </Fragment>
+            ))}
+          </div>
           <Scope library={library} value={selection} choose={choose} label="All of them apply to" />
           <p className="src">
             {!selection && "They are kept as notes, and no answer uses them. "}You can change where each one applies later.
@@ -178,6 +187,7 @@ function PointList({ library, selected, select, busy, post }: {
   post: Post;
 }) {
   const byId = new Map(library.statements.map((s) => [s.id, s]));
+  const drafts = (ids: string[]) => ids.flatMap((id) => byId.get(id) ?? []).filter((s) => s.state === "draft");
   return (
     <div className="point-list" role="group" aria-label="Ideas by source">
       {library.guides.map((g) => (
@@ -189,6 +199,10 @@ function PointList({ library, selected, select, busy, post }: {
           {g.origin === "given" && library.left[g.name] && (
             <LeftOut name={g.name} left={library.left[g.name]!} busy={busy} post={post} select={select} />
           )}
+          {g.chapters.filter((c) => c.counts.drafts > 0).length > 1 && (
+            <AcceptAll title={guideName(g)} library={library} busy={busy} post={post}
+              chapters={g.chapters.flatMap((c) => (c.counts.drafts > 0 ? { chapter: c.chapter, drafts: drafts(c.points) } : []))} />
+          )}
           {g.chapters.map(({ chapter, counts, points: ids }) => {
             const points = ids.flatMap((id) => byId.get(id) ?? []);
             return (
@@ -199,7 +213,7 @@ function PointList({ library, selected, select, busy, post }: {
                     <Counted counts={counts} />
                   </header>
                 )}
-                <AcceptChapter title={chapter ?? g.name} drafts={points.filter((s) => s.state === "draft")}
+                <AcceptAll title={chapter ?? g.name} chapters={[{ chapter, drafts: drafts(ids) }]}
                   library={library} busy={busy} post={post} />
                 {points.map((s, i) => (
                   <Fragment key={s.id}>
@@ -374,7 +388,7 @@ function MethodPoint({
         <span className="tag">{s.state === "in_use" || s.state === "note" ? methodTitle(s.title) : pretty(s.state)}</span>
       </div>
       {s.chapter && <p className="src">{[s.chapter, s.section].filter(Boolean).join(" › ")}</p>}
-      <p className="point">{draft ? text : s.text}</p>
+      <div className="point"><PointText text={draft ? text : s.text} /></div>
       <div className="mapping">
         <b>{sentence(current)}</b> → {mapping[current][0]}
       </div>
@@ -491,7 +505,7 @@ function MethodPoint({
               {others.map((p) => (
                 <label key={p.id} className="pack-note">
                   <input type="checkbox" name="include" value={p.id} />
-                  {p.name} · {mapping[p.kind][0]} · {p.text}
+                  {p.name} · {mapping[p.kind][0]} · {inShort(p)}
                 </label>
               ))}
             </details>
@@ -552,8 +566,10 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Every section is read. Up to seven points per section and 200 per guide are drafted at once, and what is left out is listed.
-              Tie a point to a kind, trigger, person or question to see it in Compare and Rehearse. Claims remain assumptions until scored.
+              Every section is read. Methods come first, each whole: what to do, words to use and what to avoid. Up to seven points per section
+              and 200 per guide are drafted at once, and what is left out is listed.
+              Tie a point to a kind, trigger, person or question to see it in Compare and Rehearse. Where many apply, an answer gives the few
+              that fit what you are answering or writing. Claims remain assumptions until scored.
               Link other points to installed templates or keep them as notes to draft a pack.
             </p>
             <div className={listed && current ? "point-review" : undefined}>

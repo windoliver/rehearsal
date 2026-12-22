@@ -2,6 +2,7 @@
 //! decision as the commands. Only the fields used by these screens leave here.
 pub(crate) mod attention;
 pub(crate) mod citation;
+pub(crate) mod facts;
 pub(crate) mod feedback;
 pub(crate) mod guidance;
 mod guides;
@@ -63,6 +64,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::post("/methods/{id}", methods::review),
             Route::post("/methods/{id}/tie", methods::tie),
             Route::get("/guidance", guidance::door),
+            Route::post("/guidance", guidance::ask),
             Route::post("/guidance/settle", guidance::settle),
             Route::post("/decision/review/{id}", review),
             Route::post("/decision/priority", personal::priority),
@@ -364,10 +366,15 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             "unplayed":sit.unplayed,"predict":sit.predict,
             "record":card.record,"note":sit.note});
         // The guidance you accepted that applies, and where it disagrees (issue 337).
-        let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?;
+        let asked = citation::Asked::of(s.db(), sit, now)?;
+        let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?
+            .fitting(&asked.hand(), guidance::MOST_TICKED);
         data["methods"] = json!(guidance.followed().collect::<Vec<_>>());
         if !guidance.conflicts.is_empty() {
             data["conflicts"] = json!(guidance.conflicts);
+        }
+        if guidance.more > 0 {
+            data["moreMethods"] = json!(guidance.more);
         }
         if let Some(job) = &sit.job {
             let runner = Runner::new(s.db(), &w)?;
