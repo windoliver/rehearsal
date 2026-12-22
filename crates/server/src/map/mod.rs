@@ -10,7 +10,7 @@
 pub mod ask;
 mod attached;
 mod common;
-mod detail;
+pub(crate) mod detail;
 pub(crate) mod filter;
 mod join;
 mod leads;

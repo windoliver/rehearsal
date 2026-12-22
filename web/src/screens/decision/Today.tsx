@@ -61,6 +61,8 @@ type Item = {
   due?: string;
   due_from_text?: boolean;
   review_at?: string;
+  /** When the message or note that states it was made. */
+  found_at?: string;
   owner: Party;
   to: Party;
   late: boolean;
@@ -245,23 +247,28 @@ function before(m: Meeting) {
     ...(m.to_raise.length ? [`To raise here: ${m.to_raise.map((r) => `"${r.text}"`).join("; ")}.`] : []),
   ].join(" ");
 }
+/** How many open asks show at once. */
+const OPEN = 5;
 /** Each open ask in either direction. The name of someone you confirmed opens their card
  * at that ask, and an ask you owe a person can be rehearsed (issue 270). Nothing is ticked
  * here: an ask closes when a record answers it. Under "You owe" come the coding-agent
  * sessions waiting for your answer: each by its name, its question and how long it has
- * waited. */
+ * waited. The first few show, in the order they fall due or come up
+ * for review, until you ask for the rest. */
 export function Items({ items, subjects, incoming = false, waiting = [] }: {
   items: Item[];
   subjects: TodayData["starters"]["subjects"];
   incoming?: boolean;
   waiting?: WaitingSession[];
 }) {
+  const [all, showAll] = useState(false);
   const party = (p: Party) => (p.entity && subjects[p.entity]?.name) || p.handle || p.label || p.entity || "You";
   return !items.length && !waiting.length ? (
     <p className="src">Nothing open.</p>
   ) : (
+    <>
     <ul className="learn">
-      {items.map((i) => {
+      {items.slice(0, all ? undefined : OPEN).map((i) => {
         const them = incoming ? i.owner : i.to;
         const known = them.entity ? subjects[them.entity] : undefined;
         const person = known?.kind.split("/").pop() === "person";
@@ -272,7 +279,7 @@ export function Items({ items, subjects, incoming = false, waiting = [] }: {
             </b>
             {i.sentence.trim() !== i.what.trim() && <q className="ev">{i.sentence}</q>}
             <span>
-              {due(i) ?? (i.review_at ? "Review " + date(i.review_at) : "No date")}
+              {due(i) ?? (i.found_at ? "Since " + day(i.found_at) : "No date")}
               {i.late ? " · Late" : i.at_risk ? " · At risk" : ""}
               {!incoming && person && <> · <Link href={"/chat/" + key(them.entity!) + "?ask=" + key(i.id)}>Rehearse a reply</Link></>}
             </span>
@@ -287,9 +294,20 @@ export function Items({ items, subjects, incoming = false, waiting = [] }: {
         </li>
       ))}
     </ul>
+    {items.length > OPEN && (
+      <button type="button" className="btn btn-s show-all" aria-expanded={all} onClick={() => showAll(!all)}>
+        {all ? "Show fewer" : "Show all " + items.length}
+      </button>
+    )}
+    </>
   );
 }
-function Review({ review: r }: { review: NonNullable<Check["review"]> }) {
+/** Whether a weekly review has anything in it. An empty one asks nothing of you. */
+const reviewed = (c: Check) => !c.review || !!c.review.changes || c.review.forecast.length + c.review.happened.length > 0;
+
+export function Review({ review: r }: { review: NonNullable<Check["review"]> }) {
+  if (!r.changes && !r.forecast.length && !r.happened.length)
+    return <p className="src">No forecast was made or settled this week, and no change is proposed.</p>;
   return (
     <>
       {(
@@ -612,13 +630,14 @@ export function LiveToday() {
             </Section>
           </div>
           <aside className="stack">
-            <Section id="today.checkins" title="Check-ins" note={checkInNote(board.check_ins.length)}>
+            <Section id="today.checkins" title="Check-ins" note={checkInNote(board.check_ins.filter(reviewed).length)}>
               {board.check_ins.map((c) => (
                 <div key={c.id} className="ask">
                   <h3 className="ai-h">
                     {date(c.fires_at)} · {pretty(c.kind)}
                   </h3>
-                  <p>{c.meeting ? before(c.meeting) : c.text}</p>
+                  {/* A review's own headings say what it holds. */}
+                  {!c.review && <p>{c.meeting ? before(c.meeting) : c.text}</p>}
                   {c.compared.map((f, i) => (
                     <p key={i}>
                       {f.text} · forecast {f.said} · {f.happened ?? "No result yet"}

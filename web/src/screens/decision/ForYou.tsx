@@ -66,7 +66,9 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
           : changed
             ? "Recheck the latest evidence for " + name + " before acting."
             : next.canRehearse
-              ? "Check what " + name + " asked for before following up."
+              ? owed.some((i) => i.to.entity === next.subject)
+                ? "Check what " + name + " asked for before following up."
+                : "Check your latest exchange with " + name + " before following up."
               : "Check the key assumption for " + name + ".",
       why: changed ? changed.reason + " · " + date(changed.at) : next.text,
       link: "Open card",

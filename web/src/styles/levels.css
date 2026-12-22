@@ -1,6 +1,7 @@
 /* The first two levels of the map (issue 164). MapLevels.tsx sets the place of each group
    and entity, and the size of both. */
 .ml-crumbs ol { display: flex; flex-wrap: wrap; margin: 0 0 12px; padding: 0; list-style: none; font: 500 var(--t-md)/1.4 var(--f-body); }
+.km-links + .ml-crumbs { margin-top: 16px; }
 .ml-crumbs li { min-width: 0; overflow-wrap: anywhere; }
 .ml-crumbs i { font-style: normal; color: var(--ink-2); white-space: pre; }
 .ml-board { border: 1px solid var(--rule); border-radius: 9px; overflow: hidden; }

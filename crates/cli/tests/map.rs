@@ -715,6 +715,9 @@ fn quiet_lists_what_has_nothing_open_and_no_record_in_the_days_asked() {
         json!({"kind":"supplier","days":10}),
     );
     assert_eq!(a["matched"], 4, "kestrel's last record is 16 days old");
+    // The days are part of the question, so they are not listed again as a filter.
+    let asked = a["asked"].as_str().unwrap();
+    assert_eq!(asked.matches("10").count(), 1, "{asked}");
     let a = w.ask(
         &["quiet", "--kind", "supplier", "--days", "200"],
         json!({"kind":"supplier","days":200}),

@@ -73,7 +73,10 @@ test("World lists what is untouched for 180 days and forgets one only on the sec
     await ask.getByRole("button", { name: "Forget Ana Reyes for good" }).click();
     await expect(answer.getByRole("status")).toContainText("Erased 1 record");
     await expect(answer).toContainText("0 matched");
+    await expect(answer).not.toContainText("days 180");
     await expect(answer.getByRole("button", { name: /^Forget / })).toHaveCount(0);
+    // Nothing matched, so the map opens on no one.
+    await expect(map.locator(".km-open")).toHaveCount(0);
     // Ben, quiet for 100 days, stays.
     expect([matched(180), matched(60)]).toEqual([0, 1]);
     expect(errors).toEqual([]);

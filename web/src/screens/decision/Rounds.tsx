@@ -83,7 +83,7 @@ export function Rounds({
                   {m.responses.map((x) => {
                     const best = Math.max(x.wait, ...x.next.map((n) => n.reached));
                     const lead = x.next.length > 0 && [x.wait, ...x.next.map((n) => n.reached)].filter((s) => s === best).length === 1;
-                    const tag = (share: number) => lead && share === best && <span className="tag">Most runs reach the goal</span>;
+                    const tag = (share: number) => lead && share === best && <span className="tag">Highest here</span>;
                     return (
                       <li key={x.step ?? "nothing"} data-response={x.step ?? "nothing"}>
                         {x.step ? pathSummary(x.step, names) : "Nothing back yet"} · {of(x.share, m.runs)}

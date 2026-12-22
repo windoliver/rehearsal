@@ -539,6 +539,9 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(graph.getByRole("region",{name:"Selected context"})).toContainText(/send them the message now/i);
     await expect(graph.getByRole("link",{name:"Open Ledger"})).toHaveAttribute("href","/ledger");
     await capture("tour-graph", '[data-panel="world.graph"]');
+    // The links under Maya's map are hers. The whole map lists the rest.
+    await expect(graph.locator(".relation-list")).not.toContainText("Packing time");
+    await graph.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Map", exact: true }).click();
     await graph.getByRole("link", { name: "Packing time" }).first().click();
     await expect(page.locator("main")).toContainText("Minutes per crate · 8 to 32, best 20");
     expect(seen.failed).toEqual([]);

@@ -18,6 +18,8 @@ export interface Identifier {
 export interface IdentifierSuggestion extends Identifier {
   id: Text;
   count: number;
+  /** What a thread is about: the subject of its newest record. */
+  about?: Text;
 }
 
 export interface Kind {

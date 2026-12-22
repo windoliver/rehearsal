@@ -15,14 +15,17 @@ import "../styles/insights.css";
 type Card = EntityView & { overview: Overview };
 type Focus = "understand" | "plan" | "check";
 
+/** "Please go ahead." approves what you asked. It asks for nothing. */
+const APPROVAL = /^please (?:go ahead|proceed|carry on|continue|do(?: so)?)(?: as planned| with (?:it|this|that))?[.!]*$/i;
+
 // Only quote the source. A single request can prompt a question, never a trait,
 // a new belief, or a prediction. A calendar entry has no speaker.
-function personSummary(v: Card, goal: Focus) {
+export function personSummary(v: Card, goal: Focus) {
   const a = v.overview;
   const entry = a.recent.find((e) => ["Received", "Transcript"].includes(e.direction) && e.body);
   const request = entry?.body
     .split(/(?<=[.!?])\s+/u)
-    .find((s) => /^(please |could you |can you |would you |i prefer |por favor |prefiro )/i.test(s) && !s.endsWith("…"));
+    .find((s) => /^(please |could you |can you |would you |i prefer |por favor |prefiro )/i.test(s) && !s.endsWith("…") && !APPROVAL.test(s));
   const fact = entry ? request || entry.body : "";
   const source = entry
     ? [entry.source, entry.direction === "Transcript" ? "Imported transcript" : "Received", date(entry.at)].join(" · ")
@@ -58,7 +61,7 @@ function personSummary(v: Card, goal: Focus) {
   };
 }
 
-function contextSummary(v: Card, goal: Focus) {
+export function contextSummary(v: Card, goal: Focus) {
   const input = v.modelled.find((m) => !m.method && m.part !== "Behaviour");
   const link = v.overview.links.find((l) => l.known === "confirmed");
   const range = input?.range;
@@ -81,7 +84,8 @@ function contextSummary(v: Card, goal: Focus) {
       ? "A dated completion record and any changes to dependencies."
       : "Which event or measurement would confirm the proposed effect?";
   const record = v.overview.update;
-  const recent = v.overview.recent[0];
+  // A decision you described names this card and says nothing about it.
+  const recent = v.overview.recent.find((e) => e.title !== "Described");
   return {
     fact: record?.detail || recent?.body || recent?.title || "No recent source excerpt on this card.",
     source: record

@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use advisor::situations::DESCRIBED_EVENT;
 use anyhow::{Context, Result};
 use intake::Intake;
 use intake::packs::map::Tuning;
@@ -149,7 +150,7 @@ pub(super) fn sentence(s: &str) -> String {
 }
 
 /// The subject of a record that has one.
-pub(super) fn subject(e: &Event) -> String {
+pub(crate) fn subject(e: &Event) -> String {
     let field = if e.kind.as_str() == MESSAGE {
         "subject"
     } else {
@@ -366,7 +367,13 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
         Part::Named if is_record_type(&e.kind) => "Transaction",
         Part::Named => "Event",
     };
-    let own = [text(e, "body_text")];
+    // A decision you described holds your words in a field of their own.
+    let words = if kind == DESCRIBED_EVENT {
+        "words"
+    } else {
+        "body_text"
+    };
+    let own = [text(e, words)];
     let lines: &[&str] = match part {
         Part::Spoke(turns) => turns,
         _ => &own,

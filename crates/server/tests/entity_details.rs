@@ -669,6 +669,8 @@ fn project_record_ids_are_explicit_scoped_unique_and_revocable() {
     assert_eq!(survey["count"], 2);
     assert_eq!(survey["source"], "mail");
     assert_eq!(survey["account_id"], SAM);
+    // A thread's own value is often a message id. Its subject says which one it is.
+    assert_eq!(survey["about"], "Cedar river survey", "{survey}");
     let preview = import(bind("cedar", false), false);
     assert_eq!(preview["identifiers"][0]["value"], "survey");
     assert_eq!(card()["node"]["totals"]["records"], 0);
@@ -724,5 +726,17 @@ fn project_record_ids_are_explicit_scoped_unique_and_revocable() {
         json!({"source":"mail","account_id":SAM,"records":[post]}),
     );
     assert_eq!(card()["node"]["totals"]["records"], 1);
+
+    // A decision you described in this project shows your words, not a bare "Described".
+    let words = "Should I ask Maya for the survey?";
+    ask(
+        &file,
+        "POST",
+        "/recommend",
+        json!({"text": words, "about": "maya", "project": "cedar", "wait_ms": 0}),
+    );
+    let described = &card()["recent"][0];
+    assert_eq!(described["title"], "Described", "{described}");
+    assert_eq!(described["body"], words, "{described}");
     running.stop();
 }

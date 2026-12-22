@@ -68,9 +68,11 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
   const [drawn, setDrawn] = useState<Drawn[]>([]);
   const words = query.trim().toLowerCase();
   const topics = useTopics(browsing ? words : "");
-  // An answer is about entities, so it opens on the first one it lists.
-  const depth = mine ? "you" : requested !== null || answer ? "entity" : params.has("group") ? "group" : "map";
+  // An answer is about entities, so it opens on the first one it lists. One that found
+  // nothing opens on no one, and leaves the map as it was.
   const first = answer?.status === "ready" ? listed(answer.data)[0]?.id : undefined;
+  const nothing = answer?.status === "ready" && !first && !answer.data.entity && !answer.data.matched;
+  const depth = mine ? "you" : requested !== null || (answer && !nothing) ? "entity" : params.has("group") ? "group" : "map";
   const start = requested ?? first ?? graph.start;
   const focus = depth === "entity" ? graph.nodes.find((n) => n.id === start) : undefined;
   const group = graph.groups.find((g) => g.id === (focus ? focus.group : depth === "group" ? params.get("group") : undefined));
@@ -277,7 +279,8 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
         <p role={answer.status === "failed" ? "alert" : "status"}>{answer.status === "failed" ? answer.error : "Reading the map…"}</p>
       )}
       {!asks && answer?.status === "ready" && <Answer a={answer.data} byId={visible} />}
-      {!answer && !mine && !guides && <Stated key={depth + group?.id} links={stated.filter((l) => l.drawn)} byId={visible} most={graph.caps.results} />}
+      {!answer && !mine && !guides && <Stated key={depth + group?.id + focus?.id} byId={visible} most={graph.caps.results}
+        links={stated.filter((l) => l.drawn && (!focus || l.from === focus.id || l.to === focus.id))} />}
       {keepQuiet && !guides && depth === "entity" && quiet.length > 0 && (
         <div className="km-links km-quiet-list" role="group" aria-label="Quiet ones">
           {quiet.map((n) => (

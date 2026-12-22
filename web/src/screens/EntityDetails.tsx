@@ -44,7 +44,8 @@ export function Statements({ rows }: { rows: Statement[] }) {
         <b>{partName(s.then)}</b>
       </p>
       <small>
-        <GroundingBadge grounding={s.grounding} /> <Rich value={s.basis} /> · {s.at ? day(s.at) : "no date"}
+        <GroundingBadge grounding={s.grounding} /> <Rich value={s.basis} />
+        {s.at && " · " + day(s.at)}
       </small>
     </div>
   ));

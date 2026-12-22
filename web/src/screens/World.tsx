@@ -1,4 +1,4 @@
-import { SuggestIdentifier } from "./RecordIdentifiers";
+import { SuggestIdentifiers } from "./RecordIdentifiers";
 import { KnowledgeMap } from "./KnowledgeMap";
 import { FEW } from "./MapLevels";
 import { shortLabel } from "./Connections";
@@ -132,7 +132,7 @@ export function World({ which }: { which: string }) {
   const reviewing = intake.status === "ready" && intake.data.pending?.some((d) => d.input.mode === "person");
   const start = entry?.mode === "person" && reviewing ? undefined : entry;
   const interview = (
-    <Panel id="world.intake" title={guided ? "Add a person" : "Add something"} note="Drafts stay out of forecasts" panel={intake} isEmpty={() => false} empty="">
+    <Panel id="world.intake" title={guided ? "Add a person" : "Add something"} panel={intake} isEmpty={() => false} empty="">
       {(d) => <>
         {start && notice}
         <Interview key={start?.draft?.id ?? start?.id ?? start?.lead ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
@@ -188,10 +188,10 @@ export function World({ which }: { which: string }) {
               <h3 className="ai-h">Held back</h3>
               <Proposals decide={decide} items={d.held} look />
             </>}
-            {d.identifiers?.map((suggestion) => (
-              <SuggestIdentifier key={suggestion.id} suggestion={suggestion} act={act} busy={busy}
-                targets={leading.nodes.filter((n) => d.targets?.[suggestion.field]?.includes(n.id))} />
-            ))}
+            {!!d.identifiers?.length && (
+              <SuggestIdentifiers suggestions={d.identifiers} act={act} busy={busy}
+                targets={(field) => leading.nodes.filter((n) => d.targets?.[field]?.includes(n.id))} />
+            )}
             {d.merges.length > 0 && (
               <>
                 <div className="hr" />

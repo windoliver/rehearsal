@@ -551,7 +551,8 @@ impl<'m> Asked<'m, '_> {
 
     /// An answer with no rows yet.
     fn blank(&self, what: String, one: Option<&str>, other: Option<&str>) -> Answer {
-        let subject = ["words", "entity", "to", "limit"];
+        // What the words of the question already say.
+        let subject = ["words", "entity", "to", "limit", "days"];
         let filters = self.ask.set().into_iter();
         let filters = filters.filter(|(name, _)| !subject.contains(&name.as_str()));
         let asked = filters.fold(what, |said, (name, value)| {

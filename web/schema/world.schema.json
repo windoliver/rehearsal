@@ -1234,6 +1234,10 @@
         },
         "count": {
           "type": "number"
+        },
+        "about": {
+          "$ref": "#/definitions/Text",
+          "description": "What a thread is about: the subject of its newest record."
         }
       },
       "required": [

@@ -155,6 +155,12 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await page.reload();
     await expect(graph.locator(".relation-list")).toContainText("up strong");
     await expect(graph.locator(".relation-list").getByRole("link")).toHaveCount(2);
+    // Under Mill Road, which has no link, nothing is listed. Its map listed every link in World.
+    const all = page.url();
+    await page.goto(new URL("/world?focus=mill-road", all).href);
+    await expect(graph.getByRole("region", { name: "Selected context" })).toContainText("Mill Road");
+    await expect(graph.locator(".relation-list")).toHaveCount(0);
+    await page.goto(all);
     // The linked pair is there together on the map.
     const target = entity("Packing time");
     for (const end of [target, entity("Cedar Mill")]) await expect(end).toBeInViewport({ ratio: 1 });

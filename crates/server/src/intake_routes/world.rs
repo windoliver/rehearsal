@@ -192,7 +192,20 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
         picks.push(item);
     }
     let targets = i.identifier_targets()?;
-    let identifiers = i.identifier_suggestions(&records, &targets)?;
+    // A thread's own value is often a message id, so it goes by its newest subject.
+    let identifiers: Vec<_> = i
+        .identifier_suggestions(&records, &targets)?
+        .iter()
+        .map(|s| {
+            let mut item = json!(s);
+            let newest = s.records.iter().max_by_key(|e| (e.at, &e.id));
+            let about = newest.map_or_else(String::new, |e| crate::map::detail::subject(e));
+            if s.key.field == "thread_id" && !about.is_empty() && about != s.key.value {
+                item["about"] = json!(about);
+            }
+            item
+        })
+        .collect();
     let things = offered.things.iter().filter(|t| !flagged(&t.id()));
     let things: Vec<_> = things.map(|t| {
         json!({"id":t.id(),"name":t.name,"kind":super::kind_name(t.kind.as_str()),"summary":t.summary,
