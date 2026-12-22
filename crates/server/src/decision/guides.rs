@@ -16,7 +16,8 @@ struct Counts {
     accepted: usize,
     notes: usize,
     rejected: usize,
-    /// Accepted, then taken out of use because it harmed more than it helped.
+    /// Accepted, then taken out of use: it harmed more than it helped, or you retired it
+    /// over a point it disagrees with.
     retired: usize,
     /// Accepted, and ticked as used in a decision.
     used: usize,
@@ -89,14 +90,17 @@ pub(super) fn guides<'a>(points: &'a [Statement], used: &Used) -> Vec<Guide<'a>>
     guides
 }
 
-/// What a point in use is tied to: what you chose for a claim, and the template you linked
-/// any other point to. An earlier claim with no tie still applies to every decision.
+/// What a point in use is tied to: where you chose that it applies, or the template you
+/// linked it to. An earlier claim with no tie still applies to every decision.
 pub(super) fn target(point: &Statement) -> Option<Value> {
     if point.state != State::InUse {
         return None;
     }
+    if let Some(tie) = &point.tie {
+        return Some(json!(tie));
+    }
     match point.compiled.as_ref()? {
-        Compiled::Claim(_) => point.tie.as_ref().map(|tie| json!(tie)),
+        Compiled::Claim(_) => None,
         Compiled::Move(c) => Some(json!({"type":"choice","id":c.choice})),
         Compiled::Cue(t) => Some(json!({"type":"trigger","id":t.trigger})),
         Compiled::Measure(q) => Some(json!({"type":"question","id":q.question})),

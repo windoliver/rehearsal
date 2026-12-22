@@ -393,6 +393,7 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
             "allow_source",
             "answer_checkin",
             "chat_turn",
+            "check_guidance",
             "confirm_draft",
             "confirm_item",
             "dismiss",
@@ -492,6 +493,69 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
     assert_eq!(
         (item["way"].as_str(), item["state"].as_str()),
         (Some("mcp"), Some("unclassified"))
+    );
+    running.stop();
+}
+
+/// Issue 337, sentence 11: the panel reads the points that apply to a person or a decision,
+/// each with its section and passage, and never one that does not apply.
+#[test]
+fn check_guidance_gives_the_points_that_apply_with_their_passages() {
+    let root = served("mcp-guidance", HOSTED);
+    let clock = Arc::new(ManualClock::new(t0().plus(days(1))));
+    let now = schedule::Clock::now(&*clock);
+    let options = Options::new(&root, "test")
+        .clock(clock)
+        .routes(cli::modules::routes());
+    let Bind::Bound(bound) = server::bind(options).unwrap() else {
+        panic!()
+    };
+    let running = bound.publish().unwrap();
+    let db = Db::open(&root).unwrap();
+    let library = intake::methods::Library::new(&db, now);
+    let packs = server::wire::packs(&root).unwrap();
+    let mut catalog = intake::methods::Catalog::installed(&db, packs).unwrap();
+    for (person, text) in [
+        (
+            "maya",
+            "# Asking\n## Dates\nClaim: A named date brings a faster answer.",
+        ),
+        (
+            "tomas",
+            "# Asking\n## Length\nClaim: A short note brings a faster answer.",
+        ),
+    ] {
+        let drafts = library
+            .draft(intake::methods::Source {
+                origin: intake::methods::Origin::Given,
+                name: format!("Guide for {person}"),
+                text: text.into(),
+            })
+            .unwrap();
+        catalog.people.insert(person.into(), person.into());
+        let tie: intake::methods::ClaimTie =
+            serde_json::from_value(json!({"type":"person","id":person})).unwrap();
+        library
+            .accept_all(&[drafts[0].id.clone()], &catalog, Some(&tie))
+            .unwrap();
+    }
+    let told = both(call(&root, "check_guidance", json!({"person":"maya"})));
+    let points = told["points"].as_array().unwrap();
+    assert_eq!(points.len(), 1, "{told}");
+    assert_eq!(
+        (&points[0]["chapter"], &points[0]["section"]),
+        (&json!("Asking"), &json!("Dates"))
+    );
+    assert!(
+        points[0]["passage"]
+            .as_str()
+            .unwrap()
+            .contains("A named date")
+    );
+    assert_eq!(call(&root, "check_guidance", json!({}))["isError"], true);
+    assert_eq!(
+        call(&root, "check_guidance", json!({"person":"nobody"}))["isError"],
+        true
     );
     running.stop();
 }

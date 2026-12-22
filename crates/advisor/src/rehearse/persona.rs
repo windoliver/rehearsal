@@ -44,9 +44,14 @@ pub fn prompt() -> Prompt {
     }
 }
 
-/// Register rehearsal's prompts and pin them: the persona reply and the first draft.
+/// Register rehearsal's prompts and pin them: the persona reply and the first draft, with
+/// and without guidance to follow.
 pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
-    for p in [prompt(), super::first::prompt()] {
+    for p in [
+        prompt(),
+        super::first::prompt(),
+        super::first::guided_prompt(),
+    ] {
         let (name, version) = (p.name.clone(), p.version);
         registry.add(p)?;
         registry.pin(&name, version)?;

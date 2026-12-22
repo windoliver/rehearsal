@@ -25,6 +25,10 @@ pub fn add_file(ctx: &Context, path: &Path, as_json: bool) -> ExitCode {
     let Some(item) = hand_in(ctx, json!({ "path": path }), as_json) else {
         return ExitCode::FAILURE;
     };
+    if item["state"] == "proposed" && item["route"] == "method" {
+        eprintln!("Confirm it there, and its points are drafted in Methods for your review.");
+        return ExitCode::from(2);
+    }
     if matches!(item["state"].as_str(), Some("proposed" | "unclassified")) {
         eprintln!(
             "Or name its importer: rehearsal add {} --as <importer>. \

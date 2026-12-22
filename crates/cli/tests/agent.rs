@@ -1,12 +1,15 @@
 //! The page's Claude panel, at the agent's door: the session the page runs answers Claude
 //! Code's permission prompts with `approve` on `rehearsal mcp`, which waits for the
-//! person's answer on the page. Another chat is never offered the tool.
+//! person's answer on the page. Another chat is never offered the tool. The last test runs
+//! the whole way: the stand-in for `claude` asks through the real `rehearsal mcp`, with no
+//! model call.
 
 use serde_json::{Value, json};
 use server::{Bind, Options};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 struct Door {
@@ -221,5 +224,117 @@ fn the_page_answers_claude_codes_permission_prompt_and_no_other_chat_gets_the_to
         verdict(&door.read()),
         json!({"behavior": "allow", "updatedInput": {"questions": questions, "answers": answers}})
     );
+    drop(running);
+}
+
+/// The stand-in's own record of a tool use: its name, and whether it was allowed.
+fn verdicts(root: &Path) -> Vec<Value> {
+    std::fs::read_to_string(root.join("agent/fake-claude.verdicts"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn an_import_asks_for_the_reads_once_and_not_for_rehearsals_own() {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/tests/fixtures/fake-claude");
+    // Only this test starts a session, and it does so after this.
+    unsafe {
+        std::env::set_var("REHEARSAL_CLAUDE", fake);
+        std::env::set_var("REHEARSAL_BIN", env!("CARGO_BIN_EXE_rehearsal"));
+    }
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    drop(store::Db::create(root).unwrap());
+    let dir = root.join("agent");
+    std::fs::create_dir_all(&dir).unwrap();
+    let gmail = json!([{"name": "claude.ai Gmail", "status": "connected", "type": "claudeai-proxy",
+        "scope": "claudeai", "tools": [{"name": "get_message", "annotations": {"readOnly": true}}]}]);
+    std::fs::write(dir.join("fake-claude.sources"), gmail.to_string()).unwrap();
+    let start = kernel::nouns::Time::parse("2026-12-21T09:00:00Z").unwrap();
+    let clock = Arc::new(schedule::ManualClock::new(start));
+    let Bind::Bound(bound) = server::bind(
+        Options::new(root, "test")
+            .clock(clock.clone())
+            .routes(cli::modules::routes()),
+    )
+    .unwrap() else {
+        panic!("the folder lock is held")
+    };
+    let running = bound.publish().unwrap();
+    let page = Page {
+        http: reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap(),
+        base: format!("http://127.0.0.1:{}", running.info().port),
+        token: running.info().token.clone(),
+    };
+    let say = |tools: Value| {
+        let reply = page
+            .http
+            .post(format!("{}/agent/say", page.base))
+            .bearer_auth(&page.token)
+            .json(&json!({"text": format!("use these tools: {tools}"), "page": "/today"}))
+            .send()
+            .unwrap();
+        assert!(reply.status().is_success(), "{reply:?}");
+    };
+    // Every verdict the stand-in got, once its reply is over.
+    let over = |count: usize| -> Vec<(String, String)> {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (view, got) = (page.view(), verdicts(root));
+            if view["state"] == "idle" && got.len() == count {
+                let text = |v: &Value| v.as_str().unwrap().to_owned();
+                let pair = |v: &Value| (text(&v["name"]), text(&v["behavior"]));
+                return got.iter().map(pair).collect();
+            }
+            assert!(Instant::now() < until, "{count} verdicts: {got:?} {view}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    const READ: &str = "mcp__claude_ai_Gmail__get_message";
+    const SCOPE: &str = "mcp__rehearsal__get_scope";
+    const HAND_IN: &str = "mcp__rehearsal__ingest_records";
+    let read = |id: &str| json!({"name": READ, "input": {"messageId": id}});
+
+    // Three messages: Rehearsal's own read asks nothing, one yes covers the reads, and the
+    // hand-in asks for itself.
+    let hand_in = json!({"source": "claude-ai-gmail", "records": []});
+    say(
+        json!([{"name": SCOPE, "input": {}}, read("m1"), read("m2"), read("m3"),
+        {"name": HAND_IN, "input": hand_in}]),
+    );
+    let card = page.card(r#"{"messageId":"m1"}"#);
+    assert_eq!(verdicts(root).len(), 1, "get_scope asked nothing");
+    assert_eq!(card["until_reply_ends"]["source"], "Gmail", "{card}");
+    page.answer_with(
+        &card["id"],
+        json!({"allow": true, "until_reply_ends": true}),
+    );
+    let card = page.card(&hand_in.to_string());
+    assert_eq!(card["tool"], "rehearsal · ingest_records");
+    page.answer(&card["id"], false);
+    let expected = [SCOPE, READ, READ, READ, HAND_IN].map(|name| {
+        let said = if name == HAND_IN { "deny" } else { "allow" };
+        (name.to_owned(), said.to_owned())
+    });
+    assert_eq!(over(5), expected);
+    // Rehearsal's own read ran, and shows as any tool use does.
+    let view = page.view();
+    let scope = &view["items"][1];
+    assert_eq!(scope["text"], "rehearsal · get_scope", "{view}");
+    assert_eq!(scope["state"], "done", "{view}");
+
+    // The next reply asks again. Left alone for ten minutes, the card is a no, and Claude
+    // hears that nobody answered, not that you declined.
+    say(json!([read("m4")]));
+    page.card(r#"{"messageId":"m4"}"#);
+    clock.advance(kernel::nouns::Span(600));
+    assert_eq!(over(6)[5], (READ.to_owned(), "deny".to_owned()));
+    let why = verdicts(root)[5]["message"].clone();
+    assert!(why.as_str().unwrap().contains("ten minutes"), "{why}");
     drop(running);
 }

@@ -238,6 +238,48 @@ fn asks(text: &str) -> bool {
     ASKS.iter().any(|a| !find_all(&lower, a).is_empty())
 }
 
+/// What the words of a draft show, for a point of a guide to be checked against (issue
+/// #337). Read from the draft alone, as the notes are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub words: usize,
+    /// Whether it is longer than [`LONG`].
+    pub long: bool,
+    /// The sentences that ask for something.
+    pub asks: usize,
+    /// Whether the first sentence after a greeting asks. None when it has one sentence, or
+    /// asks nothing.
+    pub opens_with_ask: Option<bool>,
+    pub names_a_time: bool,
+}
+
+/// Words a greeting starts with.
+const GREETINGS: &[&str] = &["hi", "hello", "hey", "dear", "morning", "good"];
+
+pub fn reading(draft: &str) -> Reading {
+    let mut said = sentences(draft);
+    let greets = said.first().is_some_and(|first| {
+        let words = tokens(first);
+        words.len() <= 4
+            && words
+                .first()
+                .is_some_and(|w| GREETINGS.contains(&w.2.as_str()))
+    });
+    if greets {
+        said.remove(0);
+    }
+    let asking: Vec<bool> = said.iter().map(|s| asks(s)).collect();
+    let count = asking.iter().filter(|a| **a).count();
+    let words = draft.split_whitespace().count();
+    Reading {
+        words,
+        long: words > LONG,
+        asks: count,
+        opens_with_ask: (asking.len() > 1 && count > 0).then(|| asking[0]),
+        names_a_time: names_a_time(draft),
+    }
+}
+
 /// Notes on the words of a draft, read from the draft alone.
 pub fn notes(draft: &str) -> Vec<Note> {
     let mut out = Vec::new();
@@ -501,6 +543,24 @@ mod tests {
             "{n:?}"
         );
         assert!(notes("Can you review the plan? The cutover slipped.").is_empty());
+    }
+
+    // Issue 337. What a point of a guide is checked against.
+    #[test]
+    fn a_reading_counts_the_asks_and_says_which_comes_first() {
+        let r = reading(
+            "Hi Ann,\nCan you review the plan? The cutover slipped. Please send the figures too.",
+        );
+        assert_eq!((r.asks, r.opens_with_ask), (2, Some(true)), "{r:?}");
+        assert!(!r.names_a_time && !r.long, "{r:?}");
+        let r = reading("The cutover slipped. Can you review the plan by Friday?");
+        assert_eq!((r.asks, r.opens_with_ask), (1, Some(false)), "{r:?}");
+        assert!(r.names_a_time);
+        assert_eq!(reading("Can you review it?").opens_with_ask, None);
+        assert_eq!(
+            reading("The cutover slipped. It was storage.").opens_with_ask,
+            None
+        );
     }
 
     #[test]

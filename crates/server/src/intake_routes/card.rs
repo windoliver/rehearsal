@@ -210,6 +210,15 @@ pub(super) fn view(
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
         }
     }
+    // The next step looks up the guidance you accepted, and what disagrees (issue 337).
+    let world = i.world();
+    if advisor::rehearse::is_person(&world, &p.entity.id) {
+        let about = crate::decision::guidance::About::Person(&p.entity.id);
+        let found = crate::decision::guidance::look(s, &world, about)?;
+        if let Some(found) = crate::decision::guidance::shown(&found) {
+            overview["guidance"] = found;
+        }
+    }
     let statements = statements(&card, &stated_on(s, p)?, i, p);
     let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;
     overview["attached"] = json!(attached);
