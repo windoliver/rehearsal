@@ -8,7 +8,8 @@
 //! - A message from a person you model to you that asks you for something is
 //!   `people/asked_you`, and an item you owe them in commitments, listed at once. In a
 //!   group, an ask counts only when it, or the message's first line, names or mentions
-//!   you; an ask to everyone does not.
+//!   you; an ask to everyone does not. A message that greets a group, "Dear Residents",
+//!   is read as one to a group, whoever it shows as its recipients (issue #330).
 //! - Your first message in the conversation after their ask is `people/answered`.
 //! - A message you send in a team's channel, or to its list address, is
 //!   `people/team_asked` (issue #197), and not `people/message` to a member it mentions.
@@ -236,7 +237,7 @@ fn event_id(kind: &str, record: &EventId, entities: &[EntityId]) -> EventId {
 fn by_machine(e: &Event, automated: &Automated) -> bool {
     if !matches!(
         text(e, "automated_by"),
-        Some("List-Id" | "Precedence: list")
+        Some("List-Id" | "Precedence: list" | "List-Unsubscribe")
     ) {
         return automated.is(e);
     }
@@ -473,13 +474,13 @@ impl Advisor<'_> {
             let record = Record::of(0, e.clone());
             let sender = text(e, "sender_id").map(handle).unwrap_or_default();
             let group = in_group(e, &sender, &you);
-            let of_you = |a: &Ask| !group || rule::names_you(&a.sentence, &record.text, &you.names);
+            let of_you = |a: &Ask| rule::put_to_you(&a.sentence, &record.text, group, &you.names);
             let mut found = None;
             let mut how = By::Rule;
             let mut tries = before.map_or(0, |r| r.tries);
             if before.is_none() {
                 read.by_rule += 1;
-                found = by_rule(&record.text).filter(|a| of_you(a));
+                found = by_rule(&record.text).find(of_you);
             }
             if read.by_model + read.failed >= MODEL_READS {
                 model = None;

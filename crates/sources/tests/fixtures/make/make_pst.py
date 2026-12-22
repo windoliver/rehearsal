@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the Outlook data file fixture and its broken twin. Standard library only.
+"""Write the Outlook data file fixtures and a broken twin. Standard library only.
 
     python3 crates/sources/tests/fixtures/make/make_pst.py
 
@@ -10,6 +10,9 @@ leaf page each for the node and block B-trees, and one allocation map page. It h
       Top of Outlook data file
         Inbox        m1 of mail/plain.mbox, and a contact
         Sent Items   Sam's reply, as in mail/takeout.mbox
+
+and a second file, mail/offers.pst, whose Inbox holds two offers from a shop and a mail
+from Ada, each with the internet headers Outlook keeps beside a message.
 
 Everything in it is invented. The output is the same bytes on every run.
 """
@@ -371,6 +374,46 @@ def archive():
     return pst.bytes()
 
 
+def offers():
+    """Mail that came over the internet, with its headers as Outlook keeps them."""
+    pst = Pst()
+    top = nid(NID_TYPE_NORMAL_FOLDER, 0x401)
+    inbox = nid(NID_TYPE_NORMAL_FOLDER, 0x402)
+    items = [nid(NID_TYPE_NORMAL_MESSAGE, 0x10001 + i) for i in range(3)]
+    pst.node(NID_MESSAGE_STORE, property_context([
+        (0x0FF9, PT_BINARY, RECORD_KEY),
+        (0x3001, PT_UNICODE, "Outlook data file"),
+        (0x35E0, PT_BINARY, entry_id(top)),
+    ]))
+    folder(pst, NID_ROOT_FOLDER, NID_ROOT_FOLDER, None, 0, children=[top])
+    folder(pst, top, NID_ROOT_FOLDER, "Top of Outlook data file", 0, children=[inbox])
+    folder(pst, inbox, top, "Inbox", 3, contents=items)
+    shop = "offers@lantern-shop.test"
+    leave = "List-Unsubscribe:\r\n <https://lantern-shop.test/leave?u=1>\r\n"
+    mail = [
+        # An older Outlook puts a line of its own above the headers.
+        (shop, "Two lanterns for one", "Two lanterns for one.",
+         "Microsoft Mail Internet Headers Version 2.0\r\n" + leave),
+        (shop, "Last day", "Last day for lanterns.",
+         leave + "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"),
+        ("ada@example.org", "Lanterns", "Shall we buy the lanterns?", ""),
+    ]
+    for n, (node, (sender, subject, body, more)) in enumerate(zip(items, mail)):
+        message(pst, node, inbox, [
+            (0x001A, PT_UNICODE, "IPM.Note"),
+            (0x0037, PT_UNICODE, subject),
+            (0x0039, PT_SYSTIME, f"2026-12-08T10:0{n}:00Z"),
+            (0x007D, PT_UNICODE, more + f"From: {sender}\r\nTo: sam@example.com\r\n"
+                                        f"Subject: {subject}\r\n\r\n"),  # PidTagTransportMessageHeaders
+            (0x0E07, PT_LONG, 0x01),
+            (0x0C1F, PT_UNICODE, sender),
+            (0x5D01, PT_UNICODE, sender),
+            (0x1035, PT_UNICODE, f"<o{n}@example.org>"),
+            (0x1000, PT_UNICODE, body + "\r\n"),
+        ], [recipient(TO, "Sam Ferro", "SMTP", "sam@example.com", "sam@example.com")])
+    return pst.bytes()
+
+
 def write(rel, data):
     path = os.path.join(FIXTURES, rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -380,4 +423,5 @@ def write(rel, data):
 
 pst = archive()
 write("mail/archive.pst", pst)
+write("mail/offers.pst", offers())
 write("broken/archive-truncated.pst", pst[: len(pst) // 2])

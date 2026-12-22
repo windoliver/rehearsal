@@ -943,6 +943,10 @@ impl Ingest<'_> {
         if !place_based(&s.line.native_id)
             && let Some(latest) = latest(&s.line)?
         {
+            // One you had erased would come back with its new words.
+            if latest.erased {
+                return self.already(latest.id, s, known);
+            }
             return Ok(Class::Version(latest, None));
         }
         Ok(Class::Added)
