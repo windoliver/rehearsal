@@ -540,6 +540,9 @@
             "choice"
           ],
           "additionalProperties": false
+        },
+        "guidance": {
+          "description": "The guidance you accepted that applies to this person, and what disagrees (issue 337)."
         }
       },
       "required": [

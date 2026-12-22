@@ -930,7 +930,10 @@ fn claims_follow_the_reviewed_tie_on_compare_and_take() {
     assert_eq!(guidance[0]["choices"].as_array().unwrap().len(), 3);
     assert!(compare(&budget.id).is_empty());
     assert!(compare(&maya.id).is_empty());
-    assert_eq!(accept(&rows[2].id, tied), 400);
+    // A point of any kind says where it applies (issue 337), so this move applies too.
+    assert_eq!(accept(&rows[2].id, tied), 200);
+    assert_eq!(compare(&ask).len(), 2);
+    assert_eq!(retie(&rows[2].id, Value::Null), 200);
     assert_eq!(retie(note, json!({"type":"person","id":"everyday"})), 400);
     assert_eq!(retie(note, json!({"type":"trigger","id":"made/up"})), 400);
     assert_eq!(
