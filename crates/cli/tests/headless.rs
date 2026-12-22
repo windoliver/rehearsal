@@ -24,6 +24,8 @@ fn a_press_runs_only_the_allowed_source_once() {
     let fake = root.0.join("claude");
     fs::write(&fake,r#"#!/bin/sh
 set -eu
+# Asked who is signed in, it does not say.
+if [ "$1" = auth ]; then exit 0; fi
 printf '%s\n' "$REHEARSAL_HANDOFF_SOURCE" >> "$REHEARSAL_HOME/launches"
 "$REPLAY_BINARY" mcp > "$REHEARSAL_HOME/result" <<'END'
 {"jsonrpc":"2.0","id":0,"method":"initialize"}

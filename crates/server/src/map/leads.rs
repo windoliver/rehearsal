@@ -150,7 +150,7 @@ impl<'a> Model<'a> {
     /// Every lead you have not ignored, the most important first.
     pub(super) fn leads(&self, s: &Shared, i: &Intake<'_>) -> Result<Vec<Found<'a>>> {
         let own = self.lead_records(s)?;
-        let proposals = i.current_counts()?;
+        let proposals = i.current_counts()?.drafts;
         let mut out = self.counted(s, i, &own, &proposals)?;
         out.extend(self.recurring_names(s, proposals, &own)?);
         Ok(self.in_order(out))
@@ -217,6 +217,8 @@ impl<'a> Model<'a> {
         } else if let Some(ids) = i.offered(self.records)?.behind(id) {
             let cited = self.records.iter();
             newest(cited.filter(|e| ids.contains(e.id.as_str())).collect())
+        } else if let Some(sender) = self.wrote_once(s, i, id)? {
+            sender.records
         } else {
             // Recount as at confirmation. A stale review ID must not show a different
             // account's records, even when the field and value are identical.
@@ -230,6 +232,14 @@ impl<'a> Model<'a> {
         Page::of(&records, page, |e| {
             recent(i, e, &Part::Named, subject(e)).into_iter().next()
         })
+    }
+
+    /// A sender who wrote once, as World lists it.
+    fn wrote_once(&self, s: &Shared, i: &Intake<'_>, id: &str) -> Result<Option<Found<'a>>> {
+        let mut once = i.current_counts()?.once.senders;
+        once.retain(|d| d.id == id);
+        let found = self.recurring_names(s, once, &self.lead_records(s)?)?;
+        Ok(found.into_iter().next())
     }
 
     /// Only original records count. What a machine sent shows no tie between people, and

@@ -1056,6 +1056,9 @@
             "$ref": "#/definitions/Proposal"
           }
         },
+        "once": {
+          "$ref": "#/definitions/Once"
+        },
         "held": {
           "type": "array",
           "items": {
@@ -1285,6 +1288,27 @@
         "detail"
       ],
       "additionalProperties": false
+    },
+    "Once": {
+      "type": "object",
+      "properties": {
+        "why": {
+          "$ref": "#/definitions/Text",
+          "description": "\"Each sender wrote once\"."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Proposal"
+          }
+        }
+      },
+      "required": [
+        "why",
+        "items"
+      ],
+      "additionalProperties": false,
+      "description": "Senders who wrote once, when that leaves no one to suggest (issue 332)."
     },
     "LeadList": {
       "type": "object",

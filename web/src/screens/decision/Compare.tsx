@@ -1,6 +1,6 @@
 import { StoryButton } from "../../stage/Stage";
 import { comparisonStory } from "../../stage/story";
-import { useCallback, useRef, useState } from "react";
+import { Fragment, useCallback, useRef, useState } from "react";
 import { Link } from "../../app/Link";
 import { date, day } from "../../time";
 import { SourceHint } from "../../parts/SourceHint";
@@ -21,6 +21,7 @@ import {
   sentence,
   said,
   rationale,
+  leadWord,
   simulationNote,
   pathSummary,
   fidelityReason,
@@ -37,6 +38,7 @@ import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
+import { Advice, GUIDE_NOTE, GuideCitation, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
@@ -101,7 +103,10 @@ export type Comparison = Base & {
   unplayed?: { said: string; why: string }[];
   /** What you wrote you want to predict: the question that answers it, or why none can. */
   predict?: { text: string; answered_by?: string; nearest?: string; why?: string } | null;
-  methods: { id: string; name: string; text: string; title: string; choices: string[]; legacy: boolean }[];
+  /** The guidance you accepted that applies, less the side of a conflict not followed. */
+  methods: Point[];
+  /** Where two points, or a point and what is known about a person, disagree (issue 337). */
+  conflicts?: Conflict[];
   progress?: {
     state: string;
     partial: boolean;
@@ -124,7 +129,7 @@ export type Comparison = Base & {
   shown?: {
     choices: Result[];
     lead: { question: string; outcome: string };
-    order?: { leader: string; runner_up: string; pairs: number; estimate: number; low: number; high: number; identical: boolean };
+    order?: { leader: string; runner_up: string; pairs: number; estimate: number; low: number; high: number; identical: boolean; rates?: boolean };
     anchor?: Anchor;
     unread: string[];
   };
@@ -415,9 +420,26 @@ function GoalPicker({ v, busy, run }: { v: Comparison; busy: boolean; run: (key:
   );
 }
 
-function ComparisonBasis({ v, touching, toggle }: { v: Comparison; touching?: Touching; toggle: (open: boolean) => void }) {
+function ComparisonBasis({ v, played, touching, toggle, settled }: {
+  v: Comparison;
+  /** Whether it has runs to explain. */
+  played: boolean;
+  touching?: Touching;
+  toggle: (open: boolean) => void;
+  settled: () => void;
+}) {
   const shown = v.shown;
-  if (!shown || v.withheld) return null;
+  const conflicts = v.conflicts && (
+    <Advice guidance={{ points: [], conflicts: v.conflicts, note: "" }} title="What disagrees" situation={v.id} done={settled} />
+  );
+  if (!played || !shown || v.withheld) {
+    return conflicts ? (
+      <section className="card explain-comparison" aria-label="Behind this comparison">
+        <h2>Behind this comparison</h2>
+        {conflicts}
+      </section>
+    ) : null;
+  }
   const timing = v.basis?.timing;
   const classes = v.basis?.classes ?? [];
   const goal = sentence(v.questionText?.[shown.lead.question] || pretty(shown.lead.question));
@@ -481,6 +503,7 @@ function ComparisonBasis({ v, touching, toggle }: { v: Comparison; touching?: To
         check={check}
         next={next}
       />
+      {conflicts}
       <WhoElse touching={touching} toggle={toggle} />
     </section>
   );
@@ -529,7 +552,7 @@ function Touched({ vs }: { vs: ViewState<Touches> }) {
 }
 
 export function LiveCompare({ id }: { id: string }) {
-  const { vs, data: v, busy, post, notice } = useRemote<Comparison>("/view/compare/" + key(id), true);
+  const { vs, data: v, busy, post, notice, refresh } = useRemote<Comparison>("/view/compare/" + key(id), true);
   // A polling refresh can briefly unmount the form. Keep explicit selections
   // scoped to this situation and choice, and submit only still-applicable IDs.
   const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
@@ -639,7 +662,7 @@ export function LiveCompare({ id }: { id: string }) {
                     {pair
                       ? pair.identical
                         ? " · Same score in all " + pair.pairs + " paired runs"
-                        : " · " + (pair.low > 0 ? "Clear lead" : "Too close to call") + " after " + pair.pairs + " paired runs"
+                        : " · " + leadWord(pair) + " after " + pair.pairs + " paired runs"
                       : p.runs.stopped_early && !v.withheld && " · precision target reached"}
                   </span>
                 )
@@ -704,9 +727,11 @@ export function LiveCompare({ id }: { id: string }) {
                     </p>
                     {pair && (
                       <p>
-                        The total counts all choices and checks of changed assumptions. Each pair compares the two leading choices
-                        under the same conditions. A new simulation can produce different estimates. At each check, the 99% interval
-                        for their weighted score difference must stay above zero to call a lead.{" "}
+                        The total counts all choices and checks of changed assumptions. Each pair compares the leading choice
+                        with another under the same conditions. A new simulation can produce different estimates. At each
+                        check, the 99% interval for their weighted score difference must stay above zero to call a lead.{" "}
+                        {pair.rates &&
+                          "It also allows for how many asks each reply rate rests on, and the lead must hold against each of the others compared. "}
                         <b>{sentence(name(pair.leader))}</b> vs. <b>{sentence(name(pair.runner_up))}</b>
                         {pair.identical
                           ? " scored alike in every pair. There’s no evidence of a lead here."
@@ -852,7 +877,7 @@ export function LiveCompare({ id }: { id: string }) {
                         <summary>Guidance used</summary>
                         <p>
                           Check only what informed this choice. The ledger counts help or harm when a forecast is scored.
-                          Checking a point leaves these runs unchanged.
+                          Checking a point leaves these runs unchanged. {GUIDE_NOTE}
                         </p>
                         {legacy && (
                           <p>
@@ -861,23 +886,26 @@ export function LiveCompare({ id }: { id: string }) {
                           </p>
                         )}
                         {methods.slice(0, all ? undefined : GUIDANCE_LIMIT).map((m) => (
-                          <label key={m.id}>
-                            <input
-                              type="checkbox"
-                              name="method"
-                              value={m.id}
-                              checked={checked.includes(m.id)}
-                              onChange={(e) =>
-                                remember({
-                                  for: scope,
-                                  open: true,
-                                  all,
-                                  ids: e.target.checked ? [...checked, m.id] : checked.filter((id) => id !== m.id),
-                                })
-                              }
-                            />
-                            {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + m.text}
-                          </label>
+                          <Fragment key={m.id}>
+                            <label>
+                              <input
+                                type="checkbox"
+                                name="method"
+                                value={m.id}
+                                checked={checked.includes(m.id)}
+                                onChange={(e) =>
+                                  remember({
+                                    for: scope,
+                                    open: true,
+                                    all,
+                                    ids: e.target.checked ? [...checked, m.id] : checked.filter((id) => id !== m.id),
+                                  })
+                                }
+                              />
+                              {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + m.text}
+                            </label>
+                            <GuideCitation q={m} />
+                          </Fragment>
                         ))}
                         {!all && methods.length > GUIDANCE_LIMIT && (
                           <button type="button" className="btn btn-s"
@@ -940,9 +968,8 @@ export function LiveCompare({ id }: { id: string }) {
             })}
             {!v.open && v.taken?.by !== "you" && <Link href="/ledger">Open Ledger</Link>}
           </Section>
-          {outcomes && !failed && (
-            <ComparisonBasis v={v} touching={touching?.id === id ? touching : undefined} toggle={toggleTouches} />
-          )}
+          <ComparisonBasis v={v} played={outcomes && !failed} touching={touching?.id === id ? touching : undefined}
+            toggle={toggleTouches} settled={() => refresh()} />
           {outcomes && !failed && v.job && !v.guess && (
             <div className="three">
               <Section id="compare.split" title="Why the runs split">

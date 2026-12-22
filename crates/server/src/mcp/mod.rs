@@ -58,7 +58,7 @@ async fn gated<V: Wire + 'static>(s: Shared, job: String, run: Option<(String, u
             );
             return Ok(json!({"link":link}));
         }
-        if let Some(why) = crate::decision::runs::withheld::<V>(&s, &plan, &job)? {
+        if let Some(why) = crate::decision::runs::withheld::<V>(&s, &world, &plan, &job)? {
             let mut withheld = progress;
             withheld["withheld"] = json!(why);
             return Ok(withheld);
@@ -80,6 +80,16 @@ async fn gated<V: Wire + 'static>(s: Shared, job: String, run: Option<(String, u
     }
 }
 
+/// Whether this tool use only reads what Rehearsal keeps, by the name Claude Code calls the
+/// tool: one of the session the page runs, or of the Rehearsal plugin. The page's session
+/// uses it without asking you (issue 331).
+pub(crate) fn only_reads(called: &str, input: &Value) -> bool {
+    ["mcp__rehearsal__", "mcp__plugin_rehearsal_rehearsal__"]
+        .iter()
+        .find_map(|own| called.strip_prefix(own))
+        .is_some_and(|name| tools::only_reads(name, input))
+}
+
 /// Whether a comparison's result reaches the terminal and the agent only as a page's
 /// link: what is known about a person may only reach a local model, and a person in its
 /// runs speaks, or may speak, through one. The rounds' door asks the same.
@@ -89,10 +99,7 @@ pub(crate) fn spoken_here(
     job: &str,
 ) -> anyhow::Result<bool> {
     let voice = plan
-        .frame
-        .setup
-        .behaviours
-        .iter()
+        .behaviours()
         .any(|b| b.form == forms::voice::VOICE.form);
     Ok(crate::rehearse::local_only(s).unwrap_or(true)
         && (voice || !crate::decision::runs::speakers(s, job)?.is_empty()))
@@ -154,6 +161,9 @@ async fn document(State(s): State<Shared>, Json(q): Json<Value>) -> Response {
             .into_response(),
     }
 }
+
+/// What Claude hears when nobody answered a permission card.
+const NO_ANSWER: &str = "No answer on Rehearsal's page within ten minutes, so this did not run. The person can ask for it again there.";
 
 pub struct Door {
     root: PathBuf,
@@ -321,12 +331,15 @@ impl Door {
                 return Ok(if said["allow"] == true {
                     json!({"behavior": "allow", "updatedInput": input})
                 } else {
-                    json!({"behavior": "deny", "message": "The person declined this on Rehearsal's page."})
+                    let why = match said["ran_out"] == true {
+                        true => NO_ANSWER,
+                        false => "The person declined this on Rehearsal's page.",
+                    };
+                    json!({"behavior": "deny", "message": why})
                 });
             }
             if std::time::Instant::now() >= until {
-                return Ok(json!({"behavior": "deny",
-                    "message": "No answer on Rehearsal's page within ten minutes."}));
+                return Ok(json!({"behavior": "deny", "message": NO_ANSWER}));
             }
         }
     }

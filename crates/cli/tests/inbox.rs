@@ -239,3 +239,43 @@ fn audio_install_keeps_only_files_with_their_pinned_hash() {
         .unwrap_or_default();
     assert!(kept.is_empty(), "nothing was kept: {kept:?}");
 }
+
+/// Issue 337: a file that reads like a guide is offered to Methods, and one over the
+/// limit is refused with the reason and the limit.
+#[test]
+fn a_guide_is_offered_to_methods_and_one_too_large_is_told_the_limit() {
+    let f = Folder::new("guide");
+    ok(f.run(&["up"], ""));
+    let guide = f.root.with_extension("asking-well.html");
+    let page: String = (1..=6)
+        .map(|n| format!("<h2>Part {n}</h2><p>Name one date and one owner in request {n}.</p>"))
+        .collect();
+    fs::write(
+        &guide,
+        format!("<!doctype html><html><body><h1>Asking well</h1>{page}</body></html>"),
+    )
+    .unwrap();
+    let out = f.run(&["add", guide.to_str().unwrap()], "");
+    let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("method"), "{said}");
+    assert!(
+        said.contains("Confirm it there, and its points are drafted in Methods for your review."),
+        "{said}"
+    );
+    let id = f.items()[0]["id"].as_str().unwrap().to_owned();
+    let (status, filed) = f.http("POST", &format!("/inbox/{id}/confirm"), b"{}".to_vec());
+    assert_eq!(status, 200, "{filed}");
+    let listed = ok(f.run(&["methods", "list", "--json"], ""));
+    assert!(listed.contains("Name one date and one owner"), "{listed}");
+
+    let large = f.root.with_extension("large.html");
+    let file = fs::File::create(&large).unwrap();
+    file.set_len(intake::methods::LIMIT as u64 + 1).unwrap();
+    let out = f.run(&["methods", "draft", large.to_str().unwrap()], "");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(said.contains("larger than 64 MB"), "{said}");
+    for file in [guide, large] {
+        fs::remove_file(file).unwrap();
+    }
+}

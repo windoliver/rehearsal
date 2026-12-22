@@ -15,7 +15,9 @@ const fake = join(import.meta.dirname, "../../crates/server/tests/fixtures/fake-
 const SOURCES = join(mkdtempSync(join(tmpdir(), "rehearsal-agent-sources-")), "sources.json");
 process.env.FAKE_CLAUDE_SOURCES = SOURCES;
 
-const test = base.extend<{ served: void }>({
+/** One command to the test server, such as "a minute", which moves its clock. */
+type Tell = (command: string) => Promise<void>;
+const test = base.extend<{ served: Tell }>({
   served: async ({ page }, use) => {
     const server = spawn("cargo", ["test", "--locked", "-p", "server", "--test", "decision_browser", "--", "--ignored", "--nocapture"], {
       cwd: join(import.meta.dirname, "../.."),
@@ -25,16 +27,20 @@ const test = base.extend<{ served: void }>({
     const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(String(error)));
-    try {
+    const ready = async () => {
       for (;;) {
         const { value, done } = await lines.next();
         if (done) throw new Error("decision server exited");
-        if (!value.startsWith("ready ")) continue;
-        const [, url, token] = value.split(" ");
-        await page.goto(new URL("/?token=" + token, url).href);
-        break;
+        if (value.startsWith("ready ")) return value.split(" ");
       }
-      await use();
+    };
+    try {
+      const [, url, token] = await ready();
+      await page.goto(new URL("/?token=" + token, url).href);
+      await use(async (command) => {
+        server.stdin.write(command + "\n");
+        await ready();
+      });
       expect(errors).toEqual([]);
     } finally {
       server.stdin.end();
@@ -217,4 +223,68 @@ test("the panel lists the sources Claude can read, says where to add one, and ch
   await side.getByRole("textbox", { name: "Message to Claude" }).fill("which sources now?");
   await side.getByRole("button", { name: "Send" }).click();
   await expect(side.locator(".agent-claude").last()).toHaveText("Claude: " + "Connected now: claude.ai Google Calendar, Work Outlook, claude.ai Gmail, claude.ai Slack");
+});
+
+test("one yes covers a source's reads until the reply ends, and a card that runs out is asked again", async ({ page, served: tell }) => {
+  writeFileSync(SOURCES, JSON.stringify([
+    { name: "claude.ai Gmail", status: "connected", type: "claudeai-proxy", scope: "claudeai",
+      tools: [{ name: "get_message", annotations: { readOnly: true } }, { name: "send_message", annotations: {} }] },
+  ]));
+  await page.getByRole("button", { name: "Claude", exact: true }).click();
+  const side = panel(page);
+  const log = side.getByRole("log", { name: "Conversation with Claude" });
+  await side.getByRole("textbox", { name: "Message to Claude" }).fill("wait for stop");
+  await side.getByRole("button", { name: "Send" }).click();
+  await expect(side.getByRole("status")).toHaveText("Working");
+  // As `rehearsal mcp` asks for each tool Claude uses.
+  const ask = async (tool_name: string, input: object) => {
+    const made = await page.request.post(at(page, "/agent/approvals"), { data: { tool_name, input } });
+    return (await made.json()).id as number;
+  };
+  const said = async (id: number) => (await page.request.get(at(page, `/agent/approvals/${id}?wait=0`))).json();
+  const allowed = { decided: true, allow: true };
+  const READ = "mcp__claude_ai_Gmail__get_message";
+
+  // Rehearsal's own read is answered at once. A tool that sends takes a yes for one use.
+  expect(await said(await ask("mcp__rehearsal__get_scope", {}))).toEqual(allowed);
+  const sending = await ask("mcp__claude_ai_Gmail__send_message", { text: "hi" });
+  const send = side.getByRole("group", { name: "Permission for claude_ai_Gmail · send_message" });
+  await expect(send.getByRole("button")).toHaveText(["Allow", "Decline"]);
+  await send.getByRole("button", { name: "Decline" }).click();
+  expect(await said(sending)).toEqual({ decided: true, allow: false });
+
+  // A read offers a second yes, last and not the main button; it names the tool and source.
+  const first = await ask(READ, { messageId: "m1" });
+  const card = side.getByRole("group", { name: "Permission for claude_ai_Gmail · get_message" });
+  await expect(card.getByRole("button")).toHaveText(["Allow", "Decline", "Allow get_message from Gmail until this reply ends"]);
+  await expect(card.locator(".btn-p")).toHaveText(["Allow"]);
+  await noOverflow(page, "the second yes");
+  const until = card.getByRole("button", { name: /until this reply ends/ });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [inner, outer] = [(await until.boundingBox())!, (await card.boundingBox())!];
+    expect(inner.x + inner.width, `the second yes stays in its card at ${width}`).toBeLessThanOrEqual(outer.x + outer.width);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await until.click();
+  await expect(card).toHaveCount(0);
+  await expect(log).toContainText("Allowed get_message from Gmail until this reply ends");
+  expect(await said(first)).toEqual(allowed);
+  expect(await said(await ask(READ, { messageId: "m2" }))).toEqual(allowed);
+  await expect(card).toHaveCount(0);
+
+  // Once the reply is over the next read asks again, and a card left alone runs out: the
+  // panel says that nothing was imported, and offers to ask again.
+  await side.getByRole("button", { name: "Stop" }).click();
+  await ask(READ, { messageId: "m3" });
+  await expect(card.getByRole("button")).toHaveText(["Allow", "Decline"]);
+  for (let minute = 0; minute < 10; minute++) await tell("a minute");
+  await expect(card).toHaveCount(0);
+  await expect(log).toContainText("No answer in ten minutes, so claude_ai_Gmail · get_message did not run and nothing was imported from it.");
+  await noOverflow(page, "a card that ran out");
+  const again = side.getByRole("button", { name: "Ask again" });
+  await again.click();
+  await expect(log.locator('[data-who="you"]').last()).toHaveText(/Ask me again for what you still need/);
+  await expect(log.locator('[data-who="claude"]').last()).toHaveText(/You said: .*Ask me again/);
+  await expect(again).toHaveCount(0);
 });

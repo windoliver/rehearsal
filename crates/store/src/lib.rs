@@ -34,7 +34,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use kernel::api::StoreError;
 use rusqlite::{Connection, OpenFlags, Transaction};
@@ -75,6 +75,8 @@ pub struct Db {
     key: Option<key::Key>,
     /// Keeps snapshots out of a running erasure.
     gate: snapshot::Gate,
+    /// Keeps readers of `kinds/` out of an erasure that removes a file there.
+    kinds: RwLock<()>,
 }
 
 /// Why a data folder did not open. Nothing was written to it.
@@ -216,6 +218,7 @@ impl Db {
             conn: Mutex::new(conn),
             key,
             gate: snapshot::Gate::default(),
+            kinds: RwLock::default(),
         })
     }
 
@@ -293,7 +296,22 @@ impl Db {
             conn: Mutex::new(conn),
             key,
             gate: snapshot::Gate::default(),
+            kinds: RwLock::default(),
         })
+    }
+
+    /// Held while the files in `kinds/` are read and what they say is stored. Waits for
+    /// an erasure that holds them ([`Db::hold_kinds`]). Do not take it twice on a thread.
+    pub fn read_kinds(&self) -> RwLockReadGuard<'_, ()> {
+        self.kinds.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Hold back every reader of `kinds/` until what this returns is dropped, once those
+    /// reading now have stored what they read. Forgetting a person holds them from before
+    /// the person's rows go until their file is gone: one that read the file in between
+    /// would store the person again.
+    pub fn hold_kinds(&self) -> RwLockWriteGuard<'_, ()> {
+        self.kinds.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the database is encrypted.

@@ -16,8 +16,8 @@ use commitments::item::State as ItemState;
 use commitments::records::Record as Said;
 use gateway::{Dialect, EndpointSettings, Gateway, Port, Price, Registry, Settings, Tier};
 use ingest::inbox::{
-    Arrival, Audio, By, Deps, Hold, Inbox, Item, Namer, NoModel, PROPOSAL_DAYS, Route, State, Way,
-    route,
+    Arrival, Audio, By, Deps, Hold, Inbox, Item, Namer, NoModel, PROPOSAL_DAYS, Place, Route,
+    State, Way, route,
 };
 use ingest::{Identities, NoHooks};
 use kernel::api::{Call, LogId, ModelError, ModelPort, Reply, Row, Store};
@@ -372,6 +372,57 @@ fn a_route_the_model_proposed_waits_for_your_yes() {
         inbox
             .confirm(&record.id, None, &deps(&method, &Heard::nothing()), now)
             .is_err()
+    );
+}
+
+/// A library that keeps what it is given, as the server's does.
+#[derive(Default)]
+struct Shelf(Mutex<Vec<String>>);
+
+impl Place for Shelf {
+    fn place(&self, _: &Db, _: &Item, text: &str, _: Route, _: Time) -> Result<String, String> {
+        self.0.lock().unwrap().push(text.to_owned());
+        Ok("1 point drafted".into())
+    }
+    fn keeps(&self, route: Route) -> bool {
+        route == Route::Method
+    }
+}
+
+/// Issue 337, sentences 1 and 2: a saved guide is proposed for Methods by code alone, and
+/// is filed as it was saved, so its headings reach the library. Its bytes then go.
+#[test]
+fn a_file_that_reads_like_a_guide_is_proposed_for_methods_with_no_model() {
+    let db = folder("inbox-guide");
+    let inbox = Inbox::open(&db).unwrap();
+    let unasked = Names::as_(Some(Route::Record));
+    let heard = Heard::nothing();
+    let shelf = Shelf::default();
+    let deps = Deps {
+        place: &shelf,
+        ..deps(&unasked, &heard)
+    };
+    let now = t("2026-01-05T09:00:00Z");
+    let page = "<!doctype html><html><head><title>A field guide to asking</title></head><body>\
+        <h1>Asking</h1><h2>Dates</h2><p>Name a date.</p><h2>Length</h2><p>Keep it short.</p>\
+        </body></html>";
+    let item = inbox
+        .take(arrival("asking.html", page), &deps, now)
+        .unwrap();
+    assert_eq!(
+        (item.state, item.route, item.by),
+        (State::Proposed, Some(Route::Method), Some(By::Code))
+    );
+    assert!(item.stored.contains("Methods"), "{}", item.stored);
+    assert_eq!(unasked.asked.get(), 0, "no model was asked");
+    assert!(inbox.held(&item.sha256).exists());
+
+    let filed = inbox.confirm(&item.id, None, &deps, now).unwrap();
+    assert_eq!(filed.state, State::Filed);
+    assert_eq!(*shelf.0.lock().unwrap(), [page]);
+    assert!(
+        !inbox.held(&item.sha256).exists(),
+        "the library keeps its text"
     );
 }
 

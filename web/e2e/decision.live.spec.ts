@@ -1,7 +1,8 @@
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 import { test as base, expect as check, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -71,7 +72,7 @@ test("a project without a common outcome can be reviewed without waiting for a n
     await page.close();
     cli(["down"]);
     // The server can still be closing its database when down returns.
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });
 const replyTiming = /how long until they reply/i;
@@ -287,6 +288,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(page.locator("[data-grounded]")).toContainText("Ann · mail");
   await expect(page.locator("[data-grounded]")).not.toContainText("ann-1");
   await expect(page.locator("main")).toContainText("The later date works.");
+  await expect(page.locator("main")).toContainText("Ann · simulated");
   const scene = page.locator('[data-panel="runs.run"] .story-scene');
   await page.getByLabel("Through step").selectOption("2");
   await button(page, "Replay run").click({ timeout: 4000 });
@@ -351,11 +353,17 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await judge.getByRole("button", { name: /^5/ }).click();
   await expect(judge).toContainText("No replies need a review");
   await expect(judge).toContainText("Review a reply");
+  // Issue 329: a simulated line, and why a run is held back, use the name on the card.
+  expect(await change("names")).toBe(0);
+  for (const url of [run.href, fork]) {
+    await page.goto(url);
+    await expect(page.locator("main")).toContainText("Ann Okafor · simulated");
+  }
   // Ann still passes, but a second speaker in the job does not.
   expect(await change("second speaker")).toBe(0);
   for (const url of [run.href, fork]) {
     await page.goto(url);
-    await expect(page.locator("main")).toContainText("dee");
+    await expect(page.locator("main")).toContainText("Dee Marsh · ");
     await expect(page.locator("main")).not.toContainText("The later date works.");
   }
   const [, , situation, , seed] = run.pathname.split("/");
@@ -452,6 +460,28 @@ test("a future named in Compare is played when asked and its early sign shows on
 });
 // A few rounds: who did what in the runs, what came back after each move by the next
 // round, and each next move played from there on the same runs. Information only.
+test("a person who holds a comparison back is named by their card, and the rounds are held back too", async ({ page, change }) => {
+  await button(page, "Describe what happened").click();
+  await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
+  await button(page, "Find people and decisions").click();
+  await button(page, "Confirm and save").click();
+  const today = page.url();
+  await link(page, "Compare choices").first().click();
+  await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
+  const compare = page.url();
+  // Issue 329: Dee, one of the people asked, has not passed. The identifier is "dee".
+  await change("names");
+  await change("candidate");
+  for (const url of [today, compare]) {
+    await page.goto(url);
+    await expect(page.locator("main")).toContainText("Dee Marsh · not tested yet");
+    await expect(page.locator("main")).not.toContainText("dee: ");
+  }
+  // What the runs found is held back everywhere on Compare, so the rounds do not show it.
+  const rounds = page.locator('[data-panel="compare.rounds"]');
+  await expect(rounds).toContainText("Dee Marsh · not tested yet");
+  await expect(rounds).not.toContainText("Who is involved");
+});
 test("Compare plays a few rounds: who is involved, what came back and each next move", async ({ page, change: _ }) => {
   await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
@@ -906,6 +936,6 @@ test("an accepted move becomes a choice only after installing the Methods draft"
   } finally {
     await page.close();
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });

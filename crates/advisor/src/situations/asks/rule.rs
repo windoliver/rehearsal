@@ -1,5 +1,5 @@
-//! The rule that finds an ask in English text without a model, and whether an ask in a
-//! group is put to you.
+//! The rule that finds an ask in English text without a model, and whether an ask is put
+//! to you.
 //!
 //! A sentence is an ask when it is a question, or when it makes a request: "can you",
 //! "could you", "please send", "let me know what you think". A question about how you
@@ -82,6 +82,46 @@ const PLEASANTRIES: &[&str] = &[
     "any questions",
 ];
 
+/// What a greeting starts with.
+const GREETINGS: &[&str] = &[
+    "dear",
+    "hi",
+    "hello",
+    "hey",
+    "greetings",
+    "good",
+    "morning",
+    "afternoon",
+    "evening",
+    "to",
+    "attention",
+];
+
+/// The words a greeting calls a group by.
+const GROUPS: &[&str] = &[
+    "all",
+    "everyone",
+    "everybody",
+    "team",
+    "folks",
+    "guys",
+    "residents",
+    "tenants",
+    "neighbours",
+    "neighbors",
+    "owners",
+    "homeowners",
+    "members",
+    "guests",
+    "customers",
+    "colleagues",
+    "friends",
+    "families",
+    "parents",
+    "students",
+    "volunteers",
+];
+
 /// The text the author wrote, without what it quotes.
 fn own_text(text: &str) -> String {
     let mut out = Vec::new();
@@ -152,9 +192,9 @@ fn sure(sentence: &str) -> Option<f64> {
     }
 }
 
-/// The first ask the rule finds in a message's own text, if any.
-pub fn by_rule(text: &str) -> Option<Ask> {
-    sentences(&own_text(text)).into_iter().find_map(|s| {
+/// The asks the rule finds in a message's own text, in order.
+pub fn by_rule(text: &str) -> impl Iterator<Item = Ask> {
+    sentences(&own_text(text)).into_iter().filter_map(|s| {
         let confidence = sure(&s)?;
         Some(Ask {
             what: s.chars().take(WHAT_CHARS).collect(),
@@ -163,6 +203,48 @@ pub fn by_rule(text: &str) -> Option<Ask> {
             by: By::Rule,
         })
     })
+}
+
+/// A line that greets a group: "Dear Residents,", "Hi all", "Dear Maple Court residents:",
+/// "Team,". With no greeting word it must name the group and nothing else.
+fn greets_group(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let opening = lower
+        .split([',', '.', ':', ';', '!', '?', '–', '—'])
+        .next()
+        .unwrap_or_default();
+    let mut said: Vec<&str> = words(opening).map(|w| w.trim_start_matches('@')).collect();
+    let greeting = said.iter().take_while(|w| GREETINGS.contains(w)).count();
+    said.drain(..greeting);
+    let group = |w: &&str| GROUPS.contains(w);
+    if greeting == 0 {
+        return !said.is_empty() && said.iter().all(group);
+    }
+    said.first().is_some_and(group) || (said.len() <= 4 && said.last().is_some_and(group))
+}
+
+/// The line in which a message greets a group, if it opens with one. A heading above it, a
+/// line that ends with no mark and asks nothing, is passed over.
+fn group_greeting(text: &str) -> Option<String> {
+    let own = own_text(text);
+    for line in own.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if greets_group(line) {
+            return Some(line.to_owned());
+        }
+        if line.ends_with([',', '.', ':', ';', '!', '?']) || sure(line).is_some() {
+            return None;
+        }
+    }
+    None
+}
+
+/// Whether an ask is put to you. In a message to a `group`, or one that greets a group
+/// ("Dear Residents"), it is only when the ask, the first line or that greeting names you.
+pub fn put_to_you(sentence: &str, text: &str, group: bool, names: &[String]) -> bool {
+    let greeting = group_greeting(text);
+    (!group && greeting.is_none())
+        || names_you(sentence, text, names)
+        || greeting.is_some_and(|line| names_you(&line, text, names))
 }
 
 /// The ask names you or mentions you, or the message's first line does: "Sam, can
@@ -358,6 +440,38 @@ mod tests {
         );
         // Text with no mention is left as it is.
         assert_eq!(mentions_named("Is 3 < 4 > 2?", &name), "Is 3 < 4 > 2?");
+    }
+
+    #[test]
+    fn a_greeting_to_a_group_is_told_from_one_to_a_person() {
+        for group in [
+            "Dear Residents,",
+            "Dear Maple Court Residents:",
+            "Dear residents of Maple Court",
+            "Hi all",
+            "Hi all - can you move your bikes?",
+            "Hello @team!",
+            "Good morning everyone, please read this.",
+            "Morning all",
+            "To all residents:",
+            "Team, can you send your figures?",
+            "All residents:",
+        ] {
+            assert!(greets_group(group), "{group}");
+        }
+        for person in [
+            "Hi Sam,",
+            "Dear James,",
+            "Hi, all good here?",
+            "Hi there,",
+            "All good?",
+            "Team lunch is on Friday",
+            "To everyone's surprise it is done",
+            "Hi Samantha hope you can still come and join the team",
+            "Can you ask everyone?",
+        ] {
+            assert!(!greets_group(person), "{person}");
+        }
     }
 
     #[test]

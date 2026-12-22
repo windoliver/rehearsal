@@ -5,8 +5,11 @@ use kernel::engine::{Forms, Frame, simulate_run};
 use kernel::ledger::SetupKey;
 use kernel::nouns::{Change, Choice, Event, Time, Value};
 use kernel::schema::Schema;
+use privacy::erase::{Subject, erase};
 use serde_json::json;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use store::Db;
 
 fn open(db: &Db) -> Intake<'_> {
@@ -172,7 +175,7 @@ fn both_sides_of_a_direct_exchange_count_but_not_the_owner_or_a_group_copy() {
     for id in ["meeting:abc", "meeting:def"] {
         record(&db, id, &[("sender_id", "speaker 1"), ("thread_id", id)]);
     }
-    let items = open(&db).discover().unwrap();
+    let items = open(&db).discover().unwrap().drafts;
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].input.from, "rae@example.org");
     assert_eq!(items[0].count, 2);
@@ -189,10 +192,10 @@ fn recurrence_counts_once_per_record_and_ignore_survives_reopen() {
         ("counterparty", "Cloud Bakery"),
     ];
     record(&db, "a", &fields);
-    assert!(open(&db).discover().unwrap().is_empty());
+    assert!(open(&db).discover().unwrap().drafts.is_empty());
     record(&db, "b", &fields);
     let i = open(&db);
-    let proposals = i.discover().unwrap();
+    let proposals = i.discover().unwrap().drafts;
     assert_eq!(proposals.len(), 3);
     assert!(proposals.iter().all(|p| p.count == 2));
     assert!(
@@ -206,7 +209,7 @@ fn recurrence_counts_once_per_record_and_ignore_survives_reopen() {
         .unwrap();
     i.ignore(&p.id).unwrap();
     record(&db, "c", &fields);
-    let again = open(&db).discover().unwrap();
+    let again = open(&db).discover().unwrap().drafts;
     assert_eq!(again.len(), 2);
     assert!(again.iter().all(|p| p.count == 3));
     assert!(!again.iter().any(|x| x.id == p.id));
@@ -295,7 +298,8 @@ fn the_model_can_only_name_and_group_observed_counts() {
                 serde_json::from_str(r#"{"name":"Kite Studio","group":"Studios"}"#).unwrap();
             Ok(Outcome::Value(reply))
         })
-        .unwrap();
+        .unwrap()
+        .drafts;
     assert_eq!(results.len(), 1);
     assert!(results[0].unclassified && results[0].count == 2);
     assert_eq!(results[0].input.name, "Kite Studio");
@@ -382,7 +386,7 @@ fn a_later_account_or_self_mark_retracts_earlier_senders_before_naming() {
         }
     }
     let mut i = open(&db);
-    let old = i.discover().unwrap();
+    let old = i.discover().unwrap().drafts;
     assert_eq!(old.len(), 3);
     let mut e = Event::draft(
         "message",
@@ -418,6 +422,7 @@ fn a_later_account_or_self_mark_retracts_earlier_senders_before_naming() {
     assert!(
         i.discover_with(|_| panic!("asked to name the owner"))
             .unwrap()
+            .drafts
             .is_empty()
     );
     for d in old {
@@ -461,7 +466,7 @@ fn a_reply_releases_a_held_address_and_invalidates_the_old_team_choice() {
             .unwrap();
     }
     let mut i = open(&db);
-    let held = i.discover().unwrap().pop().unwrap();
+    let held = i.discover().unwrap().drafts.pop().unwrap();
     assert_eq!(held.input.kind, "yours/team");
     assert_eq!(
         held.input.sentence,
@@ -472,10 +477,61 @@ fn a_reply_releases_a_held_address_and_invalidates_the_old_team_choice() {
         "reply",
         &[("sender_id", "rae@example.org"), ("source", "chat")],
     );
-    let person = i.discover().unwrap().pop().unwrap();
+    let person = i.discover().unwrap().drafts.pop().unwrap();
     assert_eq!(person.input.kind, "yours/person");
     assert_eq!(person.count, 3);
     assert!(i.confirm(&held.id).is_err());
     i.confirm(&person.id).unwrap();
     assert_eq!(i.profiles["rae-example-org"].sources, ["chat", "mail"]);
+}
+
+/// A page or a scheduled job may open the cards at any moment of an erasure, and each
+/// opening stores what it finds in `kinds/`. One that read the person's file after their
+/// rows were erased, and before the file was gone, brought them back (seen in issue 334).
+#[test]
+fn a_person_forgotten_while_the_cards_are_opened_stays_forgotten() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    let kinds = dir.path().join("kinds");
+    fs::write(
+        kinds.join("contact.yaml"),
+        "kind: contact\nabout: Someone you write to, such as Rae\nkeys: [email]\n",
+    )
+    .unwrap();
+    let people = ["ana", "ben", "cy", "dee", "eli", "fay"];
+    for id in people {
+        fs::write(
+            kinds.join(format!("{id}.yaml")),
+            format!(
+                "name: {id}\nentity: {{id: {id}, kind: yours/contact, \
+                 keys: {{email: {id}@example.org}}, stated: {{}}}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    assert_eq!(open(&db).profiles.len(), people.len());
+    // An erasure rewrites each snapshot, so these make it last while the cards are opened.
+    for at in 1..=3 {
+        db.snapshot(Time(at)).unwrap();
+    }
+    for id in people {
+        let done = AtomicBool::new(false);
+        let (erased, opened) = thread::scope(|on| {
+            let page = on.spawn(|| {
+                let mut opened = 0;
+                while !done.load(Ordering::SeqCst) {
+                    open(&db);
+                    opened += 1;
+                }
+                opened
+            });
+            let erased = erase(&db, &Subject::Person(vec![id.into()]), Time(100));
+            done.store(true, Ordering::SeqCst);
+            (erased.unwrap(), page.join().unwrap())
+        });
+        assert!(opened > 0, "the cards were opened beside the erasure");
+        assert_eq!(erased.files, [format!("kinds/{id}.yaml")]);
+        assert!(erased.left.is_empty(), "{id}: {:?}", erased.left);
+        assert!(!open(&db).profiles.contains_key(id), "{id} is back");
+    }
 }

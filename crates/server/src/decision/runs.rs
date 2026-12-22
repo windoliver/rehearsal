@@ -23,7 +23,12 @@ pub(crate) fn speakers(s: &Shared, job: &str) -> Result<BTreeSet<EntityId>> {
 /// A voice run is safe only if every speaker passed before the frame was
 /// frozen under the still-current activation. A later pass cannot unlock it.
 /// Rule-only runs (e.g. reply timing) have no personal speech to release.
-pub(crate) fn withheld<V: Wire>(s: &Shared, plan: &Plan, job: &str) -> Result<Option<String>> {
+/// Gives the person whose replies hold it back, and why.
+pub(crate) fn closed<V: Wire>(
+    s: &Shared,
+    plan: &Plan,
+    job: &str,
+) -> Result<Option<(EntityId, String)>> {
     let mut people = speakers(s, job)?;
     if people.is_empty()
         && !plan
@@ -39,7 +44,7 @@ pub(crate) fn withheld<V: Wire>(s: &Shared, plan: &Plan, job: &str) -> Result<Op
     for p in people {
         let gate = fidelity.decide(&p, setup.as_ref(), s.now())?;
         if !gate.open {
-            return Ok(Some(format!("{p} · {}", gate.why())));
+            return Ok(Some((p, gate.why())));
         }
         if setup.is_none()
             || gate
@@ -47,12 +52,37 @@ pub(crate) fn withheld<V: Wire>(s: &Shared, plan: &Plan, job: &str) -> Result<Op
                 .result
                 .is_none_or(|r| r.at >= plan.frame.recorded_at)
         {
-            return Ok(Some(format!(
-                "{p} · this run predates a verified current pass"
+            return Ok(Some((
+                p,
+                "this run predates a verified current pass".into(),
             )));
         }
     }
     Ok(None)
+}
+
+/// Why a run may not be shown, if so, with the name on the person's card (issue 329).
+pub(crate) fn withheld<V: Wire>(
+    s: &Shared,
+    w: &World,
+    plan: &Plan,
+    job: &str,
+) -> Result<Option<String>> {
+    closed::<V>(s, plan, job)?
+        .map(|found| by_name(s, w, found))
+        .transpose()
+}
+
+/// Who holds a run back and why, with the identifier: for the terminal and the agent, where
+/// nothing checked that the person is not kept on this machine.
+pub(super) fn by_identifier((person, why): (EntityId, String)) -> String {
+    format!("{person} · {why}")
+}
+
+/// Who holds a run back and why, with the name on their card.
+pub(crate) fn by_name(s: &Shared, w: &World, (person, why): (EntityId, String)) -> Result<String> {
+    let name = situations::display_name(s.db(), w, &person)?;
+    Ok(format!("{name} · {why}"))
 }
 
 pub(super) fn weakest<V: Wire>(s: &Shared, plan: &Plan, job: &str, world: &World) -> Result<Value> {
@@ -102,7 +132,8 @@ pub(super) async fn begin<V: Wire>(
         let r = Rehearse::open(s.db(), &w, v.as_deref())?;
         let gate = r.gate(&person, s.now())?;
         let why = if gate.open && v.is_none() { "No model is connected for personal replies".into() } else { gate.why() };
-        let mut data = json!({"settings":settings(s),"person":person,"why":why,"turns":[],"variations":[],"mode":if gate.open&&v.is_some(){"simulated"}else{"practice"}});
+        let name = situations::display_name(s.db(), &w, &person)?;
+        let mut data = json!({"settings":settings(s),"person":person,"name":name,"why":why,"turns":[],"variations":[],"mode":if gate.open&&v.is_some(){"simulated"}else{"practice"}});
         if let Some(item) = &ask {
             data["ask"] = json!(r.answering(item, &person)?);
         }
@@ -159,6 +190,17 @@ fn rehearsal<V: Wire>(
         data.as_object_mut().unwrap().remove("resample");
     }
     data["settings"] = json!(settings(s));
+    data["name"] = json!(situations::display_name(s.db(), &w, &parent.person)?);
+    // The rehearsal itself carries what the guidance says. A replay of its turns does not.
+    if through.is_none() {
+        let turns = data["turns"].as_array().map_or(&[][..], Vec::as_slice);
+        let (situation, choice) = (parent.situation.as_deref(), parent.choice.as_ref());
+        if let Some(found) =
+            super::guidance::on_rehearsal(s, &w, &parent.person, situation, choice, turns)?
+        {
+            data["guidance"] = found;
+        }
+    }
     if let Some(ref sit) = parent.situation {
         let a = advisor(s, &w)?;
         // A stop line kept with the choice (#255) is not this rehearsal's if-then.
@@ -239,7 +281,7 @@ pub(crate) fn simulation<V: Wire>(
         "canRehearse":is_person(&w,who),
         "about":drafted.map(|c| &c.about),
         "text":sit.text,"partial":shown.partial,"failed":choice.failed,"asked":choice.asked});
-    if let Some(why) = withheld::<V>(s, &plan, job)? {
+    if let Some(why) = withheld::<V>(s, &w, &plan, job)? {
         data["withheld"] = json!(why);
         return Ok(data);
     }
@@ -279,13 +321,13 @@ pub(crate) fn simulation<V: Wire>(
             let cites = citation::messages(s.db(), &line.cites, s.now(), false)?;
             steps.push((
                 line.at,
-                json!({"speaker":line.entity,"speech":reply.says,"at":line.at,
+                json!({"speaker":line.entity,"name":situations::display_name(s.db(), &w, &line.entity)?,"speech":reply.says,"at":line.at,
                 "trigger":line.trigger,"cites":cites}),
             ));
         }
     }
     steps.sort_by_key(|(at, _)| *at);
-    if let Some(why) = withheld::<V>(s, &plan, job)? {
+    if let Some(why) = withheld::<V>(s, &w, &plan, job)? {
         data["withheld"] = json!(why);
         return Ok(data);
     }

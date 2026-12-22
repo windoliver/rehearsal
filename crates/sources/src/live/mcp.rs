@@ -26,7 +26,7 @@ impl Reader<'_> {
                 token: self.config.token.clone(),
                 session: session.clone(),
                 rpc: Some(body),
-                public: false,
+                ..Default::default()
             })?;
             r.check()?;
             if id == Some(1) {

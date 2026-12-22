@@ -9,6 +9,7 @@ import { Reasoning } from "../parts/Reasoning";
 import type { EntityView, Overview } from "../view";
 import { pretty, sentence, useRemote, fidelityReason } from "./decision/shared";
 import type { Library } from "./decision/Library";
+import { Advice } from "./decision/Guidance";
 import "../styles/insights.css";
 
 type Card = EntityView & { overview: Overview };
@@ -341,6 +342,7 @@ export function Insights({ view, intake }: { view: EntityView; intake: ReturnTyp
           next={missing ? <SourceHint need={missing} /> : data.suggestion}
         />
       </div>
+      <Advice guidance={v.overview.guidance} title="What your guides say about the next step" />
       {update && person && (
         <div className="source-line">
           <b>{update.reason}</b> · <q>{update.detail}</q>

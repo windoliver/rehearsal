@@ -295,6 +295,7 @@ impl<'a> Reader<'a> {
         self.http.send(Request {
             url: u.into(),
             token: self.config.token.clone(),
+            prefer: (self.config.kind == Kind::GraphMail).then_some(graph::PLAIN),
             ..Default::default()
         })
     }

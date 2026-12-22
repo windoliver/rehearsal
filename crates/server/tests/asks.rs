@@ -301,6 +301,87 @@ fn adding_a_person_reads_the_asks_already_stored_from_them() {
     running.stop();
 }
 
+/// Issue #330: a shop's offers say how to unsubscribe and a building office writes to all
+/// its residents. World offers the office and not the shop, until you say the shop is a
+/// person, and Today lists what the office asks of you and not its notice.
+#[test]
+fn issue_330_an_offer_is_no_persons_mail_and_a_notice_is_nothing_you_owe() {
+    let root = people("asks-offers");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::ingest_routes::routes::<Unwired>(),
+        server::screens::routes::<Unwired>(),
+        server::situations::routes::<Unwired>(),
+        server::commitments_routes::routes(),
+        server::decision::routes::<advisor::rehearse::Unwired>(),
+        server::intake_routes::routes(server::context_items::ContextItems::Absent),
+    ]));
+    let file = running.info();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = send_json(file, "POST", path, &body);
+        assert_eq!(code, 200, "{body} → {reply}");
+        reply
+    };
+    let mailbox = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mail/offers.mbox");
+    let added = post(
+        "/add",
+        json!({"path": mailbox, "format": "mbox", "source": "mail", "me": [YOU], "account": YOU}),
+    );
+    assert_eq!(added["counts"]["added"], 6, "{added}");
+
+    // Sources names the header each offer was marked for.
+    let shop = "offers@lantern-shop.test";
+    let automated = || read(file, "/view/sources")["panels"]["automated"]["data"]["rows"].clone();
+    assert_eq!(
+        automated(),
+        json!([{"sender": shop, "records": "3", "readsAs": "automated", "yours": false,
+                "why": "List-Unsubscribe-Post · List-Unsubscribe"}])
+    );
+
+    // World offers the office, whose mail carries neither header.
+    let offered = || -> Vec<(String, Value)> {
+        let drafts = post("/intake", json!({"action":"list"}));
+        let drafts = drafts.as_array().unwrap().iter();
+        drafts
+            .map(|d| {
+                (
+                    d["input"]["from"].as_str().unwrap().to_owned(),
+                    d["id"].clone(),
+                )
+            })
+            .collect()
+    };
+    let office = offered();
+    assert_eq!(office.len(), 1, "{office:?}");
+    assert_eq!(office[0].0, "office@maple-court.test");
+
+    // Added as a person, the office asks one thing of you, and its notice nothing.
+    post("/intake", json!({"action":"confirm","id":office[0].1}));
+    let asks = || -> Vec<String> {
+        let today = read(file, "/view/today");
+        let items = today["items"]["you_owe"].as_array().unwrap().iter();
+        let mut asks: Vec<String> = items
+            .map(|i| i["sentence"].as_str().unwrap().to_owned())
+            .collect();
+        asks.sort();
+        asks
+    };
+    let yours = [
+        "Could you bring the yard keys on Friday?",
+        "Could you collect it from the office?",
+    ];
+    tick(&root, t("2026-11-30T12:00:00Z"));
+    assert_eq!(asks(), yours);
+
+    // Your word on the shop stands over its headers.
+    post("/senders", json!({"sender": shop, "as": "person"}));
+    assert_eq!(automated()[0]["readsAs"], "person");
+    let people: Vec<String> = offered().into_iter().map(|(from, _)| from).collect();
+    assert_eq!(people, [shop]);
+    running.stop();
+}
+
 #[test]
 fn sentences_2_and_5_a_replayed_mailbox_owes_the_ask_at_once_and_raises_both_triggers() {
     let root = people("asks-mailbox");
@@ -411,6 +492,175 @@ fn sentence_2_a_hand_off_raises_both_triggers_end_to_end() {
     );
     assert_eq!(check_ins(&file), vec![pair("people/no_reply-v1", "tomas")]);
 
+    running.stop();
+}
+
+/// What the agent's tool `list_situations` gives, called as an agent calls it.
+fn listed(root: &Path, arguments: Value) -> Value {
+    let door = server::mcp::Door::new(root, None).unwrap();
+    let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                      "params":{"name":"list_situations","arguments":arguments}});
+    let reply = door
+        .request(call.to_string().as_bytes(), &mut |_| {
+            Err("no question".into())
+        })
+        .unwrap();
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    reply["result"]["structuredContent"].clone()
+}
+
+/// Issue #263 for the agent's list of decisions: a decision or a check-in about someone
+/// kept on this machine is counted, with the page's address, and Today shows it. Maya
+/// writes by mail and Tomas by chat. Each asked something you left unanswered, and each
+/// left a message of yours without a reply.
+#[test]
+fn issue_263_the_agents_list_counts_the_decisions_kept_on_this_machine() {
+    let root = people("asks-kept-here");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let post = |path: &str, body: Value| {
+        let (code, reply) = send_json(&file, "POST", path, &body);
+        assert_eq!(code, 200, "{path} {body} → {reply}");
+    };
+    let mail = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mail");
+        json!({"path": path.join(name).display().to_string(), "format": "mbox",
+               "source": "mail", "me": [YOU], "account": YOU})
+    };
+    let chat = |watermark: &str, records: Value| {
+        json!({"source": "chat", "account_id": "sam", "records": records,
+               "cursor": {"position": watermark, "watermark": watermark}})
+    };
+    post("/add", mail("asks.mbox"));
+    post("/scope", json!({"action": "add", "source": "chat"}));
+    post(
+        "/scope",
+        json!({"action": "allow", "source": "chat", "on": "person", "value": "tomas"}),
+    );
+    let records = json!([
+        {"type": "message", "native_id": "c1", "source_ts": "2026-11-30T09:00:00Z",
+         "thread_id": "boats", "sender_id": "tomas", "is_from_self": false,
+         "recipients": {"to": ["sam"], "cc": []},
+         "body_text": "@sam can you check the trailer lights before Saturday?"},
+        {"type": "message", "native_id": "c2", "source_ts": "2026-11-30T10:00:00Z",
+         "thread_id": "dm-tomas", "sender_id": "sam", "is_from_self": true,
+         "recipients": {"to": ["tomas"], "cc": []}, "body_text": "The new oars arrived."},
+    ]);
+    post("/ingest", chat("2026-11-30T12:00:00Z", records));
+    tick(&root, t("2026-11-30T12:00:00Z"));
+    let later = t("2026-12-02T12:00:00Z");
+    clock.set(later);
+    post("/add", mail("asks-later.mbox"));
+    post("/ingest", chat("2026-12-02T12:00:00Z", json!([])));
+    tick(&root, later);
+
+    let sorted = |list: &Value| {
+        let list = list.as_array().unwrap_or_else(|| panic!("no list: {list}"));
+        let mut who: Vec<String> = list
+            .iter()
+            .map(|c| c["subject"].as_str().unwrap().to_owned())
+            .collect();
+        who.sort();
+        who
+    };
+    let address = format!("http://127.0.0.1:{}/today", file.port);
+
+    // A new folder keeps every source here. Today shows both, each with its message.
+    let today = read(&file, "/view/today");
+    assert_eq!(sorted(&today["cards"]), ["maya", "tomas"], "{today}");
+    assert_eq!(sorted(&today["board"]["check_ins"]), ["maya", "tomas"]);
+    for words in ["cedar survey notes", "trailer lights"] {
+        assert!(today["cards"].to_string().contains(words), "{words}");
+    }
+    let v = listed(&root, json!({}));
+    for words in ["cedar", "trailer", "maya", "tomas"] {
+        assert!(
+            !v.to_string().to_lowercase().contains(words),
+            "{words}: {v}"
+        );
+    }
+    assert_eq!(v["situations"], json!([]), "{v}");
+    assert_eq!(v["board"]["check_ins"], json!([]), "{v}");
+    assert_eq!(
+        v["withheld"],
+        json!({"situations": 2, "check_ins": 2}),
+        "{v}"
+    );
+    assert_eq!(v["address"], address.as_str(), "{v}");
+
+    // Words the agent sends about someone kept here frame a decision, and its choices come
+    // back in those words. The next list counts it with the others.
+    let words = "Should I follow up with Tomas today or wait until Friday?";
+    let v = listed(&root, json!({"text": words, "about": "tomas"}));
+    let [card] = v["situations"].as_array().unwrap().as_slice() else {
+        panic!("the one just described: {v}");
+    };
+    assert_eq!(card["id"], v["described"], "{v}");
+    assert_eq!(card["text"], words, "{v}");
+    let choices = card["choices"].as_array().unwrap();
+    let mut said: Vec<&str> = choices.iter().filter_map(|c| c["said"].as_str()).collect();
+    said.sort_unstable();
+    assert_eq!(
+        said,
+        ["Follow up with Tomas today", "Wait until Friday"],
+        "{v}"
+    );
+    assert!(!v.to_string().contains("trailer"), "{v}");
+    assert_eq!(
+        v["withheld"],
+        json!({"situations": 2, "check_ins": 2}),
+        "{v}"
+    );
+    let v = listed(&root, json!({}));
+    assert_eq!(v["situations"], json!([]), "{v}");
+    assert_eq!(
+        v["withheld"],
+        json!({"situations": 3, "check_ins": 2}),
+        "{v}"
+    );
+
+    // Only the chat stays here: Maya's are listed, with her message, and Tomas's counted.
+    server::settings::set(&root, "endpoints.default", "hosted").unwrap();
+    server::settings::set(&root, "endpoints.chat", "local").unwrap();
+    let v = listed(&root, json!({}));
+    assert_eq!(sorted(&v["situations"]), ["maya"], "{v}");
+    assert_eq!(sorted(&v["board"]["check_ins"]), ["maya"], "{v}");
+    assert!(v.to_string().contains("cedar survey notes"), "{v}");
+    for words in ["trailer", "tomas"] {
+        assert!(
+            !v.to_string().to_lowercase().contains(words),
+            "{words}: {v}"
+        );
+    }
+    assert_eq!(
+        v["withheld"],
+        json!({"situations": 2, "check_ins": 1}),
+        "{v}"
+    );
+
+    // A weekly review names whom its forecasts are about. One about Tomas is counted too.
+    let line = json!({"forecast": "fc-1", "question": "people/replies_within-v1",
+                      "subject": "tomas", "said": "yes 60%", "found": null});
+    let review = json!({"from": "2026-11-23T12:00:00Z", "to": "2026-11-30T12:00:00Z",
+                        "forecast": [line], "happened": [], "changes": null});
+    let changed = Db::open(&root).unwrap().write_sql(|c| {
+        c.execute(
+            "UPDATE delivery_checkins SET body = json_set(body, '$.kind', 'review',
+               '$.subject', NULL, '$.raised_by', NULL, '$.review', json(?1))
+             WHERE subject = 'tomas'",
+            [review.to_string()],
+        )
+    });
+    assert_eq!(changed.unwrap(), 1);
+    assert!(
+        read(&file, "/view/today")["board"]
+            .to_string()
+            .contains("yes 60%")
+    );
+    let v = listed(&root, json!({}));
+    assert!(!v.to_string().contains("tomas"), "{v}");
+    assert_eq!(v["withheld"]["check_ins"], 1, "{v}");
     running.stop();
 }
 

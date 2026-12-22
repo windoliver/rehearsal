@@ -16,6 +16,9 @@
 //! - Each candidate with a record is played at their own reply rate. One with none is
 //!   held back, with the reason, and not played: it is never ranked. With no candidate
 //!   played there is no run set, and so no pick.
+//! - A rate counted from few asks could be far off, however many runs are played at it.
+//!   The interval on the gap between two candidates holds that too, so a lead is clear
+//!   only when the asks bear it out against every other candidate.
 //! - A pick comes only from the gate every situation goes through ([`super::gate`]).
 //!   Taking a candidate commits their forecasts only; the others go void.
 //! - No "do nothing" is among them: an ask put to nobody by its deadline ends there, and

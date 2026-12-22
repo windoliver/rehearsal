@@ -1,6 +1,6 @@
 //! What may leave this machine. Every entity is judged by where the records about it
-//! came from, before any of their text is read. The card, `context`, the map, `items` and
-//! `note` ask this one rule, [`Kept::here`] (issue 263).
+//! came from, before any of their text is read. The card, `context`, the map, `items`,
+//! `note` and the agent's list of decisions ask this one rule, [`Kept::here`] (issue 263).
 use crate::{Shared, settings};
 use anyhow::Result;
 use intake::Intake;

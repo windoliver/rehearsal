@@ -293,12 +293,13 @@ impl sources::live::Transport for Recorded {
     }
 }
 
-/// The one example page a sync skill shows, as `ingest_records` takes it.
-fn example_page(skill: &str) -> ingest::handoff::Page {
+/// The example page a sync skill shows under `heading`, as `ingest_records` takes it.
+fn example_page(skill: &str, heading: &str) -> ingest::handoff::Page {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../integrations")
         .join(skill);
     let text = std::fs::read_to_string(path).unwrap();
+    let text = &text[text.find(heading).expect("the skill has this part")..];
     let start = text.find("```json\n").expect("the skill shows a page") + "```json\n".len();
     let end = start + text[start..].find("\n```").unwrap();
     serde_json::from_str(&text[start..end]).unwrap()
@@ -312,7 +313,10 @@ fn native_id(e: &kernel::nouns::Event) -> String {
 #[test]
 fn the_sync_skills_example_page_stores_what_the_slack_reader_stores() {
     use sources::live::{Config, Kind, Reader};
-    let page = example_page("claude/skills/sync/SKILL.md");
+    let page = example_page(
+        "claude/skills/sync/SKILL.md",
+        "## A chat message as a record",
+    );
     assert_eq!(
         page.records.len(),
         5,
@@ -372,6 +376,92 @@ fn the_sync_skills_example_page_stores_what_the_slack_reader_stores() {
                 r.fields.get(field),
                 "{field} of {body}"
             );
+        }
+    }
+}
+
+#[test]
+fn the_sync_skills_gmail_page_stores_what_the_gmail_reader_stores() {
+    use sources::live::{Config, Kind, Reader};
+    let heading = "## A Gmail message as a record";
+    let page = example_page("claude/skills/sync/SKILL.md", heading);
+    let codex = example_page("codex/skills/rehearsal-sync/SKILL.md", heading);
+    assert_eq!(page, codex);
+    let now = t("2026-03-02T12:00:00Z");
+    let handed = folder("handoff-gmail-page");
+    let source = open_source(&handed, &page.source);
+    hand_in(&handed, &page, &NoHooks, now).unwrap();
+    // The next read starts at the newest message handed in.
+    let cursor = ingest::Ingest::open(&handed)
+        .unwrap()
+        .cursor(&source)
+        .unwrap();
+    assert_eq!(cursor.watermark, t("2026-03-02T10:15:00Z"));
+
+    // The same two messages, read by the app itself.
+    let raw = |from: &str, to: &str, cc: &str, at: &str, subject: &str, body: &str| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!(
+            "From: {from}\r\nTo: {to}\r\n{cc}Date: Mon, 2 Mar 2026 {at} +0000\r\nSubject: {subject}\r\n\r\n{body}"
+        ))
+    };
+    let ask = raw(
+        "Ana Reyes <Ana.Reyes@example.com>",
+        "sam@example.com",
+        "Cc: dan@example.com\r\n",
+        "09:30:00",
+        "River survey",
+        "Could you review section two by Friday?",
+    );
+    let answer = raw(
+        "sam@example.com",
+        "ana.reyes@example.com",
+        "",
+        "10:15:00",
+        "Re: River survey",
+        "Yes, I will send notes on Thursday.",
+    );
+    let (one, two) = ("19cadf0a1b2c3d01", "19cadf0a1b2c3d02");
+    let tape = Recorded(std::cell::RefCell::new(vec![
+        ("/profile".into(), serde_json::json!({"historyId": "42"})),
+        (
+            "/messages?".into(),
+            serde_json::json!({"messages": [{"id": one}, {"id": two}]}),
+        ),
+        (
+            format!("/messages/{one}?format=raw"),
+            serde_json::json!({"id": one, "threadId": one, "raw": ask}),
+        ),
+        (
+            format!("/messages/{two}?format=raw"),
+            serde_json::json!({"id": two, "threadId": one, "raw": answer, "labelIds": ["SENT"]}),
+        ),
+    ]));
+    let config = Config {
+        kind: Kind::Gmail,
+        account: page.account_id.clone(),
+        token: "invented".into(),
+        ..Default::default()
+    };
+    let read = folder("handoff-gmail-reader");
+    let reader: Box<dyn Source + '_> = Box::new(Reader::new(config, &tape, now));
+    let readers = vec![(open_source(&read, "gmail"), reader)];
+    sync(&read, readers, &NoHooks, now).unwrap();
+
+    let (stored, by_reader) = (observed(&handed), observed(&read));
+    assert_eq!((stored.len(), by_reader.len()), (2, 2));
+    for e in &stored {
+        let r = by_reader.iter().find(|r| native_id(r) == native_id(e));
+        let r = r.expect("the reader stored this message too");
+        assert_eq!((&e.id, e.at), (&r.id, r.at));
+        for field in [
+            "thread_id",
+            "sender_id",
+            "recipients",
+            "is_from_self",
+            "subject",
+            "body_text",
+        ] {
+            assert_eq!(e.fields.get(field), r.fields.get(field), "{field}");
         }
     }
 }

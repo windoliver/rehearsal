@@ -25,7 +25,7 @@ use store::Db;
 
 pub use files::{Link, Profile, Statement};
 pub use interview::{Interview, Mode, questions};
-pub use records::{Merge, Naming, correspondent, naming_prompt, sources};
+pub use records::{Counts, Merge, Naming, Once, correspondent, naming_prompt, sources};
 
 pub struct Intake<'a> {
     db: &'a Db,
@@ -208,7 +208,13 @@ impl Intake<'_> {
         }
         ensure!(
             self.log()?.get(id).is_some_and(Option::is_some)
-                || self.merges()?.iter().any(|m| m.id == id),
+                || self.merges()?.iter().any(|m| m.id == id)
+                || self
+                    .current_counts()?
+                    .once
+                    .senders
+                    .iter()
+                    .any(|d| d.id == id),
             "No such pending proposal"
         );
         self.append(id, None, "ignore")
@@ -220,17 +226,22 @@ impl Intake<'_> {
 
     /// A proposal hash is not the id accepted by recommend or simulate.
     pub fn confirm_with_entity(&mut self, id: &str) -> Result<Option<String>> {
-        let Some(d) = self.log()?.remove(id).flatten() else {
+        let draft = self.log()?.remove(id).flatten();
+        if let Some(d) = draft.as_ref().filter(|d| d.count == 0) {
+            return self.confirm_draft(d.clone());
+        }
+        let found = self.current_counts()?;
+        // First, as an older draft may count a record that is gone since.
+        if let Some(d) = found.once.senders.into_iter().find(|d| d.id == id) {
+            return self.confirm_draft(d);
+        }
+        let Some(d) = draft else {
             return self.confirm_offered(id);
         };
-        if d.count > 0 {
-            ensure!(
-                self.current_counts()?
-                    .iter()
-                    .any(|found| d.matches_count(found)),
-                CHANGED
-            );
-        }
+        ensure!(
+            found.drafts.iter().any(|found| d.matches_count(found)),
+            CHANGED
+        );
         self.confirm_draft(d)
     }
 
@@ -249,7 +260,7 @@ impl Intake<'_> {
     pub fn review(&mut self, kind: &str, reviews: &[String], decision: Decision) -> Result<()> {
         let mut log = self.log()?;
         let mut drafts = Vec::new();
-        let counts = self.current_counts()?;
+        let counts = self.current_counts()?.drafts;
         // Each of these has a choice of its own.
         let alike: BTreeSet<_> = self
             .alike(&self.adds(&counts))?

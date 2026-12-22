@@ -1,12 +1,24 @@
 use super::*;
-use crate::files::time;
+use crate::files::{automated, time};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use mail_parser::decoders::html::html_to_text;
 const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 /// What to ask for of one series: the days of its cancelled sittings, and for each changed
 /// one what the list gives for a meeting, and the start it had.
 const EXCEPTIONS: &str = "$select=cancelledOccurrences,exceptionOccurrences,originalStart,\
     subject,body,organizer,attendees,start,end,isAllDay,location,isCancelled,\
     lastModifiedDateTime&$expand=exceptionOccurrences";
+
+/// What to ask for of a mail. Graph gives the headers only when they are named, and then
+/// nothing that is not, so each field read is here.
+const MAIL: &str = "$select=internetMessageHeaders,from,toRecipients,ccRecipients,subject,\
+    body,conversationId,sentDateTime,lastModifiedDateTime";
+/// Marks a mail link that gives the headers (issue #330). A link keeps what its first
+/// request named, so after one without the mark the folder is listed whole once. The mail
+/// read before is held as HTML: it is left as it is, not taken for changed.
+const HEADERS_ASKED: &str = "headers:";
+/// Asks for a mail's words without the HTML around them. No link keeps it.
+pub(super) const PLAIN: &str = "outlook.body-content-type=\"text\"";
 
 /// The position in a Microsoft calendar: the series asked for at the last read. The list
 /// is the whole calendar each time, and leaves out an event that was deleted, so one of
@@ -24,11 +36,21 @@ impl Reader<'_> {
             Kind::GraphCalendar => format!("{GRAPH}/me/calendars/{id}/events"),
             _ => format!("{GRAPH}/chats/{id}/messages?$top=50"),
         };
-        let mut url = if kind == Kind::GraphMail && !from.position.is_empty() {
-            from.position.clone()
+        let whole = if kind == Kind::GraphMail {
+            format!("{base}?{MAIL}")
         } else {
             base.clone()
         };
+        let (mut url, old_link) = match from.position.strip_prefix(HEADERS_ASKED) {
+            Some(link) => (link.to_owned(), false),
+            None if kind == Kind::GraphMail && !from.position.is_empty() => {
+                (from.position.clone(), true)
+            }
+            None => (whole.clone(), false),
+        };
+        let mut on_old_link = old_link;
+        // The mail an old link gave. It comes again with its headers.
+        let mut changed = BTreeSet::new();
         let mut events = vec![];
         let mut records = vec![];
         let mut listed = BTreeSet::new();
@@ -40,8 +62,9 @@ impl Reader<'_> {
                 return Err("Invalid Graph continuation.".into());
             }
             let r = self.get(&url, &[])?;
-            if r.status == 410 && url != base && kind == Kind::GraphMail {
-                url = base.clone();
+            if r.status == 410 && url != whole && kind == Kind::GraphMail {
+                url = whole.clone();
+                on_old_link = false;
                 events.clear();
                 continue;
             }
@@ -50,6 +73,15 @@ impl Reader<'_> {
                 let id = field(item, "id")?;
                 if !item["@removed"].is_null() || item["deletedDateTime"].is_string() {
                     events.push(self.deleted(from, id));
+                    continue;
+                }
+                if on_old_link {
+                    changed.insert(id.to_owned());
+                    continue;
+                }
+                // What happened in a chat, such as a new name. Nobody wrote it.
+                let written = |kind| kind == "message";
+                if kind == Kind::Teams && !item["messageType"].as_str().is_none_or(written) {
                     continue;
                 }
                 let edited = item["lastModifiedDateTime"]
@@ -87,7 +119,8 @@ impl Reader<'_> {
                         "createdDateTime"
                     },
                 )?)?;
-                if !mail && edited.unwrap_or(at) < from.watermark {
+                let read = edited.unwrap_or(at) < from.watermark;
+                if read && (!mail || old_link && !changed.contains(id)) {
                     continue;
                 }
                 // A chat message an app posted names the app, not a user: its bot id.
@@ -104,7 +137,7 @@ impl Reader<'_> {
                         .as_str()
                         .unwrap_or(&self.config.container),
                     sender,
-                    item["body"]["content"].as_str().unwrap_or_default(),
+                    &plain(&item["body"]),
                 );
                 if mail {
                     let addresses = |k: &str| {
@@ -120,9 +153,10 @@ impl Reader<'_> {
                         cc: addresses("ccRecipients"),
                     };
                     m.subject = item["subject"].as_str().map(String::from);
+                    m.automated = automated::by_headers(|name| header(item, name));
                 }
                 if bot {
-                    m.automated = Some(crate::files::automated::BOT_ID.into());
+                    m.automated = Some(automated::BOT_ID.into());
                 }
                 events.push(self.event(from, id, at, edited, Body::Message(m)));
             }
@@ -131,7 +165,12 @@ impl Reader<'_> {
                 continue;
             }
             let position = match kind {
-                Kind::GraphMail => field(&v, "@odata.deltaLink")?.into(),
+                Kind::GraphMail if on_old_link => {
+                    url = whole.clone();
+                    on_old_link = false;
+                    continue;
+                }
+                Kind::GraphMail => format!("{HEADERS_ASKED}{}", field(&v, "@odata.deltaLink")?),
                 Kind::GraphCalendar => {
                     let before: Asked = serde_json::from_str(&from.position).unwrap_or_default();
                     let gone = before.series.difference(&listed);
@@ -157,6 +196,33 @@ impl Reader<'_> {
             Body::Event(event),
         ))
     }
+}
+
+/// A header of a mail, by its name in any case.
+fn header(mail: &Json, name: &str) -> Option<String> {
+    let headers = mail["internetMessageHeaders"].as_array()?;
+    let named = |h: &&Json| {
+        h["name"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    headers.iter().find(named)?["value"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The words of a mail or a chat message, with plain spaces and line ends. Graph's pages
+/// do not say whether a folder's changes heed [`PLAIN`], and a chat has no such choice, so
+/// HTML is read here, as it is in other mail.
+fn plain(body: &Json) -> String {
+    let content = body["content"].as_str().unwrap_or_default();
+    let kind = body["contentType"].as_str().unwrap_or_default();
+    if kind.eq_ignore_ascii_case("html") {
+        // Outlook puts a line in a `div`, whose end is not read as the end of a line.
+        let text = html_to_text(&content.replace("</div>", "</div><br>"));
+        return text.replace('\u{a0}', " ");
+    }
+    content.replace("\r\n", "\n")
 }
 
 /// The zone a listed event repeats in, if a later sitting of it can be read: it repeats by

@@ -65,6 +65,9 @@ pub struct SourceRow {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SourceList {
     pub rows: Vec<SourceRow>,
+    /// Why the records suggest no person. The route fills it in: it is World's count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub once: Option<&'static str>,
     pub footnote: String,
 }
 
@@ -573,6 +576,7 @@ pub fn view(db: &Db, now: Time) -> Result<SourcesView, String> {
         settings,
         panels: Panels {
             sources: Panel::ready(SourceList {
+                once: None,
                 rows,
                 footnote: FOOTNOTE.into(),
             }),

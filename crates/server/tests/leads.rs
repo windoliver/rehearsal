@@ -75,6 +75,7 @@ impl World {
             server::core_routes(),
             server::intake_routes::routes(ContextItems::Absent),
             server::map_routes::routes(),
+            server::screens::routes::<ingest::Unwired>(),
         ]));
         World {
             running,
@@ -148,9 +149,13 @@ impl World {
 
     /// World, checked against the screen's schema.
     fn view(&self) -> Value {
-        let (code, v) = self.send("GET", "/view/world", &Value::Null);
+        self.screen("world")
+    }
+
+    fn screen(&self, name: &str) -> Value {
+        let (code, v) = self.send("GET", &format!("/view/{name}"), &Value::Null);
         assert_eq!(code, 200, "{v}");
-        let schema = fs::read_to_string(repo("web/schema/world.schema.json")).unwrap();
+        let schema = fs::read_to_string(repo(&format!("web/schema/{name}.schema.json"))).unwrap();
         let schema: Value = serde_json::from_str(&schema).unwrap();
         let validator = jsonschema::validator_for(&schema).unwrap();
         if let Some(e) = validator.iter_errors(&v).next() {
@@ -319,6 +324,49 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
     w.act(json!({"action":"confirm","id":draft["id"]}));
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
+}
+
+/// Issue 332. A sender is suggested from the second message on. When that leaves no one to
+/// suggest, both screens give the reason, and World lists the senders for you to pick from.
+#[test]
+fn senders_who_each_wrote_once_are_listed_with_the_reason_until_one_writes_again() {
+    let w = World::new("leads-once", &[]);
+    for (who, subject) in [("maya", "Berth"), ("dan", "Crane"), ("noor", "Tide")] {
+        w.message(who, &["sam"], subject, &[]);
+    }
+    w.message("sam", &["eli"], "Keys", &[]);
+    let list = Field::Text("List-Id".into());
+    let sent = [("automated", Field::Bool(true)), ("automated_by", list)];
+    w.message("robot", &["sam"], "Digest", &sent);
+
+    let once = || w.view()["found"]["data"]["once"].clone();
+    let who = |once: &Value| -> Vec<String> {
+        let rows = rows(once).iter();
+        rows.map(|r| r["identifier"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let said = || w.screen("sources")["sources"]["data"]["once"].clone();
+    let people = || w.view()["graph"]["data"]["nodes"].as_array().unwrap().len();
+    let listed = once();
+    assert_eq!(listed["why"], "Each sender wrote once");
+    assert_eq!(who(&listed), ["dan", "maya", "noor"].map(address));
+    assert_eq!(said(), "Each sender wrote once", "Sources gives the same");
+    let maya = &rows(&listed)[1];
+    assert_eq!(maya["detail"], "1 message");
+    assert_eq!(w.behind(maya), (1, vec!["Berth".to_owned()]));
+    assert_eq!(w.view()["found"]["data"]["items"], json!([]));
+    assert_eq!(people(), 0, "nothing is added without a yes");
+
+    // The rest stay after the first pick.
+    w.act(json!({"action":"confirm","id":maya["id"]}));
+    w.act(json!({"action":"ignore","id":rows(&listed)[0]["id"]}));
+    assert_eq!((people(), who(&once())), (1, vec![address("noor")]));
+
+    w.message("noor", &["sam"], "Tide again", &[]);
+    assert_eq!((once(), said()), (Value::Null, Value::Null));
+    let found = w.view()["found"]["data"]["items"].clone();
+    assert_eq!(found[0]["identifier"], address("noor"), "{found}");
+    assert_eq!(found[0]["detail"], "2 messages");
 }
 
 /// Point 4.

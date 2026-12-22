@@ -241,7 +241,7 @@ fn change<D: crate::remember::Door>(
         }
         Action::Things(drafting) => out = json!(i.hand_in(drafting)?),
         Action::List => {
-            let mut pending = world::proposals::<D>(s, i)?;
+            let mut pending = world::proposals::<D>(s, i)?.drafts;
             pending.extend(i.drafts()?.into_iter().filter(|d| d.count == 0));
             let rows = pending.iter().map(|d| json!(d)).collect();
             let mut rows = world::reviewed(i, rows)?;
@@ -391,21 +391,30 @@ fn change<D: crate::remember::Door>(
 /// How many people your records name that you have neither confirmed nor ignored, as
 /// World proposes them. Asks are read only from people you confirmed, so none of theirs
 /// is listed yet (issue 261). A list you only write to is not a person. No draft is saved.
-///
+/// `schema` saves reading the packs again when the caller holds them.
+pub fn unconfirmed_people(s: &Shared, schema: Option<&Schema>) -> Result<usize> {
+    Ok(counted(s, schema)?.n)
+}
+
+/// Why the records suggest no person, when it is that each sender wrote once (issue 332).
+/// World lists those senders.
+pub fn wrote_once(s: &Shared) -> Result<Option<&'static str>> {
+    Ok(counted(s, None)?.once)
+}
+
 /// Counting reads every record and holds the store's one connection while it does, so a
 /// count is kept until anything is written: `PRAGMA data_version` moves when another
-/// connection commits, `total_changes` when this one writes. `schema` saves reading the
-/// packs again when the caller holds them.
-pub fn unconfirmed_people(s: &Shared, schema: Option<&Schema>) -> Result<usize> {
+/// connection commits, `total_changes` when this one writes.
+fn counted(s: &Shared, schema: Option<&Schema>) -> Result<Counted> {
     let state = s.db().read_sql(|c| {
         let version: i64 = c.query_row("PRAGMA data_version", [], |r| r.get(0))?;
         Ok((version, c.total_changes()))
     })?;
-    let counted = || COUNTED.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(&Counted { at, n }) = counted().get(s.root())
-        && at == state
+    let kept = || COUNTED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(&counted) = kept().get(s.root())
+        && counted.at == state
     {
-        return Ok(n);
+        return Ok(counted);
     }
     let schema = match schema {
         Some(schema) => schema.clone(),
@@ -414,13 +423,18 @@ pub fn unconfirmed_people(s: &Shared, schema: Option<&Schema>) -> Result<usize> 
             .map_err(anyhow::Error::msg)?,
     };
     let i = Intake::open(s.db(), schema, s.now())?;
-    let drafts = i.current_counts()?;
-    let n = drafts.iter().filter(|d| d.input.kind == PERSON).count();
-    counted().insert(s.root().to_path_buf(), Counted { at: state, n });
-    Ok(n)
+    let counts = i.current_counts()?;
+    let people = counts.drafts.iter().filter(|d| d.input.kind == PERSON);
+    let counted = Counted {
+        at: state,
+        n: people.count(),
+        once: (!counts.once.senders.is_empty()).then_some(counts.once.why),
+    };
+    kept().insert(s.root().to_path_buf(), counted);
+    Ok(counted)
 }
 
-/// The last count of [`unconfirmed_people`] in each data folder.
+/// The last count in each data folder.
 static COUNTED: Mutex<BTreeMap<PathBuf, Counted>> = Mutex::new(BTreeMap::new());
 
 /// A count, and the store's `data_version` and `total_changes` when it was made.
@@ -428,6 +442,7 @@ static COUNTED: Mutex<BTreeMap<PathBuf, Counted>> = Mutex::new(BTreeMap::new());
 struct Counted {
     at: (i64, u64),
     n: usize,
+    once: Option<&'static str>,
 }
 
 fn people(i: &Intake<'_>) -> BTreeSet<EntityId> {

@@ -4,9 +4,10 @@
 // and no model is set up.
 import { test as base, expect as check, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 
 const expect = check.configure({ timeout: 15000 });
 base.describe.configure({ timeout: 240_000 });
@@ -35,7 +36,7 @@ const test = base.extend<{ app: App }>({
       await page.close();
       cli(["down"]);
       // The server can still be closing its database when down returns.
-      rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+      removeFolder(data);
     }
   },
 });

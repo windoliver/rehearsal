@@ -28,6 +28,11 @@ fn methods(ctx: &Context, args: &[String]) -> ExitCode {
             if verb == "draft" && (flags.is_empty() || flags == ["--stdin"]) =>
         {
             let path = Path::new(path);
+            // Asked first: a server that stops reading halfway cannot say why.
+            if std::fs::metadata(path).is_ok_and(|m| m.len() > intake::methods::LIMIT as u64) {
+                eprintln!("rehearsal methods: {}", intake::methods::too_large());
+                return ExitCode::FAILURE;
+            }
             let text = match std::fs::read_to_string(path) {
                 Ok(s) => s,
                 Err(e) => {

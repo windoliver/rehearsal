@@ -3,9 +3,10 @@
 // records they share, and a link goes through a draft. What you ignore stays away.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -132,7 +133,7 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     expect(new Set(writes)).toEqual(new Set(["/intake"]));
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });
 
@@ -201,6 +202,6 @@ test("two people on one document should talk, until one writes to the other", as
     await expect(group).toHaveCount(0);
   } finally {
     cli(["down"]);
-    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+    removeFolder(data);
   }
 });

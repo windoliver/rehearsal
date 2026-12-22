@@ -604,7 +604,7 @@ impl<'a> Runner<'a> {
         if plan.choices.len() == 1 {
             return Ok(shown::lead_known_within(&input).is_some_and(|w| w <= LEAD_WITHIN));
         }
-        Ok(shown::paired_order(&input).is_some_and(|pair| pair.identical || pair.clear()))
+        Ok(shown::settled(&input))
     }
 
     fn seeds_now<'k>(

@@ -9,7 +9,9 @@
 //!   export goes straight to its importer: a record of what happened, used at once. A
 //!   picture is stored as a document under its hash, its content not read. A recording
 //!   is transcribed on this machine and filed as a meeting ([`meeting`]).
-//! - For a PDF, a sheet or text, a model only names the route ([`route`]), from a closed
+//! - A text or a page that reads like a guide ([`guide`]) is proposed for Methods with no
+//!   model. It is filed as it was saved, so its chapters stay.
+//! - For a PDF, a sheet or other text, a model only names the route ([`route`]), from a closed
 //!   list. Its answer is a proposal that waits for your yes ([`Inbox::confirm`]). You can
 //!   discard the item ([`Inbox::discard`]); after 30 days it is discarded
 //!   ([`Inbox::expire`]) and listed as such.
@@ -26,6 +28,7 @@ pub mod route;
 pub mod sweep;
 
 mod file;
+mod guide;
 
 use std::fmt;
 use std::fs;
@@ -222,8 +225,14 @@ pub struct Deps<'a> {
     pub place: &'a dyn Place,
 }
 
-/// Files an item on a route other than a record, and says what was stored.
+/// Files an item on a route other than a record, and says what was stored. A page filed
+/// as a method comes as it was saved, and any other item as its text.
 pub trait Place {
+    /// Whether what it stores holds all it needs from the item, so the bytes can go.
+    fn keeps(&self, _: Route) -> bool {
+        false
+    }
+
     fn place(
         &self,
         db: &Db,
@@ -336,6 +345,8 @@ struct Reading {
     sniffed: Sniffed,
     /// The text a model may read to name the route, and that a route is filed with.
     text: String,
+    /// Whether it reads like a guide.
+    guide: bool,
 }
 
 impl<'a> Inbox<'a> {
@@ -535,6 +546,14 @@ impl<'a> Inbox<'a> {
             Sniffed::Unknown => {
                 item.stored = "held: no importer recognises it, so it stays here until you \
                     say what it is"
+                    .into();
+            }
+            Sniffed::Text if reading.guide => {
+                item.route = Some(Route::Method);
+                item.by = Some(By::Code);
+                item.state = State::Proposed;
+                item.stored = "nothing yet: it reads like a guide, so Methods is proposed. \
+                    Say yes to draft its points for your review"
                     .into();
             }
             Sniffed::Pdf | Sniffed::Sheet { .. } | Sniffed::Text => {
@@ -754,10 +773,14 @@ impl<'a> Inbox<'a> {
                 let media_type = media_type(&reading.sniffed).to_owned();
                 self.document(&mut item, &media_type, &reading.text, deps, now)?;
             }
-            (route, _) => {
+            (route, sniffed) => {
+                let text = match (route, sniffed) {
+                    (Route::Method, Sniffed::Text) => String::from_utf8_lossy(&bytes).into_owned(),
+                    _ => reading.text,
+                };
                 let stored = deps
                     .place
-                    .place(self.db, &item, &reading.text, route, now)
+                    .place(self.db, &item, &text, route, now)
                     .map_err(IngestError::Refused)?;
                 item.state = State::Filed;
                 item.decided_at = Some(now);
@@ -765,6 +788,9 @@ impl<'a> Inbox<'a> {
             }
         }
         self.save(&item)?;
+        if !matches!(route, Route::Record) && deps.place.keeps(route) {
+            self.release(&item.sha256)?;
+        }
         Ok(item)
     }
 
@@ -848,6 +874,7 @@ impl fmt::Display for Item {
 /// What code makes of the bytes: the format, and the text a route is named from.
 fn read(name: &str, bytes: &[u8]) -> Reading {
     let sniffed = sniff(name, bytes);
+    let mut guide = false;
     let text = match &sniffed {
         Sniffed::Pdf => pdf_text(bytes),
         Sniffed::Sheet { media_type } if *media_type == "text/csv" => {
@@ -855,7 +882,9 @@ fn read(name: &str, bytes: &[u8]) -> Reading {
         }
         Sniffed::Text => {
             let text = String::from_utf8_lossy(bytes);
-            if looks_like_html(&text) {
+            let html = looks_like_html(&text);
+            guide = guide::reads_like_one(name, &text, html);
+            if html {
                 html_text(&text)
             } else {
                 text.into_owned()
@@ -863,7 +892,11 @@ fn read(name: &str, bytes: &[u8]) -> Reading {
         }
         _ => String::new(),
     };
-    Reading { sniffed, text }
+    Reading {
+        sniffed,
+        text,
+        guide,
+    }
 }
 
 fn media_type(s: &Sniffed) -> &'static str {
@@ -925,10 +958,7 @@ fn html_text(html: &str) -> String {
             None
         };
         if let Some(end) = skip_to {
-            match rest.to_ascii_lowercase().find(end) {
-                Some(at) => rest = &rest[at + end.len()..],
-                None => rest = "",
-            }
+            rest = guide::after(rest, end);
             continue;
         }
         match rest.find('>') {

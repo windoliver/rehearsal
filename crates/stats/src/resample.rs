@@ -87,14 +87,10 @@ pub fn share_interval(
     let values: Vec<f64> = hits.iter().map(|h| f64::from(u8::from(*h))).collect();
     let mut i = mean_interval(&values, level, resamples, seed)?;
     // Resampling a unanimous batch can only repeat the same observation.
-    // At either boundary use the continuity-corrected Wilson limit for
-    // zero observations of the other outcome. Solve
-    // (n*p - 1/2)^2 = z^2 * n*p*(1-p) for the upper root.
+    // At either boundary use the limit for zero observations of the other
+    // outcome.
     if i.estimate == 0.0 || i.estimate == 1.0 {
-        let n = hits.len() as f64;
-        let z = -Normal::standard().inverse_cdf((1.0 - level) / 2.0);
-        let z2 = z * z;
-        let width = ((1.0 + z2 + z * (z2 + 2.0 - 1.0 / n).sqrt()) / (2.0 * (n + z2))).min(1.0);
+        let width = upper_limit(0.0, hits.len() as f64, level);
         if i.estimate == 0.0 {
             i.high = width;
         } else {
@@ -106,6 +102,32 @@ pub fn share_interval(
         estimate: i.estimate,
         high: (i.high + calibration_error).min(1.0),
     })
+}
+
+/// The interval on a share counted in `n` tries, `hits` of which came out one way: the
+/// Wilson limits with continuity correction (Newcombe 1998), which hold for few tries.
+pub fn counted_interval(hits: u32, n: u32, level: f64) -> Result<Interval, String> {
+    if n == 0 || hits > n {
+        return Err("a share is counted in at least one try, and no more hits than tries".into());
+    }
+    let (hits, n) = (f64::from(hits), f64::from(n));
+    Ok(Interval {
+        low: 1.0 - upper_limit(n - hits, n, level),
+        estimate: hits / n,
+        high: upper_limit(hits, n, level),
+    })
+}
+
+/// The upper Wilson limit with continuity correction: the upper root p of
+/// (n*p - hits - 1/2)^2 = z^2 * n*p*(1-p), and 1 when every try was a hit.
+fn upper_limit(hits: f64, n: f64, level: f64) -> f64 {
+    if hits >= n {
+        return 1.0;
+    }
+    let z = -Normal::standard().inverse_cdf((1.0 - level) / 2.0);
+    let z2 = z * z;
+    let root = z * (z2 + 2.0 - 1.0 / n + 4.0 * hits * (n - hits - 1.0) / n).sqrt();
+    ((2.0 * hits + 1.0 + z2 + root) / (2.0 * (n + z2))).min(1.0)
 }
 
 /// The paired gap: the interval on the mean of `a - b` over the same forecasts,

@@ -242,6 +242,47 @@ fn decision_server() {
                 })
                 .unwrap();
             }
+            // Two of the people get a name on their card that is not their identifier (issue
+            // 329): a new version of the card, which is where a reviewed name is kept.
+            "names" => {
+                for (id, name) in [("ann", "Ann Okafor"), ("dee", "Dee Marsh")] {
+                    let changed = db
+                        .write_sql(|tx| {
+                            tx.execute(
+                                "INSERT INTO intake_versions(object,file,body,recorded_at)
+                                 SELECT object,file,json_set(body,'$.name',?2),?3
+                                 FROM intake_versions WHERE object='entity:'||?1
+                                 ORDER BY seq DESC LIMIT 1",
+                                (id, name, clock.now().0),
+                            )
+                        })
+                        .unwrap();
+                    assert_eq!(changed, 1, "{id} has a card");
+                }
+            }
+            // Ann passes and speaks for herself. Another of the choices asks Dee, who has not
+            // passed and says nothing in the runs: only the advisor's own gate holds it back.
+            "candidate" => {
+                let changed = db
+                    .write_sql(|tx| {
+                        tx.execute(
+                            "UPDATE advisor_run_sets SET plan = json_set(plan,
+                                 '$.frame.setup.behaviours[0].form', 'voice',
+                                 '$.choices[1].subject', 'dee')
+                             WHERE json_type(plan, '$.frame.setup.behaviours[0].form') = 'text'
+                               AND json_type(plan, '$.choices[1].subject') = 'text'",
+                            [],
+                        )?;
+                        tx.execute(
+                            "UPDATE advisor_situations SET body = json_set(body, '$.verdict',
+                                 json_object('shown', 'no_pick', 'why',
+                                 'behavioural predictions may not be shown: dee: not tested yet'))",
+                            [],
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(changed, 1);
+            }
             "restart" => {
                 running.stop();
                 running = start();

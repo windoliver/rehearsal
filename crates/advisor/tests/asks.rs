@@ -126,6 +126,7 @@ fn sentence_1_the_rule_finds_an_ask_and_not_a_thank_you_a_notice_or_a_statement(
     let ask = asks::by_rule(
         "Sam, can you send me the survey budget by Thursday? I need it for the review.",
     )
+    .next()
     .expect("a request is an ask");
     assert_eq!(
         ask.sentence,
@@ -133,10 +134,22 @@ fn sentence_1_the_rule_finds_an_ask_and_not_a_thank_you_a_notice_or_a_statement(
     );
     assert_eq!(ask.by, asks::By::Rule);
     assert!(ask.confidence >= 0.8 && ask.confidence <= 1.0, "{ask:?}");
-    assert!(asks::by_rule("Please send the river survey one section at a time.").is_some());
+    assert!(
+        asks::by_rule("Please send the river survey one section at a time.")
+            .next()
+            .is_some()
+    );
     // A request needs no question mark.
-    assert!(asks::by_rule("Could you send the cedar notes before Friday.").is_some());
-    assert!(asks::by_rule("When can we meet to go over the figures?").is_some());
+    assert!(
+        asks::by_rule("Could you send the cedar notes before Friday.")
+            .next()
+            .is_some()
+    );
+    assert!(
+        asks::by_rule("When can we meet to go over the figures?")
+            .next()
+            .is_some()
+    );
 
     for not_one in [
         "Thanks for the notes, that was really helpful.",
@@ -146,15 +159,15 @@ fn sentence_1_the_rule_finds_an_ask_and_not_a_thank_you_a_notice_or_a_statement(
         "Please find the minutes attached. Let me know if you have any questions.",
         "Hope you had a good weekend! How are you?",
     ] {
-        assert_eq!(asks::by_rule(not_one), None, "{not_one}");
+        assert_eq!(asks::by_rule(not_one).next(), None, "{not_one}");
     }
     // An ask you made, quoted back in their reply, is not theirs.
     let quoted = "Done, the notes are in the folder.\n\n\
                   On Mon, 30 Mar 2026, Sam wrote:\n\
                   > Could you review the first section?";
-    assert_eq!(asks::by_rule(quoted), None);
+    assert_eq!(asks::by_rule(quoted).next(), None);
     assert_eq!(
-        asks::by_rule("Done.\n> Could you review the first section?"),
+        asks::by_rule("Done.\n> Could you review the first section?").next(),
         None
     );
 }
@@ -460,6 +473,48 @@ fn sentence_3_in_a_group_an_ask_counts_only_when_it_names_or_mentions_you() {
     assert_eq!(
         cited(&read_off(&db, "people/asked_you", early)),
         ["m-direct", "m-mention", "m-named"]
+    );
+}
+
+/// Issue #330, acceptance 2: one visible recipient does not make a notice yours.
+#[test]
+fn a_notice_that_greets_a_group_asks_you_nothing_unless_it_names_you() {
+    let db = empty("notice");
+    let world = world();
+    let a = advisor(&db, &world);
+    let to_you = |id: &str, body: &str| {
+        message(&db, id, start(), MAYA, &[YOU], id, body);
+    };
+    let guests = "As you welcome guests, please keep these guidelines in mind:";
+    to_you("n-residents", &format!("Dear Residents,\n\n{guests}"));
+    to_you("n-all", "Hi all, can you move your bikes by Friday?");
+    to_you(
+        "n-headed",
+        &format!("Maple Court\nHoliday notice\n\nDear Maple Court Residents:\n{guests}"),
+    );
+    // Yours: it names you, in the greeting or in the ask.
+    to_you("y-greeting", "Hi Sam and all,\nCan you bring the keys?");
+    to_you(
+        "y-headed",
+        "Maple Court\nDear Sam and neighbours,\nCan you bring the keys?",
+    );
+    to_you(
+        "y-ask",
+        "Dear Residents,\nPlease shut the yard gate. Sam, can you bring the keys?",
+    );
+    // Yours: it greets no group.
+    to_you("y-plain", "Hi, all good here. Can you send the agenda?");
+    to_you(
+        "y-draft",
+        "Can you check this before I send it?\n\nHi all,\nThe yard is shut.",
+    );
+    let early = start().plus(HOUR);
+    read_to(&db, early, early);
+
+    a.pass(early).unwrap();
+    assert_eq!(
+        cited(&read_off(&db, "people/asked_you", early)),
+        ["y-ask", "y-draft", "y-greeting", "y-headed", "y-plain"]
     );
 }
 
