@@ -459,7 +459,7 @@ test("a future named in Compare is played when asked and its early sign shows on
 });
 // A few rounds: who did what in the runs, what came back after each move by the next
 // round, and each next move played from there on the same runs. Information only.
-test("a person who holds a comparison back is named by their card on Today and Compare", async ({ page, change }) => {
+test("a person who holds a comparison back is named by their card, and the rounds are held back too", async ({ page, change }) => {
   await button(page, "Describe what happened").click();
   await page.getByLabel(/in your words/).fill("Ann needs a new launch date");
   await button(page, "Find people and decisions").click();
@@ -471,11 +471,15 @@ test("a person who holds a comparison back is named by their card on Today and C
   // Issue 329: Dee, one of the people asked, has not passed. The identifier is "dee".
   await change("names");
   await change("candidate");
-  for (const url of [compare, today]) {
+  for (const url of [today, compare]) {
     await page.goto(url);
     await expect(page.locator("main")).toContainText("Dee Marsh · not tested yet");
     await expect(page.locator("main")).not.toContainText("dee: ");
   }
+  // What the runs found is held back everywhere on Compare, so the rounds do not show it.
+  const rounds = page.locator('[data-panel="compare.rounds"]');
+  await expect(rounds).toContainText("Dee Marsh · not tested yet");
+  await expect(rounds).not.toContainText("Who is involved");
 });
 test("Compare plays a few rounds: who is involved, what came back and each next move", async ({ page, change: _ }) => {
   await button(page, "Describe what happened").click();

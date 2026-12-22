@@ -23,6 +23,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
+use crate::decision::runs as held;
 use crate::{Route, RouteModule, Shared, wire};
 
 /// The routes, with `V` wiring the voices, so a comparison Compare holds back is held
@@ -65,8 +66,13 @@ fn shown<V: Wire>(s: &Shared, id: &str, door: bool) -> Result<serde_json::Value>
     };
     let runner = Runner::new(db, &w)?;
     let plan = runner.plan(job)?;
-    if let Some(why) = crate::decision::runs::withheld::<V>(s, &w, &plan, job)? {
-        return Ok(json!({"withheld": why}));
+    // As Compare: the server's check, then the advisor's own.
+    let found = match held::closed::<V>(s, &plan, job)? {
+        None => a.closed(&plan, s.now())?,
+        found => found,
+    };
+    if let Some(found) = found {
+        return Ok(json!({"withheld": held::by_name(s, &w, found)?}));
     }
     match runner.rounds(job) {
         Ok(rounds) => Ok(json!({"rounds": rounds})),
