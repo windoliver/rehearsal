@@ -25,7 +25,7 @@ use intake::methods::{
 use jiff::tz::TimeZone;
 use kernel::ledger::digest;
 use kernel::nouns::{BeliefState, ChoiceTemplateId};
-use memory::{BeliefOrigin, BeliefView, Memory};
+use memory::{BeliefOrigin, BeliefView, Memory, after_when};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -282,7 +282,11 @@ struct Known {
 
 /// What a row of the card says.
 fn row_says(b: &BeliefView) -> String {
-    format!("When {}: {}", b.claim.situation, b.claim.behaviour)
+    format!(
+        "When {}: {}",
+        after_when(&b.claim.situation),
+        b.claim.behaviour
+    )
 }
 
 fn counted(b: &BeliefView) -> Counted {

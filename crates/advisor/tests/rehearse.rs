@@ -21,7 +21,7 @@ use advisor::rehearse::{
 use advisor::situations::{Advisor, Fc};
 use fidelity_support::{ann, cal, days, dee, e, prompts, t0};
 use kernel::api::{Cut, LogId, Store};
-use kernel::nouns::{Span, Time};
+use kernel::nouns::{Span, Time, Value};
 use learn::fidelity::{Behavioural, Fidelity};
 use rehearse_support::*;
 use store::Db;
@@ -675,6 +675,63 @@ fn build_8_ask_about_answers_from_the_card_and_its_records_the_same_in_either_mo
         r.ask(&e("nobody"), slips, now),
         Err(Error::Invalid(_))
     ));
+}
+
+/// Issue 322: the answer and its basis name the person as their card does. Issue 326: when
+/// they last wrote is the date of their newest message, which is cited, and an answer that
+/// finds nothing names questions that find something.
+#[test]
+fn ask_about_names_the_person_and_says_when_they_last_wrote() {
+    let db = folder("rehearse-ask-name");
+    let mut world = world();
+    let card = world.entities.get_mut(&e("ann")).unwrap();
+    card.stated
+        .insert("name".into(), Value::Text("Ann Field".into()));
+    let now = at(5);
+    remember_ann(&db, now);
+    let r = Rehearse::open(&db, &world, None).unwrap();
+    let ask = |question: &str| r.ask(&e("ann"), question, now).unwrap();
+    let on = |a: &advisor::rehearse::Asked| -> Vec<String> {
+        a.words.iter().map(|s| s.record.clone()).collect()
+    };
+
+    // The newest message before the question. One dated a day later is left out.
+    let last = ask("When did Ann Field last reply?");
+    let day = now.plus(Span(-11 * 86_400));
+    assert_eq!(
+        (last.last, on(&last)),
+        (Some(day), vec!["ann-4".to_owned()])
+    );
+    assert!(
+        last.answer.starts_with("Ann Field last wrote on "),
+        "{last:#?}"
+    );
+    assert!(
+        last.basis.starts_with("Ann Field's card as of "),
+        "{last:#?}"
+    );
+    // About something, it is answered from what bears on it.
+    let range = ask("When did Ann Field last write about a range?");
+    assert!(range.last.is_none() && !range.rows.is_empty(), "{range:#?}");
+    assert!(range.answer.contains("about Ann Field"), "{range:#?}");
+
+    let none = ask("Does Ann Field like long lunches?");
+    assert!(none.rows.is_empty() && none.words.is_empty(), "{none:#?}");
+    let said = &none.answer;
+    assert!(said.starts_with("Nothing on Ann Field's card"), "{said}");
+    let can: Vec<&str> = said
+        .split('“')
+        .skip(1)
+        .map(|s| s.split_once('”').unwrap().0)
+        .collect();
+    assert_eq!(can.len(), 2, "{said}");
+    for question in can {
+        let found = ask(question);
+        assert!(
+            !found.rows.is_empty() || !found.words.is_empty(),
+            "{question}: {found:#?}"
+        );
+    }
 }
 
 #[test]

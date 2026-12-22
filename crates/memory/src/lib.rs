@@ -66,7 +66,7 @@ mod text;
 pub mod voice;
 pub mod write;
 
-pub use belief::{BeliefOrigin, BeliefView, Claim};
+pub use belief::{BeliefOrigin, BeliefView, Claim, after_when};
 pub use card::{Card, CardRow, CardWritten, Dropped, Goal};
 pub use consolidate::{Consolidated, Edit, Flag, Proposal, Rebuilt, Trigger};
 pub use episode::{Episode, Line};

@@ -273,7 +273,10 @@ pub(crate) fn simulation<V: Wire>(
         .choices
         .iter()
         .find(|c| c.seeds_done.contains(&seed))
-        .context("This run has not completed")?;
+        .with_context(|| match shown.partial {
+            true => "This run has not completed".to_owned(),
+            false => format!("Run {seed} was not played in this comparison"),
+        })?;
     let drafted = sit.choices.iter().find(|c| c.choice == choice.choice);
     // Whom this choice asks: the choices of one ask can be for different people and teams.
     let who = drafted.map_or(&sit.subject, |c| c.subject(&sit.subject));

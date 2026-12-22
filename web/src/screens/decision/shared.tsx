@@ -116,6 +116,8 @@ export function range(low: number, high: number, unit: string) {
   const shared = /^(\d+) (\w+)$/.exec(a);
   return (shared && b.endsWith(" " + shared[2]) && b.split(" ").length === 2 ? shared[1] : a) + " to " + b;
 }
+/** How far one choice leads another: "1 point", "2 points". */
+export const gapWords = (gap: number) => count(Number(percent(gap)), "point");
 export const key = encodeURIComponent;
 
 export async function request<T>(path: string, init: RequestInit): Promise<T> {

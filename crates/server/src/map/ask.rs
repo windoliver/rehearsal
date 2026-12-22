@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use anyhow::{Context, Result, bail, ensure};
 use intake::Intake;
 use kernel::nouns::{BeliefState, Event, RelationTypeId, Time};
-use memory::{BeliefOrigin, BeliefView, Memory};
+use memory::{BeliefOrigin, BeliefView, Memory, after_when};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -897,7 +897,11 @@ impl<'m> Asked<'m, '_> {
         let mut out: Vec<Statement> = held
             .into_iter()
             .map(|b| Statement {
-                text: b.claim.text(),
+                text: format!(
+                    "When {}, then {}",
+                    after_when(&b.claim.situation),
+                    b.claim.behaviour
+                ),
                 known: match b.origin {
                     BeliefOrigin::Stated => "stated",
                     BeliefOrigin::Inferred => "inferred",

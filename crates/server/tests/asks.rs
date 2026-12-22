@@ -864,6 +864,13 @@ fn a_handed_off_team_channel_gives_the_team_its_own_record_beside_a_person() {
         assert_eq!(run["person"], who, "{run}");
         assert_eq!(run["canRehearse"], person, "{run}");
     }
+    // A run number it never played is not one to wait for (issue 324).
+    let (code, unplayed) = get(&file, &format!("/view/runs/{id}/9999"));
+    assert_eq!(code, 400, "{unplayed}");
+    assert!(
+        unplayed.contains("Run 9999 was not played in this comparison"),
+        "{unplayed}"
+    );
 
     // The source deletes the reply, then the second ask.
     for (n, gone, left) in [(1, "a2", (2, 0)), (2, "b1", (1, 0))] {

@@ -289,6 +289,9 @@ fn take_and_dismiss_answer_a_situation_and_your_words_open_one() {
 
     let (code, missing) = read(&file, "/situations/sit-none");
     assert_eq!(code, 404, "{missing}");
+    // Issue 324: what is wrong and why that can be, not a word from a log.
+    let why = "No decision sit-none in this data folder. It may belong to another folder";
+    assert!(missing.to_string().contains(why), "{missing}");
     let (code, triggers) = read(&file, "/triggers");
     assert_eq!(code, 200, "{triggers}");
     let unanswered = triggers["triggers"]

@@ -132,7 +132,7 @@ impl From<learn::LearnError> for Error {
 impl From<crate::situations::Error> for Error {
     fn from(e: crate::situations::Error) -> Error {
         match e {
-            crate::situations::Error::NotFound(id) => Error::NotFound(format!("situation {id}")),
+            crate::situations::Error::NotFound(id) => Error::NotFound(format!("decision {id}")),
             crate::situations::Error::Invalid(why) => Error::Invalid(why),
             crate::situations::Error::Refused(why) => Error::Refused(why),
             crate::situations::Error::Store(why) => Error::Store(why),
@@ -1015,7 +1015,8 @@ impl<'a> Rehearse<'a> {
                 "{person} is not in the world: ask about one of its people"
             )));
         }
-        ask::ask(self.db, person, question, now)
+        let name = crate::situations::display_name(self.db, self.world, person)?;
+        ask::ask(self.db, person, &name, question, now)
     }
 
     /// Who to brief first: a person the world relates this one to, of the same kind.

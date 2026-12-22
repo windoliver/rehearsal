@@ -168,7 +168,7 @@ fn a_question_nothing_here_settles_gets_no_forecast_and_an_outcome_none_covers_i
             .why_not
             .as_deref()
             .unwrap()
-            .contains("nothing here can settle it"),
+            .contains("Nothing in your records shows the answer"),
         "{stance:?}"
     );
     let after = opened("people/reply_after-v1");

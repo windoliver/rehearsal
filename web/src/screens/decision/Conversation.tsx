@@ -77,7 +77,7 @@ type Simulation = Base & {
 /** A first draft: a suggestion for the draft box, never a forecast. */
 type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string; guidance?: Guidance };
 type EvidenceLine = Source & { record: string; text?: string | null };
-type Answer = {
+export type Answer = {
   question: string;
   as_of: string;
   answer: string;
@@ -93,21 +93,25 @@ type Answer = {
     records: EvidenceLine[];
   }[];
   words: EvidenceLine[];
+  /** Set when the question asks when they last wrote: the time of the message in `words`. */
+  last?: string;
   guidance?: Guidance;
 };
 /** A card row in the app's words. The server's `line` says the same with UTC days, for a
  * reader with no screen. */
 function summary(r: Answer["rows"][number]) {
-  const said = r.situation + (r.origin === "stated" ? ", " : ": ") + r.behaviour;
+  const said = r.situation.replace(/^when\s+/i, "") + (r.origin === "stated" ? ", " : ": ") + r.behaviour;
   if (r.origin === "stated" && !r.count && !r.against) return `You stated, on ${day(r.first)}: when ${said}.`;
   const counted = `${r.count} ${r.count === 1 ? "record" : "records"} for, ${r.against} against, from ${day(r.first)} to ${day(r.last)}.`;
   return `${r.origin === "stated" ? "You stated: when" : "When"} ${said}. ${counted}`;
 }
+/** How many messages show at once, the newest first. The rest open below them. */
+const FIRST = 3;
 function Evidence({ lines }: { lines: EvidenceLine[] }) {
   if (!lines.length) return null;
-  return (
+  const list = (some: EvidenceLine[]) => (
     <ul className="learn">
-      {lines.map((c) => (
+      {some.map((c) => (
         <li key={c.record}>
           {c.text && <q className="ev">{c.text}</q>}
           <span className="src">
@@ -117,18 +121,30 @@ function Evidence({ lines }: { lines: EvidenceLine[] }) {
       ))}
     </ul>
   );
+  const newest = [...lines].sort((a, b) => b.at.localeCompare(a.at));
+  const more = lines.length - FIRST;
+  return (
+    <>
+      {list(newest.slice(0, FIRST))}
+      {more > 0 && (
+        <details>
+          <summary>{more} more {more === 1 ? "message" : "messages"}</summary>
+          {list(newest.slice(FIRST))}
+        </details>
+      )}
+    </>
+  );
 }
 
 // A card entry can have several citations. A separate matching message is
 // evidence in its own right, never a citation for the preceding entry.
-function PastEvidence({ answer, again }: { answer: Answer; again?: () => void }) {
+export function PastEvidence({ answer, name = "They", again }: { answer: Answer; name?: string; again?: () => void }) {
   const found = answer.rows.length > 0 || answer.words.length > 0;
   return (
     <section className="past-evidence" aria-label="Past evidence">
       <div role="status">
-        {found
-          ? "From your records as of " + day(answer.as_of) + "."
-          : answer.answer}
+        {answer.last ? `${name} last wrote on ${day(answer.last)}.`
+          : found ? "From your records as of " + day(answer.as_of) + "." : answer.answer}
       </div>
       {answer.rows.map((r) => (
         <div key={r.belief}>
@@ -162,7 +178,7 @@ function Timeline({ steps, run }: { steps: Step[]; run?: Simulation }) {
           </span>
           {"engine" in e ? (
             <div className="gm" data-state-line="">
-              <b>Engine · {sentence(pretty(e.engine))}</b>
+              <b>Simulated event · {sentence(pretty(e.engine))}</b>
               {e.who.length > 0 && " · " + (e.names ?? e.who.map(sentence)).join(", ")}
               {Object.entries(e.fields).map(([k, v]) => (
                 <span key={k}>
@@ -638,7 +654,7 @@ export function LiveRehearse({ person }: { person: string }) {
                     </button>
                   </div>
                 </form>
-                {answer && <PastEvidence answer={answer} again={() => void askAbout()} />}
+                {answer && <PastEvidence answer={answer} name={name} again={() => void askAbout()} />}
               </>
             ) : (
               <>
@@ -700,7 +716,7 @@ export function LiveRehearse({ person }: { person: string }) {
                 {answer && (answer.rows.length > 0 || answer.words.length > 0) && (
                   <details className="draft-reference">
                     <summary>Past evidence · {answer.question}</summary>
-                    <PastEvidence answer={answer} />
+                    <PastEvidence answer={answer} name={name} />
                   </details>
                 )}
                 <form

@@ -159,7 +159,13 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Invalid(why) | Error::Refused(why) => f.write_str(why),
-            Error::NotFound(id) => write!(f, "no situation {id}"),
+            // A trigger or a check-in, named with what it is.
+            Error::NotFound(what) if what.contains(' ') => write!(f, "no {what}"),
+            Error::NotFound(id) => write!(
+                f,
+                "No decision {id} in this data folder. It may belong to another folder, or \
+                 have been erased."
+            ),
             Error::Store(why) => write!(f, "the data folder: {why}"),
         }
     }

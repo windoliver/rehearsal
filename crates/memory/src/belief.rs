@@ -29,6 +29,14 @@ use crate::{Memory, MemoryError, Result, episode};
 /// What a memory belief estimates, in the belief log: a situation and a behaviour.
 pub(crate) const OF: &str = "memory/when-then";
 
+/// A situation after the word "when", which a stated one may start with itself.
+pub fn after_when(situation: &str) -> &str {
+    match situation.split_at_checked(5) {
+        Some((first, rest)) if first.eq_ignore_ascii_case("when ") => rest.trim_start(),
+        _ => situation,
+    }
+}
+
 /// A checkable claim about a person: in this situation, they do this.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claim {
@@ -715,5 +723,21 @@ impl Memory<'_> {
             let threads: BTreeSet<&str> = inside.map(|r| r.1.as_str()).collect();
             keys.len() >= self.rules.records && threads.len() >= self.rules.threads
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::after_when;
+
+    /// A person's details read "When When the draft was ready".
+    #[test]
+    fn a_situation_says_when_once() {
+        assert_eq!(
+            after_when("When the draft was ready"),
+            "the draft was ready"
+        );
+        assert_eq!(after_when("a date slips"), "a date slips");
+        assert_eq!(after_when("Whenever it rains"), "Whenever it rains");
     }
 }

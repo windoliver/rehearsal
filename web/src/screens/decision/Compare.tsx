@@ -25,6 +25,7 @@ import {
   simulationNote,
   pathSummary,
   fidelityReason,
+  gapWords,
   practise,
   Pick,
   worded,
@@ -611,6 +612,7 @@ export function LiveCompare({ id }: { id: string }) {
     ? v.withheld ?? "No runs succeeded. Check the subject and its model in Open map, then start a new comparison."
     : v.job ? undefined : simulationNote(v.note || "There are no simulation results for these choices."));
   const explain = (text?: string) => text && worded(text, name, v?.basis?.measure);
+  const asks = (question: string) => sentence(v?.questionText?.[question] ?? pretty(question));
   const sensitivity = explain(v?.sensitivity);
   const gapLeader = v?.gaps?.[0]?.lead;
   // A situation about an account is drawn in the money view, in place of the outcomes.
@@ -860,11 +862,11 @@ export function LiveCompare({ id }: { id: string }) {
                         .filter((q) => !q.forecast)
                         .map((q) => (
                           <p key={q.template}>
-                            {pretty(q.template)} · Not forecast. {explain(q.why_not)}
+                            {asks(q.template)} · {explain(q.why_not) ?? "Not forecast."}
                           </p>
                         ))}
                       {c.not_forecast.map((q) => (
-                        <p key={q}>{pretty(q)} · Not forecast</p>
+                        <p key={q}>{asks(q)} · Not forecast.</p>
                       ))}
                     </details>
                     {v.open && methods.length > 0 && (
@@ -1026,7 +1028,7 @@ export function LiveCompare({ id }: { id: string }) {
                 {v.gaps?.map((g) => (
                   <details key={g.other} className="comparison-gap">
                     <summary>
-                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">Untested</b>}
+                      {sentence(name(g.other))} · {gapWords(g.gap)} {g.untested && <b className="tag">Untested</b>}
                     </summary>
                     {explain(g.why) ?? "Both choices have a settled record."}
                   </details>
