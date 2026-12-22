@@ -196,6 +196,7 @@ fn you_confirm_on_the_page_your_agent_reads_it_and_the_sent_message_is_matched()
     assert_eq!(code, 200, "{shown}");
     assert_eq!(shown["goes"]["recipient"], MAYA, "{shown}");
     assert_eq!(shown["goes"]["about"], "Survey budget", "{shown}");
+    assert_eq!(shown["called"], "send them the message now", "{shown}");
     assert_eq!(
         (&shown["draft"], &shown["by_hand"]),
         (&Value::Null, &json!(false)),

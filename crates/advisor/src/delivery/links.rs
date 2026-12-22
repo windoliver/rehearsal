@@ -161,6 +161,8 @@ impl Delivery<'_> {
                 )?;
                 continue;
             };
+            let drafted = s.choices.iter().find(|d| d.choice == choice);
+            let words = drafted.map_or(c.about.as_str(), |d| d.words());
             let record = Record {
                 seq: 0,
                 event: took.clone(),
@@ -168,11 +170,11 @@ impl Delivery<'_> {
                 thread: s.thread.clone(),
                 author: Author::You,
                 to: vec![s.subject.as_str().to_owned()],
-                text: c.about.clone(),
+                text: words.to_owned(),
             };
             let step = Found {
-                sentence: c.about.clone(),
-                what: c.about.clone(),
+                sentence: words.to_owned(),
+                what: words.to_owned(),
                 owner: "author".into(),
                 to: "recipient".into(),
                 due: Some(s.deadline.to_string()),

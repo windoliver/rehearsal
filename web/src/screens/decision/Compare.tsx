@@ -768,7 +768,7 @@ export function LiveCompare({ id }: { id: string }) {
                   Nothing was sent.{" "}
                   {v.taken.checksBack ? <>Rehearsal checks back on <span className="whole">{day(v.taken.checksBack)}</span>.</> : "There is nothing to check back on."}
                   {v.taken.stop && (
-                    <> Rehearsal asks on <span className="whole">{day(v.taken.stop.on)}</span>: “{v.taken.stop.line}”.</>
+                    <> Rehearsal asks on <span className="whole">{day(v.taken.stop.on)}</span>: “{v.taken.stop.line}”{/[.!?]$/.test(v.taken.stop.line) ? "" : "."}</>
                   )}
                 </p>
                 <div className="actions">

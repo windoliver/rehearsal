@@ -364,7 +364,7 @@ impl Delivery<'_> {
                 .choices
                 .iter()
                 .find(|c| c.choice.as_str() == choice)
-                .map_or_else(|| choice.to_owned(), |c| c.about.clone());
+                .map_or_else(|| choice.to_owned(), |c| c.words().to_owned());
             let asked_at = now.max(closes);
             let mut c = CheckIn::new(
                 key,
@@ -469,7 +469,7 @@ impl Delivery<'_> {
                     .choices
                     .iter()
                     .find(|c| c.choice.as_str() == p.choice)
-                    .map_or_else(|| p.choice.clone(), |c| c.about.clone());
+                    .map_or_else(|| p.choice.clone(), |c| c.words().to_owned());
                 (
                     format!(
                         "you took \"{about}\" and wrote what would make you stop or change course"

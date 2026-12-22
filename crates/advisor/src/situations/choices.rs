@@ -101,6 +101,11 @@ pub struct Drafted {
 }
 
 impl Drafted {
+    /// What a screen calls it: your words when you wrote them, or the template's.
+    pub fn words(&self) -> &str {
+        self.said.as_deref().unwrap_or(&self.about)
+    }
+
     /// The choice template it fills.
     pub fn template(&self) -> &ChoiceTemplateId {
         self.candidate

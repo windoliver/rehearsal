@@ -9,7 +9,13 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use advisor::situations::{Advisor, Predict, Situation, Unplayed};
+use advisor::delivery::{CheckInKind, Config, Delivery, Silent};
+use advisor::situations::{Advisor, Predict, Situation, Stop, UNDO_FOR, Unplayed};
+use advisor::status_note;
+use commitments::Commitments;
+use jiff::tz::TimeZone;
+use kernel::nouns::Span;
+use scoring::calendar::WorkingHours;
 use situation_support::*;
 use store::Db;
 
@@ -99,6 +105,38 @@ fn sentence_1_words_with_no_options_keep_the_packs_choices() {
         described("no-options", "Should I ask Tomas to look at section two today?", None);
     assert_eq!(labelled(&s), [(SEND_NOW, None), (ASK_THEM, None), (NOTHING, None)]);
     assert!(s.unplayed.is_empty());
+}
+
+// The choice taken keeps those words in what comes after it. The action item, the check-ins
+// and the status note said "send them the message now", a choice Compare had not shown.
+
+#[test]
+fn sentence_1_a_choice_you_took_keeps_your_words_afterwards() {
+    let (db, s) = described("your-words-after", LINE, None);
+    let world = world();
+    let took = raised().plus(Span(3_600));
+    let stop = Stop { line: "He is on leave".into(), on: took.plus(Span(2 * 86_400)) };
+    let advisor = Advisor::new(&db, &world, templates()).unwrap().with_runs(runs());
+    advisor.simulate(raised()).unwrap();
+    advisor.take_with(&s.id, SEND_NOW, Some(&stop), took).unwrap();
+
+    let note = status_note::draft(&db, &world, &TimeZone::UTC, 12, took.plus(Span(60))).unwrap();
+    assert!(note.text.contains("- Decided: Ask today, on \u{201c}Should I ask him"), "{}", note.text);
+
+    let config = Config { zone: TimeZone::UTC, review: None, ..Config::default() };
+    let d = Delivery::new(&db, &world, config).unwrap();
+    let hours = WorkingHours::office(TimeZone::UTC);
+    let made = d.link(&templates(), &hours, took.plus(UNDO_FOR).plus(Span(60))).unwrap();
+    let items = Commitments::open(&db).unwrap().all().unwrap();
+    let step = items.iter().find(|i| i.id == made.items[0]).unwrap();
+    assert_eq!(step.what, "Ask today");
+
+    // The stop line's question on its day, and the look back once every forecast is due.
+    for (kind, days) in [(CheckInKind::Plan, 2), (CheckInKind::AfterChoice, 30)] {
+        d.tick(&[], &Silent, took.plus(Span(days * 86_400 + 60))).unwrap();
+        let asked = d.check_ins().unwrap().into_iter().find(|c| c.kind == kind).unwrap();
+        assert!(asked.text.starts_with("you took \"Ask today\""), "{}", asked.text);
+    }
 }
 
 // Sentences 2 and 4: what you wrote you want to predict comes first. A question no rule

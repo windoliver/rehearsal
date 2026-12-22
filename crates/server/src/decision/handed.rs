@@ -386,7 +386,7 @@ pub(super) fn check(s: &Shared) -> Result<bool> {
                 sit.choices
                     .iter()
                     .find(|c| c.choice.as_str() == id)
-                    .map(|c| c.said.clone().unwrap_or_else(|| c.about.clone()))
+                    .map(|c| c.words().to_owned())
                     .unwrap_or_else(|| id.to_owned())
             };
             let after = after.leader;

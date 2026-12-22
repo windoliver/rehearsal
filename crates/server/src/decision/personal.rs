@@ -62,7 +62,7 @@ pub(super) fn profile(db: &Db, now: Time, all: &[situations::Situation]) -> Resu
             .choices
             .iter()
             .find(|c| Some(&c.choice) == t.choice.as_ref())
-            .map(|c| c.about.as_str());
+            .map(|c| c.words());
         json!({"id":s.id,"label":label,"at":t.at})
     });
     Ok(

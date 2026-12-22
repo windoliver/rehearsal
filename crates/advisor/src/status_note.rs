@@ -299,7 +299,7 @@ pub fn draft_with_citations(
                 .choices
                 .iter()
                 .find(|c| c.choice.as_str() == choice)
-                .map_or_else(|| choice.to_owned(), |c| c.about.clone()),
+                .map_or_else(|| choice.to_owned(), |c| c.words().to_owned()),
             None => "something not listed".to_owned(),
         };
         let by = if d.by == "message" {

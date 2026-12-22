@@ -282,7 +282,7 @@ pub(crate) fn simulation<V: Wire>(
     let who = drafted.map_or(&sit.subject, |c| c.subject(&sit.subject));
     let mut data = json!({"settings":settings(s),"id":id,"seed":seed,"job":job,"person":who,"choice":choice.choice,
         "canRehearse":is_person(&w,who),
-        "about":drafted.map(|c| &c.about),
+        "about":drafted.map(|c| c.words()),
         "text":sit.text,"partial":shown.partial,"failed":choice.failed,"asked":choice.asked});
     if let Some(why) = withheld::<V>(s, &w, &plan, job)? {
         data["withheld"] = json!(why);

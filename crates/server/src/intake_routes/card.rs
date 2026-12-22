@@ -204,7 +204,7 @@ pub(super) fn view(
                 .choices
                 .iter()
                 .find(|c| Some(&c.choice) == taken.choice.as_ref())
-                .map(|c| c.about.as_str())
+                .map(|c| c.words())
                 .unwrap_or("Another choice");
             overview["recorded"] =
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});

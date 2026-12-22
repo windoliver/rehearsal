@@ -1245,7 +1245,7 @@ fn ledger_pages_keep_groups_ties_citations_and_whole_history_scores() {
     );
     assert_eq!(
         all.last().unwrap()["context"],
-        "No option was clearly ahead when this was saved"
+        "No outcome was clearly ahead when this was saved"
     );
     // A second connection can append a future row. At the cut the snapshot
     // must advance even without a further write on the server connection.

@@ -407,6 +407,6 @@ fn raises(
         situation: s.id.clone(),
         text: s.text.clone(),
         choice: c.choice.as_str().to_owned(),
-        about: c.about.clone(),
+        about: c.words().to_owned(),
     })
 }

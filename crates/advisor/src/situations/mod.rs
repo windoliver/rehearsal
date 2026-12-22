@@ -1583,6 +1583,14 @@ pub fn present(db: &Db) -> Result<bool> {
     tables::present(db)
 }
 
+/// A decision by its id, for a screen that only names it. None when it is not here.
+pub fn find(db: &Db, id: &str) -> Result<Option<Situation>> {
+    if !tables::present(db)? {
+        return Ok(None);
+    }
+    tables::one(db, id)
+}
+
 /// The beliefs a choice you passed over cited, with nothing settled against them since.
 pub fn untested_beliefs(db: &Db, now: Time) -> Result<Vec<BeliefId>> {
     decide::untested_beliefs(db, now)

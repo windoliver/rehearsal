@@ -460,7 +460,7 @@ export function LiveToday() {
           <div key={c.choice} className={s.verdict?.choice === c.choice ? "choice rec" : "choice"}>
             <div className="choice-h">
               <Swatch series={series(i)} />
-              {sentence(c.about)}
+              {sentence(c.said ?? c.about)}
             </div>
             {rationale(c) && <p>{rationale(c)}</p>}
           </div>

@@ -295,6 +295,8 @@ const NO_WRITER = "no model is set up to read your records";
 /** The draft you confirmed for a situation, and where one for this choice would go (#232). */
 type Sending = {
   goes: { recipient: string; about?: string } | null;
+  /** The choice in the words Compare shows. */
+  called?: string;
   draft: { choice: string; text: string; recipient: string; confirmed_at: string; deadline: string } | null;
   by_hand: boolean;
 };
@@ -417,6 +419,9 @@ export function LiveRehearse({ person }: { person: string }) {
   const thread = useRef<HTMLDivElement>(null);
   // What is confirmed for this decision, read again when the decision moves on.
   const about = v?.situation ?? sit, chosen = v?.choice ?? choice;
+  // The choice by the name Compare gives it. With no decision behind it, the pack's own.
+  const reading = !!about && sending === undefined;
+  const practised = !chosen ? "Private rehearsal" : sending?.called ?? (reading ? "" : pretty(chosen).replace(/^person /, ""));
   async function readSending() {
     if (about && chosen) setSending(await send<Sending>("goes", { situation: about, choice: chosen }).catch(() => null));
   }
@@ -612,7 +617,7 @@ export function LiveRehearse({ person }: { person: string }) {
           <Section
             id="rehearse.chat"
             title={ask ? "Ask about " + name : v.mode === "simulated" ? "Conversation" : timingOnly ? "Timing practice" : "Draft practice"}
-            note={v.choice || choice ? sentence(pretty((v.choice || choice)!).replace(/^person /, "")) : "Private rehearsal"}
+            note={ask ? undefined : sentence(practised)}
           >
             {ask ? (
               <>
