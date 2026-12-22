@@ -607,6 +607,35 @@ fn outlook_mail_is_read_as_plain_text_even_where_graph_gives_html() {
     }
 }
 
+/// Teams cannot be asked for plain text. It says of each message which of the two it is.
+#[test]
+fn a_teams_message_is_read_as_plain_text_and_one_that_is_plain_is_left_as_written() {
+    let message = |id: &str, body: Json| json!({"id":id,"from":{"user":{"id":"a"}},"createdDateTime":TS,"body":body});
+    let html = "<p>Hi all,</p><p><at id=\"0\">Sam Ferro</at>&nbsp;can you bring the keys &amp; the log?</p>";
+    let tape = Tape(RefCell::new(vec![(
+        "/chats/box/messages",
+        json!({"value":[
+            message("m1", json!({"contentType":"html","content":html})),
+            message("m2", json!({"contentType":"text","content":"Is a <p> 5 < 6?"})),
+        ]}),
+    )]));
+    let page = Reader::new(config(Kind::Teams), &tape, NOW)
+        .read(&cursor())
+        .unwrap();
+    let words: Vec<Vec<&str>> = page
+        .events
+        .iter()
+        .map(|e| e.fields["body_text"].as_text().unwrap().lines().collect())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            vec!["Hi all,", "Sam Ferro can you bring the keys & the log?"],
+            vec!["Is a <p> 5 < 6?"],
+        ]
+    );
+}
+
 #[test]
 fn what_a_request_prefers_is_sent_with_it() {
     use std::io::{BufRead, BufReader, Write};

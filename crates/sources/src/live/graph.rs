@@ -127,17 +127,12 @@ impl Reader<'_> {
                 } else {
                     field(&item["from"]["user"], "id")?
                 };
-                let words = if mail {
-                    plain(&item["body"])
-                } else {
-                    item["body"]["content"].as_str().unwrap_or_default().into()
-                };
                 let mut m = self.message(
                     item["conversationId"]
                         .as_str()
                         .unwrap_or(&self.config.container),
                     sender,
-                    &words,
+                    &plain(&item["body"]),
                 );
                 if mail {
                     let addresses = |k: &str| {
@@ -211,14 +206,16 @@ fn header(mail: &Json, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The words of a mail, with plain line ends. Graph's pages do not say whether a folder's
-/// changes heed [`PLAIN`], so one that is HTML still is read as other HTML mail is.
+/// The words of a mail or a chat message, with plain spaces and line ends. Graph's pages
+/// do not say whether a folder's changes heed [`PLAIN`], and a chat has no such choice, so
+/// HTML is read here, as it is in other mail.
 fn plain(body: &Json) -> String {
     let content = body["content"].as_str().unwrap_or_default();
     let kind = body["contentType"].as_str().unwrap_or_default();
     if kind.eq_ignore_ascii_case("html") {
         // Outlook puts a line in a `div`, whose end is not read as the end of a line.
-        return html_to_text(&content.replace("</div>", "</div><br>"));
+        let text = html_to_text(&content.replace("</div>", "</div><br>"));
+        return text.replace('\u{a0}', " ");
     }
     content.replace("\r\n", "\n")
 }
