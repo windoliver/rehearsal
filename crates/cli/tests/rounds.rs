@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use kernel::api::{Cursor, LogId, Row, Store};
-use kernel::nouns::{EntityId, SourceId, Time};
+use kernel::nouns::{SourceId, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
 use schedule::Clock;
@@ -390,14 +390,50 @@ fn spoke(root: &Path, job: &str, who: &str) {
     assert_eq!(changed, 1);
 }
 
-/// Put `name` on the card of `who`.
+/// Why decision `id` has no pick, in a list of cards.
+fn reason(cards: &Value, id: &str) -> String {
+    let card = cards.as_array().unwrap().iter().find(|c| c["id"] == id);
+    let card = card.unwrap_or_else(|| panic!("no {id}: {cards}"));
+    card["verdict"]["why"].as_str().unwrap().to_owned()
+}
+
+/// No one has spoken in the runs, and a person may under the set-up of a question that is
+/// not the lead's.
+fn may_speak_elsewhere(root: &Path, job: &str) {
+    let db = Db::open(root).unwrap();
+    let changed = db
+        .write_sql(|c| {
+            c.execute("UPDATE advisor_runs SET said = '[]' WHERE job = ?1", [job])?;
+            c.execute(
+                "UPDATE advisor_run_sets SET plan = json_set(plan, '$.also', json_array(json_set(
+                     json_extract(plan, '$.frame.setup'), '$.behaviours[0].form', 'voice')))
+                 WHERE job = ?1 AND json_type(plan, '$.frame.setup.behaviours[0].form') = 'text'",
+                [job],
+            )
+        })
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+/// Put `name` on the card of `who`: a new version of it, which is where a reviewed name is
+/// kept.
 fn named(root: &Path, who: &str, name: &str) {
     let db = Db::open(root).unwrap();
-    let mut world = server::wire::world(&db).unwrap();
-    let mut entity = world.entities.remove(&EntityId::new(who)).unwrap();
-    let name = kernel::nouns::Value::Text(name.into());
-    entity.stated.insert("name".into(), name);
-    db.put_entity(&entity, t("2026-03-01T00:00:00Z")).unwrap();
+    let schema = server::wire::world(&db).unwrap().schema;
+    // Everyone has a saved card once the app reads them.
+    intake::Intake::open(&db, schema, t("2026-03-01T00:00:00Z")).unwrap();
+    let changed = db
+        .write_sql(|c| {
+            c.execute(
+                "INSERT INTO intake_versions (object, file, body, recorded_at)
+                 SELECT object, file, json_set(body, '$.name', ?2), recorded_at
+                 FROM intake_versions WHERE object = 'entity:' || ?1
+                 ORDER BY seq DESC LIMIT 1",
+                (who, name),
+            )
+        })
+        .unwrap();
+    assert_eq!(changed, 1, "{who} has a card");
 }
 
 /// Where what is known about a person may only reach a local model, and a person in the
@@ -444,8 +480,27 @@ fn where_a_person_spoke_through_a_local_model_only_the_address_leaves() {
     let text = ok(&root, &["rounds", &id]);
     assert!(text.contains(&address), "{text}");
     assert!(!text.contains("maya"), "{text}");
+    // The agent's list of decisions is Today's cards, with no such check. Today says who by
+    // the name on the card, and the list by the identifier.
+    let today = ask(&file, "GET", "/view/today", Value::Null);
+    let why = reason(&today["cards"], &id);
+    assert!(why.starts_with("Maya Haddad · "), "{why}");
+    let listed = both(call(&root, "list_situations", json!({})));
+    let why = reason(&listed["situations"], &id);
+    assert!(why.starts_with("maya · "), "{why}");
 
     fs::write(root.join("settings.toml"), HOSTED).unwrap();
     assert_eq!(same_three(&root, &file, &id), held);
+
+    // One who has not spoken yet, and may only under the set-up of a question other than
+    // the lead's, is kept here too.
+    fs::write(root.join("settings.toml"), LOCAL).unwrap();
+    may_speak_elsewhere(&root, &job);
+    assert_eq!(
+        screen(&file, &id)["withheld"],
+        held["withheld"],
+        "the screen still says why"
+    );
+    assert_eq!(same_three(&root, &file, &id), door);
     running.stop();
 }

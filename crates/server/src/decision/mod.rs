@@ -180,8 +180,9 @@ fn starters(db: &store::Db, w: &World, a: &Advisor<'_>, now: Time) -> Result<Val
     Ok(json!({"subjects":subjects, "examples":kinds, "questions":questions}))
 }
 
-async fn today<V: Wire>(State(s): State<Shared>) -> Response {
-    read(s, |s| {
+async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Response {
+    let door = crate::rehearse::door_of(&uri);
+    read(s, move |s| {
         let db = s.db();
         let now = s.now();
         let w = world(s)?;
@@ -236,13 +237,20 @@ async fn today<V: Wire>(State(s): State<Shared>) -> Response {
             let mut verdict = sit.verdict.clone();
             if let Some(job) = &sit.job {
                 let plan = Runner::new(db, &w)?.plan(job)?;
-                // The stored verdict has the identifier of a person who holds it back.
-                let found = match runs::closed::<V>(s, &plan, job)? {
-                    None if matches!(verdict, Some(situations::Verdict::NoPick { .. })) => a.closed(&plan, now)?,
-                    found => found,
+                let found = runs::closed::<V>(s, &plan, job)?;
+                // The stored verdict has the identifier of a person who holds it back. The
+                // agent's list of decisions keeps it: these cards are sent there as they are.
+                let why = if door == crate::rehearse::Door::Terminal {
+                    found.map(runs::by_identifier)
+                } else {
+                    let found = match found {
+                        None if matches!(verdict, Some(situations::Verdict::NoPick { .. })) => a.closed(&plan, now)?,
+                        found => found,
+                    };
+                    found.map(|found| runs::by_name(s, &w, found)).transpose()?
                 };
-                if let Some(found) = found {
-                    verdict = Some(situations::Verdict::NoPick { why: runs::by_name(s, &w, found)? });
+                if let Some(why) = why {
+                    verdict = Some(situations::Verdict::NoPick { why });
                 }
             }
             let signs = if sit.trigger == triggers::DESCRIBED {

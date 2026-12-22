@@ -24,7 +24,7 @@ pub(crate) fn speakers(s: &Shared, job: &str) -> Result<BTreeSet<EntityId>> {
 /// frozen under the still-current activation. A later pass cannot unlock it.
 /// Rule-only runs (e.g. reply timing) have no personal speech to release.
 /// Gives the person whose replies hold it back, and why.
-pub(super) fn closed<V: Wire>(
+pub(crate) fn closed<V: Wire>(
     s: &Shared,
     plan: &Plan,
     job: &str,
@@ -71,6 +71,12 @@ pub(crate) fn withheld<V: Wire>(
     closed::<V>(s, plan, job)?
         .map(|found| by_name(s, w, found))
         .transpose()
+}
+
+/// Who holds a run back and why, with the identifier: for the terminal and the agent, where
+/// nothing checked that the person is not kept on this machine.
+pub(super) fn by_identifier((person, why): (EntityId, String)) -> String {
+    format!("{person} · {why}")
 }
 
 /// Who holds a run back and why, with the name on their card.

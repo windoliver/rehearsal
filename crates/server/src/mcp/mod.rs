@@ -99,10 +99,7 @@ pub(crate) fn spoken_here(
     job: &str,
 ) -> anyhow::Result<bool> {
     let voice = plan
-        .frame
-        .setup
-        .behaviours
-        .iter()
+        .behaviours()
         .any(|b| b.form == forms::voice::VOICE.form);
     Ok(crate::rehearse::local_only(s).unwrap_or(true)
         && (voice || !crate::decision::runs::speakers(s, job)?.is_empty()))

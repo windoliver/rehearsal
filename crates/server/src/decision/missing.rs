@@ -143,7 +143,7 @@ pub(super) fn door<V: Wire>(
     // As on Compare: a comparison held back shows no list, nor does one waiting for your
     // own guess (#257).
     // It keeps the identifier: a second speaker's name may be kept on this machine.
-    let closed = runs::closed::<V>(s, &plan, job)?.map(|(who, why)| format!("{who} · {why}"));
+    let closed = runs::closed::<V>(s, &plan, job)?.map(runs::by_identifier);
     if let Some(why) = closed.or(card.withheld) {
         out["waiting"] = json!(why);
         return Ok(out);

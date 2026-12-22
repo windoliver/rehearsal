@@ -428,7 +428,7 @@ impl Door {
                 } else {
                     Value::Null
                 };
-                let mut v = get("/view/today")?;
+                let mut v = get("/view/today?door=terminal")?;
                 // Who else each touches, by the map's rule for what stays on this machine.
                 // It is information only: a card whose answer cannot be read goes without.
                 for card in v["cards"].as_array_mut().into_iter().flatten() {
