@@ -81,6 +81,7 @@ pub use model::{ASKS, ByGateway, FoundAsk, FoundAsks, Recognise, prompt};
 pub use rule::by_rule;
 
 use super::{APP_READING, Advisor, Result, State};
+use crate::status_note::current;
 use crate::triggers::{self, START_DISMISSED};
 
 /// They asked you for something.
@@ -638,7 +639,8 @@ impl Advisor<'_> {
     }
 
     /// End each open item whose messages the rule finds no ask in any more, and forget
-    /// that it found one there. What a model found, or you confirmed, stays.
+    /// that it found one there. What a model found, or you confirmed, stays. A message
+    /// deleted or written over asks nothing: what stands in its place is read by itself.
     fn withdraw_misread(&self, events: &[Event], now: Time) -> Result<()> {
         let known = readings(self.db)?;
         if !known.values().any(|r| r.item.is_some()) {
@@ -658,17 +660,26 @@ impl Advisor<'_> {
         // still asks keeps the item.
         let mut misread: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let mut asked: BTreeSet<&str> = BTreeSet::new();
-        for e in messages {
-            let Some(r) = known.get(e.id.as_str()) else {
-                continue;
-            };
+        let held: BTreeMap<&str, &Event> = messages.iter().map(|e| (e.id.as_str(), *e)).collect();
+        for (record, r) in &known {
             let Some(item) = r.item.as_deref().filter(|i| open.contains(*i)) else {
                 continue;
             };
-            if r.how != By::Rule.name() || self.asks_you(e, &you).is_some() {
+            let model = r.how != By::Rule.name();
+            let asks = match held.get(record.as_str()) {
+                Some(e) => model || self.asks_you(e, &you).is_some(),
+                None => match current(self.db, &held, &EventId::new(record))? {
+                    // Until what found it has read the message as it is now.
+                    Some(now) => known
+                        .get(now.as_str())
+                        .is_none_or(|n| model && n.how == By::Rule.name()),
+                    None => false,
+                },
+            };
+            if asks {
                 asked.insert(item);
             } else {
-                misread.entry(item).or_default().push(e.id.as_str());
+                misread.entry(item).or_default().push(record);
             }
         }
         for (item, records) in misread {

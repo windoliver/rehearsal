@@ -375,7 +375,11 @@ pub fn draft_with_citations(
 
 /// The version of a record the log holds now: itself, or the edit that replaced it. None
 /// when it was deleted.
-fn current(db: &Db, held: &BTreeMap<&str, &Event>, id: &EventId) -> Result<Option<EventId>> {
+pub(crate) fn current(
+    db: &Db,
+    held: &BTreeMap<&str, &Event>,
+    id: &EventId,
+) -> Result<Option<EventId>> {
     if held.contains_key(id.as_str()) {
         return Ok(Some(id.clone()));
     }

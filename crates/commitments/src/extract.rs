@@ -643,7 +643,9 @@ fn stated_before(tx: &Connection, item: &str, due: Time) -> rusqlite::Result<boo
     )
 }
 
-/// Add the record as a mention of the item. False when it already was one.
+/// Add the record as a mention of the item. False when it already was one. The item's own
+/// record can come in again with another time, as when an export is corrected: the item is
+/// then as old as the log now says, so nothing written before it counts as what came after.
 fn mention(
     tx: &Connection,
     item: &str,
@@ -651,6 +653,16 @@ fn mention(
     f: &Found,
     due: Option<Time>,
 ) -> rusqlite::Result<bool> {
+    tx.execute(
+        "WITH RECURSIVE past(id) AS (
+             SELECT ?2 UNION
+             SELECT o.supersedes FROM observed o JOIN past p ON o.id = p.id
+             WHERE o.supersedes IS NOT NULL)
+         UPDATE commitments_items SET review_at = review_at + (?3 - found_at), found_at = ?3
+         WHERE id = ?1 AND state IN ('maybe', 'open') AND found_at != ?3
+           AND record IN (SELECT id FROM past)",
+        params![item, record.id().as_str(), record.at().0],
+    )?;
     Ok(tx.execute(
         "INSERT OR IGNORE INTO commitments_mentions (item, record, at, sentence, confidence, due)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

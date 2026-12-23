@@ -653,6 +653,92 @@ fn an_answer_closes_an_ask_of_the_same_chat_in_a_thread_or_out_of_it() {
     assert_eq!(owed(&db, at(3)), ["Sam, is the map done?"]);
 }
 
+/// What the source holds now in place of `was`: written over at `at`, or gone.
+fn changed(db: &Db, was: &Event, at: Time, body: Option<&str>, now: Time) -> Event {
+    let mut fields = was.fields.clone();
+    if let Some(body) = body {
+        fields.insert("body_text".into(), Value::Text(body.into()));
+    }
+    let e = Event {
+        id: EventId::new(format!("{}-again", was.id)),
+        at,
+        recorded_at: now,
+        supersedes: Some(was.id.clone()),
+        deleted: body.is_none(),
+        fields,
+        ..was.clone()
+    };
+    db.append(LogId::Observed, now, &[Row::Event(e.clone())], None)
+        .unwrap();
+    e
+}
+
+/// The two messages came in again with later times. Your question was then later than the
+/// copy of their reply that was read first, and was taken for your answer to it.
+#[test]
+fn your_message_loaded_again_with_a_later_time_answers_nothing_they_said_after_it() {
+    let db = empty("loaded-again");
+    let world = world();
+    let a = advisor(&db, &world);
+    let at = |hours: i64| start().plus(Span(hours * HOUR.0));
+    let first = "Could you review the first section?";
+    let theirs = "Please send the river survey one section at a time.";
+    let one = message(&db, "m-one", at(0), YOU, &[MAYA], "survey", first);
+    let two = message(&db, "m-two", at(5), MAYA, &[YOU], "survey", theirs);
+    read_to(&db, at(6), at(6));
+    a.pass(at(6)).unwrap();
+    assert_eq!(owed(&db, at(6)), [theirs]);
+
+    changed(&db, &one, at(24), Some(first), at(30));
+    changed(&db, &two, at(29), Some(theirs), at(30));
+    read_to(&db, at(30), at(30));
+    a.pass(at(30)).unwrap();
+    assert_eq!(owed(&db, at(30)), [theirs]);
+    a.pass(at(31)).unwrap();
+    assert_eq!(owed(&db, at(31)), [theirs]);
+
+    message(
+        &db,
+        "m-three",
+        at(32),
+        YOU,
+        &[MAYA],
+        "survey",
+        "Here is the first.",
+    );
+    read_to(&db, at(33), at(33));
+    a.pass(at(33)).unwrap();
+    assert_eq!(owed(&db, at(33)), Vec::<String>::new());
+}
+
+/// An ask follows its message: written over, it is listed once as it reads now, and it
+/// leaves the list when the message asks nothing any more or is gone.
+#[test]
+fn an_ask_follows_its_message_when_that_is_edited_or_deleted() {
+    let world = world();
+    let budget = "Could you send me the survey budget?";
+    let both = "Could you send me the survey budget and the map?";
+    for (name, now, left) in [
+        ("edited", Some(both), vec![both]),
+        ("asks-nothing", Some("I found the survey budget."), vec![]),
+        ("gone", None, vec![]),
+    ] {
+        let db = empty(name);
+        let a = advisor(&db, &world);
+        let was = message(&db, "m-ask", start(), MAYA, &[YOU], "budget", budget);
+        let early = start().plus(HOUR);
+        read_to(&db, early, early);
+        a.pass(early).unwrap();
+        assert_eq!(owed(&db, early), [budget], "{name}");
+
+        let later = early.plus(HOUR);
+        changed(&db, &was, start(), now, later);
+        read_to(&db, later, later);
+        a.pass(later).unwrap();
+        assert_eq!(owed(&db, later), left, "{name}");
+    }
+}
+
 /// The list led with what was asked longest ago.
 #[test]
 fn the_list_leads_with_the_next_date_and_then_the_newest_ask() {
@@ -1023,6 +1109,42 @@ fn the_model_reads_a_reply_without_the_message_it_quotes() {
     };
     assert!(prompt.contains("Gracias por las notas."), "{prompt}");
     assert!(!prompt.contains("mandar el mapa"), "{prompt}");
+}
+
+/// What a model found in a message that is then edited stays until the model has read the
+/// message as it is now: the rule finds nothing in either.
+#[test]
+fn an_ask_a_model_found_stays_until_the_model_reads_the_edited_message() {
+    let db = Arc::new(empty("model-edited"));
+    let world = world();
+    let a = advisor(&db, &world);
+    let map = "Por favor, mándame el mapa.";
+    let both = "Por favor, mándame el mapa y el plano.";
+    let found = |sentence: &str, what: &str| json!({"asks": [{"sentence": sentence, "what": what, "confidence": 0.9}]});
+    let model = Arc::new(Stored {
+        replies: vec![
+            ("m-es", found(map, "the map")),
+            ("m-es-again", found(both, "the map and the plan")),
+        ],
+        calls: Mutex::new(Vec::new()),
+        prompts: Mutex::new(Vec::new()),
+    });
+    let gateway = stored_gateway(&db, &model);
+    let was = message(&db, "m-es", start(), MAYA, &[YOU], "es", map);
+    let early = start().plus(HOUR);
+    read_to(&db, early, early);
+    a.read_asks(Some(&ByGateway(&gateway)), early).unwrap();
+    a.pass(early).unwrap();
+    assert_eq!(owed(&db, early), ["the map"]);
+
+    let later = early.plus(HOUR);
+    changed(&db, &was, start(), Some(both), later);
+    read_to(&db, later, later);
+    a.pass(later).unwrap();
+    assert_eq!(owed(&db, later), ["the map"]);
+    a.read_asks(Some(&ByGateway(&gateway)), later).unwrap();
+    a.pass(later).unwrap();
+    assert_eq!(owed(&db, later), ["the map and the plan"]);
 }
 
 #[test]
