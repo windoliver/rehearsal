@@ -466,6 +466,7 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
     );
     assert_eq!(a["links"][3]["known"], "observed");
     assert_eq!(a["links"][3]["records"], 3);
+    assert_eq!(a["links"][3]["label"], "1 shared topic");
     let a = w.ask(&["about", "kestrel"], json!({"entity":"kestrel"}));
     assert_eq!(a["entity"]["place"], 1);
     let why = a["entity"]["why"].as_str().unwrap();

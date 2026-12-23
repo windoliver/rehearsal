@@ -26,10 +26,11 @@ test("a quiet entity is quiet since its last record or, with none, the day it wa
 
 // The levels, maya and leads walkthroughs wrapped "· 0" at the end of a line and "open
 // requests and promises" onto the next. Each count stays whole; lines break between them.
+// A count of nothing is left out.
 test("an entity's counts break only between counts, never inside one", () => {
   const t = { records: 0, sent: 0, received: 0, meetings: 0, turns: 0, links: 10, statements: 1, decisions: 0, promises: 1, forecasts: 0 };
   const html = renderToStaticMarkup(createElement(Tally, { totals: t as unknown as Totals }));
-  expect([...html.matchAll(/<span class="whole">(.*?)<\/span>/g)].map((m) => m[1])).toEqual(["0 records", "1 statement", "10 links", "0 open decisions", "1 open request or promise"]);
-  expect(html.replace(/<[^>]+>/g, "")).toBe("0 records · 1 statement · 10 links · 0 open decisions · 1 open request or promise");
+  expect([...html.matchAll(/<span class="whole">(.*?)<\/span>/g)].map((m) => m[1])).toEqual(["1 statement", "10 links", "1 open request or promise"]);
+  expect(html.replace(/<[^>]+>/g, "")).toBe("1 statement · 10 links · 1 open request or promise");
   expect(readFileSync(join(import.meta.dirname, "../src/styles/app.css"), "utf8")).toContain(".whole { white-space: nowrap; }");
 });

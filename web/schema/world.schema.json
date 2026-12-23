@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 8,
+          "const": 9,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -222,7 +222,7 @@
           "items": {
             "$ref": "#/definitions/GraphLink"
           },
-          "description": "Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common."
+          "description": "Every confirmed link, then every assumed one, then the pairs with the most topics together, then those with the most in common."
         },
         "relations": {
           "type": "array",
@@ -673,6 +673,26 @@
           "minimum": 0,
           "description": "Records that name both ends."
         },
+        "topics": {
+          "type": "number",
+          "minimum": 0,
+          "description": "What those are about: each subject or chat once."
+        },
+        "together": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same in words: \"3 shared topics\"."
+        },
+        "crowd": {
+          "type": "boolean",
+          "description": "They all went to more people than `caps.crowd`, which says little about these two."
+        },
         "common": {
           "anyOf": [
             {
@@ -693,7 +713,7 @@
               "type": "null"
             }
           ],
-          "description": "What the records behind it are in, by name: the subject or the chat of the newest that names both ends or, with none, what the two have in common."
+          "description": "What says most of the two, by name: of what both are on, the subject or chat with the fewest others or, with none, what the two have in common."
         },
         "drawn": {
           "type": "boolean",
@@ -711,6 +731,9 @@
         "strength",
         "since",
         "records",
+        "topics",
+        "together",
+        "crowd",
         "common",
         "on",
         "drawn"

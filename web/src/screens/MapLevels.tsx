@@ -170,6 +170,8 @@ export function Crumbs({ group, entity, quiet }: { group?: GraphGroup; entity?: 
     ...(group ? [{ name: group.name, href: to({ group: group.id, quiet }) }] : []),
     ...(entity ? [{ name: shortLabel(entity.name), href: "" }] : []),
   ];
+  // On the whole map there is nowhere to go back to.
+  if (steps.length === 1) return null;
   return (
     <nav className="ml-crumbs" aria-label="Breadcrumb">
       <ol>
@@ -202,7 +204,7 @@ export function Board({ name, words, height, board, up, children, foot }: {
       <div className="km-plane" style={{ height }} onClick={up && ((e) => !(e.target as Element).closest("a, button") && up())}>
         {children}
       </div>
-      <div className="km-guide">{foot}</div>
+      {foot && <div className="km-guide">{foot}</div>}
     </section>
   );
 }

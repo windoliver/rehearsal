@@ -73,9 +73,9 @@ interface Tie {
   /** What the records or you say of the two. None on a line that counts your messages. */
   links: GraphLink[];
   words: string;
-  /** Your count alone, where the words have no room. */
+  /** A count alone, where the words have no room. */
   short?: string;
-  /** How many records it stands for. */
+  /** How many messages, or things both are on, it stands for. */
   weight: number;
   /** Only records show it, and others are stronger. It is drawn while one of its ends is looked at. */
   more?: boolean;
@@ -112,10 +112,15 @@ export function tiesOf(graph: Graph, visible: Map<string, GraphNode>): { yours: 
     }
     const observed = l.known === "observed";
     const words = observed ? l.on ?? sentence(inRecords(l)[0]) : sentence(l.kind) + (l.known === "assumed" ? " (draft)" : "");
-    others.set(key, { key, from, to, links: [l], words, weight: l.records + (l.common?.records ?? 0), more: observed && ++seen > SEEN });
+    // One of several names cut short says less than how many there are.
+    const short = observed && l.topics > 1 ? onItsLine(l) : undefined;
+    others.set(key, { key, from, to, links: [l], words, short, weight: l.topics + (l.common?.records ?? 0), more: observed && ++seen > SEEN });
   }
   return { yours, others: [...others.values()] };
 }
+
+/** What two have together, short enough to stand on their line: "5 topics". */
+export const onItsLine = (l: Pick<GraphLink, "together">) => l.together?.replace("shared ", "").split(", ")[0] ?? "in common";
 
 export function SmallMap({ graph, visible, came, address, onDraw }: {
   graph: Graph;
@@ -164,6 +169,12 @@ export function SmallMap({ graph, visible, came, address, onDraw }: {
   ]);
   const hidden = graph.nodes.length - visible.size;
   const seen = others.filter((t) => !t.more).length;
+  // Only what the map leaves out, and why.
+  const left = [
+    hidden > 0 && `${visible.size.toLocaleString("en")} active, ${hidden.toLocaleString("en")} quiet and hidden`,
+    seen < others.length && `${seen} of ${others.length} links between them drawn. Point at a name for all of its own`,
+    graph.unlisted > 0 && counted(graph.unlisted, "pair shares", "pairs share") + ` only what went to more than ${graph.caps.crowd} people, which draws no line`,
+  ].filter(Boolean).join(" · ");
   const mark = (node: GraphNode, x: number, y: number, size: number) => (
     <Mark key={node.id} node={node} x={x} y={y} size={size} href={address(node)} look={look} />
   );
@@ -181,12 +192,7 @@ export function SmallMap({ graph, visible, came, address, onDraw }: {
         height={ring.height}
         board={board}
         up={chosen && (() => pick(undefined))}
-        foot={
-          <span>
-            {visible.size.toLocaleString("en")} {hidden > 0 ? `active · ${hidden.toLocaleString("en")} quiet and hidden` : "inside"}
-            {seen < others.length && ` · ${seen} of ${others.length} links between them drawn. Point at a name for all of its own.`}
-          </span>
-        }
+        foot={left && <span>{left}</span>}
       >
         <svg viewBox={`0 0 100 ${ring.height}`} preserveAspectRatio="none" aria-hidden="true" className="ml-lines" data-lit={shown.some(lit) || undefined}>
           {shown.map((t) => {
@@ -301,5 +307,5 @@ function Exchanged({ node }: { node: GraphNode }) {
   const state = useView<EntityView>("entity", node.id);
   if (state.status === "loading") return <p role="status">Loading what you exchanged…</p>;
   if (state.status === "failed") return <p role="alert">{state.error}</p>;
-  return state.view.overview ? <WithYou overview={state.view.overview} name={shortLabel(node.name)} /> : null;
+  return state.view.overview ? <WithYou view={state.view} /> : null;
 }

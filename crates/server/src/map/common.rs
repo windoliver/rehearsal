@@ -157,16 +157,27 @@ impl<'a> Model<'a> {
         let index = Index::new(&i.schema);
         let mut held = Holders::new();
         for n in own.iter().copied().filter(|n| !self.parties[*n].is_empty()) {
+            // What went to a crowd is only its writer's.
+            let wrote = |part: &Part| matches!(part, Part::Received | Part::Spoke(_));
+            let holds = |part: &Part| self.about.is_close(n) || wrote(part);
             for thing in things(&index, &self.records[n]) {
                 let by = held.entry(thing).or_default();
-                for id in self.names(n) {
-                    by.entry(id).or_default().push(n);
+                for (id, _) in self.parties[n].iter().filter(|(_, part)| holds(part)) {
+                    by.entry(*id).or_default().push(n);
                 }
             }
         }
         let first = |records: &Vec<usize>| records.iter().map(|n| self.records[*n].at).min();
+        // What you sent to each of two people yourself says nothing of the two.
+        let from_you = |id: &str, records: &[usize]| {
+            let mut records = records.iter();
+            records.all(|n| self.parties[*n].get(id) == Some(&Part::Sent))
+        };
         let mut out: BTreeMap<_, Both> = BTreeMap::new();
         each_pair(&held, |ends, thing, records| {
+            if from_you(ends.0, &records[0]) && from_you(ends.1, &records[1]) {
+                return;
+            }
             let since = records.iter().filter_map(first).max();
             let since = since.unwrap_or(Time::LATEST);
             let both = out.entry(ends).or_insert_with(|| Both {

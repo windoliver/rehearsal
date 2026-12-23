@@ -353,8 +353,8 @@ fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, Time>> {
 }
 
 /// Every statement the map counts for an entity: what memory holds about it, most
-/// confident first, then what you stated and what its kind models. A part its kind
-/// models is not from a day, so it has none.
+/// confident first, then what you stated. What its kind takes for granted is none, as
+/// nobody said it: the card has it with the rest of the model.
 fn statements(
     card: &Value,
     stated_on: &BTreeMap<String, Time>,
@@ -387,25 +387,16 @@ fn statements(
         json!({"when":r["when"],"then":r["then"],"grounding":r["grounding"],"at":r["lastSeen"],
             "basis":basis})
     });
-    let parts = list(&card["modelled"]);
-    let modelled = parts
-        .iter()
-        // What the card says when nothing is modelled.
-        .filter(|m| m["part"] != "Behaviour")
-        .map(|m| {
-            let at = m["part"].as_str().and_then(|part| stated_on.get(part));
-            let basis = match at {
-                Some(_) => "Your statement",
-                None => "From its kind",
-            };
-            json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
-        });
+    let stated = stated(p).into_iter().map(|m| {
+        let at = m["part"].as_str().and_then(|part| stated_on.get(part));
+        json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":"Your statement"})
+    });
     let confirmed = i.confirmed_of(p.entity.id.as_str());
     let confirmed = confirmed.iter().map(|(text, at, source)| {
         json!({"then":text, "grounding":"assumed",
             "at":at, "basis":format!("Your statement · {source}")})
     });
-    held.chain(confirmed).chain(modelled).collect()
+    held.chain(confirmed).chain(stated).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<Words>) -> Figure {

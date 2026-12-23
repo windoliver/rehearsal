@@ -3,9 +3,15 @@
 .km [data-tone="fact"] { --tone: var(--s1); }
 .km [data-tone="model"] { --tone: var(--s2); }
 .km [data-tone="run"] { --tone: var(--s3); }
-.km-search, .km-questions, .km-guide, .km-legend, .km-links { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.km-questions [aria-current] { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
-.km-search { justify-content: space-between; position: relative; margin-bottom: 14px; }
+.km-search, .km-views, .km-guide, .km-legend, .km-links { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.km-search { gap: 14px 22px; position: relative; margin-bottom: 14px; }
+.km-views { flex-basis: 100%; }
+.km-views[hidden] { display: none; }
+.km-views [aria-current] { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.km-more { border: 0; padding: 6px 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.km-more::before { content: "▸ "; }
+.km-more[aria-expanded="true"]::before { content: "▾ "; }
+.km > .km-legend { margin-block: 14px; }
 .km-search input {
   width: min(100%, 290px); border: 1px solid var(--rule-2); border-radius: var(--r);
   padding: 8px 12px; font: inherit; background: var(--surface); color: var(--ink);
@@ -121,6 +127,8 @@
   max-width: min(27cqw,154px); text-overflow: ellipsis; overflow: hidden;
 }
 .km-edge { font: 500 var(--t-sm)/1.2 var(--f-body); color: var(--ink-2); padding: 2px 6px; max-width: 100px; overflow-wrap: anywhere; }
+/* The name of the upper end hangs over a line straight down. */
+.km-edge[data-upright] { max-width: 154px; translate: 0 17px; }
 .km-edge:hover { border-color: var(--accent); color: var(--accent); }
 .km-guide { justify-content: space-between; padding: 10px 14px; background: var(--surface); border-top: 1px solid var(--rule); min-height: 53px; }
 .km-guide span { overflow-wrap: anywhere; }

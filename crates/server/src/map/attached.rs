@@ -14,7 +14,7 @@ use scoring::ledger::Ledger;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::detail::{recent, subject};
+use super::detail::{Weight, recent, subject};
 use super::join::Join;
 use super::{CAPS, Linked, Model, State, decisions, forecasts, promises};
 use crate::Shared;
@@ -72,9 +72,9 @@ impl Window {
 }
 
 /// The links you gave a strength, by it. Then those you gave none, then those only seen:
-/// the ones with the most records together, then those with the most in common. Of two as
-/// strong, the one to what matters more: `place` is its rank.
-fn strongest_first(l: &Linked, place: usize) -> (usize, Reverse<(usize, usize)>, usize) {
+/// the ones with the most together, then those with the most in common. Of two as strong,
+/// the one to what matters more: `place` is its rank.
+fn strongest_first(l: &Linked, place: usize) -> (usize, Option<Reverse<Weight>>, usize) {
     let seen = l.known == super::Known::Observed;
     let known = match (l.known, l.strength.as_deref()) {
         (super::Known::Observed, _) => 4,
@@ -83,11 +83,7 @@ fn strongest_first(l: &Linked, place: usize) -> (usize, Reverse<(usize, usize)>,
         (_, Some("weak")) => 2,
         _ => 3,
     };
-    (
-        known,
-        Reverse(if seen { l.weight() } else { (0, 0) }),
-        place,
-    )
+    (known, seen.then(|| Reverse(l.weight())), place)
 }
 
 impl<'a> Model<'a> {
@@ -121,7 +117,7 @@ impl<'a> Model<'a> {
             }
             let mut active = None;
             let (total, items) = match kind {
-                "records" => window.of(&self.records_of(id, None), |(e, part)| {
+                "records" => window.of(&self.records_of(id), |(e, part)| {
                     // The last thing said in it, when it has more than one line.
                     json!(recent(i, e, part, subject(e)).first())
                 }),

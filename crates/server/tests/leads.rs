@@ -217,6 +217,36 @@ fn ends(lead: &Value) -> Vec<&str> {
     ends.map(|e| e["id"].as_str().unwrap()).collect()
 }
 
+/// The same invitation five times is one thing, and a mail to a crowd is none.
+#[test]
+fn a_notice_sent_again_or_to_a_crowd_is_no_missing_link() {
+    let w = World::new("leads-notices", &["maya", "pia", "dan"]);
+    let words = "Hello all, this is our weekly look at the tide boards.";
+    let body = [("body_text", Field::Text(words.into()))];
+    for _ in 0..5 {
+        w.message("maya", &["sam", "pia"], "Tide boards", &body);
+    }
+    let crew: Vec<String> = (0..12).map(|n| format!("crew-{n}")).collect();
+    let all: Vec<&str> = ["pia"]
+        .into_iter()
+        .chain(crew.iter().map(String::as_str))
+        .collect();
+    for n in 1..=5 {
+        w.message("dan", &all, &format!("Bulletin {n}"), &[]);
+    }
+    assert_eq!(rows(&w.leads()["missing_link"]), &Vec::<Value>::new());
+    for n in 1..=2 {
+        w.message("maya", &["sam", "pia"], &format!("Note {n}"), &[]);
+    }
+    let leads = w.leads();
+    let lead = &rows(&leads["missing_link"])[0];
+    assert_eq!(
+        (ends(lead), &lead["count"]),
+        (vec!["maya", "pia"], &json!(3))
+    );
+    w.running.stop();
+}
+
 /// Point 10, and the machine's messages of point 9.
 #[test]
 fn five_shared_records_and_no_link_are_one_lead_until_you_add_the_link() {
@@ -345,7 +375,8 @@ fn senders_who_each_wrote_once_are_listed_with_the_reason_until_one_writes_again
         rows.map(|r| r["identifier"].as_str().unwrap().to_owned())
             .collect()
     };
-    let said = || w.screen("sources")["sources"]["data"]["once"].clone();
+    let sources = || w.screen("sources")["sources"]["data"].clone();
+    let said = || sources()["once"].clone();
     let people = || w.view()["graph"]["data"]["nodes"].as_array().unwrap().len();
     let listed = once();
     assert_eq!(listed["why"], "Each sender wrote once");

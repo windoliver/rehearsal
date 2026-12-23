@@ -3,7 +3,7 @@
 import { describe, expect, test } from "vitest";
 import { bubble, edgeSeat, seat, SHAPES, spotUrl } from "../src/screens/MapLevels";
 import { around, room, router, type Stop } from "../src/screens/mapRoutes";
-import { fitted, RINGS, tiesOf } from "../src/screens/SmallMap";
+import { fitted, onItsLine, RINGS, tiesOf } from "../src/screens/SmallMap";
 import type { Graph, GraphLink, GraphNode } from "../src/view";
 
 const key = ({ x, y }: { x: number; y: number }) => x.toFixed(3) + "/" + y;
@@ -243,7 +243,7 @@ describe("the lines of a small world", () => {
   const node = (id: string, totals: object = {}, state = "active") =>
     ({ id, name: id, kind: "person", state, totals: { sent: 0, received: 0, meetings: 0, ...totals } }) as unknown as GraphNode;
   const link = (from: string, to: string, more: object = {}) =>
-    ({ from, to, kind: "Seen together", label: "1 shared record", known: "observed", records: 1, common: null, on: null, drawn: true, ...more }) as unknown as GraphLink;
+    ({ from, to, kind: "Seen together", label: "1 shared topic", known: "observed", records: 1, topics: 1, together: "1 shared topic", common: null, on: null, drawn: true, ...more }) as unknown as GraphLink;
   const world = (nodes: GraphNode[], links: GraphLink[], contacts: string[] = []) => {
     const visible = new Map(nodes.filter((n) => n.state === "active").map((n) => [n.id, n]));
     return tiesOf({ nodes, links, contacts } as unknown as Graph, visible);
@@ -261,9 +261,9 @@ describe("the lines of a small world", () => {
       link("maya", "cedar", { kind: "reviews", known: "confirmed" }),
       link("ana", "cedar", { kind: "reviews", known: "assumed" }),
       link("maya", "cedar", { records: 2, on: "Cedar plan" }),
-      link("dan", "maya", { records: 3, on: "Relay upgrade" }),
-      link("dan", "ana", { records: 2 }),
-      link("ana", "kim", { records: 0, common: { label: "same channel in 3 records", records: 3 } }),
+      link("dan", "maya", { records: 9, topics: 3, together: "3 shared topics", on: "Relay upgrade" }),
+      link("dan", "ana", { topics: 2, together: "2 shared records" }),
+      link("ana", "kim", { records: 0, topics: 0, together: null, common: { label: "same channel in 3 records", records: 3 } }),
       link("dan", "kim", { drawn: false }),
     ]);
     expect(said(others)).toEqual([
@@ -274,6 +274,14 @@ describe("the lines of a small world", () => {
       "ana kim: Same channel in 3 records",
     ]);
     expect(others[0].links).toHaveLength(2);
+    // Nine mails about three things are three things. With no room for the name of one, the line says so.
+    expect(others.map((t) => [t.weight, t.short])).toEqual([[1, undefined], [1, undefined], [3, "3 topics"], [2, "2 records"], [3, undefined]]);
+  });
+
+  test("the words on a line are short, for a link only a crowd shares too", () => {
+    const words = (together: string | null) => onItsLine({ together });
+    expect(["5 shared topics", "1 shared record", "3 shared topics, to more than 12 people", null].map(words)).toEqual(
+      ["5 topics", "1 record", "3 topics", "in common"]);
   });
 
   test("a chat that many share draws eight lines, and keeps the rest for when you look at one of them", () => {

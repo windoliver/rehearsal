@@ -491,8 +491,6 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
 
     let view = entity(&file, "maya");
     let rows = statements(&view);
-    let parts = view["modelled"].as_array().unwrap();
-    assert_eq!(rows.len(), 2 + parts.len());
     assert_eq!(
         view["overview"]["node"]["totals"]["statements"],
         rows.len(),
@@ -539,26 +537,27 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
             "the panel and `map about` differ: {said} {rows:?}"
         );
     }
-    // What her entity states follows, from the day she was added. How the pack models her
-    // comes last. It is not from a day, and says where it is from.
-    let (stated, modelled): (Vec<_>, Vec<_>) =
-        rows[2..].iter().partition(|r| r[3] == "Your statement");
-    assert!(!stated.is_empty() && !modelled.is_empty());
+    // What her entity states follows, from the day she was added. What the pack takes for
+    // granted of every person is nothing said of her: only the card has it, with her model.
+    let stated = &rows[2..];
+    assert!(!stated.is_empty());
     assert!(
-        stated.iter().all(|r| r[2] == "2026-03-01T00:00:00Z"),
+        stated
+            .iter()
+            .all(|r| r[2] == "2026-03-01T00:00:00Z" && r[3] == "Your statement"),
         "{stated:?}"
     );
-    assert!(
-        modelled
-            .iter()
-            .all(|r| r[2].is_empty() && r[3] == "From its kind" && r[0].starts_with("people/")),
-        "{modelled:?}"
-    );
-    for (row, part) in rows[2..].iter().zip(parts) {
+    let parts = view["modelled"].as_array().unwrap();
+    for (row, part) in stated.iter().zip(parts) {
         assert_eq!(
             (&json!(row[0]), &json!(row[1])),
             (&part["part"], &part["grounding"])
         );
+    }
+    let assumed = &parts[stated.len()..];
+    assert!(!assumed.is_empty());
+    for part in assumed {
+        assert!(part["part"].as_str().unwrap().starts_with("people/"));
     }
 
     // What you stated about a thing keeps the day you last changed it.

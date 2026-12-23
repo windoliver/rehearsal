@@ -28,7 +28,7 @@ pub struct Entity {
     pub why: String,
     pub details: Details,
     /// Those waiting for you first, then those seen together, then the links you confirmed,
-    /// then those with only something in common.
+    /// then those with only something in common, then those only a crowd is on with it.
     pub links: Vec<Linked>,
     /// Its newest records.
     pub recent: Vec<Recent>,
@@ -63,6 +63,9 @@ pub struct Attribute {
     pub value: Option<String>,
     /// `observed` in records, `stated` by you, or `unknown`.
     pub known: &'static str,
+    /// It is counted from events that are [`Happened::read`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -73,6 +76,18 @@ pub struct Happened {
     pub count: usize,
     /// The day of the last one. Empty if there is none.
     pub last: String,
+    /// The app read each of these off a record, so `totals` has told of that record.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
+}
+
+/// The events of one type that name an entity.
+#[derive(Clone, Default)]
+struct Seen {
+    count: usize,
+    last: String,
+    /// How many the app read off a record.
+    read: usize,
 }
 
 /// A link of one entity, from its side.
@@ -93,8 +108,11 @@ pub struct Linked {
     pub strength: Option<String>,
     pub since: String,
     pub records: usize,
+    pub topics: usize,
+    pub together: Option<String>,
+    pub crowd: bool,
     pub common: Option<Common>,
-    /// What the records behind it are in, by name.
+    /// What says most of the two, by name.
     pub on: Option<String>,
     /// The filters in the address keep it.
     pub drawn: bool,
@@ -103,10 +121,15 @@ pub struct Linked {
     pub relation_type: Option<RelationTypeId>,
 }
 
+/// How much the records show between two entities, for the order of a list.
+pub(super) type Weight = (bool, usize, usize, usize);
+
 impl Linked {
-    /// The records that name both ends, then those that hold what the two have in common.
-    pub(super) fn weight(&self) -> (usize, usize) {
-        (self.records, self.common.as_ref().map_or(0, |c| c.records))
+    /// What both ends are on, then the records that name both, then those that hold what
+    /// the two have in common. What only a crowd is on comes after all of that.
+    pub(super) fn weight(&self) -> Weight {
+        let common = self.common.as_ref().map_or(0, |c| c.records);
+        (!self.crowd, self.topics, self.records, common)
     }
 }
 
@@ -115,6 +138,12 @@ pub struct Recent {
     pub at: String,
     pub source: String,
     pub direction: String,
+    /// Who wrote it, in a list that says so. A row for several has each of them once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by: Vec<String>,
+    /// How many records a row stands for, when that is more than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub records: Option<usize>,
     pub title: String,
     pub body: String,
 }
@@ -271,16 +300,17 @@ impl<'a> Model<'a> {
         let node = self.map.nodes.iter().find(|n| n.id == id);
         let node = node.context("No such entity")?.clone();
         let mut newest: Vec<(&Event, &Part, Recent)> = vec![];
-        let mut happened: BTreeMap<&EventType, (usize, String)> = BTreeMap::new();
+        let mut happened: BTreeMap<&EventType, Seen> = BTreeMap::new();
         let mut mine: Vec<Event> = vec![];
-        for (e, parties) in self.records.iter().zip(&self.parties) {
+        for (n, (e, parties)) in self.records.iter().zip(&self.parties).enumerate() {
             let Some(part) = parties.get(id) else {
                 continue;
             };
             if !is_record_type(&e.kind) {
-                let (count, last) = happened.entry(&e.kind).or_default();
-                *count += 1;
-                *last = when(e).max(std::mem::take(last));
+                let seen = happened.entry(&e.kind).or_default();
+                seen.count += 1;
+                seen.last = when(e).max(std::mem::take(&mut seen.last));
+                seen.read += usize::from(self.source_of(e).is_some());
                 // The attributes below read the events that name this entity. One that
                 // names it by a key, or by an id since merged into it, names it too.
                 let mut e = e.clone();
@@ -289,7 +319,7 @@ impl<'a> Model<'a> {
                 }
                 mine.push(e);
             }
-            if self.is_reading(e) || !part.evidence(e) {
+            if self.is_reading(e) || !part.evidence(e) || self.again.contains(&n) {
                 continue;
             }
             for item in recent(i, e, part, subject(e)) {
@@ -305,7 +335,7 @@ impl<'a> Model<'a> {
         let mut topics = self.topics_of(id);
         topics.truncate(CAPS.topics);
         let (signals, place) = &self.standing[id];
-        let all = self.records_of(id, None);
+        let all = self.records_of(id);
         let mut messages = all
             .iter()
             .filter(|(_, part)| matches!(part, Part::Sent | Part::Received));
@@ -328,7 +358,7 @@ impl<'a> Model<'a> {
     /// The subjects of its exchanges, most used first.
     pub(super) fn topics_of(&self, id: &str) -> Vec<Topic> {
         let mut topics: BTreeMap<String, usize> = BTreeMap::new();
-        for (e, part) in self.records_of(id, None) {
+        for (e, part) in self.records_of(id) {
             let title = topic(e);
             if part.evidence(e) && !title.is_empty() {
                 *topics.entry(title).or_default() += 1;
@@ -359,6 +389,9 @@ impl<'a> Model<'a> {
                 strength: l.strength.clone(),
                 since: l.since.clone(),
                 records: l.records,
+                topics: l.topics,
+                together: l.together.clone(),
+                crowd: l.crowd,
                 common: l.common.clone(),
                 on: l.on.clone(),
                 drawn: l.drawn,
@@ -380,6 +413,7 @@ impl<'a> Model<'a> {
             (Known::Assumed, _) => (0, 0),
             (Known::Confirmed, _) => (2, 0),
             (Known::Observed, 0) => (3, self.standing[&l.id].1),
+            (Known::Observed, _) if l.crowd => (4, self.standing[&l.id].1),
             (Known::Observed, _) => (1, self.standing[&l.id].1),
         });
         out
@@ -430,6 +464,8 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
             at: when(e),
             source: intake::sources(e).into_iter().next().unwrap_or_default(),
             direction: direction.into(),
+            by: vec![],
+            records: None,
             title: title.clone(),
             body: if line.is_empty() && *part == Part::Named {
                 excerpt(&facts(i, e), 230)
@@ -444,7 +480,7 @@ fn details(
     i: &Intake<'_>,
     tuning: &Tuning,
     node: &Node,
-    happened: &BTreeMap<&EventType, (usize, String)>,
+    happened: &BTreeMap<&EventType, Seen>,
     mine: &[Event],
     now: Time,
 ) -> Details {
@@ -461,6 +497,7 @@ fn details(
         .behaviours_of(&entity.kind)
         .flat_map(|b| b.reads.iter().map(String::as_str))
         .collect();
+    let told = |id: &EventType| happened.get(id).is_some_and(|s| s.read == s.count);
     let mut attributes: Vec<Attribute> = kind
         .attributes
         .iter()
@@ -482,6 +519,10 @@ fn details(
                 unit: a.unit.clone(),
                 value: seen.as_ref().or(stated).map(ToString::to_string),
                 known,
+                read: a
+                    .observer
+                    .as_ref()
+                    .is_some_and(|p| p.reads().into_iter().any(told)),
             }
         })
         .collect();
@@ -497,7 +538,7 @@ fn details(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(|id| {
-            let (count, last) = happened.get(id).cloned().unwrap_or_default();
+            let Seen { count, last, .. } = happened.get(id).cloned().unwrap_or_default();
             let def = i.schema.event_types.get(id);
             Happened {
                 kind: id.to_string(),
@@ -505,6 +546,7 @@ fn details(
                 about: def.map(|d| d.about.clone()).unwrap_or_default(),
                 count,
                 last,
+                read: told(id),
             }
         })
         .collect();

@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 8,
+        "version": 9,
         "description": "No entities",
         "start": null,
         "caps": {

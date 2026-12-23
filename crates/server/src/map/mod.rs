@@ -15,6 +15,7 @@ pub(crate) mod filter;
 mod join;
 mod leads;
 mod levels;
+mod pairs;
 pub mod rank;
 mod records;
 
@@ -41,13 +42,14 @@ pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Rece
 pub(crate) use detail::{excerpt, topic};
 use join::{Join, Part, Parties};
 pub use levels::{Subject, Subjects};
+use pairs::{About, Pair, Pairs};
 pub use records::{Page, Place, PlaceList, Places};
 
 use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -66,14 +68,14 @@ pub struct Map {
     /// Every entity, by its id.
     pub nodes: Vec<Node>,
     /// Every confirmed link, then every assumed one, then `caps.pairs` pairs seen in
-    /// records: those with the most records together, then those with the most in common.
+    /// records: those with the most topics together, then those with the most in common.
     pub links: Vec<Link>,
     /// The kinds of link there are, for a filter to name.
     pub relations: BTreeSet<String>,
     /// Links the filters in the address leave undrawn, in `links` or not.
     pub hidden: usize,
     /// The other pairs seen in records: those with fewer, and those only on records that
-    /// name more than `caps.crowd` entities. Each entity still lists its own.
+    /// went to more than `caps.crowd` people. Each entity still lists its own.
     pub unlisted: usize,
     /// Those you exchange messages with, most messages first.
     pub contacts: Vec<String>,
@@ -106,8 +108,8 @@ pub struct Caps {
     pub outside: usize,
     /// What is drawn around an expanded entity, of each type.
     pub attached: usize,
-    /// The most entities on one record, or with one thing in common, that links each pair
-    /// of them.
+    /// The most people on one record, or entities with one thing in common, that links each
+    /// pair of them.
     pub crowd: usize,
     /// Pairs seen in records in `links`. A busy world has tens of thousands, and each read
     /// of the map would carry them all.
@@ -252,11 +254,17 @@ pub struct Link {
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
+    /// What those are about: each subject or chat once.
+    pub topics: usize,
+    /// The same in words: "3 shared topics".
+    pub together: Option<String>,
+    /// They all went to more than `caps.crowd` people, which says little about these two.
+    pub crowd: bool,
     /// What other records of the two both hold. With no record that names both, this is
     /// what links them.
     pub common: Option<Common>,
-    /// What the records behind it are in, by name: the subject or the chat of the newest
-    /// that names both ends or, with none, what the two have in common.
+    /// What says most of the two, by name: of what both are on, the subject or chat with
+    /// the fewest others or, with none, what the two have in common.
     pub on: Option<String>,
     /// The filters in the address keep it. Without any, every link is drawn.
     pub drawn: bool,
@@ -305,17 +313,6 @@ struct Tally {
     named: bool,
 }
 
-/// What the records say of two entities named together.
-#[derive(Clone, Copy)]
-struct Pair {
-    records: usize,
-    since: Time,
-    /// Where the newest of them is in the model's records.
-    newest: usize,
-    /// On a record small enough to link each pair on it.
-    listed: bool,
-}
-
 /// The model, and the index it was made from, which [`Model::entity`] reads again.
 pub struct Model<'a> {
     pub map: Map,
@@ -323,9 +320,13 @@ pub struct Model<'a> {
     pub scored: BTreeSet<String>,
     records: &'a [Event],
     parties: Vec<Parties<'a, 'a>>,
+    /// What each record is about.
+    about: About<'a>,
+    /// Mails that only repeat an earlier one.
+    again: HashSet<usize>,
     /// Where each record is in `records`.
     ids: HashMap<&'a str, usize>,
-    pairs: BTreeMap<(&'a str, &'a str), Pair>,
+    pairs: Pairs<'a>,
     /// What else the records of two entities both hold.
     common: BTreeMap<(&'a str, &'a str), Both>,
     /// The pairs seen in records that the map counts and does not list.
@@ -351,11 +352,6 @@ const SEEN_ABOUT: &str = "Both are named on the same records. Nothing more is cl
 const IN_COMMON_ABOUT: &str =
     "Records of each hold the same thing, and none names both. Nothing more is claimed.";
 
-pub(crate) fn seen_together(records: usize) -> String {
-    let s = if records == 1 { "" } else { "s" };
-    format!("{records} shared record{s}")
-}
-
 impl Link {
     /// A link known this way, with the rest to fill in.
     fn blank(known: Known) -> Link {
@@ -370,6 +366,9 @@ impl Link {
             strength: None,
             since: String::new(),
             records: 0,
+            topics: 0,
+            together: None,
+            crowd: false,
             common: None,
             on: None,
             drawn: true,
@@ -485,12 +484,14 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         scored: scored(s)?,
         records,
         parties: records.iter().map(|e| join.parties(e)).collect(),
+        about: About::default(),
+        again: pairs::again(records),
         ids: records
             .iter()
             .enumerate()
             .map(|(n, e)| (e.id.as_str(), n))
             .collect(),
-        pairs: BTreeMap::new(),
+        pairs: Pairs::new(),
         common: BTreeMap::new(),
         unlisted: vec![],
         tuning: Tuning::read(s.root(), &i.schema)?,
@@ -498,6 +499,7 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         standing: BTreeMap::new(),
     };
     model.fold_readings();
+    model.about = About::read(records, &model.parties);
     let mut tallies = model.tally(now);
     model.common = model.in_common(i, &model.lead_records(s)?);
     model.confirmed(s, i, &join, now)?;
@@ -590,6 +592,7 @@ impl<'a> Model<'a> {
                 let t = tallies.entry(id).or_default();
                 t.totals.records += 1;
                 match part {
+                    Part::Sent | Part::Received if self.again.contains(&row) => {}
                     Part::Sent => t.totals.sent += 1,
                     Part::Received => t.totals.received += 1,
                     Part::Invited => t.totals.meetings += 1,
@@ -606,31 +609,15 @@ impl<'a> Model<'a> {
                 }
                 t.sources.extend(sources.iter().cloned());
             }
-            let listed = parties.len() <= CAPS.crowd;
-            let ids: Vec<&str> = parties.keys().copied().collect();
-            for (n, a) in ids.iter().enumerate() {
-                for b in &ids[n + 1..] {
-                    let pair = self.pairs.entry((a, b)).or_insert(Pair {
-                        records: 0,
-                        since: e.at,
-                        newest: row,
-                        listed,
-                    });
-                    pair.records += 1;
-                    pair.since = pair.since.min(e.at);
-                    if e.at >= self.records[pair.newest].at {
-                        pair.newest = row;
-                    }
-                    pair.listed |= listed;
-                }
+            if !self.again.contains(&row) {
+                pairs::count(&mut self.pairs, &self.about, row, e.at, parties);
             }
         }
         tallies
     }
 
-    fn together(&self, a: &str, b: &str) -> Option<Pair> {
-        let ends = if a < b { (a, b) } else { (b, a) };
-        self.pairs.get(&ends).copied()
+    fn together<'s>(&'s self, a: &'s str, b: &'s str) -> Option<&'s Pair> {
+        self.pairs.get(&if a < b { (a, b) } else { (b, a) })
     }
 
     fn both<'s>(&'s self, a: &'s str, b: &'s str) -> Option<&'s Both> {
@@ -643,13 +630,22 @@ impl<'a> Model<'a> {
         Some(self.both(a, b)?.common(together))
     }
 
-    /// What the records behind a link between two entities are in, by name.
-    fn on(&self, a: &str, b: &str) -> Option<String> {
-        let name = match self.together(a, b) {
-            Some(pair) => detail::setting(&self.records[pair.newest]),
-            None => self.both(a, b)?.on.clone(),
+    /// What the records behind a link between two entities say of the two.
+    fn behind_link(&self, a: &str, b: &str) -> Link {
+        let pair = self.together(a, b);
+        let on = match pair {
+            Some(pair) => self.about.telling(pair),
+            None => self.both(a, b).map(|both| &*both.on),
         };
-        Some(name).filter(|name| !name.is_empty())
+        Link {
+            records: pair.map_or(0, |p| p.records),
+            topics: pair.map_or(0, Pair::topics),
+            together: pair.map(|p| self.about.words(p)),
+            crowd: pair.is_some_and(|p| !p.close),
+            common: self.common(a, b),
+            on: on.filter(|name| !name.is_empty()).map(str::to_owned),
+            ..Link::blank(Known::Observed)
+        }
     }
 
     /// A link you stated: what it says, between the entities its ends are now. A merged
@@ -659,10 +655,16 @@ impl<'a> Model<'a> {
         (from != to).then(|| Link {
             from: from.to_owned(),
             to: to.to_owned(),
-            records: self.together(from, to).map_or(0, |p| p.records),
-            common: self.common(from, to),
-            on: self.on(from, to),
-            ..link
+            kind: link.kind,
+            label: link.label,
+            about: link.about,
+            known: link.known,
+            direction: link.direction,
+            strength: link.strength,
+            since: link.since,
+            credit: link.credit,
+            relation_type: link.relation_type,
+            ..self.behind_link(from, to)
         })
     }
 
@@ -737,27 +739,20 @@ impl<'a> Model<'a> {
     /// The link between two entities that the records show and you did not confirm.
     fn seen(&self, a: &str, b: &str) -> Link {
         let (kind, about) = self.shown(a, b);
-        let (together, common) = (self.together(a, b), self.common(a, b));
-        let words = common.as_ref().map(|c| c.label.clone());
-        let since = together
-            .map(|p| p.since)
-            .or(self.both(a, b).map(|b| b.since));
+        let link = self.behind_link(a, b);
+        let common = link.common.as_ref().map(|c| c.label.clone());
+        let words: Vec<String> = link.together.iter().cloned().chain(common).collect();
+        let since = self.together(a, b).map(|p| p.since);
+        let since = since.or(self.both(a, b).map(|both| both.since));
         Link {
             from: a.to_owned(),
             to: b.to_owned(),
             kind: kind.into(),
-            label: match (together, words) {
-                (Some(p), Some(words)) => format!("{} · {words}", seen_together(p.records)),
-                (Some(p), None) => seen_together(p.records),
-                (None, words) => detail::sentence(&words.unwrap_or_default()),
-            },
+            label: detail::sentence(&words.join(" · ")),
             about: about.into(),
             since: since.map(|t| t.to_string()).unwrap_or_default(),
-            records: together.map_or(0, |p| p.records),
-            common,
-            on: self.on(a, b),
             drawn: self.filter.keeps([a, b], Known::Observed, kind, None),
-            ..Link::blank(Known::Observed)
+            ..link
         }
     }
 
@@ -780,8 +775,8 @@ impl<'a> Model<'a> {
             .pairs
             .iter()
             .filter(|(ends, _)| !joined.contains(*ends));
-        let (mut listed, rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.listed);
-        listed.sort_by_key(|(_, p)| std::cmp::Reverse(p.records));
+        let (mut listed, rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.close);
+        listed.sort_by_key(|(_, p)| std::cmp::Reverse((p.topics(), p.records)));
         let mut common: Vec<_> = self
             .common
             .iter()
@@ -989,14 +984,9 @@ fn count_statements<'a>(
             tallies.entry(id).or_default().totals.statements += 1;
         }
     }
-    let mut kinds = BTreeMap::new();
     for (id, p) in &i.profiles {
-        let kind = &p.entity.kind;
-        let parts = *kinds
-            .entry(kind)
-            .or_insert_with(|| card::targets(i, kind).len());
         tallies.entry(id).or_default().totals.statements +=
-            card::stated(p).len() + parts + i.confirmed_of(id).len();
+            card::stated(p).len() + i.confirmed_of(id).len();
     }
     Ok(())
 }

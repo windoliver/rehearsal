@@ -1,7 +1,7 @@
 {
   "status": "ready",
   "data": {
-    "version": 8,
+    "version": 9,
     "ask": "quiet",
     "asked": "Nothing open and no record in 60 days",
     "matched": 0,

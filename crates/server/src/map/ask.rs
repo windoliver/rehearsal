@@ -295,7 +295,8 @@ pub struct About {
     /// What you wrote about it.
     pub summary: String,
     pub details: Details,
-    /// The key ones. `totals.statements` counts them all.
+    /// The key ones, then what its kind models. `totals.statements` counts them all, but
+    /// for the modelled ones.
     pub statements: Vec<Statement>,
 }
 
@@ -973,7 +974,7 @@ impl<'m> Asked<'m, '_> {
     }
 
     /// The links of one entity: those you confirmed, those waiting for you, then those with
-    /// the most records together, then those with the most in common.
+    /// the most topics together, then those with the most in common.
     fn ties(&self, id: &str, wanted: impl Fn(&Linked) -> bool, out: &mut Answer) {
         let mut links = self.model.links_of(self.i, id);
         links.retain(wanted);

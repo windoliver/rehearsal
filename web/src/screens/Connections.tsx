@@ -29,21 +29,22 @@ export function answersYou(v: Pick<EntityView, "modelled">): string | undefined 
   return `They answered ${c.replies} of the ${c.asks} messages you sent only to them within ${range(c.days, c.days, "days")}${half}.`;
 }
 
-export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
+/** Who wrote a record or, where a list does not say so, what it is. */
+export function wroteIt(r: Overview["recent"][number]) {
+  const by = (r.by ?? []).map(shortLabel);
+  return by.length > 3 ? `${by.slice(0, 3).join(", ")} and ${by.length - 3} more` : by.join(", ") || recordName(r);
+}
 
 /** A link in words. One you stated also says what the records of both ends show. */
-export const linkLabel = (l: Pick<Linked, "known" | "label" | "records" | "common">) =>
+export const linkLabel = (l: Pick<Linked, "known" | "label" | "together" | "common">) =>
   l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · ");
 
-/** The same, with what its records are in and, for a draft, that it is one. */
-export const tieWords = (l: Parameters<typeof linkLabel>[0] & Pick<Linked, "on">) =>
-  [linkLabel(l), l.on && `${l.records > 1 ? "latest in" : "in"} “${l.on}”`, l.known === "assumed" && "assumed, not confirmed"].filter(Boolean).join(" · ");
+/** The same, with the name of what says most of the two and, for a draft, that it is one. */
+export const tieWords = (l: Parameters<typeof linkLabel>[0] & Pick<Linked, "on" | "topics">) =>
+  [linkLabel(l), l.on && `${l.topics > 1 ? "such as " : ""}“${l.on}”`, l.known === "assumed" && "assumed, not confirmed"].filter(Boolean).join(" · ");
 
-/** What is behind a link: the records that name both ends, then what others of them both hold. */
-export const inRecords = (l: Pick<Linked, "records" | "common">) => [
-  ...(l.records ? [sharedRecords(l.records)] : []),
-  ...(l.common ? [l.common.label] : []),
-];
+/** What is behind a link: what both ends are on, then what other records of them both hold. */
+export const inRecords = (l: Pick<Linked, "together" | "common">) => [l.together, l.common?.label].filter((words) => words != null);
 
 const KNOWN = {
   confirmed: "Confirmed by you · since ",
@@ -218,6 +219,10 @@ export function Relationship({
   const [editing, edit] = useState(false);
 
   const short = shortLabel(name);
+  const { node } = a;
+  // A record can name them without a word between you.
+  const last = node.totals.turns ? "Imported " + day(node.last)
+    : node.exchanged ? "Last message " + day(node.exchanged) : "Last record " + day(node.last);
   return (
     <section aria-label="Relationship overview" className="relationship">
       <div className="contact-grid">
@@ -228,7 +233,7 @@ export function Relationship({
               <>
                 <Exchange data={a.node.totals} name={short} />
                 <p className="src">
-                  {a.node.totals.turns ? "Imported" : "Last activity"} {day(a.node.last)} · {a.node.sources.join(" · ")}
+                  {last} · {a.node.sources.join(" · ")}
                 </p>
                 {a.topics.length > 0 && (
                   <div className="subject-tags">

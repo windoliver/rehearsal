@@ -338,14 +338,14 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
             )
         })
         .collect();
-    let modelled = card["modelled"].as_array().unwrap().len() as u64;
-    // Five promise messages beside the thousand; "Promises" beside the venue and the 27
-    // subjects of the messages that are not about it.
+    // Five promise messages beside the thousand; the load her entity states beside her five
+    // statements; "Promises" beside the venue and the 27 subjects of the messages that are
+    // not about it.
     assert_eq!(
         totals,
         [
             ("records", RECORDS as u64 + 5, 3),
-            ("statements", 5 + modelled, 3),
+            ("statements", 5 + 1, 3),
             ("links", PROJECTS as u64 + COLLEAGUES as u64, 3),
             ("topics", 29, 3),
             ("decisions", 4, 3),
@@ -447,14 +447,25 @@ fn every_type_attached_to_a_busy_entity_has_its_total_beside_a_capped_list() {
         if kind == "topics" {
             assert!(seen.is_sorted_by(|a, b| a["count"].as_u64() >= b["count"].as_u64()));
         } else {
-            // Every stated link by strength, then the colleagues by shared records.
+            // Every stated link by strength, then the colleagues by what they share with
+            // her, those on nothing but mail to a crowd last.
+            let count = |r: &Value, of: &str| r[of].as_u64().unwrap();
             let strength = |r: &Value| match r["strength"].as_str() {
-                Some("strong") => 1_003,
-                Some("medium") => 1_002,
-                Some("weak") => 1_001,
-                _ => r["records"].as_u64().unwrap(),
+                Some("strong") => (4, 0, 0),
+                Some("medium") => (3, 0, 0),
+                Some("weak") => (2, 0, 0),
+                _ => (
+                    u64::from(r["crowd"] == false),
+                    count(r, "topics"),
+                    count(r, "records"),
+                ),
             };
             assert!(seen.is_sorted_by(|a, b| strength(a) >= strength(b)));
+            let few = seen
+                .iter()
+                .filter(|r| r["known"] == "observed" && r["crowd"] == false);
+            // Her mail went to twelve at most: you and eleven colleagues.
+            assert_eq!(few.count(), 11);
         }
         assert_eq!(page(kind, n)["items"], json!([]));
     }

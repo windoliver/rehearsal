@@ -242,14 +242,14 @@ impl<'a> Model<'a> {
         Ok(found.into_iter().next())
     }
 
-    /// Only original records count. What a machine sent shows no tie between people, and
-    /// no subject of yours.
+    /// Only original records count, and one sent again counts once. What a machine sent
+    /// shows no tie between people, and no subject of yours.
     pub(super) fn lead_records(&self, s: &Shared) -> Result<Vec<usize>> {
         let automated = commitments::records::automated(s.db())?;
         Ok((0..self.records.len())
             .filter(|n| {
                 let e = &self.records[*n];
-                !self.is_reading(e) && !automated.is(e)
+                !self.is_reading(e) && !automated.is(e) && !self.again.contains(n)
             })
             .collect())
     }
@@ -307,16 +307,12 @@ impl<'a> Model<'a> {
     }
 
     fn missing_links(&self, own: &[usize], drafted: &BTreeSet<(String, String)>) -> Vec<Found<'a>> {
-        let mut pairs: BTreeMap<(&str, &str), Vec<&'a Event>> = BTreeMap::new();
-        for n in own {
+        let mut pairs: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+        for n in own.iter().filter(|n| self.about.is_close(**n)) {
             let ids: Vec<&str> = self.names(*n).collect();
-            if ids.len() > CAPS.crowd {
-                continue;
-            }
             for (at, a) in ids.iter().enumerate() {
                 for b in &ids[at + 1..] {
-                    let shared = pairs.entry((a, b)).or_default();
-                    shared.push(&self.records[*n]);
+                    pairs.entry((a, b)).or_default().push(*n);
                 }
             }
         }
@@ -336,9 +332,12 @@ impl<'a> Model<'a> {
                 ends: vec![a.to_owned(), b.to_owned()],
                 name: None,
                 count: shared.len(),
-                why: format!("On {} records together, with no link.", shared.len()),
+                why: format!(
+                    "{}, with no link you confirmed.",
+                    self.about.words_in(&shared)
+                ),
                 said: None,
-                records: shared,
+                records: shared.iter().map(|n| &self.records[*n]).collect(),
                 local: false,
             })
             .collect()
