@@ -317,6 +317,15 @@ test("the ledger exports its rows as CSV, and its settings link to the server's 
   await expect(change).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   expect(await (await page.request.get("/settings.toml")).text()).toContain('start = "08:15"');
+
+  // What decides whether an agent may read your records says so, and is changed here too.
+  await page.goto("/sources");
+  await page.getByText("Settings for Sources").click();
+  await expect(page.locator("[data-settings] p")).toContainText("local keeps your records on this machine");
+  await change.getByLabel("to", { exact: true }).fill("hosted");
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(change.getByRole("status")).toHaveText("Saved.");
+  await expect(links.filter({ hasText: "endpoints.default" })).toContainText('"hosted"');
 });
 
 test("served live, no screen shows the example data the screens were built with", async ({ page, live }) => {

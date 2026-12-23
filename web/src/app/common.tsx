@@ -127,6 +127,12 @@ export function SettingsLinks({ settings }: { settings: SettingLine[] | undefine
           line {s.line}
         </a>
       ))}
+      {settings.some((s) => s.key.startsWith("endpoints.")) && (
+        <p>
+          <code>local</code> keeps your records on this machine: Claude, other agents and the terminal get a count and a link. Any other
+          word, such as <code>hosted</code>, lets them read your records.
+        </p>
+      )}
       {isLive() && <ChangeSetting settings={settings} />}
     </footer>
   );

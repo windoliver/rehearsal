@@ -64,6 +64,7 @@ h1, h2, h3 { margin: 0; }
 .settings-note a code { color: var(--ink); }
 .settings-note :is(input, select) { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); padding: 5px 8px; max-width: 100%; }
 .settings-note :is(form, label) { min-width: 0; max-width: 100%; }
+.settings-note p { flex-basis: 100%; margin: 0; }
 
 /* ---------- layout ---------- */
 .stack { display: flex; flex-direction: column; gap: var(--sp-7); min-width: 0; }
