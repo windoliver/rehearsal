@@ -6,6 +6,7 @@ import { served } from "../data/source";
 import { GroundingBadge } from "../parts/Badge";
 import { SourceHint } from "../parts/SourceHint";
 import { Reasoning } from "../parts/Reasoning";
+import { answersYou } from "./Connections";
 import type { EntityView, Overview } from "../view";
 import { pretty, sentence, useRemote, fidelityReason } from "./decision/shared";
 import type { Library } from "./decision/Library";
@@ -116,6 +117,8 @@ function basis(v: Card) {
   const m = model?.method;
   if (model?.grounding === "assumed" && m) {
     const reply = model.part === "people/replied";
+    const theirs = reply && answersYou(v);
+    if (theirs) return { assumption: theirs, why: "Compare and Rehearse start from this. It leans a little towards even odds while the count is small." };
     return {
       assumption:
         reply && m.chance != null
@@ -155,7 +158,7 @@ function Modeling({ v }: { v: Card }) {
               <p>{m.about || sentence(pretty(m.form))}</p>
               {(m.chance != null || m.range) && (
                 <p>
-                  Pack defaults · {m.chance != null && <>chance {Math.round(m.chance * 100)}% </>}
+                  {m.counted ? "From their answers to you" : "Pack defaults"} · {m.chance != null && <>chance {Math.round(m.chance * 100)}% </>}
                   {m.range && (
                     <>
                       {" "}

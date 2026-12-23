@@ -185,6 +185,9 @@ export interface EntityView extends ScreenBase {
       reads: string[];
       on: string[];
       chance: number | null;
+      /** Their own answers to you, once there are enough of them: the chance and the range
+       * come from these. `days` is how long an ask had; `median` is in `unit`. */
+      counted?: { asks: number; replies: number; days: number; median: number | null } | null;
       unit: string | null;
       range: { param: string; low: number; high: number; best: number; sure: number } | null;
       /** The name of the estimate `range` is for. */

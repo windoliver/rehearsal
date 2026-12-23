@@ -29,11 +29,11 @@ pub(crate) use plan::worked_out;
 pub use plan::{Plan, Stated, Variant, Weakest};
 pub use rounds::{Did, MoveRounds, NextMove, Player, RESPONSES, Response, Rounds};
 pub use runner::{Played, Replayed, Runner, Step};
-pub(crate) use shown::scheduled;
 pub use shown::{
-    Anchor, Answer, ChoiceShown, FlipShown, FromStated, LeadShown, PairedOrder, PathGroup, Paths,
-    QuestionShown, RunCount, Sensitivity, Shown, Spread, WeightShown,
+    Anchor, Answer, ChoiceShown, Counted, FlipShown, FromStated, LeadShown, PairedOrder, PathGroup,
+    Paths, QuestionShown, RunCount, Sensitivity, Shown, Spread, WeightShown,
 };
+pub(crate) use shown::{scheduled, starts_from};
 
 use std::collections::BTreeMap;
 use std::fmt;

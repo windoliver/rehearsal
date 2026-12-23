@@ -14,6 +14,7 @@ import { Rich } from "../parts/Rich";
 import type { EntityView, Graph, GraphLink, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
 import { allId, attachment, itemId, Ring, visibleGroup, type Expanded, type Shown } from "./Attached";
 import { linkLabel, recordName, sharedRecords, shortLabel, since } from "./Connections";
+import { startsFrom } from "../view/estimate";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
 import { GuideMap } from "./GuideMap";
 import { Importance, markSize } from "./Importance";
@@ -1020,7 +1021,7 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
               {c.done > 0 && (
                 <small>
                   {c.lead.stated
-                    ? shown.anchor?.scored ? "Adjusted starting estimate" : "Starting estimate"
+                    ? shown.anchor?.scored ? "Adjusted starting estimate" : sentence(startsFrom(c.lead.stated.counted))
                     : shown.anchor?.scored ? "Adjusted share of runs" : "Share of runs"} ·{" "}
                   {[...new Set(v?.basis?.classes ?? [])].join(", ") || "simulation"} ·{" "}
                   80% interval · {percent(c.lead.low)}–{percent(c.lead.high)}%

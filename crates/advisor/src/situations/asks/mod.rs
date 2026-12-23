@@ -101,7 +101,7 @@ pub const TEAM_REPLIED: &str = "people/team_replied";
 /// The kind of entity the last two are about.
 pub const TEAM: &str = "people/team";
 /// On a team's reply: the ids of the asks it answers, as JSON. It answers no other.
-pub const ANSWERS: &str = "answers";
+pub use scoring::own::ANSWERS;
 
 /// An ask at or above this is an event and an open item.
 pub const SURE: f64 = commitments::SURE;

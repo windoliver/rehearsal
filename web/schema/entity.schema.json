@@ -72,6 +72,41 @@
                   "null"
                 ]
               },
+              "counted": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "asks": {
+                        "type": "number"
+                      },
+                      "replies": {
+                        "type": "number"
+                      },
+                      "days": {
+                        "type": "number"
+                      },
+                      "median": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "asks",
+                      "replies",
+                      "days",
+                      "median"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Their own answers to you, once there are enough of them: the chance and the range come from these. `days` is how long an ask had; `median` is in `unit`."
+              },
               "unit": {
                 "type": [
                   "string",

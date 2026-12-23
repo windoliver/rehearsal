@@ -11,9 +11,11 @@ use crate::{
     },
     views::{Figure, Panel, Part, Words},
 };
+use advisor::triggers;
 use anyhow::{Context, Result, ensure};
 use intake::{Intake, Profile};
 use kernel::api::StoreError;
+use kernel::engine::World;
 use kernel::ledger::Loss;
 use kernel::nouns::{BeliefState, KindId, Time};
 use kernel::schema::Target;
@@ -24,6 +26,7 @@ use learn::{
 };
 use memory::{BeliefOrigin, Memory};
 use scoring::ledger::Ledger;
+use scoring::own::Answers;
 use serde_json::{Value, json};
 use sources::files::{by_program, quoted::own_text};
 use std::collections::{BTreeMap, BTreeSet};
@@ -509,7 +512,7 @@ fn base(
     let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":[{"on":g.said_at},format!(" · {}",g.record)]})).collect();
     let mut figures = vec![];
     let mut modelled = stated(p);
-    behaviours(s, i, p, &mut figures, &mut modelled)?;
+    behaviours(s, i, p, records, &mut figures, &mut modelled)?;
     if modelled.is_empty() {
         modelled.push(json!({"part":"Behaviour","grounding":"assumed"}));
     }
@@ -646,12 +649,14 @@ fn behaviours(
     s: &Shared,
     i: &Intake,
     p: &Profile,
+    records: &[kernel::nouns::Event],
     figures: &mut Vec<Figure>,
     modelled: &mut Vec<Value>,
 ) -> Result<()> {
     let learn = Learn::open(s.db())?;
     let kind = &p.entity.kind;
     let entity = &p.entity.id;
+    let answers = answered(s, i, p, records)?;
     for target in targets(i, kind) {
         let Some(id) = learn.active(&i.schema, entity, kind, target, s.now())? else {
             continue;
@@ -661,12 +666,15 @@ fn behaviours(
             Target::Variable(v) => v.clone(),
         };
         let b = &i.schema.behaviours[&id];
+        let theirs = answers.as_ref().filter(|a| a.behaviour == id);
         modelled.push(json!({
             "part":name, "grounding":b.grounding,
             "method": {
                 "id":id, "form":b.form, "about":b.about, "reads":b.reads, "on":b.on,
-                "chance":b.params.get("chance").and_then(|v|v.as_number()),
-                "unit":b.params.get("unit").and_then(|v|v.as_text()), "range":b.assumed,
+                "chance":theirs.map(|a|a.chance).or_else(||b.params.get("chance")?.as_number()),
+                "counted":theirs.map(|a|json!({"asks":a.asks,"replies":a.replies,
+                    "days":a.window.0 as f64/86_400.,"median":a.delay.as_ref().map(|d|d.best)})),
+                "unit":b.params.get("unit").and_then(|v|v.as_text()), "range":theirs.and_then(|a|a.delay.as_ref()).or(b.assumed.as_ref()),
                 "measure":b.assumed.as_ref().map(|_|forms::assumed::measure(b,p.range.as_ref()))
             }
         }));
@@ -686,6 +694,29 @@ fn behaviours(
         }
     }
     Ok(())
+}
+
+/// What their own answers to you show, as a comparison about them would start from.
+fn answered(
+    s: &Shared,
+    i: &Intake,
+    p: &Profile,
+    records: &[kernel::nouns::Event],
+) -> Result<Option<Answers>> {
+    let entity = &p.entity;
+    let world = World {
+        schema: i.schema.clone(),
+        entities: BTreeMap::from([(entity.id.clone(), entity.clone())]),
+        relations: Vec::new(),
+    };
+    let marks = triggers::marks(s.db())?;
+    Ok(Answers::count(
+        &world,
+        &entity.id,
+        records,
+        Some(&marks),
+        s.now(),
+    ))
 }
 
 fn fidelity(s: &Shared, p: &Profile) -> Result<(String, Vec<Figure>)> {

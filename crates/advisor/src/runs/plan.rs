@@ -13,6 +13,7 @@ use kernel::nouns::{
 };
 use kernel::questions::{AnswerShape, Predicate, Question, time_unit};
 use kernel::schema::{AssumedRange, BehaviourDef, Grounding, Target};
+use scoring::own::Answers;
 use serde::{Deserialize, Serialize};
 
 use super::{Ask, Error, Lead};
@@ -171,6 +172,11 @@ pub struct Plan {
     // A saved comparison must never borrow a newer estimate from a live card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<Timing>,
+    /// What the subject's own answers to you gave in place of the pack's starting chance
+    /// and delay, counted when the run set was planned. Every run plays it, and so does the
+    /// future these choices are played under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Answers>,
     /// The outcomes of the base world one stated chance alone decides. Older plans have
     /// none, and keep their shares of runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -192,16 +198,21 @@ impl Plan {
     /// Plan `ask` in `world`, cut at `now`. `model` names the model the voices speak
     /// through, for the set-up key, when there is one.
     pub fn new(world: &World, ask: &Ask, model: Option<String>, now: Time) -> Result<Plan, Error> {
-        Self::with_estimate(world, ask, model, now, None)
+        Self::with_estimate(world, ask, model, now, None, None)
     }
 
+    /// `estimate` is the range you gave for the subject, and `answers` what their own
+    /// answers to you show.
     pub(super) fn with_estimate(
         world: &World,
         ask: &Ask,
         model: Option<String>,
         now: Time,
         estimate: Option<&AssumedRange>,
+        answers: Option<Answers>,
     ) -> Result<Plan, Error> {
+        let theirs = answers.as_ref().map(|a| a.world(world));
+        let world = theirs.as_ref().unwrap_or(world);
         let bad = |why: String| Err(Error::Invalid(why));
         let Some(subject) = world.entities.get(&ask.subject) else {
             return bad(format!("{} is not in the world", ask.subject));
@@ -353,6 +364,7 @@ impl Plan {
             timing: weakest
                 .as_ref()
                 .and_then(|input| Timing::for_subject(world, ask, input)),
+            answers,
             weakest,
             subject_input,
             stated: Vec::new(),
@@ -401,7 +413,10 @@ impl Plan {
 
     /// The world a variant plays in: under the plan's future, with its settings.
     pub fn world(&self, base: &World, variant: Variant) -> World {
-        let mut world = base.clone();
+        let mut world = match &self.answers {
+            Some(a) => a.world(base),
+            None => base.clone(),
+        };
         if let Some(w) = &self.weakest {
             let value = match variant {
                 Variant::Base if self.subject_input.is_some() => Some(w.best),

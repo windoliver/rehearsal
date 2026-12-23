@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/Compare";
+import type { Counted } from "../src/view/estimate";
 import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
 import { Items, ModelHealth, Waits, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
@@ -86,7 +87,9 @@ test("a listed move is an option, not an endorsement", () => {
 });
 
 // #204. Compare read "0.61 hours" and "80% interval · 0.34–17.22".
-function answer(template: string, spread: { unit: string; low: number; median: number; high: number }) {
+type Spread = { unit: string; low: number; median: number; high: number };
+/** With `counted`, every figure is worked out from their own answers. */
+function answer(template: string, spread: Spread, counted?: Counted) {
   const lead = "people/replies_within-v1";
   const v = {
     choices: [],
@@ -94,10 +97,10 @@ function answer(template: string, spread: { unit: string; low: number; median: n
       choices: [
         {
           choice: "people/person_send_now",
-          lead: { share: 0.6, low: 0.5, high: 0.7 },
+          lead: { share: 0.6, low: 0.5, high: 0.7, ...(counted && { stated: { follows: 0.6, inside: 1, counted } }) },
           questions: [
             { template: lead, shares: { yes: 0.6, no: 0.4 }, not_yet: 0, void: 0 },
-            { template, shares: {}, not_yet: 0, void: 0, spread },
+            { template, shares: {}, not_yet: 0, void: 0, spread, stated: !!counted },
           ],
           failed: 0,
           asked: 40,
@@ -135,14 +138,14 @@ test("Compare writes a shared unit once, and leaves a number that is not a time 
 });
 
 // #267. One assumed 50% read 45% in one folder and 55% in another: shares of 40 runs.
-function lead(stated: (number | null)[]) {
+function lead(stated: (number | null)[], counted?: Counted) {
   const question = "people/replies_within-v1";
   const v = {
     choices: [],
     shown: {
       choices: stated.map((inside, i) => ({
         choice: "fx/c" + i,
-        lead: { share: 0.4896, low: 0.4, high: 0.6, ...(inside == null ? {} : { stated: { follows: 0.5, inside } }) },
+        lead: { share: 0.4896, low: 0.4, high: 0.6, ...(inside == null ? {} : { stated: { follows: 0.5, inside, counted } }) },
         questions: [{ template: question, shares: { yes: 0.4896, no: 0.5104 }, not_yet: 0, void: 0, stated: inside != null }],
         failed: 0,
         asked: 40,
@@ -178,6 +181,20 @@ test("a figure one stated chance decides is labelled as your starting estimate, 
   expect(mixed).toContain("80% interval · 40–60%");
   // None worked out: as before.
   expect(lead([null, null])).toContain("Yes · share of runs");
+});
+
+// A comparison started from 50% and one hour, whatever the person had answered you before.
+test("a figure that starts from someone's own answers says so, and a time only once enough were timed", () => {
+  const counted = { asks: 19, replies: 18, timed: true };
+  expect(lead([1, 1], counted)).toContain("Yes · from the 19 messages you sent only to them");
+  expect(lead([1, 1], counted)).not.toMatch(/estimate|share of runs/i);
+  expect(lead([1, null], counted)).toMatch(/From the 19 messages you sent only to them .* Share of runs/);
+  const hours = { unit: "hours", low: 0.34, median: 0.61, high: 17.22 };
+  const after = (timed: boolean) => answer("people/reply_after-v1", hours, { ...counted, timed });
+  expect(after(true)).toContain("Median among replies · From the 19 messages you sent only to them");
+  expect(after(false)).toContain("Median among replies · Your starting estimate");
+  const theirs = [{ lead: { share: 0.9, stated: { follows: 0.9, inside: 1, counted } } }];
+  expect(squaresNote(theirs as never)).toMatch(/worked out from their answers .* differs from it by chance\.$/);
 });
 
 // Issue 275: the demo read 49% as your starting estimate, then "18 of 40 runs" for the same

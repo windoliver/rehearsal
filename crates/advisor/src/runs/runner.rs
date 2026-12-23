@@ -24,13 +24,14 @@ use memory::Memory;
 use memory::persona::Situation;
 use schedule::{JobTable, Lease, SeedState};
 use scoring::ledger::{Ledger, is_live};
-use scoring::own::Own;
+use scoring::own::{Answers, Own};
 use store::Db;
 
 use super::plan::{Plan, Variant};
 use super::shown::{self, Anchor, Answer, Inputs, Records, SeedNow, Shown};
 use super::tables::{self, Kept, SeedOf};
 use super::{Ask, Error, LEAD_WITHIN};
+use crate::triggers;
 
 /// Tokens of card a voice prompt may carry.
 const CARD_BUDGET: usize = 1_500;
@@ -175,8 +176,26 @@ impl<'a> Runner<'a> {
         } else {
             None
         };
-        let plan = Plan::with_estimate(self.world, ask, model, now, estimate.as_ref())?;
+        let answers = self.their_answers(ask, now)?;
+        let plan = Plan::with_estimate(self.world, ask, model, now, estimate.as_ref(), answers)?;
         self.create_planned(job, plan, now)
+    }
+
+    /// What the subject's own answers to you show, from what was read before the as-of
+    /// time. Candidates are each played at their own record instead.
+    fn their_answers(&self, ask: &Ask, now: Time) -> Result<Option<Answers>, Error> {
+        if !ask.candidates.is_empty() || !Answers::apply_to(self.world, &ask.subject) {
+            return Ok(None);
+        }
+        let (events, marks) = triggers::observed_with_marks(self.db, now)?;
+        let of = &ask.subject;
+        Ok(Answers::count(
+            self.world,
+            of,
+            &events,
+            Some(&marks),
+            ask.as_of,
+        ))
     }
 
     /// The plan of run set `base` played under a future (issue 258): its own frame, seed,

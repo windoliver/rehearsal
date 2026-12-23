@@ -1,10 +1,11 @@
 import { Pixel } from "../parts/Pixel";
 import { useState } from "react";
-import type { Linked, Overview, Totals } from "../view";
+import type { EntityView, Linked, Overview, Totals } from "../view";
 import { Link } from "../app/Link";
 import { date, datedDay, day } from "../time";
 import { navigate } from "../app/router";
 import { served } from "../data/source";
+import { amount, range } from "./decision/shared";
 import { post } from "./erase";
 import type { useIntake } from "./intake";
 
@@ -19,6 +20,14 @@ export function shortLabel(name: string) {
 
 /** What a record is: how a message went, or the name of an event a pack declares. */
 export const recordName = (r: Overview["recent"][number]) => r.direction === "Event" ? r.title : r.direction;
+
+/** How someone answers you, by their own answers: what a comparison about them starts from. */
+export function answersYou(v: Pick<EntityView, "modelled">): string | undefined {
+  const { counted: c, unit } = v.modelled.find((m) => m.part === "people/replied")?.method ?? {};
+  if (!c) return;
+  const half = c.median != null && unit ? `, half of those within ${amount(c.median, unit)}` : "";
+  return `They answered ${c.replies} of the ${c.asks} messages you sent only to them within ${range(c.days, c.days, "days")}${half}.`;
+}
 
 export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
 

@@ -1,7 +1,8 @@
 //! Timing is distinct from a persona reply. A linked choice uses the same
-//! completed, code-only comparison as Compare. Standalone practice gives what your
-//! starting estimate gives, worked out as Compare does. Any other timing behaviour is
-//! played, and the label says over how many runs.
+//! completed, code-only comparison as Compare. Standalone practice gives what their own
+//! answers to you give, or your starting estimate before there are enough of those, worked
+//! out as Compare does. Any other timing behaviour is played, and the label says over how
+//! many runs.
 
 use std::collections::BTreeMap;
 
@@ -11,8 +12,10 @@ use kernel::nouns::{
 };
 use kernel::questions::time_unit;
 use kernel::schema::{BehaviourDef, Grounding};
+use scoring::own::{Answers, Marks};
 use serde::Serialize;
 
+use crate::runs::{Counted, starts_from};
 use crate::situations::choices::asks_first;
 
 /// Runs the timing layer is played for.
@@ -75,12 +78,19 @@ fn percent(share: f64) -> String {
     format!("{}%", (share * 1000.0).round() / 10.0)
 }
 
+/// What a share is a share of.
+enum Of {
+    Runs,
+    /// Worked out, so it counts no runs: from someone's own answers to you, or from the
+    /// chance and delay you or the pack stated.
+    Cases(Option<Counted>),
+}
+
 impl Timing {
-    /// `stated`: the share was worked out from the range you stated, so it counts no runs.
     fn measured(
         within: Span,
         share: f64,
-        stated: bool,
+        of: Of,
         hours: Option<f64>,
         behaviour: BehaviourId,
         grounding: Grounding,
@@ -90,13 +100,18 @@ impl Timing {
         let mut summary = format!(
             "Reply within {} in {}",
             span_words(within),
-            match stated {
-                true => format!("{} of cases, your starting estimate", percent(share)),
-                false => format!("{} of runs", percent(share)),
+            match of {
+                Of::Cases(None) => format!("{} of cases, your starting estimate", percent(share)),
+                Of::Cases(from) =>
+                    format!("{} of cases, from {}", percent(share), starts_from(from)),
+                Of::Runs => format!("{} of runs", percent(share)),
             }
         );
         if let Some(d) = delay {
             summary.push_str(&format!(" · median among replies {}", span_words(d)));
+            if matches!(of, Of::Cases(Some(c)) if !c.timed) {
+                summary.push_str(", your starting estimate");
+            }
         }
         Timing {
             summary: Some(summary),
@@ -171,7 +186,11 @@ pub(super) fn linked(
     Some(Timing::measured(
         question.due.since(question.opened),
         share,
-        reply.stated,
+        if reply.stated {
+            Of::Cases(Counted::of(plan))
+        } else {
+            Of::Runs
+        },
         delay,
         model.behaviour.clone(),
         model.class,
@@ -289,8 +308,15 @@ pub fn window(world: &World, choice: &Choice, at: Time) -> Span {
         .unwrap_or(WINDOW)
 }
 
-/// Play the timing layer on a message to `person`, on the streams of `frame`'s seed.
-pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: &Frame) -> Timing {
+/// Play the timing layer on a message to `person`, on the streams of `frame`'s seed, with
+/// each source read as far as `marks` says.
+pub fn timing(
+    world: &World,
+    history: &[Event],
+    marks: &Marks,
+    choice: Option<&Choice>,
+    frame: &Frame,
+) -> Timing {
     let within = frame.horizon.since(frame.as_of);
     let Some(choice) = choice else {
         return Timing::none(
@@ -305,6 +331,9 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
     let Some(entity) = world.entities.get(person) else {
         return Timing::none(within, format!("{person} is not in the world"));
     };
+    let answers = Answers::count(world, person, history, Some(marks), frame.as_of);
+    let theirs = answers.as_ref().map(|a| a.world(world));
+    let world = theirs.as_ref().unwrap_or(world);
     // The person alone, and their behaviours that are not a voice: timing is code.
     let mut schema = world.schema.clone();
     schema
@@ -327,6 +356,10 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
         );
     };
     let basis = match answering.grounding {
+        Grounding::Assumed if answers.is_some() => format!(
+            "the timing layer: {}, on their own answers to you, not yet scored in Ledger",
+            answering.behaviour
+        ),
         Grounding::Assumed => format!(
             "the timing layer: {}, on figures you or the pack stated, not yet scored on your \
              record",
@@ -344,7 +377,7 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
         return Timing::measured(
             within,
             worked.follows * worked.inside,
-            true,
+            Of::Cases(answers.as_ref().map(Counted::from)),
             worked.wait.map(|[_, median, _]| median / 3600.0),
             answering.behaviour.clone(),
             answering.grounding,
@@ -374,7 +407,7 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
     Timing::measured(
         within,
         replies as f64 / RUNS as f64,
-        false,
+        Of::Runs,
         median,
         answering.behaviour.clone(),
         answering.grounding,
@@ -413,7 +446,7 @@ mod tests {
         let measured = Timing::measured(
             Span(172800),
             0.6,
-            false,
+            Of::Runs,
             Some(6.05),
             BehaviourId::new("people/reply_assumed-v1"),
             Grounding::Assumed,
@@ -466,7 +499,7 @@ mod tests {
         let timing = Timing::measured(
             WINDOW,
             0.6,
-            false,
+            Of::Runs,
             Some(6.05),
             BehaviourId::new("people/reply_assumed-v1"),
             Grounding::Assumed,
@@ -486,7 +519,7 @@ mod tests {
         let timing = Timing::measured(
             WINDOW,
             0.49,
-            true,
+            Of::Cases(None),
             Some(0.98),
             BehaviourId::new("people/reply_assumed-v1"),
             Grounding::Assumed,
@@ -498,6 +531,36 @@ mod tests {
                 "Reply within about 2 days in 49% of cases, your starting estimate · median \
                  among replies 59 minutes"
             )
+        );
+    }
+
+    /// Figures counted from what someone did are not called an estimate of yours.
+    #[test]
+    fn a_summary_of_their_own_answers_says_how_many_messages_it_comes_from() {
+        let summary = |timed, hours| {
+            let from = Counted {
+                asks: 12,
+                replies: 11,
+                timed,
+            };
+            let timing = Timing::measured(
+                WINDOW,
+                0.8333,
+                Of::Cases(Some(from)),
+                Some(hours),
+                BehaviourId::new("people/reply_assumed-v1"),
+                Grounding::Assumed,
+                String::new(),
+            );
+            timing.summary.unwrap()
+        };
+        let theirs = "Reply within about 2 days in 83.3% of cases, from the 12 messages you sent \
+                      only to them · median among replies";
+        assert_eq!(summary(true, 0.05), format!("{theirs} 3 minutes"));
+        // Too few of them were answered to say how long a reply takes.
+        assert_eq!(
+            summary(false, 1.0),
+            format!("{theirs} 60 minutes, your starting estimate")
         );
     }
 }

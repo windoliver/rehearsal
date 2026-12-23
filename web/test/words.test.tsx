@@ -5,6 +5,7 @@ import { type Answer, PastEvidence } from "../src/screens/decision/Conversation"
 import { NoteSources } from "../src/screens/decision/StatusNote";
 import { Items, Review } from "../src/screens/decision/Today";
 import { gapWords } from "../src/screens/decision/shared";
+import { answersYou } from "../src/screens/Connections";
 import { contextSummary, personSummary } from "../src/screens/Insights";
 
 const ask = {
@@ -28,6 +29,17 @@ test("an empty weekly review is one line, and one with a forecast keeps its orde
   expect(read([])).toContain("No forecast was made or settled this week");
   const full = read([{ subject: "Maya", question: "people/replies_within-v1", said: "0.5" }]);
   expect(full.match(/<h3/g)).toHaveLength(3);
+});
+
+test("how someone answers you is said in counts, with a time only when enough answers have one", () => {
+  const said = (counted: object | null) =>
+    answersYou({ modelled: [{ part: "people/replied", grounding: "assumed", method: { counted, unit: "hours" } }] } as never);
+  expect(said({ asks: 19, replies: 18, days: 2, median: 0.54 })).toBe(
+    "They answered 18 of the 19 messages you sent only to them within 2 days, half of those within 32 minutes.",
+  );
+  expect(said({ asks: 3, replies: 2, days: 2, median: null })).toBe("They answered 2 of the 3 messages you sent only to them within 2 days.");
+  // Too few to say anything of them: the figure in use is the pack's.
+  expect(said(null)).toBeUndefined();
 });
 
 // Issue 323: "1 points". Each other gap keeps the plural.

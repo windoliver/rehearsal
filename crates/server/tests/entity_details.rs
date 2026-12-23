@@ -362,6 +362,78 @@ fn the_details_count_what_is_attached_and_name_where_to_read_more() {
     running.stop();
 }
 
+/// How someone answers you is counted from the messages that went to them alone, each once
+/// its two days have been read to the end. A comparison about them starts from that count.
+#[test]
+fn how_someone_answers_you_is_counted_on_what_went_to_them_alone() {
+    let root = people("details-answers");
+    let now = t("2026-11-30T12:00:00Z");
+    let clock = Arc::new(ManualClock::new(now));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let reply = || {
+        let view = entity(&file, "maya");
+        let parts = view["modelled"].as_array().unwrap();
+        let reply = parts.iter().find(|m| m["part"] == "people/replied");
+        reply.unwrap()["method"].clone()
+    };
+    let pack = reply();
+    assert_eq!(
+        (&pack["counted"], &pack["chance"]),
+        (&Value::Null, &json!(0.5))
+    );
+
+    // Answered after 10, 20 and 30 minutes, and never. A note to her and Tomas asks neither
+    // of them, and she still has time for what you sent yesterday.
+    let sent = |id: &str, at: &str, to: &[&str]| message(id, at, SAM, to, "A note.", json!({}));
+    let answer = |thread: &str, at: &str| {
+        let id = format!("{thread}-answer");
+        message(
+            &id,
+            at,
+            MAYA,
+            &[SAM],
+            "Thanks.",
+            json!({"thread_id": thread}),
+        )
+    };
+    hand_in(
+        &file,
+        json!([
+            sent("a", "2026-11-10T09:00:00Z", &[MAYA]),
+            answer("a", "2026-11-10T09:10:00Z"),
+            sent("b", "2026-11-11T09:00:00Z", &[MAYA]),
+            answer("b", "2026-11-11T09:20:00Z"),
+            sent("c", "2026-11-12T09:00:00Z", &[MAYA]),
+            answer("c", "2026-11-12T09:30:00Z"),
+            sent("d", "2026-11-16T09:00:00Z", &[MAYA]),
+            sent(
+                "both",
+                "2026-11-19T09:00:00Z",
+                &[MAYA, "tomas@example.invalid"]
+            ),
+            sent("late", "2026-11-29T15:00:00Z", &[MAYA]),
+        ]),
+    );
+    pass(&root, now);
+    assert_eq!(reply(), pack, "no one knows yet how far the mail was read");
+    let mark = "2026-11-30T12:00:00Z";
+    let read_on = json!({"source": "mail", "account_id": SAM, "records": [],
+        "cursor": {"position": mark, "watermark": mark}});
+    ask(&file, "POST", "/ingest", read_on);
+    let theirs = reply();
+    let counted = &theirs["counted"];
+    assert_eq!(
+        (&counted["asks"], &counted["replies"], &counted["days"]),
+        (&json!(4), &json!(3), &json!(2.0))
+    );
+    let near = |v: &Value, n: f64| (v.as_f64().unwrap() - n).abs() < 1e-6;
+    assert!(near(&counted["median"], 20. / 60.), "{counted}");
+    // Three of the pack's even odds stand beside her four.
+    assert!(near(&theirs["chance"], (3. + 1.5) / 7.), "{theirs}");
+    running.stop();
+}
+
 /// The statements about an entity, as `(then, grounding, at, basis)`.
 fn statements(view: &Value) -> Vec<[String; 4]> {
     let rows = view["overview"]["statements"].as_array().unwrap();

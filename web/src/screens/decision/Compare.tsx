@@ -35,6 +35,7 @@ import {
   useRemote,
 } from "./shared";
 import type { ViewState } from "../../data/source";
+import { countedIn, startsFrom, type Counted } from "../../view/estimate";
 import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
@@ -66,8 +67,9 @@ type Result = {
   /** The question it is ranked on, and your record for it, when not the lead's: a team beside a person. */
   question?: string;
   anchor?: Anchor;
-  /** `stated`: worked out from your starting estimate, not a share of runs (#267). */
-  lead: { raw?: number; share: number; low: number; high: number; stated?: { follows: number; inside: number } };
+  /** `stated`: worked out from your starting estimate, or from their own answers to you once
+   * there are enough (`counted`), not a share of runs (issue 267). */
+  lead: { raw?: number; share: number; low: number; high: number; stated?: { follows: number; inside: number; counted?: Counted } };
   questions: Question[];
   failed: number;
   asked: number;
@@ -176,8 +178,8 @@ export function Outcomes({ v }: { v: Comparison }) {
     ["people/person_send_now", "people/person_ask_them"].every(id => shown.choices.some(c => c.choice === id));
   const failures = shown.choices.some((c) => c.failed);
   const pending = v.progress?.state === "done" ? "No successful runs" : "Waiting";
-  // One stated chance alone decides a figure: it is your starting estimate worked out,
-  // the same for any seed. Label each cell only when the row mixes the two kinds.
+  // One stated chance alone decides a figure: it is worked out from your starting estimate,
+  // or from their own answers to you, the same for any seed. Label each cell only when the row mixes the two kinds.
   const played = shown.choices.filter((c) => c.done);
   const stated = played.length > 0 && played.every((c) => c.lead.stated);
   const mixed = !stated && played.some((c) => c.lead.stated);
@@ -185,7 +187,7 @@ export function Outcomes({ v }: { v: Comparison }) {
   const basis = shown.anchor?.scored
     ? " · adjusted for past outcomes"
     : stated
-      ? " · your starting estimate"
+      ? " · " + startsFrom(countedIn(shown.choices))
       : mixed
         ? ""
         : " · share of runs";
@@ -200,7 +202,7 @@ export function Outcomes({ v }: { v: Comparison }) {
       : "";
     return (
       <>
-        {(mixed || before) && <small>Your starting estimate{before}</small>}
+        {(mixed || before) && <small>{sentence(startsFrom(s.counted))}{before}</small>}
         {late && <small>{late}</small>}
       </>
     );
@@ -281,7 +283,8 @@ export function Outcomes({ v }: { v: Comparison }) {
       {other.map((id) => {
         const timing = shown.choices.some((c) => c.questions.some((q) => q.template === id && q.spread));
         const asked = shown.choices.flatMap((c) => c.questions.filter((q) => q.template === id));
-        const stated = asked.every((q) => q.stated) && "Your starting estimate";
+        const counted = countedIn(shown.choices);
+        const stated = asked.every((q) => q.stated) && sentence(startsFrom(timing && !counted?.timed ? null : counted));
         const median = id === "people/reply_after-v1" ? "Median among replies" : "Median across answered runs";
         const note = timing ? [median, stated].filter(Boolean).join(" · ") : stated || "Share of runs";
         return row(id, question(id), note, (c) => {
@@ -348,12 +351,16 @@ const runCount = (n: number) => n + (n === 1 ? " run" : " runs");
 
 /**
  * What the squares under "Why the runs split" are. A figure above worked out from your
- * starting estimate is not their count, so the note says why the two differ (issue 275).
+ * starting estimate, or their answers, is not their count, so the note says why the two
+ * differ (issue 275).
  */
 export function squaresNote(choices: { lead: Result["lead"] }[]): string {
   const squares = "One square per completed simulation. Blue marks the outcome before adjustment.";
   return choices.some((c) => c.lead.stated)
-    ? squares + " Where a figure above is your starting estimate, these runs draw from it, so their count differs from it by chance."
+    ? squares +
+        (countedIn(choices)
+          ? " A figure above worked out from their answers is what these runs draw from, so their count differs from it by chance."
+          : " Where a figure above is your starting estimate, these runs draw from it, so their count differs from it by chance.")
     : squares;
 }
 
@@ -450,7 +457,12 @@ function ComparisonBasis({ v, played, touching, toggle, settled }: {
   const reply = REPLIES.includes(shown.lead.question) || (v.canRehearse && shown.lead.question.startsWith("people/repl"));
   const assumed = classes.includes("assumed");
   const unit = timing && (timing.delay === 1 ? timing.unit.replace(/s$/, "") : timing.unit);
-  const assumption = timing
+  const counted = countedIn(shown.choices);
+  const assumption = timing && counted
+    ? `They answered ${counted.replies} of the ${counted.asks} messages you sent only to them in time` +
+      (counted.timed ? ", half of those within " : ". How long a reply takes is still your starting estimate, ") +
+      amount(timing.delay, timing.unit) + ". The next one may differ."
+    : timing
     ? (timing.chance != null ? percent(timing.chance) + "% is the starting " + (reply ? "reply " : "") + "chance. " : "") +
       v.basis?.measure +
       " · " +
@@ -494,11 +506,15 @@ function ComparisonBasis({ v, played, touching, toggle, settled }: {
         source={
           scored
             ? scored + " past outcomes for this question help adjust each estimate."
-            : "No scored history for this question. These results come from simulations alone."
+            : counted
+              ? "Counted from your messages with them. No forecast for this question has been scored yet."
+              : "No scored history for this question. These results come from simulations alone."
         }
         assumption={assumption}
         why={
-          assumed
+          counted
+            ? "Their own past answers say more than a general estimate. The chance leans a little towards even odds while the count is small."
+            : assumed
             ? "Starting estimates let you compare options before you have a reliable track record."
             : classes.includes("fitted")
               ? "A model learned from examples. Check how well they match today."

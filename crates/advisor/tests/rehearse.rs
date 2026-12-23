@@ -20,8 +20,8 @@ use advisor::rehearse::{
 };
 use advisor::situations::{Advisor, Fc};
 use fidelity_support::{ann, cal, days, dee, e, prompts, t0};
-use kernel::api::{Cut, LogId, Store};
-use kernel::nouns::{Span, Time, Value};
+use kernel::api::{Cursor, Cut, LogId, Row, Store};
+use kernel::nouns::{Event, EventId, SourceId, Span, Time, Value};
 use learn::fidelity::{Behavioural, Fidelity};
 use rehearse_support::*;
 use store::Db;
@@ -755,6 +755,46 @@ fn standalone_practice_gives_what_your_estimate_gives_and_predicts_no_reply() {
         );
         assert!(timing.basis.starts_with("Worked out as in Compare"));
     }
+}
+
+/// A draft to someone who has answered you starts where a comparison about them does. Cal
+/// answered three of four messages, each after 20 minutes: (3 + 3 x 50%) / (4 + 3).
+#[test]
+fn practice_with_someone_who_has_answered_you_starts_from_their_own_answers() {
+    let db = folder("practice-own-answers");
+    let seen = |kind: &str, n: i64, when: Time| {
+        let via = Value::Text(r#"[{"source":"mail","native_id":"x"}]"#.into());
+        let fields = [("seen_via".to_owned(), via)].into_iter().collect();
+        let mut event = Event::draft(kind, when, vec![e("cal")], fields);
+        event.id = EventId::new(format!("{kind}-{n}"));
+        event.recorded_at = at(0);
+        Row::Event(event)
+    };
+    let sent = |n: i64| at(0).plus(Span(-86_400 * (10 - n)));
+    let asks = (0..4).map(|n| seen("people/message", n, sent(n)));
+    let answers = (0..3).map(|n| seen("people/replied", n, sent(n).plus(Span(1_200))));
+    let read = Cursor {
+        source: SourceId::new("mail"),
+        position: "1".into(),
+        watermark: at(0),
+    };
+    let rows: Vec<Row> = asks.chain(answers).collect();
+    db.append(LogId::Observed, at(0), &rows, Some(&read))
+        .unwrap();
+
+    let w = world();
+    let r = Rehearse::open(&db, &w, None).unwrap();
+    let shown = r.start(&start("cal", DRAFTS[0]), at(0)).unwrap();
+    practice_only(&shown);
+    assert_eq!(
+        shown.turns[0].timing.summary.as_deref(),
+        Some(
+            "Reply within about 2 days in 64.3% of cases, from the 4 messages you sent only to \
+             them · median among replies 20 minutes"
+        ),
+        "{:?}",
+        shown.turns[0].timing
+    );
 }
 
 // ---------------------------------------------------------------------------

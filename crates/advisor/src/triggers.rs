@@ -26,11 +26,12 @@ use std::fs;
 use kernel::api::{Cut, LogId, Observer, Row, Rows, Store, StoreError};
 use kernel::engine::{World, history};
 use kernel::nouns::{
-    ChoiceTemplateId, EntityId, Event, EventId, EventType, KindId, QuestionTemplateId, Span, Time,
-    Value,
+    ChoiceTemplateId, EntityId, Event, EventId, EventType, KindId, QuestionTemplateId, SourceId,
+    Span, Time, Value,
 };
 use kernel::questions::{AnswerShape, Controller, Log, Predicate, Question, Reading};
 use kernel::schema::Pack;
+use scoring::own::Marks;
 use serde::{Deserialize, Serialize};
 use store::Db;
 use store::rusqlite::params;
@@ -178,13 +179,33 @@ pub fn observed(
     store: &dyn Store,
     now: Time,
 ) -> Result<(Vec<Event>, Time), kernel::api::StoreError> {
+    let (events, marks) = observed_with_marks(store, now)?;
+    let read_to = marks.values().min().copied().unwrap_or(Time::EARLIEST);
+    Ok((events, read_to))
+}
+
+/// The same, with how far each source has been read.
+pub fn observed_with_marks(
+    store: &dyn Store,
+    now: Time,
+) -> Result<(Vec<Event>, Marks), kernel::api::StoreError> {
     let Rows { rows, watermarks } = store.read(LogId::Observed, &Cut { recorded_at: now })?;
     let events = rows.iter().filter_map(|r| match r {
         Row::Event(e) => Some(e),
         _ => None,
     });
-    let read_to = watermarks.values().min().copied().unwrap_or(Time::EARLIEST);
-    Ok((history(events, now.plus(Span(1)), now), read_to))
+    Ok((history(events, now.plus(Span(1)), now), watermarks))
+}
+
+/// How far each source has been read, now.
+pub fn marks(db: &Db) -> Result<Marks, StoreError> {
+    db.read_sql(|c| {
+        c.prepare("SELECT source, watermark FROM watermarks")?
+            .query_map([], |r| {
+                Ok((SourceId::new(r.get::<_, String>(0)?), Time(r.get(1)?)))
+            })?
+            .collect()
+    })
 }
 
 /// Whether the log got this row after `now`. Passes overlap, and one of that time cannot
