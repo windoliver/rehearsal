@@ -2,7 +2,7 @@ use super::*;
 use crate::map::ask::SHAPES;
 use base64::Engine;
 
-/// How to read a chat, Gmail and Outlook and hand it in. The Claude panel has no plugin, so
+/// How to read a chat, Gmail, Outlook and a calendar and hand it in. The Claude panel has no plugin, so
 /// it gets these steps of the plugin's with the scope.
 const SYNC: &str = include_str!("../../../../integrations/claude/skills/sync/SKILL.md");
 
@@ -18,6 +18,9 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 }
                 "channels" => {
                     json!({"type":"object","description":"For a chat, what each channel in the records is called: {\"<ID>\": \"<name>\"}"})
+                }
+                "calendar" => {
+                    json!({"type":"object","description":"For a calendar, the time whose every event in scope is among the records: {\"from\": …, \"to\": …}. An event the app holds for that time and the records leave out was taken off"})
                 }
                 "choices" | "candidates" => json!({"type":"array","items":{"type":"string"}}),
                 "cursor" | "runs" | "weights" => json!({"type":"object"}),
@@ -59,6 +62,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "cursor",
                 "people",
                 "channels",
+                "calendar",
                 "records",
             ],
             "",
@@ -71,6 +75,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "cursor",
                 "people",
                 "channels",
+                "calendar",
                 "records",
                 "entry",
             ],
@@ -145,7 +150,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         );
         tool(
             "list_situations",
-            "List waiting situations and picks, or frame a situation in words: about one entity, or one ask put to two to four candidates, each a person or a team. What is kept on this machine is only counted under withheld, with the page's address.",
+            "List waiting situations and picks, and what comes in the next 7 days: meetings, who is away and the weekly review. Or frame a situation in words: about one entity, or one ask put to two to four candidates, each a person or a team. What is kept on this machine is only counted under withheld, with the page's address.",
             &["text", "about", "candidates"],
             &[],
         );
@@ -477,8 +482,8 @@ impl Door {
                     }
                 }
                 Ok(
-                    json!({"described":described,"situations":v["cards"],"board":v["board"],
-                    "withheld":v["withheld"],"address":v["address"]}),
+                    json!({"described":described,"situations":v["cards"],"coming":v["coming"],
+                    "board":v["board"],"withheld":v["withheld"],"address":v["address"]}),
                 )
             }
             "get_context" => post("/context", &a),

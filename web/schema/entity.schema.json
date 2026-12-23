@@ -642,6 +642,23 @@
         },
         "away": {
           "description": "The days this person writes that they are away, now or soon."
+        },
+        "meets": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "at"
+          ],
+          "additionalProperties": false,
+          "description": "The next meeting with this person, as far ahead as your calendar was read."
         }
       },
       "required": [

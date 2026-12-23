@@ -1,7 +1,8 @@
 //! What the agent's list of decisions holds back (issue 263). `list_situations` reads
-//! Today with `door=terminal`, and what it gets can reach a hosted model. A decision or a
-//! check-in about someone kept on this machine, or raised by a record that is, is counted
-//! and left on the page, as `items` does it. The page itself shows everything.
+//! Today with `door=terminal`, and what it gets can reach a hosted model. A decision, a
+//! check-in or something that comes about someone kept on this machine, or raised by a
+//! record that is, is counted and left on the page, as `items` does it. The page itself
+//! shows everything.
 use super::*;
 use crate::intake_routes::access::Kept;
 use advisor::delivery::checkins::CheckIn;
@@ -67,6 +68,11 @@ impl Held {
             .chain(review.map(|l| l.subject.as_str()));
         let records = c.raised_by.iter().chain(meeting.map(|m| &m.event));
         self.here(entities, records)
+    }
+
+    /// Whether something that comes stays here: by the people in it, or by its record.
+    pub(super) fn coming(&self, c: &coming::Coming) -> bool {
+        self.here(c.with.iter().map(EntityId::as_str), &c.record)
     }
 
     /// The shared rule. A record the log no longer holds stays here: what it came by

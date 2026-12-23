@@ -2,6 +2,7 @@
 //! decision as the commands. Only the fields used by these screens leave here.
 pub(crate) mod attention;
 pub(crate) mod citation;
+mod coming;
 pub(crate) mod facts;
 pub(crate) mod feedback;
 pub(crate) mod guidance;
@@ -289,16 +290,22 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 "choices":sit.choices,"verdict":verdict,"note":sit.note,"asked":sit.asked,
                 "signs":signs}));
         }
+        // Who is away in the next days, and what else comes in them.
+        let people = w.entities.keys().filter(|id| is_person(&w, id));
+        let mut away = facts::absent(s, &w, &people.collect())?;
+        let mut coming = coming::list(s, &w, &away, board.review_at)?;
         if let Some(held) = held {
-            let fired = board.check_ins.len();
+            let (fired, listed) = (board.check_ins.len(), coming.len());
             board.check_ins.retain(|c| !held.check_in(c, &all));
-            return Ok(json!({"cards":cards,
-                "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len()},
+            coming.retain(|c| !held.coming(c));
+            return Ok(json!({"cards":cards,"coming":coming,
+                "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len(),"coming":listed-coming.len()},
                 "address":format!("http://127.0.0.1:{}/today",s.info().port),"board":board}));
         }
+        // A card says it of the person it is about.
         let shown = |sit: &&situations::Situation| cards.iter().any(|c| c["id"] == sit.id.as_str());
-        let subjects = all.iter().filter(shown).map(|sit| &sit.subject);
-        let away = facts::absent(s, &w, &subjects.filter(|id| is_person(&w, id)).collect())?;
+        let subjects: std::collections::BTreeSet<_> = all.iter().filter(shown).map(|sit| &sit.subject).collect();
+        away.retain(|id, _| subjects.contains(id));
         // The app's own sync brings in nothing new from a source that an agent reads for it.
         let handed = crate::views::sources::handed_in(db).map_err(|e| anyhow!(e))?;
         let read = handed.iter().filter_map(|(_, last)| *last).min();
@@ -328,7 +335,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 [now.0], |row| row.get::<_, bool>(0),
             )
         })?;
-        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"away":away,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
+        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"away":away,"coming":coming,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,

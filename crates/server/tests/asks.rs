@@ -898,6 +898,81 @@ fn the_days_they_write_that_they_are_away_come_up_by_themselves() {
     assert_eq!(away(), Value::Null);
 }
 
+/// What comes in the next days stands on Today by itself, soonest first: the meetings of your
+/// calendar with whom they are, who is away and the weekly review. A meeting that was called
+/// off, has begun or is further ahead is none. The agent's list gets what may leave here.
+#[test]
+fn today_lists_what_comes_in_the_next_days() {
+    let root = people("what-comes");
+    let clock = Arc::new(ManualClock::new(t("2026-11-30T20:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let page = reading(&file);
+    let maya = "maya@example.invalid";
+    let event = |id: &str, title: &str, start: &str, organiser: &str, with: &[&str]| {
+        json!({"type": "event", "native_id": id, "source_ts": "2026-11-20T09:00:00Z",
+               "organiser": organiser, "title": title, "start": start,
+               "all_day": start.len() == 10, "attendees": with})
+    };
+    let mut trip = event("trip", "Hut trip", "2026-12-05", "tomas", &[]);
+    trip["end"] = json!("2026-12-07");
+    page(
+        "2026-11-30T12:00:00Z",
+        json!([
+            {"type": "message", "native_id": "m1", "source_ts": "2026-11-30T09:00:00Z",
+             "thread_id": "m1", "sender_id": maya, "is_from_self": false,
+             "recipients": {"to": [YOU], "cc": []}, "body_text": "OOO Dec 3 - Dec 4."},
+            event("late", "Winter plans", "2026-12-20T18:00:00Z", maya, &[YOU]),
+            event("walk", "Harbour walk", "2026-12-02T18:00:00Z", YOU, &[maya, "tomas"]),
+            event("off", "Canceled: Rope count", "2026-12-02T19:00:00Z", maya, &[YOU]),
+            event("shelf", "Shelf check", "2026-12-01T18:00:00Z", "kai@example.invalid", &[YOU]),
+            event("begun", "Oar count", "2026-11-30T19:00:00Z", maya, &[YOU]),
+            trip,
+        ]),
+    );
+    let today = read(&file, "/view/today");
+    let review = today["board"]["review_at"].clone();
+    let shelf = json!({"from": "2026-12-01T18:00:00Z", "title": "Shelf check", "with": []});
+    let weekly = json!({"from": review, "title": "Weekly review", "with": []});
+    assert_eq!(
+        today["coming"],
+        json!([
+            shelf,
+            {"from": "2026-12-02T18:00:00Z", "title": "Harbour walk", "with": ["maya", "tomas"]},
+            {"from": "2026-12-03", "until": "2026-12-04", "with": ["maya"]},
+            {"from": "2026-12-05", "until": "2026-12-06", "title": "Hut trip", "with": ["tomas"]},
+            weekly,
+        ]),
+        "{today}"
+    );
+    // The card of someone in it says when you meet next. A team is in no meeting.
+    let meets =
+        |who: &str| read(&file, &format!("/view/entity/{who}"))["overview"]["meets"].clone();
+    let walk = json!({"title": "Harbour walk", "at": "2026-12-02T18:00:00Z"});
+    assert_eq!(
+        [meets("maya"), meets("tomas"), meets("storage")],
+        [walk.clone(), walk, Value::Null]
+    );
+
+    // This folder keeps every source here, and the setting that says when the review runs
+    // is no record.
+    let titles = |v: &Value| -> Vec<Value> {
+        let coming = v["coming"].as_array().unwrap().iter();
+        coming.map(|c| c["title"].clone()).collect()
+    };
+    let v = listed(&root, json!({}));
+    assert_eq!(titles(&v), ["Weekly review"], "{v}");
+    assert_eq!(v["withheld"]["coming"], 4, "{v}");
+    server::settings::set(&root, "endpoints.default", "hosted").unwrap();
+    let v = listed(&root, json!({}));
+    assert_eq!(titles(&v), titles(&today), "{v}");
+
+    // What is over is gone from it, and a trip that has begun is not over.
+    clock.set(t("2026-12-06T20:00:00Z"));
+    let later = read(&file, "/view/today");
+    assert_eq!(titles(&later), ["Hut trip", "Weekly review"]);
+}
+
 /// Sync now did nothing for what an agent hands in, and said nothing of it. Today gave the
 /// app's own round as the last sync.
 #[test]
@@ -1096,7 +1171,7 @@ fn issue_263_the_agents_list_counts_the_decisions_kept_on_this_machine() {
     assert_eq!(v["board"]["check_ins"], json!([]), "{v}");
     assert_eq!(
         v["withheld"],
-        json!({"situations": 2, "check_ins": 2}),
+        json!({"situations": 2, "check_ins": 2, "coming": 0}),
         "{v}"
     );
     assert_eq!(v["address"], address.as_str(), "{v}");
@@ -1121,14 +1196,14 @@ fn issue_263_the_agents_list_counts_the_decisions_kept_on_this_machine() {
     assert!(!v.to_string().contains("trailer"), "{v}");
     assert_eq!(
         v["withheld"],
-        json!({"situations": 2, "check_ins": 2}),
+        json!({"situations": 2, "check_ins": 2, "coming": 0}),
         "{v}"
     );
     let v = listed(&root, json!({}));
     assert_eq!(v["situations"], json!([]), "{v}");
     assert_eq!(
         v["withheld"],
-        json!({"situations": 3, "check_ins": 2}),
+        json!({"situations": 3, "check_ins": 2, "coming": 0}),
         "{v}"
     );
 
@@ -1147,7 +1222,7 @@ fn issue_263_the_agents_list_counts_the_decisions_kept_on_this_machine() {
     }
     assert_eq!(
         v["withheld"],
-        json!({"situations": 2, "check_ins": 1}),
+        json!({"situations": 2, "check_ins": 1, "coming": 0}),
         "{v}"
     );
 

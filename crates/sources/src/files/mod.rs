@@ -32,7 +32,7 @@ mod mail;
 mod ofx;
 mod pdf;
 mod pst;
-pub(crate) mod time;
+pub mod time;
 
 use envelope::{Origin, Record, envelope, hex};
 pub use notices::Notices;

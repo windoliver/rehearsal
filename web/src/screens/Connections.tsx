@@ -206,6 +206,10 @@ function LinkEditor({ data: a, intake }: { data: Overview; intake: ReturnType<ty
   );
 }
 
+/** The next meeting that they are in too. */
+export const NextMeeting = ({ meets }: Pick<Overview, "meets">) =>
+  meets ? <p>You meet next on {date(meets.at)} · {meets.title}</p> : null;
+
 export function Relationship({
   overview: a,
   name,
@@ -230,6 +234,7 @@ export function Relationship({
         {person && (
           <div className="portrait">
             <h2>Communication</h2>
+            <NextMeeting meets={a.meets} />
             {a.recent.length > 0 ? (
               <>
                 <Exchange data={a.node.totals} name={short} />

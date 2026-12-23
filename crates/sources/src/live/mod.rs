@@ -9,7 +9,7 @@ mod mcp;
 mod other;
 mod sessions;
 mod transport;
-mod zones;
+pub(crate) mod zones;
 pub use transport::{Http, Request, Response, Transport};
 
 use crate::files::calendar::exclusions_in;

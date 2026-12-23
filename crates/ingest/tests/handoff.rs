@@ -586,3 +586,120 @@ fn the_sync_skills_gmail_page_stores_what_the_gmail_reader_stores() {
         }
     }
 }
+
+/// What the calendar holds now: each event's title with its status.
+fn on_calendar(db: &store::Db) -> Vec<(String, String)> {
+    let rows = observed(db);
+    let replaced: Vec<_> = rows.iter().filter_map(|e| e.supersedes.clone()).collect();
+    rows.iter()
+        .filter(|e| !e.deleted && !replaced.contains(&e.id))
+        .map(|e| (text(e, "title").to_owned(), text(e, "status").to_owned()))
+        .collect()
+}
+
+/// An Outlook list gives times without an offset beside a zone that Microsoft names, no
+/// status for a meeting that was called off, and no attendees.
+#[test]
+fn the_sync_skills_calendar_page_stores_when_each_meeting_is_and_which_is_off() {
+    let heading = "## A calendar event as a record";
+    let page = example_page("claude/skills/sync/SKILL.md", heading);
+    let codex = example_page("codex/skills/rehearsal-sync/SKILL.md", heading);
+    assert_eq!(page, codex);
+    let db = folder("handoff-calendar-page");
+    let source = open_source(&db, &page.source);
+    hand_in(&db, &page, &NoHooks, t("2026-03-02T17:00:00Z")).unwrap();
+    let rows = observed(&db);
+    let when: Vec<_> = rows
+        .iter()
+        .map(|e| [text(e, "start"), text(e, "end"), text(e, "status")])
+        .collect();
+    assert_eq!(
+        when,
+        [
+            ["2026-03-03T18:00:00Z", "2026-03-03T18:30:00Z", ""],
+            ["2026-03-05T22:00:00Z", "2026-03-05T23:00:00Z", "cancelled"],
+            ["2026-03-06", "2026-03-07", ""],
+        ]
+    );
+    // It says nothing of how far the mail was read.
+    let cursor = ingest::Ingest::open(&db).unwrap().cursor(&source).unwrap();
+    assert!(cursor.watermark < t("2026-03-02T00:00:00Z"));
+
+    // A time that could be any zone's is not guessed.
+    let mut unclear = page.clone();
+    unclear.records[0]["time_zone"] = serde_json::Value::Null;
+    let why = hand_in(&db, &unclear, &NoHooks, t("2026-03-02T18:00:00Z")).unwrap_err();
+    let why = why.to_string();
+    assert!(
+        why.contains("record 1") && why.contains("`time_zone`"),
+        "{why}"
+    );
+}
+
+/// A list of what is on says nothing of a meeting that was deleted, moved out of its days or
+/// declined. The page that holds the whole calendar tells it apart from one not read.
+#[test]
+fn an_event_that_a_whole_calendar_leaves_out_was_taken_off_it() {
+    let db = folder("handoff-calendar-whole");
+    open_source(&db, "agenda");
+    let event = |id: &str, title: &str, start: &str| {
+        serde_json::json!({
+            "type": "event", "native_id": id, "source_ts": "2026-12-01T09:00:00Z",
+            "organiser": MAYA, "attendees": [ME], "title": title, "start": start,
+            "all_day": start.len() == 10,
+        })
+    };
+    let tide = event("1", "Tide table", "2026-12-09T10:00:00Z");
+    let rope = event("2", "Rope count", "2026-12-11T10:00:00Z");
+    let walk = event("3", "Shore walk", "2026-12-10");
+    let late = event("4", "Winter plan", "2026-12-20T10:00:00Z");
+    let whole = |records: &[&serde_json::Value], now: &str| {
+        let mut p = page("agenda", serde_json::json!(records));
+        p.calendar = Some(ingest::handoff::Whole {
+            from: "2026-12-08T00:00:00Z".into(),
+            to: "2026-12-15T00:00:00Z".into(),
+        });
+        hand_in(&db, &p, &NoHooks, t(now)).unwrap()
+    };
+    let titles = || -> Vec<String> { on_calendar(&db).into_iter().map(|(t, _)| t).collect() };
+
+    // A page of some events says nothing of the others.
+    hand_in(
+        &db,
+        &page("agenda", serde_json::json!([tide, rope, walk, late])),
+        &NoHooks,
+        t("2026-12-08T09:00:00Z"),
+    )
+    .unwrap();
+    let some = page("agenda", serde_json::json!([tide]));
+    hand_in(&db, &some, &NoHooks, t("2026-12-08T10:00:00Z")).unwrap();
+    assert_eq!(
+        titles(),
+        ["Tide table", "Rope count", "Shore walk", "Winter plan"]
+    );
+
+    // The whole of it does, for its own days.
+    let done = whole(&[&tide], "2026-12-08T11:00:00Z");
+    let gone: Vec<_> = done
+        .stored
+        .iter()
+        .map(|s| (&*s.native_id, s.outcome))
+        .collect();
+    assert_eq!(
+        gone,
+        [
+            ("1", Outcome::Unchanged),
+            ("2", Outcome::Tombstone),
+            ("3", Outcome::Tombstone)
+        ]
+    );
+    assert_eq!(titles(), ["Tide table", "Winter plan"]);
+    assert_eq!(whole(&[&tide], "2026-12-08T12:00:00Z").counts.tombstones, 0);
+
+    // Put back with the words and the source time it had, then read once more.
+    whole(&[&tide, &rope], "2026-12-08T13:00:00Z");
+    assert_eq!(titles(), ["Tide table", "Winter plan", "Rope count"]);
+    let rows = observed(&db).len();
+    whole(&[&tide, &rope], "2026-12-08T14:00:00Z");
+    assert_eq!(observed(&db).len(), rows, "nothing changed");
+}

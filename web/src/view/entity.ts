@@ -168,6 +168,8 @@ export interface Overview extends GraphEntity {
   guidance?: Guidance;
   /** The days this person writes that they are away, now or soon. */
   away?: Away;
+  /** The next meeting with this person, as far ahead as your calendar was read. */
+  meets?: { title: string; at: string };
 }
 
 export interface EntityView extends ScreenBase {

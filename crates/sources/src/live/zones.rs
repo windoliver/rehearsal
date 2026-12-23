@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 
 /// `name` as an IANA zone: Microsoft gives a Windows name, or one that is IANA already.
 /// None for a zone made by hand in Outlook (`tzone://Microsoft/Custom`).
-pub(super) fn iana(name: &str) -> Option<&str> {
+pub(crate) fn iana(name: &str) -> Option<&str> {
     if TimeZone::get(name).is_ok() {
         return Some(name);
     }

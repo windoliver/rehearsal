@@ -8,7 +8,7 @@ import { useView, variant, type ViewState } from "../data/source";
 import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Rich } from "../parts/Rich";
 import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
-import { answersYou, Exchange, howKnown, linkLabel, shortLabel, tieWords, wroteIt } from "./Connections";
+import { answersYou, Exchange, howKnown, linkLabel, NextMeeting, shortLabel, tieWords, wroteIt } from "./Connections";
 import { useMapUrl } from "./MapLevels";
 import { sentence } from "./decision/shared";
 
@@ -77,13 +77,14 @@ export function WithYou({ view }: { view: EntityView }) {
   const met = sent + received + meetings + turns > 0;
   const last = o.last_message;
   const open = o.attached.find((g) => g.type === "promises");
-  if (!met && !open?.total) return null;
+  if (!met && !open?.total && !o.meets) return null;
   // A message to several people is not between the two of you.
   const others = turns ? 0 : records - sent - received - meetings;
   const answers = answersYou(view);
   return (
     <>
       <h4>You and {name}</h4>
+      <NextMeeting meets={o.meets} />
       {met && <Exchange data={o.node.totals} name={name} />}
       {sent + received > 0 && others > 0 && (
         <small>{count(others, "more record")} {others === 1 ? "names" : "name"} {name}, such as group mail and calendar notices.</small>

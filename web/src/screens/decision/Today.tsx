@@ -8,7 +8,7 @@ import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
 import { spotUrl } from "../MapLevels";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { Frame } from "../../app/App";
 import { Head, SettingsLinks } from "../../app/common";
 import { Link } from "../../app/Link";
@@ -110,6 +110,15 @@ type Check = {
     changes?: { reason: string; change: { to: string; fields?: string[]; prompt?: string; instructions?: string }; state: string };
   };
 };
+/** A meeting, the days somebody is away or the weekly review. */
+type Coming = {
+  /** A time, or a day alone. */
+  from: string;
+  until?: string;
+  /** None when it is that somebody is away. */
+  title?: string;
+  with: string[];
+};
 /** The message a card or a check-in is about. */
 type Raised = Pick<Situation, "quote" | "citation">;
 export type TodayData = Base & {
@@ -119,6 +128,8 @@ export type TodayData = Base & {
   away?: Record<string, Away>;
   /** Your message each check-in waits on, by the check-in. */
   raised?: Record<string, Raised>;
+  /** What the next days hold, soonest first. */
+  coming: Coming[];
   titles: Record<string, string>;
   people: string[];
   hasRecords?: boolean;
@@ -142,7 +153,6 @@ export type TodayData = Base & {
     missed: Nudge[];
     check_ins: Check[];
     next_batch?: string;
-    review_at?: string;
   };
   items: { you_owe: Item[]; waiting_sessions?: WaitingSession[]; owed_to_you: Item[]; maybe: Item[] };
   triggers: { trigger: string; mode: string; note?: string; of: number; dismissed: number }[];
@@ -172,10 +182,7 @@ export const unconfirmedLine = (n: number) =>
     ? "1 person in your records is not confirmed. Asks from them are not listed yet."
     : `${n} people in your records are not confirmed. Asks from them are not listed yet.`;
 /** The panel says "Due now" only above a check-in that is. */
-export const checkInNote = (due: number) => (due > 0 ? "Due now" : undefined);
-/** The weekly review line says whether it is ahead or already due. */
-export const nextReview = (at?: string, now = Date.now()) =>
-  at ? (Date.parse(at) > now ? "Next weekly review · " : "Weekly review due · ") + date(at) : "No weekly review scheduled.";
+export const comingNote = (due: number) => (due > 0 ? "Due now" : "Next 7 days");
 
 /** Whom a check-in says you wait for, and your message to them, as on a decision's card. */
 export const Waits = ({ on, who }: { on?: Raised; who?: string | null }) =>
@@ -319,6 +326,55 @@ export function Items({ items, subjects, incoming = false, waiting = [] }: {
         {all ? "Show fewer" : "Show all " + items.length}
       </button>
     )}
+    </>
+  );
+}
+/** How many people a meeting names. */
+const NAMED = 3;
+/** What the next days hold, soonest first. A meeting that a check-in above prepares is
+ * there already. */
+export function ComingUp({ coming, checks, subjects }: {
+  coming: Coming[];
+  checks: Pick<Check, "meeting">[];
+  subjects: TodayData["starters"]["subjects"];
+}) {
+  const [all, showAll] = useState(false);
+  const rows = coming.filter((c) => !checks.some(({ meeting: m }) => m && m.start === c.from && m.title === c.title));
+  const names = (ids: string[]) =>
+    ids.slice(0, NAMED).map((id, n) => (
+      <Fragment key={id}>
+        {n > 0 && ", "}
+        <Link href={spotUrl("", { focus: id, open: true })}>{subjects[id]?.name ?? sentence(id)}</Link>
+      </Fragment>
+    ));
+  return !rows.length ? (
+    <p className="src">Nothing in the next 7 days.</p>
+  ) : (
+    <>
+      <ul className="learn">
+        {rows.slice(0, all ? undefined : OPEN).map((c) => (
+          <li key={[c.from, c.title, ...c.with].join()}>
+            <b>
+              {date(c.from)}
+              {c.until && " to " + date(c.until)}
+            </b>
+            {c.title ? (
+              <span>
+                {c.title}
+                {c.with.length > 0 && <> · {names(c.with)}</>}
+                {c.with.length > NAMED && ` and ${c.with.length - NAMED} more`}
+              </span>
+            ) : (
+              <span>{names(c.with)} is away</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {rows.length > OPEN && (
+        <button type="button" className="btn btn-s show-all" aria-expanded={all} onClick={() => showAll(!all)}>
+          {all ? "Show fewer" : "Show all " + rows.length}
+        </button>
+      )}
     </>
   );
 }
@@ -658,7 +714,7 @@ export function LiveToday() {
             </Section>
           </div>
           <aside className="stack">
-            <Section id="today.checkins" title="Check-ins" note={checkInNote(board.check_ins.filter(reviewed).length)}>
+            <Section id="today.checkins" title="Coming up" note={comingNote(board.check_ins.filter(reviewed).length)}>
               {board.check_ins.map((c) => (
                 <div key={c.id} className="ask">
                   <h3 className="ai-h">
@@ -694,7 +750,7 @@ export function LiveToday() {
                   )}
                 </div>
               ))}
-              <p className="src">{nextReview(board.review_at)}</p>
+              <ComingUp coming={v.coming} checks={board.check_ins} subjects={v.starters.subjects} />
             </Section>
             <StatusNote />
             <details className="panel fold" data-panel="today.model" aria-labelledby="today-model-title">

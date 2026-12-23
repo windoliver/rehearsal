@@ -216,7 +216,16 @@ pub fn channel(e: &Event) -> Option<String> {
 }
 
 fn from_self(e: &Event) -> bool {
-    e.fields.get("is_from_self") == Some(&Value::Bool(true))
+    e.fields.get("is_from_self") == Some(&Value::Bool(true)) || called_by_you(e)
+}
+
+/// A meeting that the owner of the calendar it is on organises.
+fn called_by_you(e: &Event) -> bool {
+    let seen = text(e, "seen_via").and_then(|t| serde_json::from_str(t).ok());
+    let seen: Vec<serde_json::Value> = seen.unwrap_or_default();
+    let mut accounts = seen.iter().filter_map(|l| l["account_id"].as_str());
+    e.kind.as_str() == "event"
+        && author(e).is_some_and(|organiser| accounts.any(|a| handle(a) == organiser))
 }
 
 impl SourceScope {

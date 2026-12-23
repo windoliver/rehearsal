@@ -23,7 +23,9 @@
 //! `media_type`, `body_text`, `pages`). Every record has `native_id` and `source_ts`, and
 //! may have `edited_at`; `"deleted": true` with only those is a delete at the source.
 //! An `event` sent again under its `native_id` with other details, such as another
-//! `status`, is its next version.
+//! `status`, is its next version. Its `start` and `end` may be local times beside its
+//! `time_zone`. A page that holds every event of a calendar from one time until another
+//! says so in `calendar`: an event held for that time which it leaves out was taken off.
 //!
 //! An agent marks a message `"automated": true` when its connector shows a machine sent
 //! it: an `Auto-Submitted`, `List-Id`, `List-Unsubscribe` or `Precedence: bulk` header, or
@@ -40,7 +42,7 @@ use sha2::{Digest, Sha256};
 use sources::files::envelope::{
     self, Body, CalendarEvent, Document, Message, Origin, Recipients, Record, Transaction, hex,
 };
-use sources::files::{automated, quoted};
+use sources::files::{automated, quoted, time::written};
 
 use crate::attach::{self, Attachment};
 use crate::commit::{Counts, Outcome};
@@ -66,7 +68,17 @@ pub struct Page {
     /// What each channel in a chat's records is called.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub channels: BTreeMap<String, String>,
+    /// The time for which the page holds the whole calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<Whole>,
     pub records: Vec<serde_json::Value>,
+}
+
+/// Every event in scope that starts from `from` until `to` is on the page.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Whole {
+    pub from: String,
+    pub to: String,
 }
 
 /// What the connector's user lookup says of a chat's user ID.
@@ -125,12 +137,102 @@ pub fn stage(ingest: &Ingest, page: &Page, now: Time) -> Result<Part> {
             .map_err(|why| IngestError::Invalid(format!("record {}: {why}", n + 1)))?;
         staged.push(s);
     }
+    if let Some(whole) = &page.calendar {
+        taken_off(ingest, page, whole, now, &mut staged)?;
+    }
     Ok(Part {
         source,
         staged,
         start,
         end,
     })
+}
+
+/// Stage what a page with the whole calendar says of the events it leaves out: they were
+/// taken off it. One that is on it again after that was put back.
+fn taken_off(
+    ingest: &Ingest,
+    page: &Page,
+    whole: &Whole,
+    now: Time,
+    staged: &mut Vec<Staged>,
+) -> Result<()> {
+    let bound = |text: &str| {
+        written(text, None).map_err(|e| IngestError::Invalid(format!("the page's calendar: {e}")))
+    };
+    let (from, to) = (bound(&whole.from)?, bound(&whole.to)?);
+    // A whole day has no time, so its date tells.
+    let date = |text: &str| text.get(..10).unwrap_or_default().to_owned();
+    let (first, end) = (date(&whole.from), date(&whole.to));
+    let covers = |start: &str| match Time::parse(start) {
+        Ok(at) => from <= at && at < to,
+        Err(_) => first.as_str() <= start && start < end.as_str(),
+    };
+    let held: Vec<(String, Option<String>, bool)> = ingest.db.read_sql(|c| {
+        c.prepare(
+            "SELECT l.native, json_extract(o.fields, '$.start'), o.deleted
+             FROM ingest_lines l JOIN observed o ON o.id = l.record
+             WHERE l.source = ?1 AND l.account = ?2 AND o.type = 'event' AND o.erased = 0
+             AND NOT EXISTS (SELECT 1 FROM observed v WHERE v.supersedes = o.id)",
+        )?
+        .query_map([&page.source, &page.account_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect()
+    })?;
+    let on_page: HashMap<String, usize> = staged
+        .iter()
+        .enumerate()
+        .map(|(n, s)| (s.line.native_id.clone(), n))
+        .collect();
+    for (native_id, start, deleted) in held {
+        match on_page.get(&native_id) {
+            // Put back now, whatever it says of when it last changed.
+            Some(n) if deleted => staged[*n].record.at = now,
+            None if !deleted && start.is_some_and(|start| covers(&start)) => {
+                staged.push(gone(ingest, page, "event", native_id, now, now));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A record that is no longer at its source.
+fn gone(
+    ingest: &Ingest,
+    page: &Page,
+    kind: &str,
+    native_id: String,
+    at: Time,
+    now: Time,
+) -> Staged {
+    let line = Line {
+        source: page.source.clone(),
+        account_id: page.account_id.clone(),
+        native_id,
+    };
+    let fields = [
+        ("seen_via", serde_json::json!([line]).to_string()),
+        ("fetched_at", now.to_string()),
+        ("method", METHOD.into()),
+    ];
+    let record = Event {
+        id: EventId::new(""),
+        kind: EventType::new(kind),
+        at,
+        recorded_at: Time::EARLIEST,
+        entities: Vec::new(),
+        fields: fields
+            .into_iter()
+            .map(|(name, value)| (name.into(), Value::Text(value)))
+            .collect(),
+        content_key: None,
+        supersedes: None,
+        deleted: true,
+        erased: false,
+    };
+    ingest.staged(record, line, Raw::None, true)
 }
 
 /// Hand in one page: check it, then store it as one sync of its source. Returns what
@@ -347,15 +449,32 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
                     .collect::<Result<_, _>>()?,
                 Some(_) => return Err("`responses` is not a map".into()),
             };
+            let all_day = flag(item, "all_day")?;
+            let zone = optional(item, "time_zone")?;
+            let at = |name: &str| -> Result<Option<Time>, String> {
+                let Some(text) = optional(item, name)? else {
+                    return Ok(None);
+                };
+                let read = match text.get(..10) {
+                    // Its day, whatever the zone.
+                    Some(day) if all_day => Time::parse(&format!("{day}T00:00:00Z")),
+                    _ => written(&text, zone.as_deref()),
+                };
+                read.map(Some).map_err(|e| format!("`{name}`: {e}"))
+            };
+            let title = string(item, "title")?;
+            // Outlook writes a cancelled meeting so, and its lists often give no status.
+            let called_off = ["canceled:", "cancelled:"]
+                .iter()
+                .any(|c| title.to_lowercase().starts_with(c));
+            let status =
+                optional(item, "status")?.or_else(|| called_off.then(|| "cancelled".to_owned()));
             Body::Event(CalendarEvent {
                 organiser: string(item, "organiser")?,
-                start: time(item, "start")?,
-                end: match item.get("end") {
-                    None | Some(serde_json::Value::Null) => None,
-                    Some(_) => Some(time(item, "end")?),
-                },
-                all_day: flag(item, "all_day")?,
-                title: string(item, "title")?,
+                start: at("start")?.ok_or("`start` is missing")?,
+                end: at("end")?,
+                all_day,
+                title,
                 description: optional(item, "description")?,
                 location: optional(item, "location")?,
                 attendees: list(item, "attendees")?,
@@ -365,7 +484,7 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
                 exdates: None,
                 time_zone: None,
                 sitting: None,
-                status: optional(item, "status")?,
+                status,
             })
         }
         "transaction" => {
@@ -424,29 +543,7 @@ fn stage_item(
         native_id: native_id.clone(),
     };
     if flag(fields, "deleted")? {
-        let mut record = Event {
-            id: EventId::new(""),
-            kind: EventType::new(kind),
-            at: source_ts,
-            recorded_at: Time::EARLIEST,
-            entities: Vec::new(),
-            fields: BTreeMap::new(),
-            content_key: None,
-            supersedes: None,
-            deleted: true,
-            erased: false,
-        };
-        record.fields.insert(
-            "seen_via".into(),
-            Value::Text(serde_json::json!([line]).to_string()),
-        );
-        record
-            .fields
-            .insert("fetched_at".into(), Value::Text(now.to_string()));
-        record
-            .fields
-            .insert("method".into(), Value::Text(METHOD.into()));
-        return Ok(ingest.staged(record, line, Raw::None, true));
+        return Ok(gone(ingest, page, &kind, native_id, source_ts, now));
     }
 
     let edited_at = match fields.get("edited_at") {

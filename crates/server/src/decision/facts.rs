@@ -62,7 +62,7 @@ impl Fact {
 /// and how far ahead a meeting.
 const SAID: usize = 2;
 const OPEN: usize = 2;
-const AHEAD: Span = Span(7 * 86_400);
+pub(super) const AHEAD: Span = Span(7 * 86_400);
 /// How rare the words that a message shares with the ask must be, taken together.
 const SAME: f64 = 1.0;
 /// Of the many words of a long text, how many a message must share at most.
@@ -88,7 +88,8 @@ pub(super) fn worth_knowing(s: &Shared, w: &World, of: &Practised) -> Result<Vec
     let mut facts = Vec::from_iter(absent(s, w, &BTreeSet::from([&of.person]))?.into_values());
     facts.extend(same);
     facts.extend(open(s, &handles, of)?);
-    facts.extend(meets(s, w, &of.person)?);
+    let next = meets(s, w, &of.person, AHEAD)?;
+    facts.extend(next.map(|(title, at)| Fact::Meets { title, at }));
     Ok(facts)
 }
 
@@ -400,10 +401,18 @@ fn open(s: &Shared, handles: &Handles, of: &Practised) -> Result<Vec<Fact>> {
         .collect())
 }
 
-fn meets(s: &Shared, w: &World, person: &EntityId) -> Result<Option<Fact>> {
+/// The next meeting with a person in the time ahead, and when it starts.
+pub(crate) fn meets(
+    s: &Shared,
+    w: &World,
+    person: &EntityId,
+    ahead: Span,
+) -> Result<Option<(String, Time)>> {
     let now = s.now();
     let events = standing(s.db(), "o.type=?2", meetings::CALENDAR, now)?;
     let zone = crate::delivery::config(&s.settings()).zone;
-    let next = meetings::next_with(s.db(), w, &events, person, &zone, now, now.plus(AHEAD))?;
-    Ok(next.map(|(title, at)| Fact::Meets { title, at }))
+    let last = clock::date(&zone, now.plus(ahead));
+    let found = meetings::ahead(s.db(), w, &events, &zone, now, last)?;
+    let mut with = found.into_iter().filter(|m| m.people.contains(person));
+    Ok(with.find_map(|m| Some((m.title, m.start?))))
 }

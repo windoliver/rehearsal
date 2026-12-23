@@ -17,7 +17,7 @@ use intake::{Intake, Profile};
 use kernel::api::StoreError;
 use kernel::engine::World;
 use kernel::ledger::Loss;
-use kernel::nouns::{BeliefState, KindId, Time};
+use kernel::nouns::{BeliefState, KindId, Span, Time};
 use kernel::schema::Target;
 use learn::{
     Learn,
@@ -31,6 +31,9 @@ use serde_json::{Value, json};
 use sources::files::{by_program, quoted::own_text};
 use std::collections::{BTreeMap, BTreeSet};
 use store::rusqlite::params;
+
+/// How far ahead a card looks for the next meeting: as far as Sync now reads a calendar.
+const READ: Span = Span(14 * 86_400);
 
 fn resolve<'a>(i: &'a Intake, query: &str) -> Result<&'a Profile> {
     let mut found = i
@@ -233,6 +236,9 @@ pub(super) fn view(
         let them = std::collections::BTreeSet::from([&p.entity.id]);
         if let Some(away) = facts::absent(s, &world, &them)?.into_values().next() {
             overview["away"] = json!(away);
+        }
+        if let Some((title, at)) = facts::meets(s, &world, &p.entity.id, READ)? {
+            overview["meets"] = json!({"title": title, "at": at});
         }
     }
     let statements = statements(&card, &stated_on(s, p)?, i, p);

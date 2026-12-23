@@ -6,7 +6,7 @@ import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/
 import type { Counted } from "../src/view/estimate";
 import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
-import { Items, ModelHealth, Waits, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
+import { ComingUp, Items, ModelHealth, Waits, comingNote, todayCounts } from "../src/screens/decision/Today";
 import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, repliesChecked, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
@@ -273,13 +273,36 @@ test("model health names only triggers that need a look, and no empty figures", 
 
 // UI audit: "Check-ins · Due now" sat above "Weekly review · Mon 21 Dec", six days away,
 // with nothing due.
-test("check-ins say due now only when one is due, and the review line says it is next", () => {
-  expect(checkInNote(0)).toBeUndefined();
-  expect(checkInNote(2)).toBe("Due now");
-  const monday = Date.parse("2026-12-15T12:00:00Z");
-  expect(nextReview("2026-12-21T09:00:00Z", monday)).toMatch(/^Next weekly review · \w{3} 2\d Dec/);
-  expect(nextReview("2026-12-14T09:00:00Z", monday)).toMatch(/^Weekly review due · \w{3} 1\d Dec/);
-  expect(nextReview(undefined)).toBe("No weekly review scheduled.");
+test("the panel says due now only when a check-in is due", () => {
+  expect(comingNote(0)).toBe("Next 7 days");
+  expect(comingNote(2)).toBe("Due now");
+});
+
+// Your calendar and the days somebody is away were in the records, and Today named neither.
+test("what comes up says when, what and with whom, and the first few show", () => {
+  const subjects = { maya: { name: "Maya Lin", kind: "people/person" }, dan: { name: "Dan Ortiz", kind: "people/person" } };
+  const coming = [
+    { from: "2026-12-14T10:00:00Z", title: "Harbour walk", with: ["maya", "dan", "kim", "ana", "tomas"] },
+    { from: "2026-12-14T15:00:00Z", title: "Shelf check", with: [] },
+    { from: "2026-12-15", until: "2026-12-17", with: ["dan"] },
+    { from: "2026-12-16", title: "Quay closed", with: [] },
+    { from: "2026-12-16T09:00:00Z", title: "Oar count", with: ["dan"] },
+    { from: "2026-12-18T09:00:00Z", title: "Weekly review", with: [] },
+  ];
+  const html = (checks: Parameters<typeof ComingUp>[0]["checks"]) =>
+    renderToStaticMarkup(<ComingUp coming={coming} checks={checks} subjects={subjects} />);
+  const rows = html([]).match(/<li>.*?<\/li>/g)!.map((row) => row.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+  expect(rows).toHaveLength(5);
+  expect(rows[0]).toMatch(/^\|\w{3} 14 Dec \d\d:\d\d\|Harbour walk · \|Maya Lin\|, \|Dan Ortiz\|, \|Kim\| and 2 more\|$/);
+  expect(rows[1]).toMatch(/\|Shelf check\|$/);
+  expect(rows[2]).toBe("|15 Dec to 17 Dec|Dan Ortiz| is away|");
+  expect(rows[3]).toBe("|16 Dec|Quay closed|");
+  expect(html([])).toContain('href="/world?focus=dan&amp;open=1"');
+  expect(html([])).toContain("Show all 6");
+  // A check-in that prepares a meeting names it already, above the list.
+  const prepared = { title: "Harbour walk", start: "2026-12-14T10:00:00Z", people: [], to_raise: [] };
+  expect(html([{ meeting: prepared }])).not.toContain("Harbour walk");
+  expect(renderToStaticMarkup(<ComingUp coming={[]} checks={[]} subjects={{}} />)).toContain("Nothing in the next 7 days.");
 });
 
 // "Your message is still awaiting a reply." said neither whose reply nor to which message.
