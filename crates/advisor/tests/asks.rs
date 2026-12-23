@@ -1576,6 +1576,44 @@ fn a_check_in_ends_once_its_message_waits_for_nothing() {
     assert_eq!(waiting(&db, &world, later), pairs(&[]));
 }
 
+/// Passes overlap: one that has choices to play ends after a newer one began. A message
+/// that came in meanwhile is not in the log it reads, and was taken for a deleted one.
+#[test]
+fn a_pass_leaves_alone_what_came_in_after_it_started() {
+    let db = empty("overlapping");
+    let world = world();
+    let a = advisor(&db, &world);
+    let [started, came_in, now] = [
+        closed(),
+        closed().plus(HOUR),
+        closed().plus(Span(2 * HOUR.0)),
+    ];
+    // Later than all, so the log gets the two older ones after it.
+    message(
+        &db,
+        "m-boat",
+        came_in,
+        DAN,
+        &[YOU],
+        "boat",
+        "The boat is in.",
+    );
+    let budget = "Could you send me the survey budget?";
+    message(&db, "m-ask", start(), MAYA, &[YOU], "budget", budget);
+    let plan = "Can you review the plan?";
+    message(&db, "m-plan", start(), YOU, &[TOMAS], "plan", plan);
+    read_to(&db, came_in, came_in);
+    let open = || (owed(&db, now), a.pending().unwrap().len());
+
+    let waits = pairs(&[("tomas", "m-plan")]);
+    assert_eq!(waiting(&db, &world, now), waits);
+    assert_eq!(open(), (vec![budget.to_owned()], 1));
+    waiting(&db, &world, started);
+    assert_eq!(open(), (vec![budget.to_owned()], 1));
+    assert_eq!(waiting(&db, &world, now), waits);
+    assert_eq!(open(), (vec![budget.to_owned()], 1));
+}
+
 /// Issue #235, sentences 1 and 2: a message first read once its ask would be past its
 /// review date is not read for one, by the rule or the model, so old mail lists and raises
 /// nothing. It stays in the log. An ask read in time is not taken back as it ages.

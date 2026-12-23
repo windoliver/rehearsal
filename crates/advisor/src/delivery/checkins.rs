@@ -734,7 +734,10 @@ impl Delivery<'_> {
                     let waits = match (from, &c.subject) {
                         (Some(e), Some(who)) => advisor.waits_for(e, who, events, now)?,
                         // The event of a message that was edited or deleted is taken back.
-                        _ => !raised_by.is_some_and(|id| id.as_str().starts_with("people-")),
+                        _ => match raised_by.filter(|id| id.as_str().starts_with("people-")) {
+                            Some(id) => triggers::came_after(self.db(), id, now)?,
+                            None => true,
+                        },
                     };
                     if !waits || self.loop_closed(&c, templates, events, read_to, now) {
                         c.close(CheckInState::Closed, "closed by itself", now);

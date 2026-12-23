@@ -23,14 +23,17 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use kernel::api::{Cut, LogId, Observer, Row, Rows, Store};
+use kernel::api::{Cut, LogId, Observer, Row, Rows, Store, StoreError};
 use kernel::engine::{World, history};
 use kernel::nouns::{
-    ChoiceTemplateId, EntityId, Event, EventType, KindId, QuestionTemplateId, Span, Time, Value,
+    ChoiceTemplateId, EntityId, Event, EventId, EventType, KindId, QuestionTemplateId, Span, Time,
+    Value,
 };
 use kernel::questions::{AnswerShape, Controller, Log, Predicate, Question, Reading};
 use kernel::schema::Pack;
 use serde::{Deserialize, Serialize};
+use store::Db;
+use store::rusqlite::params;
 
 /// The trigger of a situation you described in your own words. It has no template, is
 /// always on, and is never ranked down: you asked.
@@ -182,6 +185,18 @@ pub fn observed(
     });
     let read_to = watermarks.values().min().copied().unwrap_or(Time::EARLIEST);
     Ok((history(events, now.plus(Span(1)), now), read_to))
+}
+
+/// Whether the log got this row after `now`. Passes overlap, and one of that time cannot
+/// see the row: that it is not there says nothing.
+pub(crate) fn came_after(db: &Db, id: &EventId, now: Time) -> Result<bool, StoreError> {
+    db.read_sql(|c| {
+        c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM observed WHERE id = ?1 AND recorded_at > ?2)",
+            params![id.as_str(), now.0],
+            |r| r.get(0),
+        )
+    })
 }
 
 /// What the predicate says over `(from, to]` for `subject`, read at `now`.

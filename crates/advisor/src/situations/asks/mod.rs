@@ -666,14 +666,15 @@ impl Advisor<'_> {
                 continue;
             };
             let model = r.how != By::Rule.name();
+            let id = EventId::new(record);
             let asks = match held.get(record.as_str()) {
                 Some(e) => model || self.asks_you(e, &you).is_some(),
-                None => match current(self.db, &held, &EventId::new(record))? {
+                None => match current(self.db, &held, &id)? {
                     // Until what found it has read the message as it is now.
                     Some(now) => known
                         .get(now.as_str())
                         .is_none_or(|n| model && n.how == By::Rule.name()),
-                    None => false,
+                    None => triggers::came_after(self.db, &id, now)?,
                 },
             };
             if asks {

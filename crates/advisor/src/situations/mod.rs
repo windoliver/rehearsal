@@ -1208,10 +1208,13 @@ impl<'a> Advisor<'a> {
             return Ok(());
         };
         // One you dismissed stays so: that takes the ask back too.
-        let taken_back = s.state != State::Dismissed
-            && s.raised_by
-                .as_ref()
-                .is_some_and(|id| asks::taken_back(id, &s.subject, from, events));
+        let taken_back = match &s.raised_by {
+            Some(id) if s.state != State::Dismissed => {
+                asks::taken_back(id, &s.subject, from, events)
+                    && !triggers::came_after(self.db, id, now)?
+            }
+            _ => false,
+        };
         if taken_back || closed_since(t, &s.subject, from, events, read_to, now) {
             self.end(s, How::ClosedByItself, None, now)?;
             passed.closed.push(s.id.clone());
