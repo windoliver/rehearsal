@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { place } from "../src/screens/GuideMap";
+import { place, wires } from "../src/screens/GuideMap";
 
 const STEP = 104;
 
@@ -35,5 +35,21 @@ test("a long guide makes the board taller, and a pin stays beside its points", (
   pins.forEach((p, i) => {
     expect(p.y).toBeGreaterThan(cards[i].top);
     expect(p.y).toBeLessThan(cards[i].top + cards[i].height);
+  });
+});
+
+test("the lines of a long guide that would run into each other share a lane", () => {
+  expect(wires([68, 100], [86, 500], 75)).toEqual([[68, 100, 86, 500]]);
+  // 200 points tied to one thing: a straight line from each made a solid bar.
+  const { cards, pins } = place(Array.from({ length: 40 }, () => Array.from({ length: 5 }, () => "a")));
+  const lines = cards.map(({ top }) => wires([68, top], [86, pins[0].y], 75));
+  const steep = lines.flat().filter(([x1, y1, x2, y2]) => x1 !== x2 && Math.abs(y2 - y1) > 828);
+  expect(steep).toEqual([]);
+  const shared = lines.filter((line) => line.length > 1);
+  expect(shared.length).toBeGreaterThan(20);
+  shared.forEach((line) => {
+    expect(line[1][0]).toBe(75);
+    line.slice(1).forEach(([x, y], i) => expect([x, y]).toEqual(line[i].slice(2)));
+    expect(line.at(-1)!.slice(2)).toEqual([86, pins[0].y]);
   });
 });
