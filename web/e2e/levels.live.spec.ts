@@ -495,14 +495,15 @@ test("a link goes around the items it does not join, and showing the quiet ones 
   dock(4, "Lantern dock");
   await open(page, "/world?group=yours%2Fdock");
   await expect(inside(page, "dock")).toHaveCount(4, { timeout: 60_000 });
-  const rows = Object.values(await places(inside(page, "dock"))).map(([, y]) => y);
-  expect(new Set(rows).size).toBe(1);
+  const rows = async () => new Set(Object.values(await places(inside(page, "dock"))).map(([, y]) => y)).size;
+  await expect.poll(rows).toBe(1);
   for (const width of [1280, 800, 360]) {
     await page.setViewportSize({ width, height: 900 });
     // The board takes its new shape a moment after the window does.
     await expect.poll(() => strays(page), `at ${width}`).toEqual([]);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(rows).toBe(1);
   const before = await places(inside(page, "dock"));
   await map(page).getByRole("switch", { name: "Show quiet ones" }).check();
   expect(await places(inside(page, "dock"))).toEqual(before);

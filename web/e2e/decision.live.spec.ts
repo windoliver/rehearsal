@@ -769,7 +769,8 @@ test("Today offers editable examples for the selected subject without replacing 
   await subject.selectOption("ann");
   await example.click();
   await button(page, "Find people and decisions").click();
-  await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Ann");
+  // By identifier: these people have no name, and a pass that saves their cards writes "ann".
+  await expect(page.getByLabel("Who or what is it about?")).toHaveValue("ann");
   await button(page, "Confirm and save").click();
   await expect(page.getByRole("heading", { name: /Should I send them the message now/ })).toBeVisible();
 });
