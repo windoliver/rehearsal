@@ -1,13 +1,16 @@
 //! Timing is distinct from a persona reply. A linked choice uses the same
-//! completed, code-only comparison as Compare. Standalone practice plays
-//! just the timing behaviour and labels that estimate separately.
+//! completed, code-only comparison as Compare. Standalone practice gives what your
+//! starting estimate gives, worked out as Compare does. Any other timing behaviour is
+//! played, and the label says over how many runs.
 
 use std::collections::BTreeMap;
 
 use kernel::engine::{Frame, World, simulate_run};
-use kernel::nouns::{BehaviourId, Change, Choice, ChoiceTemplateId, EntityId, Event, Span, Time};
+use kernel::nouns::{
+    BehaviourId, Change, Choice, ChoiceTemplateId, Entity, EntityId, Event, Inject, Span, Time,
+};
 use kernel::questions::time_unit;
-use kernel::schema::Grounding;
+use kernel::schema::{BehaviourDef, Grounding};
 use serde::Serialize;
 
 use crate::situations::choices::asks_first;
@@ -323,6 +326,31 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
             format!("no active behaviour of {} answers the message", entity.kind),
         );
     };
+    let basis = match answering.grounding {
+        Grounding::Assumed => format!(
+            "the timing layer: {}, on figures you or the pack stated, not yet scored on your \
+             record",
+            answering.behaviour
+        ),
+        Grounding::Fitted => format!(
+            "the timing layer: {}, fitted on your history with them",
+            answering.behaviour
+        ),
+        _ => format!("the timing layer: {}", answering.behaviour),
+    };
+    // A few runs would draw another figure from your estimate for every draft, and none of
+    // them the one Compare gives.
+    if let Some(worked) = estimate(&alone, answering, entity, injects, frame) {
+        return Timing::measured(
+            within,
+            worked.follows * worked.inside,
+            true,
+            worked.wait.map(|[_, median, _]| median / 3600.0),
+            answering.behaviour.clone(),
+            answering.grounding,
+            format!("Worked out as in Compare choices · {basis}"),
+        );
+    }
     let forms = forms::all();
     let sent_at = frame.as_of.plus(injects[0].after);
     let mut delays = Vec::new();
@@ -340,18 +368,6 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
         }
     }
     let replies = delays.len() as u64;
-    let basis = match answering.grounding {
-        Grounding::Assumed => format!(
-            "the timing layer: {}, on figures you or the pack stated, not yet scored on your \
-             record",
-            answering.behaviour
-        ),
-        Grounding::Fitted => format!(
-            "the timing layer: {}, fitted on your history with them",
-            answering.behaviour
-        ),
-        _ => format!("the timing layer: {}", answering.behaviour),
-    };
     delays.sort_unstable();
     let hours: Vec<_> = delays.iter().map(|&s| s as f64 / 3600.0).collect();
     let median = (!hours.is_empty()).then(|| kernel::questions::quantile(&hours, 0.5));
@@ -364,6 +380,28 @@ pub fn timing(world: &World, history: &[Event], choice: Option<&Choice>, frame: 
         answering.grounding,
         format!("A separate timing check over {RUNS} runs · {basis}"),
     )
+}
+
+/// What an estimate you stated gives, when it alone decides whether and when they answer
+/// and the message sets it off once.
+fn estimate(
+    alone: &World,
+    answering: &BehaviourDef,
+    person: &Entity,
+    injects: &[Inject],
+    frame: &Frame,
+) -> Option<forms::assumed::WorkedOut> {
+    let mut sets_off = injects.iter().filter(|i| answering.on.contains(&i.event));
+    let (first, None) = (sets_off.next()?, sets_off.next()) else {
+        return None;
+    };
+    let voices = alone.schema.behaviours_of(&person.kind);
+    if voices.filter(|b| !b.emits.is_empty()).count() > 1 {
+        return None;
+    }
+    let window = (frame.as_of, frame.horizon);
+    let at = frame.as_of.plus(first.after);
+    crate::runs::worked_out(alone, answering, person, at, window)
 }
 
 #[cfg(test)]

@@ -8,11 +8,11 @@ use gateway::Tier;
 use kernel::engine::{Frame, World};
 use kernel::ledger::{BehaviourKey, SetupKey};
 use kernel::nouns::{
-    BehaviourId, Change, Choice, ChoiceTemplateId, EventType, Inject, QuestionTemplateId, Time,
-    Value,
+    BehaviourId, Change, Choice, ChoiceTemplateId, Entity, EventType, Inject, QuestionTemplateId,
+    Time, Value,
 };
 use kernel::questions::{AnswerShape, Predicate, Question, time_unit};
-use kernel::schema::{AssumedRange, Grounding, Target};
+use kernel::schema::{AssumedRange, BehaviourDef, Grounding, Target};
 use serde::{Deserialize, Serialize};
 
 use super::{Ask, Error, Lead};
@@ -731,10 +731,7 @@ fn alone<'w>(
     let Target::Event(event) = &def.governs else {
         return None;
     };
-    if def.grounding != Grounding::Assumed
-        || def.kind != subject.kind
-        || def.resumes
-        || !def.params.contains_key("chance")
+    if !states_a_chance(def, subject)
         || question.void_if.iter().any(|v| v.event == *event)
         || question.due > frame.horizon
     {
@@ -757,24 +754,49 @@ fn alone<'w>(
             },
         ),
         [trigger] => {
-            let kind = world.schema.kinds.get(&def.kind)?;
-            let mut params = def.params.clone();
-            for value in params.values_mut() {
-                // An attribute of the subject's card that no record changes.
-                let Value::Text(name) = &*value else { continue };
-                let card_only = kind
-                    .attributes
-                    .get(name.as_str())
-                    .is_some_and(|a| a.observer.is_none());
-                if card_only && def.reads.contains(name) {
-                    *value = subject.stated.get(name.as_str())?.clone();
-                }
-            }
             let at = frame.as_of.plus(trigger.after);
-            let w = forms::assumed::worked_out(def, &params, at, question.opened, question.due)?;
-            (at, w)
+            let window = (question.opened, question.due);
+            (at, worked_out(world, def, subject, at, window)?)
         }
         _ => return None,
     };
     Some(Alone { event, at, worked })
+}
+
+/// Whether a behaviour of the subject is an assumed range that states a chance, and does
+/// not pick up the history.
+fn states_a_chance(def: &BehaviourDef, subject: &Entity) -> bool {
+    def.grounding == Grounding::Assumed
+        && def.kind == subject.kind
+        && !def.resumes
+        && def.params.contains_key("chance")
+}
+
+/// What an assumed range that states a chance gives one trigger at `at`, over the window
+/// from the first time to the second. Every number it reads is written in it or stated on
+/// the subject's card.
+pub(crate) fn worked_out(
+    world: &World,
+    def: &BehaviourDef,
+    subject: &Entity,
+    at: Time,
+    (from, to): (Time, Time),
+) -> Option<forms::assumed::WorkedOut> {
+    if !states_a_chance(def, subject) {
+        return None;
+    }
+    let kind = world.schema.kinds.get(&def.kind)?;
+    let mut params = def.params.clone();
+    for value in params.values_mut() {
+        // An attribute of the subject's card that no record changes.
+        let Value::Text(name) = &*value else { continue };
+        let card_only = kind
+            .attributes
+            .get(name.as_str())
+            .is_some_and(|a| a.observer.is_none());
+        if card_only && def.reads.contains(name) {
+            *value = subject.stated.get(name.as_str())?.clone();
+        }
+    }
+    forms::assumed::worked_out(def, &params, at, from, to)
 }

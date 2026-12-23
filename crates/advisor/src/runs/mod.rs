@@ -25,6 +25,7 @@ mod runner;
 mod shown;
 mod tables;
 
+pub(crate) use plan::worked_out;
 pub use plan::{Plan, Stated, Variant, Weakest};
 pub use rounds::{Did, MoveRounds, NextMove, Player, RESPONSES, Response, Rounds};
 pub use runner::{Played, Replayed, Runner, Step};

@@ -734,25 +734,27 @@ fn ask_about_names_the_person_and_says_when_they_last_wrote() {
     }
 }
 
+/// A few runs drew another figure from the same estimate for every draft: 40% here and 60%
+/// there, beside a Compare screen that said 49%.
 #[test]
-fn standalone_practice_reports_timing_without_predicting_a_reply() {
+fn standalone_practice_gives_what_your_estimate_gives_and_predicts_no_reply() {
     let db = folder("practice-timing");
     let w = world();
     let r = Rehearse::open(&db, &w, None).unwrap();
-    let shown = r.start(&start("cal", DRAFTS[0]), at(0)).unwrap();
-    practice_only(&shown);
-    let timing = serde_json::to_value(&shown.turns[0].timing).unwrap();
-    let line = timing["summary"].as_str().unwrap_or_default();
-    assert!(
-        line.contains("% of runs") && line.contains("median among replies"),
-        "{timing}"
-    );
-    assert!(
-        timing["basis"]
-            .as_str()
-            .unwrap()
-            .contains("separate timing")
-    );
+    for draft in DRAFTS {
+        let shown = r.start(&start("cal", draft), at(0)).unwrap();
+        practice_only(&shown);
+        let timing = &shown.turns[0].timing;
+        assert_eq!(
+            timing.summary.as_deref(),
+            Some(
+                "Reply within about 2 days in 49% of cases, your starting estimate · median \
+                 among replies 59 minutes"
+            ),
+            "{timing:?}"
+        );
+        assert!(timing.basis.starts_with("Worked out as in Compare"));
+    }
 }
 
 // ---------------------------------------------------------------------------
