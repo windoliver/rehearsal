@@ -689,6 +689,15 @@ fn a_reply_opens_with_what_your_records_hold_about_it() {
         meeting("next", "Harbour walk", "2026-12-02T10:00:00Z", maya),
         meeting("late", "Winter plans", "2026-12-20T10:00:00Z", maya),
     ];
+    // The same conversation, before it: closer to the question, and out of date.
+    let mut was = mail(
+        "was",
+        "2026-11-19T09:00:00Z",
+        "tomas",
+        "Please approve the relay budget of 30 crates.",
+    );
+    was["thread_id"] = json!("told");
+    records.push(was);
     let mut report = mail(
         "report",
         "2026-11-27T09:00:00Z",

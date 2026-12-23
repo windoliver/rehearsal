@@ -293,6 +293,51 @@ fn a_candidate_expires_after_60_days_and_a_stated_belief_starts_active_at_0_60()
     assert!((view.belief.confidence - 0.60).abs() < 1e-9);
 }
 
+/// What you state again was last seen then, and has the score that records gave it. A row a
+/// model proposed or one that is closed is not confirmed by it.
+#[test]
+fn what_you_state_again_was_last_seen_then_and_keeps_its_score() {
+    let db = world("again");
+    let memory = Memory::open(&db).unwrap();
+    let words = claim(
+        MAYA,
+        "Q4 dates come up",
+        "checks with Tomas before she answers",
+    );
+    let stated = memory.state(&words, t("2026-11-10T09:00:00Z")).unwrap();
+    memory
+        .step(
+            &stated,
+            &outcome("a1", "ta", t(FIRST), 0.0, 0.6),
+            t("2026-11-11T09:00:00Z"),
+        )
+        .unwrap();
+    let seen = || memory.belief(&stated).unwrap().unwrap().last_seen;
+    assert_eq!(seen(), Some(t("2026-11-10T09:00:00Z")));
+
+    let later = t("2027-03-01T09:00:00Z");
+    let again = claim(
+        MAYA,
+        "q4 dates come up.",
+        "Checks with Tomas before she answers",
+    );
+    assert!(memory.confirm(&again, later).unwrap());
+    assert_eq!(seen(), Some(later));
+    assert!((conf(&memory, &stated) - 0.54).abs() < 1e-9);
+    assert_eq!(memory.beliefs(&MAYA.into(), later).unwrap().len(), 1);
+    // As the app knew it before, it was not confirmed yet.
+    let before = memory
+        .belief_known_at(&stated, t("2027-02-01T09:00:00Z"))
+        .unwrap();
+    assert_eq!(before.unwrap().last_seen, Some(t("2026-11-10T09:00:00Z")));
+
+    let other = claim(MAYA, "a date is at risk", "wants a call first");
+    memory.propose(&other, &[r("b1")], later).unwrap();
+    assert!(!memory.confirm(&other, later).unwrap());
+    memory.contradict(&stated, later).unwrap();
+    assert!(!memory.confirm(&words, later).unwrap());
+}
+
 #[test]
 fn a_belief_closes_under_0_20_only_after_5_scored_records_or_when_you_contradict_it() {
     let db = folder("closing");

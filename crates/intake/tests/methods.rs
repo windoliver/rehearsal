@@ -490,6 +490,45 @@ fn revised_guides_keep_reviewed_wording_and_notes_but_replace_obsolete_guidance(
     assert!(lib.accept(&old[3].id, &cat, None).is_err());
 }
 
+/// A guide can get old. Taken out, it leaves with every point, and the others stay. Its text
+/// can be added again, and is reviewed from the start.
+#[test]
+fn a_guide_you_remove_takes_its_points_along_and_can_be_added_again() {
+    let db = folder("removed");
+    let (first, later) = (t("2026-12-02T08:00:00Z"), t("2026-12-20T08:00:00Z"));
+    let lib = Library::new(&db, first);
+    let text = "# Calls\nClaim: Names help.\nAsk once.";
+    let old = lib.draft(guide(text)).unwrap();
+    let cat = people_catalog();
+    let tie = Some(ClaimTie::Kind(PERSON.into()));
+    lib.accept_review(&old[0].id, &cat, None, None, None, tie)
+        .unwrap();
+    let mut other = guide("Offer a date.");
+    other.name = "Night handbook".into();
+    lib.draft(other).unwrap();
+    // The rest of a text is no newer than the text.
+    let now = Library::new(&db, later);
+    assert!(now.draft_more("Shift handbook").is_err());
+    let added = |lib: &Library| lib.shelf().unwrap().added;
+    assert_eq!(added(&now)["Shift handbook"], first);
+
+    now.remove("Shift handbook").unwrap();
+    let names: Vec<_> = now
+        .statements()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(names, ["Night handbook"]);
+    assert!(!added(&now).contains_key("Shift handbook"));
+    assert!(now.remove("Shift handbook").is_err(), "it is out already");
+
+    let rows = now.draft(guide(text)).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.state == State::Draft));
+    assert_eq!(added(&now)["Shift handbook"], later);
+}
+
 /// #190, point 5, for a guide whose text is the same: points drafted before every chapter
 /// had its turn can be drafted again, and what you reviewed stays reviewed.
 #[test]

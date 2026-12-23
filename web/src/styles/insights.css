@@ -68,7 +68,8 @@
 .method-chapter { margin-left:16px; }
 .method-guide button:not(.btn) { width:100%; margin-top:4px; }
 .method-chapter h5 { margin:8px 0 0; font-size:var(--t-sm); color:var(--ink-2); }
-.accept-chapter > summary, .left-out > summary { color:var(--accent); font-size:var(--t-sm); width:fit-content; }
+.manage { display:grid; gap:var(--sp-5); max-width:640px; }
+.accept-chapter > summary, .left-out > summary, .remove-guide > summary { color:var(--accent); font-size:var(--t-sm); width:fit-content; }
 .accept-chapter ul, .left-out ul { margin:6px 0; padding-left:18px; display:grid; gap:4px; }
 .accept-list { max-height:240px; overflow:auto; }
 .accept-chapter .interview { display:block; margin:8px 0; min-width:0; }

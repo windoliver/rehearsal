@@ -17,6 +17,8 @@ export interface Belief {
   confidence: number;
   evidence: Text;
   lastSeen: At;
+  /** You stated it long ago, and nobody has said since that it still holds. */
+  old?: boolean;
   /** Observed when a record supports it, else assumed. */
   grounding?: Grounding;
   /** Active, candidate, expiring, lowered. */
@@ -179,6 +181,8 @@ export interface EntityView extends ScreenBase {
   initials: Text;
   kind: Text;
   summary: Text;
+  /** The line that says what this is, as you gave it. */
+  about?: Text;
   modelled: Array<{
     part: Text;
     grounding: Grounding;

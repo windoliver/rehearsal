@@ -386,6 +386,21 @@ fn every_answer_cites_the_point_that_applies_and_never_the_other() {
     assert!(asked.get("guidance").is_none(), "{asked}");
     // Tomas gets his own.
     assert_eq!(ids(&f.read("/guidance?person=tomas")["points"]), [&*second]);
+
+    // A guide you take out is cited nowhere, and the other one is as it was.
+    f.post("/methods/remove", json!({"name": "Asking well"}));
+    let points = |who: &str| f.read(&format!("/guidance?person={who}"))["points"].clone();
+    assert!(ids(&points("maya")).is_empty(), "{}", points("maya"));
+    assert_eq!(ids(&points("tomas")), [&*second]);
+    assert_eq!(f.compare(&decision)["methods"], json!([]));
+    let view = f.read("/methods");
+    let names: Vec<_> = view["guides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| &g["name"])
+        .collect();
+    assert_eq!(names, ["Asking well, part two", "Unread guide"], "{view}");
 }
 
 // Sentences 12, 15 and 16: two guides that point opposite ways, and how you settle it.

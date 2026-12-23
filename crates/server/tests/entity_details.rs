@@ -601,6 +601,158 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
     running.stop();
 }
 
+/// What you state gets old. A second statement about the same situation shows the first
+/// before anything is saved, and you replace it or keep both. One that nobody has said for
+/// 90 days asks whether it still holds, for you and for an agent, until you say it does.
+#[test]
+fn what_you_stated_is_replaced_kept_or_confirmed_when_it_gets_old() {
+    let root = people("details-again");
+    let clock = Arc::new(ManualClock::new(t("2026-03-02T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    server::settings::set(&root, "endpoints.default", "hosted").unwrap();
+    let act = |action: &str, more: Value| {
+        let mut body = json!({"action": action, "entity": "maya"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        ask(&file, "POST", "/intake", body)
+    };
+    let observe = |when: &str, then: &str| act("observe", json!({"when": when, "then": then}));
+    let rows = || {
+        entity(&file, "maya")["panels"]["beliefs"]["data"]["rows"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let said = || -> BTreeSet<(String, String)> {
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        let rows = rows();
+        rows.iter()
+            .map(|r| (text(&r["when"]), text(&r["then"])))
+            .collect()
+    };
+    let of = |rows: &[(&str, &str)]| -> BTreeSet<(String, String)> {
+        let own = rows.iter().map(|(a, b)| (a.to_string(), b.to_string()));
+        own.collect()
+    };
+    let risk = ("a date is at risk", "asks for a call the same day");
+    let first = ("a draft is long", "asks for one section at a time");
+    let second = ("Maya gets a long draft from you", "reads it in one go");
+
+    // Two situations: nothing to ask.
+    assert!(observe(risk.0, risk.1).get("held").is_none());
+    assert!(observe(first.0, first.1).get("held").is_none());
+    assert_eq!(said(), of(&[risk, first]));
+
+    clock.set(t("2026-03-20T12:00:00Z"));
+    let asked = observe(second.0, second.1);
+    let held = asked["held"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{asked}");
+    assert_eq!(
+        (&held[0]["then"], &held[0]["at"]),
+        (&json!(first.1), &json!("2026-03-02T12:00:00Z"))
+    );
+    assert_eq!(said(), of(&[risk, first]), "nothing is saved yet");
+    act(
+        "edit",
+        json!({"id": held[0]["id"], "when": second.0, "then": second.1}),
+    );
+    assert_eq!(said(), of(&[risk, second]));
+    act(
+        "observe",
+        json!({"when": first.0, "then": first.1, "both": true}),
+    );
+    assert_eq!(said(), of(&[risk, first, second]));
+
+    let state = || {
+        let rows = rows();
+        let row = rows.iter().find(|r| r["when"] == risk.0).unwrap();
+        let state = &row["state"];
+        let known = ask(&file, "POST", "/context", json!({"entity": "maya"}));
+        let known = known
+            .as_str()
+            .unwrap()
+            .contains("check that it still holds");
+        (
+            row["old"].clone(),
+            state["text"].clone(),
+            state["tone"].clone(),
+            row["lastSeen"].clone(),
+            known,
+        )
+    };
+    let day = json!("2026-03-02T12:00:00Z");
+    clock.set(t("2026-05-31T11:59:59Z"));
+    let active = |day: &Value| {
+        let text = json!("Stated · active");
+        (json!(false), text, json!("neutral"), day.clone(), false)
+    };
+    assert_eq!(state(), active(&day));
+    clock.set(t("2026-05-31T12:00:00Z"));
+    let check = json!("Stated · check that it still holds");
+    assert_eq!(state(), (json!(true), check, json!("warn"), day, true));
+    let reply = observe(risk.0, risk.1);
+    assert_eq!(
+        reply["message"],
+        "The card says so already. It is confirmed as of today."
+    );
+    assert_eq!(state(), active(&json!("2026-05-31T12:00:00Z")));
+    assert_eq!(said().len(), 3);
+    running.stop();
+}
+
+/// What a card says of someone can be a year old.
+#[test]
+fn a_name_and_a_description_are_corrected_and_the_old_words_stay_in_the_history() {
+    let root = people("details-describe");
+    let clock = Arc::new(ManualClock::new(t("2026-03-02T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let describe = |name: &str, about: &str| {
+        let body = json!({"action": "describe", "entity": "maya", "name": name, "about": about});
+        send_json(&file, "POST", "/intake", &body)
+    };
+    // The words of the card, and what its history says it said before.
+    let card = || {
+        let card = entity(&file, "maya");
+        let log = card["panels"]["changes"]["data"]["items"].to_string();
+        let before = log.split("Before: ").skip(1);
+        let before = before.map(|s| s.split('"').next().unwrap().to_owned());
+        let before: Vec<String> = before.collect();
+        let text = |key: &str| card[key].as_str().map(str::to_owned);
+        (text("name").unwrap(), text("about"), before)
+    };
+    let own = |name: &str, about: Option<&str>, before: &[&str]| {
+        let before: Vec<String> = before.iter().map(|s| s.to_string()).collect();
+        (name.to_owned(), about.map(str::to_owned), before)
+    };
+    assert_eq!(card(), own("maya", None, &[]));
+
+    clock.set(t("2026-03-20T12:00:00Z"));
+    let (code, reply) = describe("Maya Quill", " Runs the lock repairs ");
+    assert_eq!(code, 200, "{reply}");
+    let now = own("Maya Quill", Some("Runs the lock repairs"), &["maya"]);
+    assert_eq!(card(), now);
+
+    for (name, about, why) in [
+        (" ", "Runs the ferry", "Give a name"),
+        ("Maya Quill", "Runs the ferry\nand the locks", "Give a name"),
+        ("Maya Quill", "Runs the lock repairs", "unchanged"),
+    ] {
+        let (code, reply) = describe(name, about);
+        assert_eq!(code, 400);
+        assert!(reply.to_string().contains(why), "{reply}");
+    }
+    assert_eq!(card(), now, "nothing was saved");
+
+    // A line that no longer holds can also go without a new one.
+    assert_eq!(describe("Maya Quill", "").0, 200);
+    let before = ["Maya Quill · Runs the lock repairs", "maya"];
+    assert_eq!(card(), own("Maya Quill", None, &before));
+    running.stop();
+}
+
 /// A calendar read today dates every meeting by today, those of last week and of next week.
 #[test]
 fn a_meeting_counts_on_the_day_it_takes_place_and_never_when_it_was_called_off() {

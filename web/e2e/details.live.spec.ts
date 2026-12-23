@@ -178,7 +178,7 @@ test("an entity's details say if it is active, what is attached and where to rea
     // Five key statements at most, and every one of them under All details.
     for (const then of ["asks for the date in writing", "replies within one day", "sends notes in the margin", "asks for one section at a time", "sends a short list"])
       await page.evaluate(async (then) => {
-        const body = JSON.stringify({ action: "observe", entity: "maya", when: "a draft is long", then });
+        const body = JSON.stringify({ action: "observe", entity: "maya", when: "a draft is long", then, both: true });
         const reply = await fetch("/intake", { method: "POST", headers: { "content-type": "application/json" }, body });
         if (!reply.ok) throw new Error(await reply.text());
       }, then);
@@ -188,6 +188,17 @@ test("an entity's details say if it is active, what is attached and where to rea
     await detail.getByText("All details", { exact: true }).click();
     await expect(detail).toContainText("Statements · 6");
     await expect(detail.locator(".km-claim")).toHaveCount(5 + 6);
+
+    // A link you confirmed can be taken back on her card, and it leaves the map with it.
+    await page.goto(new URL("/world/person/maya", page.url()).href);
+    const card = page.getByRole("region", { name: "Relationship overview" });
+    await card.getByText("Review connections").click();
+    await card.getByRole("button", { name: "Remove Reviews → Cedar" }).click();
+    await expect(page.locator("main")).toContainText("Connection removed. Earlier runs keep their original assumptions.");
+    await expect(card.getByText("Review connections")).toHaveCount(0);
+    await page.goto(new URL("/world?focus=maya", page.url()).href);
+    await expect(detail).toContainText("6 statements");
+    await expect(map).not.toContainText("Reviews");
   } finally {
     cli(["down"]);
     removeFolder(data);

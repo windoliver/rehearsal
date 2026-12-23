@@ -64,7 +64,7 @@ pub(super) async fn list(State(s): State<Shared>) -> Response {
                 })
             })
             .collect::<Vec<_>>();
-        Ok(json!({"statements":statements,"guides":guides::guides(&rows, &used),"left":shelf.left,"topics":topics(),"lessons":lessons,"kinds":cat.kinds,"people":cat.people,"templates":{
+        Ok(json!({"statements":statements,"guides":guides::guides(&rows, &used),"left":shelf.left,"added":shelf.added,"topics":topics(),"lessons":lessons,"kinds":cat.kinds,"people":cat.people,"templates":{
             "move":cat.moves.keys().collect::<Vec<_>>(),"cue":cat.cues.keys().collect::<Vec<_>>(),
             "measure":cat.measures.keys().collect::<Vec<_>>()}}))
     })
@@ -162,6 +162,23 @@ pub(super) async fn more(State(s): State<Shared>, Json(b): Json<More>) -> Respon
         let mut rows = Library::new(s.db(), s.now()).draft_more(&b.name)?;
         rows.retain(|r| !had.contains(&r.id));
         Ok(drafted(s, &rows))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Remove {
+    name: String,
+}
+
+/// `POST /methods/remove`: a guide you no longer want, with all its points.
+pub(super) async fn remove(State(s): State<Shared>, Json(b): Json<Remove>) -> Response {
+    read(s, move |s| {
+        let lock = crate::situations::writing(s.root());
+        let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
+        Library::new(s.db(), s.now()).remove(&b.name)?;
+        Ok(updated(s))
     })
     .await
 }

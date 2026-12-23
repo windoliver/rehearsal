@@ -760,5 +760,14 @@ fn reviewed_retires_the_model_changes_so_far_and_a_later_change_still_shows() {
         rows("Model updated"),
         ["B · Supports · up strong → up weak"]
     );
+
+    // One you take back is on no card, and the list says so. The page you had open is old.
+    let outgoing = || call("GET", "/view/entity/b", Value::Null)["overview"]["outgoing"].clone();
+    let unlink = json!({"action":"unlink","entity":"b","previous":outgoing()[0]["previous"]});
+    post(unlink.clone());
+    assert_eq!(outgoing(), Value::Null);
+    assert_eq!(rows("Model updated"), ["B · Supports · removed"]);
+    let (code, again) = send_json(running.info(), "POST", "/intake", &unlink);
+    assert_ne!(code, 200, "{again}");
     running.stop();
 }

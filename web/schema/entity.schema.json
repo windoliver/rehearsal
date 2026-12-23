@@ -28,6 +28,10 @@
     "summary": {
       "$ref": "#/definitions/Text"
     },
+    "about": {
+      "$ref": "#/definitions/Text",
+      "description": "The line that says what this is, as you gave it."
+    },
     "modelled": {
       "type": "array",
       "items": {
@@ -1956,6 +1960,10 @@
         },
         "lastSeen": {
           "$ref": "#/definitions/At"
+        },
+        "old": {
+          "type": "boolean",
+          "description": "You stated it long ago, and nobody has said since that it still holds."
         },
         "grounding": {
           "$ref": "#/definitions/Grounding",

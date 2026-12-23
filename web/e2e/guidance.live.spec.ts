@@ -177,6 +177,20 @@ test("a saved guide is accepted by chapter, cited where it applies, and its conf
     await shoot(page, "card");
     await still(page, 375);
     await still(page, 320);
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // 7. A guide says when it was added, and one you no longer want goes with its points.
+    await page.goto(new URL("/world?methods=1", page.url()).href);
+    const old = methods.getByRole("region", { name: "Small steps", exact: true });
+    await expect(old.locator("summary").first()).toHaveText(/^Small steps1 accepted · added \d+ \w+/);
+    await old.getByText("Remove this guide").click();
+    await expect(old).toContainText("This takes out all its points, also those you accepted.");
+    await old.getByRole("button", { name: "Remove Small steps" }).click();
+    await expect(old).toHaveCount(0);
+    await expect(guide).toHaveCount(1);
+    await page.goto(new URL("/world/person/maya", page.url()).href);
+    await expect(next.locator(".guide-cite")).toHaveCount(2);
+    await expect(next).not.toContainText("Small steps");
     expect(errors).toEqual([]);
   } finally {
     try {
@@ -253,6 +267,11 @@ test("a reply opens with the method that fits it and with what your records hold
     await page.goto(new URL("/", page.url()).href);
     const row = page.locator("#my-actions li").filter({ hasText: asked });
     await expect(row).toHaveCount(1, { timeout: 30_000 });
+    // What comes stands there by itself, from the calendar and from what people wrote.
+    const coming = page.locator('[data-panel="today.checkins"]');
+    await expect(coming.getByRole("heading")).toHaveText(/^Coming up\s*Next 7 days$/);
+    await expect(coming.getByRole("listitem").filter({ hasText: "Harbour walk" })).toHaveText(/^\w+ \d+ \w+ \d\d:\d\d\s*Harbour walk · Maya$/);
+    await expect(coming.getByRole("listitem").filter({ hasText: "is away" })).toHaveText(/^\d+ \w+ to \d+ \w+\s*Maya is away$/);
     await row.getByRole("link", { name: "Rehearse a reply" }).click();
     const suggested = page.getByRole("region", { name: "What your guides suggest here" });
     await expect(page.locator('[data-panel="rehearse.notes"]').getByRole("heading").first()).toHaveText("Before you write");
@@ -316,6 +335,9 @@ test("a reply opens with the method that fits it and with what your records hold
     await facts.getByRole("listitem").filter({ hasText: "starts a week late" }).getByRole("link").click();
     await expect(page).toHaveURL((url) => url.pathname === "/sources" && url.searchParams.has("record"));
     await expect(page.locator("main")).toContainText("The gauge survey starts a week late.");
+    // 6. Her card says when you meet next.
+    await page.goto(new URL("/world/person/maya", page.url()).href);
+    await expect(page.locator("main")).toContainText(/You meet next on \w+ \d+ \w+ \d\d:\d\d · Harbour walk/);
     expect(errors).toEqual([]);
   } finally {
     try {

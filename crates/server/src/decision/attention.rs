@@ -117,6 +117,14 @@ pub(crate) fn difference(old: &Profile, p: &Profile) -> Option<String> {
             a.label, a.direction, a.strength, b.direction, b.strength
         ));
     }
+    let kept = |l: &intake::Link| {
+        p.links
+            .iter()
+            .any(|new| new.to == l.to && new.label == l.label)
+    };
+    if let Some(gone) = old.links.iter().find(|l| !kept(l)) {
+        return Some(format!("{} · removed", gone.label));
+    }
     if old.links != p.links {
         return Some(
             "A connection changed. Check the direction and strength of its effect.".into(),

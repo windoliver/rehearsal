@@ -32,6 +32,8 @@ use sources::files::{by_program, quoted::own_text};
 use std::collections::{BTreeMap, BTreeSet};
 use store::rusqlite::params;
 
+/// How long what you stated stands before the card asks whether it still holds.
+const STANDS: Span = Span(90 * 86_400);
 /// How far ahead a card looks for the next meeting: as far as Sync now reads a calendar.
 const READ: Span = Span(14 * 86_400);
 
@@ -264,27 +266,37 @@ pub(super) fn view(
                 .collect::<Vec<_>>()
         );
     }
-    if p.range.is_some() || !p.links.is_empty() {
-        let history: Vec<(i64, String)> = s.db().read_sql(|c| {
-            c.prepare("SELECT recorded_at,body FROM intake_versions WHERE object=? AND recorded_at<=? ORDER BY seq DESC LIMIT 51")?
-            .query_map(store::rusqlite::params![format!("entity:{}",p.entity.id),s.now().0], |r| Ok((r.get(0)?,r.get(1)?)))?.collect()
-        })?;
-        if let Some(changes) = card["panels"]["changes"]["data"]["items"].as_array_mut() {
-            for pair in history.windows(2) {
-                if let (Ok(current), Ok(old)) = (
-                    serde_json::from_str::<Profile>(&pair[0].1),
-                    serde_json::from_str::<Profile>(&pair[1].1),
-                ) && (old.range != current.range || old.links != current.links)
-                    && let Some(detail) = crate::decision::attention::difference(&old, &current)
-                {
-                    let title = if old.range != current.range {
-                        "Estimate revised"
-                    } else {
-                        "Connection revised"
-                    };
-                    changes.push(json!({"title":[{"on":Time(pair[0].0)},format!(" · {title}")],"detail":[detail]}));
-                }
-            }
+    let history: Vec<(i64, String)> = s.db().read_sql(|c| {
+        c.prepare("SELECT recorded_at,body FROM intake_versions WHERE object=? AND recorded_at<=? ORDER BY seq DESC LIMIT 51")?
+        .query_map(store::rusqlite::params![format!("entity:{}",p.entity.id),s.now().0], |r| Ok((r.get(0)?,r.get(1)?)))?.collect()
+    })?;
+    if let Some(changes) = card["panels"]["changes"]["data"]["items"].as_array_mut() {
+        for pair in history.windows(2) {
+            let (Ok(current), Ok(old)) = (
+                serde_json::from_str::<Profile>(&pair[0].1),
+                serde_json::from_str::<Profile>(&pair[1].1),
+            ) else {
+                continue;
+            };
+            let (title, detail) = if old.range != current.range || old.links != current.links {
+                let title = if old.range != current.range {
+                    "Estimate revised"
+                } else {
+                    "Connection revised"
+                };
+                let found = crate::decision::attention::difference(&old, &current);
+                let Some(detail) = found else { continue };
+                (title, detail)
+            } else if (&old.name, old.about()) != (&current.name, current.about()) {
+                let said = [old.name.as_str(), old.about()];
+                let said: Vec<&str> = said.into_iter().filter(|s| !s.is_empty()).collect();
+                ("Described again", format!("Before: {}", said.join(" · ")))
+            } else {
+                continue;
+            };
+            changes.push(
+                json!({"title":[{"on":Time(pair[0].0)},format!(" · {title}")],"detail":[detail]}),
+            );
         }
     }
     if kind_name(p.entity.kind.as_str()) != "person"
@@ -468,8 +480,12 @@ fn base(
         if belief.state == BeliefState::Closed {
             continue;
         }
+        let last = b.last_seen.unwrap_or(belief.valid_from);
+        let old = b.origin == BeliefOrigin::Stated && last.plus(STANDS) <= now;
         let (state, tone) = if let Some(t) = b.expires {
             (json!(["Candidate · expires ", {"on": t}]), "warn")
+        } else if old {
+            (json!("Stated · check that it still holds"), "warn")
         } else if b.origin == BeliefOrigin::Stated {
             (json!("Stated · active"), "neutral")
         } else if belief.state == BeliefState::Candidate {
@@ -508,7 +524,7 @@ fn base(
         }
         let grounding = if b.support > 0 { "observed" } else { "assumed" };
         rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,"grounding":grounding,
-            "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":b.last_seen.unwrap_or(belief.valid_from)}));
+            "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":last,"old":old}));
     }
     let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":[{"on":g.said_at},format!(" · {}",g.record)]})).collect();
     let mut figures = vec![];
@@ -568,16 +584,18 @@ fn base(
         "" => format!("Card v{version}"),
         about => format!("{about} · Card v{version}"),
     };
-    Ok(
-        json!({"screen":"entity","name":p.name,"initials":initials,"kind":kind,"summary":summary,"settings":[],"modelled":modelled,"panels":{
-            "beliefs":Panel::ready(json!({"note":format!("Card v{version} · confidence and evidence"),"rows":rows,"untested":{"count":untested_count,"text":"A choice you passed over cited these rows. Nothing has settled against them since."},"footnote":"Edits are kept as your statements. Deleting closes the row and preserves its history."})),
-            "goals":Panel::ready(json!({"items":goals})),
-            "changes":Panel::ready(json!({"items":changes})),
-            "communicates":Panel::ready(json!({"figures":figures,"hours":hours})),
-            "between":Panel::ready(json!({"figures":between})),
-            "fidelity":Panel::ready(json!({"note":note,"figures":fidelity})),
-        }}),
-    )
+    let mut card = json!({"screen":"entity","name":p.name,"initials":initials,"kind":kind,"summary":summary,"settings":[],"modelled":modelled,"panels":{
+        "beliefs":Panel::ready(json!({"note":format!("Card v{version} · confidence and evidence"),"rows":rows,"untested":{"count":untested_count,"text":"A choice you passed over cited these rows. Nothing has settled against them since."},"footnote":"Edits are kept as your statements. Deleting closes the row and preserves its history."})),
+        "goals":Panel::ready(json!({"items":goals})),
+        "changes":Panel::ready(json!({"items":changes})),
+        "communicates":Panel::ready(json!({"figures":figures,"hours":hours})),
+        "between":Panel::ready(json!({"figures":between})),
+        "fidelity":Panel::ready(json!({"note":note,"figures":fidelity})),
+    }});
+    if !p.about().is_empty() {
+        card["about"] = json!(p.about());
+    }
+    Ok(card)
 }
 
 fn track(s: &Shared, p: &Profile, figures: &mut Vec<Figure>) -> Result<()> {

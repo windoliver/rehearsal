@@ -371,6 +371,7 @@ fn places(rows: &[Statement], name: &str) -> BTreeSet<[Option<String>; 3]> {
 struct History {
     rows: Vec<Statement>,
     editions: BTreeMap<String, (String, usize)>,
+    added: BTreeMap<String, Time>,
     requested: BTreeMap<String, (String, String)>,
     left: BTreeMap<String, Vec<Left>>,
     settled: BTreeMap<(String, Option<String>), Settled>,
@@ -410,6 +411,8 @@ pub struct Shelf {
     pub statements: Vec<Statement>,
     /// By guide, the sections a cap left points out of.
     pub left: BTreeMap<String, Vec<Left>>,
+    /// By guide, when you added the text it has.
+    pub added: BTreeMap<String, Time>,
     pub settled: Vec<Settled>,
 }
 
@@ -599,12 +602,28 @@ impl<'a> Library<'a> {
         Ok(rows)
     }
 
+    /// Take a guide out of the library with all its points. The same text can be added
+    /// again, and is then reviewed from the start.
+    pub fn remove(&self, name: &str) -> Result<()> {
+        let given = |s: &Statement| s.origin == Origin::Given && s.name == name;
+        ensure!(
+            self.statements()?.iter().any(given),
+            "This guide is not in the library"
+        );
+        // An edition of no text.
+        self.append(&[Entry::Edition {
+            name: name.to_owned(),
+            key: String::new(),
+        }])
+    }
+
     /// The library in one read: its points, what the caps left out and what you settled.
     pub fn shelf(&self) -> Result<Shelf> {
         let history = self.history()?;
         Ok(Shelf {
             statements: history.rows,
             left: history.left,
+            added: history.added,
             settled: history.settled.into_values().collect(),
         })
     }
@@ -640,6 +659,15 @@ impl<'a> Library<'a> {
                             .collect();
                     }
                     history.left.remove(&name);
+                    if key.is_empty() {
+                        history.added.remove(&name);
+                    } else if history
+                        .editions
+                        .get(&name)
+                        .is_none_or(|(held, _)| *held != key)
+                    {
+                        history.added.insert(name.clone(), e.recorded_at);
+                    }
                     // Its place in the log, which the ids of its drafts are made from.
                     history.editions.insert(name, (key, seq as usize - 1));
                 }

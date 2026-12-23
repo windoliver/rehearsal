@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../app/Link";
 import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
+import { day } from "../../time";
 import type { At, LedgerRow } from "../../view";
 import { Result } from "../Outcome";
 import { PointText, Sources, inShort, type Cited } from "./Guidance";
@@ -50,6 +51,8 @@ export type Library = {
   lessons: Lesson[];
   /** By guide. */
   left: Record<string, Left[]>;
+  /** By guide, when you added the text it has. */
+  added: Record<string, At>;
   topics: Topic[];
 };
 export type Statement = Library["statements"][number];
@@ -84,13 +87,14 @@ export const guideName = (g: Guide) => g.name + { given: "", named: " · recalle
 export const counted = (n: number, one: string, many = one) => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 
 /** What a source or a chapter has. What it has none of is not said. */
-function Counted({ counts: c }: { counts: Standing }) {
+function Counted({ counts: c, added }: { counts: Standing; added?: At }) {
   const words = [
     c.drafts > 0 && counted(c.drafts, "draft", "drafts"),
     c.accepted > 0 && counted(c.accepted, "accepted"),
     c.notes > 0 && counted(c.notes, "note", "notes"),
     c.rejected > 0 && counted(c.rejected, "rejected"),
     c.retired > 0 && counted(c.retired, "retired"),
+    added && "added " + day(added),
   ];
   return <small>{words.filter(Boolean).join(" · ")}</small>;
 }
@@ -179,6 +183,21 @@ function LeftOut({ name, left, busy, post, select }: {
   );
 }
 
+/** Takes a guide out, with what that means said first. */
+function RemoveGuide({ name, busy, post }: { name: string; busy: boolean; post: Post }) {
+  return (
+    <details className="remove-guide">
+      <summary>Remove this guide</summary>
+      <p className="src">
+        This takes out all its points, also those you accepted. Your decisions stay. If you add the guide again, you review it from the start.
+      </p>
+      <button type="button" className="btn btn-s" disabled={busy} onClick={() => void post("/methods/remove", { name })}>
+        Remove {name}
+      </button>
+    </details>
+  );
+}
+
 /** Few enough points to show at once. */
 const FEW = 12;
 
@@ -228,7 +247,7 @@ function PointList({ library, selected, chosen, select, busy, post }: {
       {library.guides.map((g) => (
         <Part name="method-guide" key={g.origin + g.name} label={guideName(g)} first={few}
           holds={g.chapters.some((c) => c.points.includes(selected))}
-          head={<><h3>{guideName(g)}</h3><Counted counts={g.counts} /></>}>
+          head={<><h3>{guideName(g)}</h3><Counted counts={g.counts} added={g.origin === "given" ? library.added[g.name] : undefined} /></>}>
           {g.origin === "given" && library.left[g.name] && (
             <LeftOut name={g.name} left={library.left[g.name]!} busy={busy} post={post} select={select} />
           )}
@@ -265,6 +284,7 @@ function PointList({ library, selected, chosen, select, busy, post }: {
               <Fragment key="">{inside}</Fragment>
             );
           })}
+          {g.origin === "given" && <RemoveGuide name={g.name} busy={busy} post={post} />}
         </Part>
       ))}
     </div>

@@ -266,7 +266,8 @@ fn said(s: &Shared, w: &World, handles: &Handles, of: &Practised, ask: &str) -> 
             e,
         });
     }
-    same.sort_by(|a, b| b.sum.total_cmp(&a.sum).then(b.e.at.cmp(&a.e.at)));
+    // Of one conversation the newest: what was said before it may not hold any more.
+    same.sort_by_key(|m| std::cmp::Reverse(m.e.at));
     let mut threads = BTreeSet::new();
     same.retain(
         |m| match m.e.fields.get("thread_id").and_then(Field::as_text) {
@@ -274,6 +275,7 @@ fn said(s: &Shared, w: &World, handles: &Handles, of: &Practised, ask: &str) -> 
             None => true,
         },
     );
+    same.sort_by(|a, b| b.sum.total_cmp(&a.sum).then(b.e.at.cmp(&a.e.at)));
     same.truncate(SAID);
     same.into_iter()
         .map(|m| {

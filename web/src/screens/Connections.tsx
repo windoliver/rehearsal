@@ -1,6 +1,6 @@
 import { Pixel } from "../parts/Pixel";
-import { useState } from "react";
-import type { EntityView, Linked, Overview, Totals } from "../view";
+import { useRef, useState } from "react";
+import type { At, EntityView, Linked, Overview, Totals } from "../view";
 import { Link } from "../app/Link";
 import { date, datedDay, day } from "../time";
 import { navigate } from "../app/router";
@@ -195,9 +195,13 @@ function LinkEditor({ data: a, intake }: { data: Overview; intake: ReturnType<ty
               </select>
             </label>
           </div>
-          <div>
+          <div className="actions">
             <button className="btn" disabled={intake.busy}>
               Save connection
+            </button>
+            <button type="button" className="btn" disabled={intake.busy} aria-label={`Remove ${previous.label} → ${name}`}
+              onClick={() => void intake.act("unlink", { entity: a.node.id, previous })}>
+              Remove
             </button>
           </div>
         </form>
@@ -209,6 +213,9 @@ function LinkEditor({ data: a, intake }: { data: Overview; intake: ReturnType<ty
 /** The next meeting that they are in too. */
 export const NextMeeting = ({ meets }: Pick<Overview, "meets">) =>
   meets ? <p>You meet next on {date(meets.at)} · {meets.title}</p> : null;
+
+/** What you stated before of the same situation. */
+type Held = { id: string; when: string; then: string; at: At };
 
 export function Relationship({
   overview: a,
@@ -222,6 +229,17 @@ export function Relationship({
   intake: ReturnType<typeof useIntake>;
 }) {
   const [editing, edit] = useState(false);
+  // What the card holds of the same situation. You say what holds now.
+  const [held, hold] = useState<Held[]>();
+  const form = useRef<HTMLFormElement>(null);
+  function said() {
+    const fields = new FormData(form.current!);
+    return { entity: a.node.id, when: fields.get("when"), then: fields.get("then") };
+  }
+  function close() {
+    hold(undefined);
+    edit(false);
+  }
 
   const short = shortLabel(name);
   const { node } = a;
@@ -317,10 +335,13 @@ export function Relationship({
           ) : (
             <form
               className="interview"
+              ref={form}
+              onInput={() => hold(undefined)}
               onSubmit={async (e) => {
                 e.preventDefault();
-                const form = new FormData(e.currentTarget);
-                if (await intake.act("observe", { entity: a.node.id, when: form.get("when"), then: form.get("then") })) edit(false);
+                const reply = await intake.act("observe", { ...said(), both: !!held });
+                if (reply && reply.held) hold(reply.held as Held[]);
+                else if (reply) close();
               }}
             >
               {a.observation && <p>Based on these two messages. Check or adjust the timing before saving.</p>}
@@ -343,11 +364,28 @@ export function Relationship({
                   placeholder={person ? "Asks for one section at a time" : "Processing starts the next day"}
                 />
               </label>
+              {held && (
+                <div role="status" className="held">
+                  <b>The card already says this of it:</b>
+                  <ul className="learn">
+                    {held.map((h) => (
+                      <li key={h.id}>
+                        {h.when} → <b>{h.then}</b>
+                        <span>Your statement · {day(h.at)}</span>{" "}
+                        <button type="button" className="btn btn-s" disabled={intake.busy}
+                          onClick={async () => (await intake.act("edit", { ...said(), id: h.id })) && close()}>
+                          Replace it
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="actions">
                 <button className="btn btn-p" disabled={intake.busy}>
-                  Save observation
+                  {held ? "Keep both" : "Save observation"}
                 </button>
-                <button type="button" className="btn" onClick={() => edit(false)}>
+                <button type="button" className="btn" onClick={close}>
                   Cancel
                 </button>
               </div>

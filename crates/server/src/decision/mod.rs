@@ -61,6 +61,7 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::post("/methods", methods::draft::<D>),
             Route::post("/methods/pack", methods::pack),
             Route::post("/methods/more", methods::more),
+            Route::post("/methods/remove", methods::remove),
             Route::post("/methods/accept", methods::accept),
             Route::post("/methods/{id}", methods::review),
             Route::post("/methods/{id}/tie", methods::tie),

@@ -19,7 +19,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use intake::alike::Choice;
-use intake::{Intake, Interview, Statement};
+use intake::methods::fit::telling;
+use intake::{Intake, Interview, Profile, Statement};
 use kernel::nouns::{BeliefId, BeliefState, EntityId};
 use kernel::schema::Schema;
 use memory::Memory;
@@ -192,10 +193,24 @@ enum Action {
         range: kernel::schema::AssumedRange,
         reviewed: Option<String>,
     },
+    /// Corrects the name and the description on a card.
+    Describe {
+        entity: String,
+        name: String,
+        about: String,
+    },
+    /// Takes back a connection you confirmed.
+    Unlink {
+        entity: String,
+        previous: intake::Link,
+    },
     Observe {
         entity: String,
         when: String,
         then: String,
+        /// Keep what the card holds for the same situation as well.
+        #[serde(default)]
+        both: bool,
     },
     Edit {
         entity: String,
@@ -341,7 +356,44 @@ fn change<D: crate::remember::Door>(
             }
             out = json!({"message":"Estimate revised. Earlier runs keep their original assumptions."});
         }
-        Action::Observe { entity, when, then } => {
+        Action::Describe {
+            entity,
+            name,
+            about,
+        } => {
+            let mut profile = i.profiles.get(&entity).context("Unknown entity")?.clone();
+            let line = |s: &str| !s.contains(['\r', '\n']) && s.len() <= 4096;
+            ensure!(
+                !name.trim().is_empty() && line(&name) && line(&about),
+                "Give a name, and a description of at most one line"
+            );
+            let same = about.trim() == profile.about();
+            ensure!(
+                !same || name.trim() != profile.name,
+                "The name and the description are unchanged."
+            );
+            profile.name = name.trim().to_owned();
+            if !same {
+                profile.description = about.trim().to_owned();
+            }
+            i.save_profile(profile)?;
+            out = json!({"message":"Saved. What the card said before stays in its history."});
+        }
+        Action::Unlink { entity, previous } => {
+            let mut profile = i.profiles.get(&entity).context("Unknown entity")?.clone();
+            let at = profile.links.iter().position(|l| *l == previous);
+            profile
+                .links
+                .remove(at.context("The connection changed. Reopen the card before editing it.")?);
+            i.save_profile(profile)?;
+            out = json!({"message":"Connection removed. Earlier runs keep their original assumptions."});
+        }
+        Action::Observe {
+            entity,
+            when,
+            then,
+            both,
+        } => {
             let mut profile = i.profiles.get(&entity).context("Unknown entity")?.clone();
             let row = Statement {
                 when: when.trim().to_owned(),
@@ -356,13 +408,25 @@ fn change<D: crate::remember::Door>(
             if let Some(why) = memory::checkable::uncheckable(&row.when, &row.then) {
                 anyhow::bail!(why);
             }
-            ensure!(
-                !profile.statements.contains(&row),
-                "This observation is already on the card."
-            );
-            profile.statements.push(row);
-            i.save_profile(profile)?;
-            out = json!({"message":"Observation saved as your statement."});
+            let memory = Memory::open(s.db())?;
+            let claim = memory::Claim {
+                about: profile.entity.id.clone(),
+                situation: row.when.clone(),
+                behaviour: row.then.clone(),
+            };
+            if memory.confirm(&claim, s.now())? {
+                out = json!({"message":"The card says so already. It is confirmed as of today."});
+            } else if !both && let Some(held) = same_situation(s, &memory, &profile, &row.when)? {
+                return Ok(json!({"held":held}));
+            } else {
+                ensure!(
+                    !profile.statements.contains(&row),
+                    "This observation is already on the card."
+                );
+                profile.statements.push(row);
+                i.save_profile(profile)?;
+                out = json!({"message":"Observation saved as your statement."});
+            }
         }
         Action::Rebuild { entity } => {
             let p = i.profiles.get(&entity).context("Unknown entity")?;
@@ -451,6 +515,28 @@ fn people(i: &Intake<'_>) -> BTreeSet<EntityId> {
         .filter(|e| e.kind.as_str() == PERSON)
         .map(|e| e.id.clone())
         .collect()
+}
+
+/// What you stated about the same situation, newest first: one of the two tells nothing
+/// of it that the other does not. Whether it still holds is yours to say.
+fn same_situation(s: &Shared, memory: &Memory, p: &Profile, when: &str) -> Result<Option<Value>> {
+    let name = telling(&p.name);
+    let of = |text: &str| &telling(text) - &name;
+    let new = of(when);
+    let mut held = memory.beliefs(&p.entity.id, s.now())?;
+    held.retain(|b| {
+        let old = of(&b.claim.situation);
+        b.origin == memory::BeliefOrigin::Stated
+            && b.belief.state != BeliefState::Closed
+            && !old.is_empty()
+            && !new.is_empty()
+            && (old.is_subset(&new) || new.is_subset(&old))
+    });
+    held.sort_by_key(|b| std::cmp::Reverse(b.last_seen));
+    let rows = held.iter().map(|b| {
+        json!({"id":b.belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"at":b.last_seen})
+    });
+    Ok((!held.is_empty()).then(|| rows.collect()))
 }
 
 fn edit(

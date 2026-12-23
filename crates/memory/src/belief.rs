@@ -204,6 +204,9 @@ impl Held {
     }
 }
 
+/// Why a belief has a version that you said again.
+const AGAIN: &str = "you stated it again";
+
 /// Which beliefs to load.
 pub(crate) enum Filter<'f> {
     Ids(&'f [BeliefId]),
@@ -426,6 +429,12 @@ impl Memory<'_> {
             .collect();
         if h.origin == BeliefOrigin::Stated {
             seen.push(h.versions[0].valid_from);
+            let again = |v: &&Belief| {
+                h.changes
+                    .get(&v.version)
+                    .is_some_and(|(why, _)| why == AGAIN)
+            };
+            seen.extend(h.versions.iter().filter(again).map(|v| v.recorded_at));
         }
         let expires = (h.origin == BeliefOrigin::Inferred && b.state == BeliefState::Candidate)
             .then(|| self.expiry(h.versions[0].recorded_at));
@@ -656,6 +665,34 @@ impl Memory<'_> {
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// You state again what you stated before: the belief stands as it is, and was last
+    /// seen now. False when no open belief of yours has those words.
+    pub fn confirm(&self, claim: &Claim, now: Time) -> Result<bool> {
+        let w = self.lock();
+        let _g = w.hold();
+        let words = |c: &Claim| (norm(&c.situation), norm(&c.behaviour));
+        let held = self.load(Filter::About(&claim.about), now)?;
+        let mut open = held.iter().filter(|h| {
+            h.origin == BeliefOrigin::Stated && h.current().state != BeliefState::Closed
+        });
+        let Some(h) = open.find(|h| words(&h.claim) == words(claim)) else {
+            return Ok(false);
+        };
+        let cur = h.current();
+        let next = Belief {
+            version: cur.version + 1,
+            evidence: Vec::new(),
+            recorded_at: now,
+            rolls_back: None,
+            ..cur.clone()
+        };
+        self.db
+            .write_sql(|tx| put_change(tx, &cur.id, next.version, AGAIN, None, now))?;
+        self.db
+            .append(LogId::Beliefs, now, &[Row::Belief(next)], None)?;
+        Ok(true)
     }
 
     /// You contradict a belief: it closes, whatever its score.
