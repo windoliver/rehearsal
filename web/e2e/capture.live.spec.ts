@@ -221,14 +221,18 @@ test("somebody already in World gets the new observation, and a refused one stay
   await expect(box(page).getByRole("status")).toContainText("Dan: sent it the same day");
   expect(app.writes).toEqual(["/intake observe"]);
 
-  // The server's own refusal is shown beside the item, and nothing is lost.
-  await words(page).fill("When I asked for the plan, Dan sent it the same day.");
+  // What the card says of it already is shown beside the item, and nothing is lost or saved.
+  await words(page).fill("When I asked for the plan, Dan sent it a week late.");
   await button(page, "Find people and decisions").click();
   await button(page, "Confirm and save").click();
-  await expect(column(page, "People").getByRole("alert")).toHaveText("This observation is already on the card.");
-  await expect(column(page, "People").getByLabel("What did they do or say?")).toHaveValue("sent it the same day");
+  await expect(column(page, "People").getByRole("alert")).toContainText("The card already says: When I asked for the plan → sent it the same day.");
+  await expect(column(page, "People").getByLabel("What did they do or say?")).toHaveValue("sent it a week late");
+  await expect(box(page).getByRole("status")).not.toContainText("a week late");
+  await button(page, "Confirm and save").click();
+  await expect(box(page).getByRole("status")).toContainText("Dan: sent it a week late");
   await page.goto(new URL("/world/person/dan", page.url()).href);
   await expect(page.locator("main")).toContainText("sent it the same day");
+  await expect(page.locator("main")).toContainText("sent it a week late");
 });
 
 // Issue 273, sentence 2. A link between two people is asked with their names, as help or

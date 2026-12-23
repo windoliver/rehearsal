@@ -13,6 +13,9 @@ export type Result = {
   why: Record<string, string>;
 };
 
+/** What a card says of the same situation. Then nothing is saved yet. */
+type Held = { held?: { when: string; then: string }[] };
+
 /** Where a card says your account came from. */
 const SOURCE = "Your description in Today";
 const UNSTATED = "Not stated";
@@ -92,8 +95,15 @@ export async function save(x: Sorted, confirm: boolean, post: Post): Promise<Res
     }
     const entity = i.known!;
     while (i.acts.length) {
-      const { when, did } = i.acts[0];
-      if (!(await attempt(i.key, () => post("/intake", { action: "observe", entity, when: line(when), then: line(did) })))) break;
+      const { when, did, told } = i.acts[0];
+      const saved = await attempt(i.key, async () => {
+        const { held } = await post<Held>("/intake", { action: "observe", entity, when: line(when), then: line(did), both: told });
+        if (!held) return;
+        i.acts[0] = { ...i.acts[0], told: true };
+        const says = held.map((h) => `${h.when} → ${h.then}`).join("; ");
+        throw new Error(`The card already says: ${says}. Save again to keep both, or replace it on the card.`);
+      });
+      if (!saved) break;
       i.acts.shift();
       done.push({ text: `${i.name}: ${line(did)}`, href: card(i.kind, entity) });
     }
