@@ -2,6 +2,10 @@ use super::*;
 use crate::map::ask::SHAPES;
 use base64::Engine;
 
+/// How to read a chat, Gmail and Outlook and hand it in. The Claude panel has no plugin, so
+/// it gets these steps of the plugin's with the scope.
+const SYNC: &str = include_str!("../../../../integrations/claude/skills/sync/SKILL.md");
+
 pub(super) fn list(restricted: bool) -> Vec<Value> {
     let mut tools = vec![];
     let mut tool = |name: &str, description: &str, fields: &[&str], required: &[&str]| {
@@ -42,7 +46,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
     };
     tool(
         "get_scope",
-        "Read source permissions, cursors and watermarks.",
+        "Read source permissions, cursors and watermarks. Its times are UTC, as a hand-in needs them: tell the person theirs.",
         &[],
         &[],
     );
@@ -369,6 +373,9 @@ impl Door {
                             && s["marks"]["sensitive"] != true
                             && self.only.as_ref().is_none_or(|id| s["source"] == *id)
                     });
+                }
+                if self.approvals {
+                    v["how"] = json!(SYNC.splitn(3, "---").nth(2));
                 }
                 Ok(v)
             }

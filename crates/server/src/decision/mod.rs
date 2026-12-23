@@ -299,6 +299,11 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
         let shown = |sit: &&situations::Situation| cards.iter().any(|c| c["id"] == sit.id.as_str());
         let subjects = all.iter().filter(shown).map(|sit| &sit.subject);
         let away = facts::absent(s, &w, &subjects.filter(|id| is_person(&w, id)).collect())?;
+        // The app's own sync brings in nothing new from a source that an agent reads for it.
+        let handed = crate::views::sources::handed_in(db).map_err(|e| anyhow!(e))?;
+        let read = handed.iter().filter_map(|(_, last)| *last).min();
+        let names = || handed.iter().map(|(id, _)| id).collect::<Vec<_>>();
+        let handed = read.map(|t| json!({"names": names(), "read": format::ago(t, now)}));
         let mut raised = std::collections::BTreeMap::new();
         for c in &board.check_ins {
             if let Some(id) = &c.raised_by {
@@ -329,6 +334,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,
             "pendingRecords":s.handoffs().pending(),
             "unconfirmedPeople":crate::intake_routes::unconfirmed_people(s, Some(&w.schema))?,
+            "handed":handed,
             "sync":crate::simulate::last_sync(db).map_err(|e|anyhow!(e))?.map(|t|format::ago(t,now))}))
     })
     .await

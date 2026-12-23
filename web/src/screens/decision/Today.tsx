@@ -16,7 +16,7 @@ import { ago, date, day } from "../../time";
 import { Card } from "../../parts/Panel";
 import { CountedList } from "../../parts/CountedList";
 import { AgentRequest } from "../../parts/AgentRequest";
-import { ConnectGmail } from "../../app/Agent";
+import { askToRead, ConnectGmail } from "../../app/Agent";
 import { Figures, Swatch } from "../../parts/Lists";
 import { Rich } from "../../parts/Rich";
 import type { Line } from "../../view";
@@ -128,6 +128,8 @@ export type TodayData = Base & {
     questions?: Record<string, string>;
   };
   sync?: string;
+  /** The sources that only an agent reads for the app, and how long ago it last did. */
+  handed?: { names: string[]; read: string } | null;
   pendingRecords: number;
   /** People your records name that you have not confirmed. Asks are read only from
    * people you confirmed (issue 261). */
@@ -465,7 +467,9 @@ export function LiveToday() {
         className="btn"
         disabled={busy}
         onClick={async () => {
-          if (await post("/sync")) await post("/recommend", { wait_ms: 0 });
+          const done = await post<{ handed?: string[] }>("/sync");
+          if (done) await post("/recommend", { wait_ms: 0 });
+          if (done?.handed) askToRead(done.handed);
         }}
       >
         Sync now
@@ -543,7 +547,9 @@ export function LiveToday() {
                 {v.pendingRecords} {v.pendingRecords === 1 ? "record" : "records"} waiting to be read.{" "}
                 Model reads, if enabled, wait for the next scheduled run.{" "}
               </span>
-            ) : v.sync && "Last sync " + v.sync + ". "}
+            ) : v.handed
+              ? "Last read from " + new Intl.ListFormat("en").format(v.handed.names) + " " + v.handed.read + ". "
+              : v.sync && "Last sync " + v.sync + ". "}
             {(!v.sync || !v.people.length) && <Link href="/sources">Add a source</Link>}
           </>
         )

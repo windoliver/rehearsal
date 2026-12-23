@@ -3,6 +3,7 @@ import type { AutomatedSenders, DataHome, InboxAnswers, InboxRoute, Panel as Pan
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { Link } from "../app/Link";
+import { askToRead } from "../app/Agent";
 import { Btn, Head } from "../app/common";
 import { Panel } from "../parts/Panel";
 import { StateBadge } from "../parts/Badge";
@@ -164,17 +165,22 @@ async function refusal(res: Response): Promise<string> {
 
 type Count = { added?: number };
 
-/** "Sync now": one sync of every source the app reads by itself. The view follows by itself. */
+/** "Sync now": one sync of every source the app reads by itself. The view follows by itself.
+ * Claude is asked for the others, in its panel. */
 async function syncNow(): Promise<string> {
   const res = await fetch("/sync", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   if (!res.ok) return `Sync failed: ${await refusal(res)}.`;
-  const r = (await res.json()) as { sources?: { source: string; counts: Count }[]; failed?: [string, string][]; handoff?: string[] };
+  const r = (await res.json()) as { sources?: { source: string; counts: Count }[]; failed?: [string, string][]; handoff?: string[]; handed?: string[] };
+  if (r.handed) askToRead(r.handed);
   const read = r.sources ?? [];
   const failed = r.failed ?? [];
   const added = read.reduce((n, s) => n + (s.counts.added ?? 0), 0);
   if (failed.length > 0) return `Sync failed for ${failed.map(([s]) => s).join(", ")}.`;
   if (r.handoff?.length) return `Hand-off ran for ${r.handoff.join(", ")}. Check each source for its result.`;
-  if (read.length === 0) return "Sync finished. No sources were due or enabled.";
+  if (read.length === 0)
+    return r.handed
+      ? `Claude reads ${new Intl.ListFormat("en").format(r.handed)} for the app. Press Send in its panel to read what is new.`
+      : "Sync finished. No sources were due or enabled.";
   return `Synced ${read.length} ${read.length === 1 ? "source" : "sources"}: ${added} new ${added === 1 ? "record" : "records"}.`;
 }
 

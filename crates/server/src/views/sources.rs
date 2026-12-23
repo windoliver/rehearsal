@@ -253,6 +253,40 @@ pub fn stale(db: &Db, now: Time) -> Result<Vec<String>, String> {
     .map_err(|e| e.0)
 }
 
+/// The sources that only an agent reads for the app, by name, and when each last was: its
+/// newest record was handed in, and no connection to it is set up here. The app's own sync
+/// brings in nothing new from these.
+pub(crate) fn handed_in(db: &Db) -> Result<Vec<(SourceId, Option<Time>)>, String> {
+    Book::open(db).map_err(|e| e.0)?;
+    let rows: Vec<(String, Option<i64>)> = db
+        .read_sql(|c| {
+            if !c.table_exists(None, "ingest_lines")? {
+                return Ok(Vec::new());
+            }
+            // `+` reads the lines from the newest back, and stops at the first of the source.
+            c.prepare(
+                "SELECT p.source,
+                        (SELECT max(last_run_at) FROM jobs WHERE subject = 'sync:' || p.source)
+                 FROM privacy_sources p WHERE p.enabled AND ?1 = (
+                     SELECT json_extract(o.fields, '$.method') FROM ingest_lines l
+                     JOIN observed o ON o.id = l.record WHERE +l.source = p.source
+                     ORDER BY l.seq DESC LIMIT 1)
+                 ORDER BY p.source",
+            )?
+            .query_map([ingest::handoff::METHOD], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+        })
+        .map_err(|e| e.0)?;
+    let mut out = Vec::new();
+    for (name, last) in rows {
+        let id = SourceId::new(name);
+        if !crate::live::configured(db.root(), &id).map_err(|e| e.to_string())? {
+            out.push((id, last.map(Time)));
+        }
+    }
+    Ok(out)
+}
+
 fn scope_text(scope: &SourceScope) -> String {
     if scope.allow.iter().any(|r| r.on == On::All) {
         return "everyone in it".into();

@@ -112,6 +112,15 @@ async fn sync<W: Wire + 'static>(
         if !launches.is_empty() {
             data["handoff"] = serde_json::json!(launches);
         }
+        // The page asks your agent for these.
+        if attended {
+            let handed = crate::views::sources::handed_in(shared.db())
+                .map_err(|why| refused(StatusCode::INTERNAL_SERVER_ERROR, why))?;
+            if !handed.is_empty() {
+                let names: Vec<_> = handed.iter().map(|(id, _)| id).collect();
+                data["handed"] = serde_json::json!(names);
+            }
+        }
         Ok(Json(data).into_response())
     })
     .await

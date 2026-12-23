@@ -898,6 +898,45 @@ fn the_days_they_write_that_they_are_away_come_up_by_themselves() {
     assert_eq!(away(), Value::Null);
 }
 
+/// Sync now did nothing for what an agent hands in, and said nothing of it. Today gave the
+/// app's own round as the last sync.
+#[test]
+fn sync_now_on_the_page_names_what_only_your_agent_reads() {
+    let root = people("handed-in");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    // The cookie and the origin make it yours.
+    let press = || {
+        let headers = [
+            ("Host", format!("127.0.0.1:{}", file.port)),
+            ("Origin", format!("http://127.0.0.1:{}", file.port)),
+            ("Cookie", format!("rehearsal-{}={}", file.port, file.token)),
+            ("Content-Type", "application/json".to_owned()),
+        ];
+        let (code, _, body) = exchange(file.port, "POST /sync", &headers, b"{}");
+        assert_eq!(code, 200, "{}", String::from_utf8_lossy(&body));
+        serde_json::from_slice::<Value>(&body).unwrap()["handed"].clone()
+    };
+    let page = reading(&file);
+    assert_eq!(press(), Value::Null, "nothing was read yet");
+    assert_eq!(read(&file, "/view/today")["handed"], Value::Null);
+
+    let mail = json!({"type": "message", "native_id": "m1", "thread_id": "m1",
+        "source_ts": "2026-12-03T09:00:00Z", "sender_id": "maya@example.invalid",
+        "is_from_self": false, "recipients": {"to": [YOU], "cc": []},
+        "body_text": "The relay is on the boat."});
+    page("2026-12-03T12:00:00Z", json!([mail]));
+    clock.set(t("2026-12-03T14:00:00Z"));
+    assert_eq!(press(), json!(["outlook"]));
+    // It read nothing, so the mail is still as old as the hand-in.
+    let handed = json!({"names": ["outlook"], "read": "2 h ago"});
+    assert_eq!(read(&file, "/view/today")["handed"], handed);
+    // A program's sync has no page to ask your agent on.
+    let (_, report) = send_json(&file, "POST", "/sync", &json!({}));
+    assert!(report.get("handed").is_none(), "{report}");
+}
+
 /// Many points of a guide apply to a person. The reply and the person's card give the few
 /// that fit what they ask, each with why, and count the others.
 #[test]

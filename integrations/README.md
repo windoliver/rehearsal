@@ -171,7 +171,7 @@ For a one-time import, [Codex](https://developers.openai.com/codex/mcp/) or [Cla
 
 Expect two unchanged records. **Sources** shows one person and two records under `demo-mail`. In the review rehearsal, **Ask about Maya** can cite her message about the river survey. In **World**, open Maya or Cedar from the arrow labelled **Reviews**.
 
-**Sync now** for a configured handoff is a separate Claude Code plugin path. [Scheduled handoff](../crates/sources/src/live/README.md#agent-hand-off) starts off. Direct connectors and file imports remain available for sources that need them.
+**Sync now** writes a request into the page's Claude panel for a source that only an agent has handed in. Claude reads nothing until you press **Send** and allow its tools. **Sync now** for a configured handoff is a separate Claude Code plugin path. [Scheduled handoff](../crates/sources/src/live/README.md#agent-hand-off) starts off. Direct connectors and file imports remain available for sources that need them.
 
 ## Keep one source current
 
