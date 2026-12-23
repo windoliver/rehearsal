@@ -99,7 +99,18 @@ impl Asked {
         intake::methods::fit::AtHand {
             theirs: &self.theirs,
             yours: &self.yours,
-            about: "",
+            ..Default::default()
+        }
+    }
+
+    /// The same for one choice of a decision, which may name what it does.
+    pub fn hand_for<'a>(&'a self, c: &'a situations::Drafted) -> intake::methods::fit::AtHand<'a> {
+        intake::methods::fit::AtHand {
+            choice: match c.role {
+                situations::Role::DoNothing => "do nothing",
+                _ => c.words(),
+            },
+            ..self.hand()
         }
     }
 }

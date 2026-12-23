@@ -11,7 +11,7 @@ mod fidelity_support;
 #[path = "../../advisor/tests/rehearse_support/mod.rs"]
 mod rehearse_support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use advisor::rehearse::{Voice, Wire};
@@ -625,13 +625,57 @@ fn from_many_points_an_answer_gives_the_few_that_fit_the_words_at_hand() {
     let prompt = &f.prompts()[0];
     assert!(prompt.contains("Name the pump in the subject."));
     assert!(prompt.contains("Guidance 1: ") && !prompt.contains("Guidance 6: "));
-    assert_eq!(given(&draft["guidance"]["points"])[0].0, AGAIN, "{draft}");
+    let follows = given(&draft["guidance"]["points"]);
+    assert_eq!(follows[0].0, AGAIN, "{draft}");
+    assert_eq!(draft["guidance"]["more"], all - follows.len(), "{draft}");
     // Compare has room for more, since you tick there what a choice used.
     let view = f.compare(&decision);
     let ticked = given(&view["methods"]);
     assert_eq!(ticked[0].0, AGAIN, "{ticked:?}");
     assert!(ticked.len() <= 8, "{ticked:?}");
     assert_eq!(view["moreMethods"], all - ticked.len());
+    // How to ask again is no way to do nothing, and asking what they think is another
+    // thing to do: each choice has its own points, on both pages.
+    let asking = "people/person_ask_them";
+    let open = f.point(
+        "Question guide",
+        "<html><body><h1>Ask better questions</h1><p>Move: Ask which step worries them.</p>\
+         </body></html>",
+        everyone(),
+    );
+    let view = f.compare(&decision);
+    for p in view["methods"].as_array().unwrap() {
+        let of = if p["id"] == *open { asking } else { choice };
+        assert_eq!(p["choices"], json!([of]), "{p}");
+    }
+    let opened = f.read(&format!(
+        "/view/rehearse/maya?situation={decision}&choice={asking}"
+    ));
+    let points = &opened["guidance"]["points"];
+    assert_eq!(ids(points), [&*open], "{points}");
+    assert_eq!(points[0]["why"], "You ask what they think");
+    // One point can fit two choices, for a reason of each. It is still one point.
+    let plain = f.decision("Should I ask Maya about the lamps?", "maya");
+    let view = f.compare(&plain);
+    let methods = view["methods"].as_array().unwrap();
+    let same = methods.iter().filter(|p| p["id"] == *open);
+    let whys: Vec<_> = same.map(|p| json!([p["choices"], p["why"]])).collect();
+    let sends = json!([[choice], "You ask for something"]);
+    let asks = json!([[asking], "You ask what they think"]);
+    assert_eq!(whys, [asks, sends], "{view}");
+    let unlike: BTreeSet<_> = methods.iter().map(|p| p["id"].to_string()).collect();
+    assert_eq!(view["moreMethods"], all + 1 - unlike.len());
+    // To do nothing is that in your words too, so it takes no point on how to ask.
+    let tight = f.decision(
+        "Should I ask Maya about the lamps now, or sit tight?",
+        "maya",
+    );
+    let view = f.compare(&tight);
+    assert!(view.to_string().contains("Sit tight"), "{view}");
+    let taken = view["methods"].as_array().unwrap().iter();
+    let taken: BTreeSet<_> = taken.map(|p| p["choices"].to_string()).collect();
+    assert!(!taken.is_empty(), "{view}");
+    assert!(!taken.iter().any(|c| c.contains("do_nothing")), "{taken:?}");
 
     // Once you have written, what fits your words, and first what they go against.
     let turn = f.post(

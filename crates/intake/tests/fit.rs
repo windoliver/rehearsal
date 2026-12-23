@@ -171,7 +171,7 @@ fn only_a_sentence_that_asks_is_read_as_asking() {
             yours("Could you help us with the crates?"),
             Some("You ask for help"),
         ),
-        // A plain request is what most messages hold, and no occasion of its own.
+        // A plain request is what most messages hold. None of these is on how to make one.
         (yours("Can you send me the map?"), None),
         (yours("Can you remind me who has the map?"), None),
     ] {
@@ -189,12 +189,121 @@ fn what_you_write_goes_first_and_the_next_point_comes_from_another_chapter() {
         AtHand {
             theirs: "When will the valves be ready?",
             yours: "I can't take this on before June.",
-            about: "",
+            ..AtHand::default()
         },
     );
     let under: Vec<&str> = found.iter().map(|(under, _)| *under).collect();
     let chapter = "Say no and keep the door open";
     assert_eq!(under[..3], [NO, DATES, chapter], "{found:?}");
+}
+
+/// Every choice of a decision was given what fits its question, "do nothing" too.
+#[test]
+fn a_choice_that_names_what_you_do_is_looked_up_by_that() {
+    let of = |chapter, section, text| Candidate {
+        guide: "Notes",
+        chapter: Some(chapter),
+        section,
+        text,
+        claim: false,
+        yours: false,
+        record: 0,
+    };
+    let points = [
+        of(
+            "Ask again",
+            Some("Nobody answers your note about the pumps"),
+            "Name the pump.",
+        ),
+        of("Ask better questions", None, "Ask which step worries them."),
+        of(
+            "Leave it alone",
+            Some("You wonder how long to wait for the mill"),
+            "Give it a week.",
+        ),
+        of(
+            "Pumps",
+            Some("The mill changes its pumps in May"),
+            "Ask which pump goes first.",
+        ),
+    ];
+    let found = |question, choice| -> Vec<(usize, Option<String>)> {
+        let hand = AtHand {
+            yours: question,
+            choice,
+            ..AtHand::default()
+        };
+        let fits = fitting(&points, &hand).into_iter();
+        fits.map(|f| (f.at, f.why)).collect()
+    };
+    let why = |why: &str| Some(why.to_owned());
+    let again = "Should I follow up with the mill now?";
+    for (choice, at, reason) in [
+        // It says nothing of what you do, so the question tells.
+        ("send them the message now", 0, "You follow up"),
+        (
+            "ask them what they think before deciding",
+            1,
+            "You ask what they think",
+        ),
+        ("do nothing", 2, "You wait"),
+    ] {
+        assert_eq!(found(again, choice), [(at, why(reason))], "{choice}");
+    }
+    // To ask again is to follow up.
+    let twice = "Should I send the mill the pump question again?";
+    let twice = found(twice, "send them the message now");
+    assert_eq!(twice, [(0, why("You follow up"))]);
+    // Words in common with the question say nothing of waiting.
+    let pumps = "Will the mill change the pumps in May?";
+    assert_eq!(found(pumps, "send them the message now")[0].0, 3);
+    let waits = found(pumps, "do nothing");
+    assert!(waits.iter().all(|(at, _)| *at == 2), "{waits:?}");
+}
+
+/// "Should I ask the mill about the valves?" brought up nothing from a guide with a chapter
+/// on requests.
+#[test]
+fn what_you_ask_for_brings_up_how_to_ask_where_nothing_else_fits() {
+    let of = |chapter, section| Candidate {
+        guide: "Notes",
+        chapter: Some(chapter),
+        section,
+        text: "Name the pump.",
+        claim: false,
+        yours: false,
+        record: 0,
+    };
+    let points = [
+        of("Get your request answered", None),
+        of(
+            "Get your request answered",
+            Some("A colleague's request arrived as a plan"),
+        ),
+        of(
+            "Ask again",
+            Some("Nobody answers your note about the pumps"),
+        ),
+        of("Valves", Some("The mill changes its valves in May")),
+    ];
+    let found = |hand| -> Vec<(usize, Option<String>)> {
+        let fits = fitting(&points, &hand).into_iter();
+        fits.map(|f| (f.at, f.why)).collect()
+    };
+    let plain = [(0, Some("You ask for something".to_owned()))];
+    assert_eq!(
+        found(yours("Should I ask the mill about the crates?")),
+        plain
+    );
+    assert_eq!(found(yours("Could you send me the list by Friday")), plain);
+    // Whatever it does more particularly, and what it is about, come first.
+    let again = found(yours("Any news on the crates? Could you send me the list?"));
+    assert_eq!(again[0].0, 2, "{again:?}");
+    let valves = found(yours("Could you change the valves in May?"));
+    assert_eq!(valves[0].0, 3, "{valves:?}");
+    // Nothing is asked here, or somebody else asks.
+    assert_eq!(found(yours("I sent the crates this morning.")), []);
+    assert_eq!(found(theirs("Could you send me the list by Friday?")), []);
 }
 
 /// The first situation of a chapter on outages was given for any outage.

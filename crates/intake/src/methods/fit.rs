@@ -6,7 +6,8 @@
 //! for by its headings: "Your lead wants a date by tonight". Where both name the same
 //! occasion the point fits, and the occasion is the reason given with it. When a message
 //! does nothing the table knows, a point fits if it shares words with it that few other
-//! points have. With neither, no point fits.
+//! points have. With neither, what you ask for brings up what a guide says of asking.
+//! Otherwise no point fits.
 use super::{extract, guide};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
@@ -18,6 +19,9 @@ pub struct AtHand<'a> {
     pub theirs: &'a str,
     pub yours: &'a str,
     pub about: &'a str,
+    /// The choice of a decision the points are for, as in "ask them what they think before
+    /// deciding". One that names what you do counts before the other words.
+    pub choice: &'a str,
 }
 
 /// A point to choose from, where its guide places it.
@@ -217,8 +221,9 @@ const OCCASIONS: &[Occasion] = &[
     ),
     of_yours(
         "You follow up",
-        "following up, follow up, any news, any word, reminder, remind you, checking in, \
-         still waiting, haven't heard, have not heard, 跟进, 提醒你, 催",
+        "following up, follow up, nudge, any news, any word, reminder, remind you, checking in, \
+         still waiting, haven't heard, have not heard, ask again, ask them again, \
+         ask him again, ask her again, question again, message again, 跟进, 提醒你, 催",
         "nobody answers, nobody answered, not answer, no answer, no reply, heard nothing, \
          goes quiet, went quiet, silence, follow up, following up, remind*, \
          ask again, asking again, chas*",
@@ -230,6 +235,19 @@ const OCCASIONS: &[Occasion] = &[
         "need a decision, needs a decision, a decision from, need approval, to approve, \
          a yes or no",
     )),
+    of_yours(
+        "You ask what they think",
+        "what they think, what do you think, what you think, your opinion, your view, \
+         your views, your input, 你怎么看, 你的意见, 你的看法",
+        "better question*, good question*, open question*, questions that, their opinion, \
+         their view, their views, their input, for feedback",
+    ),
+    of_yours(
+        "You wait",
+        "do nothing, hold off, leave it as it is, wait and see",
+        "do nothing, hold off, too soon, give it time, give them time, when to wait, \
+         how long to wait",
+    ),
     an_ask(of_yours(
         "You ask for help",
         "help me, help us, can you help, could you help, would you help, need help, \
@@ -284,6 +302,16 @@ const OCCASIONS: &[Occasion] = &[
         "reorg*, restructur*, layoff*, laid off, rumour*, rumor*, in confidence",
     ),
 ];
+
+/// You ask for something, and do nothing more particular. Most messages do, so it counts
+/// only where nothing else fits.
+const PLAIN_ASK: Occasion = an_ask(of_yours(
+    "You ask for something",
+    "i ask, ask them, ask him, ask her, ask for, ask about, can you, could you, would you, \
+     will you, please, let me know, need you to, need your, 请, 麻烦, 能不能",
+    "your request, my request, our request, a request, clear request, ask for what, \
+     better question*, good question*",
+));
 
 /// The words of a sentence that asks for something without a question mark.
 const ASKS: &str = "please, can you, could you, would you, will you, can we, could we, \
@@ -468,8 +496,18 @@ fn asking(text: &str) -> String {
         .collect()
 }
 
-/// What the words at hand do, with the reason to give and whether they are your own.
-fn occasions(hand: &AtHand) -> Vec<(&'static Occasion, &'static str, bool)> {
+/// Something the words at hand do, with the reason to give and whether they are your own.
+type Done = (&'static Occasion, &'static str, bool);
+
+/// What a choice does, where its words name it.
+fn chosen(choice: &str) -> Vec<Done> {
+    let choice = Plain::of(choice);
+    let named = OCCASIONS.iter().filter(|o| choice.count(o.said) > 0);
+    named.filter_map(|o| Some((o, o.yours?, true))).collect()
+}
+
+/// What the words at hand do, and what they do if nothing fits that.
+fn occasions(hand: &AtHand) -> (Vec<Done>, Vec<Done>) {
     let read = |text: &str| (Plain::plainly(text), Plain::plainly(&asking(text)));
     let does = |(all, asks): &(Plain, Plain), o: &Occasion| {
         (if o.asks { asks } else { all }).count(o.said) > 0
@@ -477,9 +515,12 @@ fn occasions(hand: &AtHand) -> Vec<(&'static Occasion, &'static str, bool)> {
     let (theirs, yours) = (read(hand.theirs), read(hand.yours));
     let mine = OCCASIONS.iter().filter(|o| does(&yours, o));
     let other = OCCASIONS.iter().filter(|o| does(&theirs, o));
-    mine.filter_map(|o| Some((o, o.yours?, true)))
-        .chain(other.filter_map(|o| Some((o, o.theirs?, false))))
-        .collect()
+    let found = mine
+        .filter_map(|o| Some((o, o.yours?, true)))
+        .chain(other.filter_map(|o| Some((o, o.theirs?, false))));
+    let plain = Some(&PLAIN_ASK).filter(|o| does(&yours, o));
+    let plain = plain.and_then(|o| Some((o, o.yours?, true)));
+    (found.collect(), plain.into_iter().collect())
 }
 
 /// The heading of a situation names what the message does, names it in a second way, and
@@ -552,7 +593,20 @@ fn speaks(p: &Candidate, own: bool) -> bool {
 /// chapter, so that the few that are given say different things. A point you tied to this
 /// very person or occasion always fits.
 pub fn fitting(points: &[Candidate], hand: &AtHand) -> Vec<Fit> {
-    let occasions = occasions(hand);
+    let chosen = chosen(hand.choice);
+    if !chosen.is_empty() {
+        return fitting_what(points, hand, &chosen, true);
+    }
+    let (does, plain) = occasions(hand);
+    let fits = fitting_what(points, hand, &does, false);
+    if plain.is_empty() || fits.iter().any(|f| f.why.is_some()) {
+        return fits;
+    }
+    fitting_what(points, hand, &plain, false)
+}
+
+/// The points for what the words at hand do. `named` where a choice says it.
+fn fitting_what(points: &[Candidate], hand: &AtHand, occasions: &[Done], named: bool) -> Vec<Fit> {
     let words = [hand.theirs, hand.yours, hand.about].map(Plain::of);
     let asked: BTreeSet<&str> = words
         .iter()
@@ -643,8 +697,9 @@ pub fn fitting(points: &[Candidate], hand: &AtHand) -> Vec<Fit> {
         })
         .collect();
 
-    // Shared words are the reason only where no point is for what the message does.
-    let by_words = weighed.iter().all(|w| w.why.is_none());
+    // Shared words are the reason only where no point is for what the message does. They
+    // say nothing of a choice that does something else, such as to wait.
+    let by_words = !named && weighed.iter().all(|w| w.why.is_none());
     let mut fits: Vec<(f64, Fit)> = Vec::new();
     for (at, (p, w)) in points.iter().zip(&weighed).enumerate() {
         let sum: f64 = w.alike.iter().map(|(n, _)| n).sum();

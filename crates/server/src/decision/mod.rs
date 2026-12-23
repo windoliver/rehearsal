@@ -368,7 +368,7 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         // The guidance you accepted that applies, and where it disagrees (issue 337).
         let asked = citation::Asked::of(s.db(), sit, now)?;
         let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?
-            .fitting(&asked.hand(), guidance::MOST_TICKED);
+            .for_each(sit, &asked, guidance::MOST_TICKED);
         data["methods"] = json!(guidance.followed().collect::<Vec<_>>());
         if !guidance.conflicts.is_empty() {
             data["conflicts"] = json!(guidance.conflicts);

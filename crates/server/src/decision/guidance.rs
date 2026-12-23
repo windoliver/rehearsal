@@ -5,7 +5,8 @@
 //!
 //! - Only a point in use can apply. A draft and a note never do.
 //! - An answer gives a few points. Where many apply it gives those that fit the words at
-//!   hand ([`intake::methods::fit`]), each with why, and counts the others.
+//!   hand ([`intake::methods::fit`]), each with why, and counts the others. A decision
+//!   gives beside each choice the ones for what that choice does.
 //! - Two points disagree when they speak for opposite sides of one topic
 //!   ([`intake::methods::stance`]). What is known about a person is read by the same rule:
 //!   the rows of their card, and when in the day their messages came.
@@ -241,24 +242,80 @@ impl Guidance {
 
     /// What an answer gives: all of a few points, and of many the ones that fit the words
     /// at hand, up to `most`, with the conflicts those are part of.
-    pub fn fitting(self, hand: &AtHand, most: usize) -> Guidance {
-        self.given(hand, most, &[], &[])
+    pub fn fitting(&self, hand: &AtHand, most: usize) -> Guidance {
+        self.given(None, hand, most, &[], &[])
+    }
+
+    /// What a decision gives beside each of its choices. A point that fits two of them for
+    /// different reasons is given twice.
+    pub fn for_each(&self, sit: &situations::Situation, asked: &Asked, most: usize) -> Guidance {
+        if self.points.len() <= ROOM {
+            return self.clone();
+        }
+        let mut out = Guidance::default();
+        for c in &sit.choices {
+            let found = self.given(Some(&c.choice), &asked.hand_for(c), most, &[], &[]);
+            for p in found.points {
+                let same = |q: &&mut Point| (&q.quote.id, &q.why) == (&p.quote.id, &p.why);
+                match out.points.iter_mut().find(same) {
+                    Some(q) => q.choices.push(c.choice.clone()),
+                    None => out.points.push(Point {
+                        choices: vec![c.choice.clone()],
+                        ..p
+                    }),
+                }
+            }
+            for c in found.conflicts {
+                if !out
+                    .conflicts
+                    .iter()
+                    .any(|d| (&d.on, &d.person) == (&c.on, &c.person))
+                {
+                    out.conflicts.push(c);
+                }
+            }
+        }
+        let given: BTreeSet<&str> = out.points.iter().map(|p| p.quote.id.as_str()).collect();
+        out.more = self.points.len() - given.len();
+        out
+    }
+
+    /// The same for one choice.
+    pub fn for_choice(
+        &self,
+        sit: &situations::Situation,
+        choice: &ChoiceTemplateId,
+        asked: &Asked,
+        most: usize,
+    ) -> Guidance {
+        let hand = sit.choices.iter().find(|c| c.choice == *choice);
+        let hand = hand.map_or_else(|| asked.hand(), |c| asked.hand_for(c));
+        self.fitting(&hand, most)
     }
 
     /// The same for a draft of yours. Of the points that fit, those it goes against come
     /// first, and guides that disagree on what it does are named.
-    fn checking(self, hand: &AtHand) -> Guidance {
+    fn checking(&self, hand: &AtHand) -> Guidance {
         let does: Vec<Stance> = does(hand.yours).into_iter().map(|(does, _)| does).collect();
         let topics: Vec<&str> = does.iter().map(|does| does.on.as_str()).collect();
-        self.given(hand, MOST + 1, &does, &topics)
+        self.given(None, hand, MOST + 1, &does, &topics)
     }
 
-    fn given(mut self, hand: &AtHand, most: usize, does: &[Stance], topics: &[&str]) -> Guidance {
+    /// The points that fit, of those for one choice where it is named.
+    fn given(
+        &self,
+        choice: Option<&ChoiceTemplateId>,
+        hand: &AtHand,
+        most: usize,
+        does: &[Stance],
+        topics: &[&str],
+    ) -> Guidance {
         if self.points.len() <= ROOM {
-            return self;
+            return self.clone();
         }
-        let candidates: Vec<Candidate> = self
-            .points
+        let applies = |p: &&Point| choice.is_none_or(|c| p.choices.contains(c));
+        let all: Vec<&Point> = self.points.iter().filter(applies).collect();
+        let candidates: Vec<Candidate> = all
             .iter()
             .map(|p| Candidate {
                 guide: &p.quote.name,
@@ -281,8 +338,8 @@ impl Guidance {
         let mut first: Vec<usize> = Vec::new();
         for does in does {
             let fit = fits.iter().map(|f| f.at);
-            let mut fit = fit.chain((0..self.points.len()).filter(|at| loose(&self.points[*at])));
-            first.extend(fit.find(|at| against(does, &self.points[*at])));
+            let mut fit = fit.chain((0..all.len()).filter(|at| loose(all[*at])));
+            first.extend(fit.find(|at| against(does, all[*at])));
         }
         first.truncate(AGAINST);
         for at in &first {
@@ -292,27 +349,26 @@ impl Guidance {
         }
         fits.sort_by_key(|f| first.iter().position(|at| *at == f.at).unwrap_or(AGAINST));
         fits.truncate(most);
-        let all = self.points.len();
-        self.points = fits
+        let points: Vec<Point> = fits
             .into_iter()
             .map(|f| Point {
                 why: f.why,
-                ..self.points[f.at].clone()
+                ..all[f.at].clone()
             })
             .collect();
-        self.more = all - self.points.len();
         // What is known about the person disagrees with itself whatever you write.
-        let points = &self.points;
         let here = |c: &Conflict| {
             let mut guides = c.guides().peekable();
             guides.peek().is_none()
                 || topics.contains(&c.on.as_str())
                 || guides.any(|id| points.iter().any(|p| p.quote.id == id))
         };
-        self.conflicts.retain(here);
-        let conflicts = std::mem::take(&mut self.conflicts).into_iter();
-        self.conflicts = conflicts.map(|c| c.in_short(points)).collect();
-        self
+        let conflicts = self.conflicts.iter().filter(|c| here(c)).cloned();
+        Guidance {
+            conflicts: conflicts.map(|c| c.in_short(&points)).collect(),
+            more: self.points.len() - points.len(),
+            points,
+        }
     }
 
     /// The guidance as an answer carries it, with these of its points. None when nothing
@@ -321,9 +377,11 @@ impl Guidance {
         if points.is_empty() && self.conflicts.is_empty() {
             return None;
         }
+        // A draft written for you can follow fewer points than it was given.
+        let left = self.points.len() - points.len();
         let mut out = json!({"points": points, "conflicts": self.conflicts, "note": SHARES});
         if self.more > 0 {
-            out["more"] = json!(self.more);
+            out["more"] = json!(self.more + left);
         }
         Some(out)
     }
@@ -345,7 +403,7 @@ impl Guidance {
                 ..AtHand::default()
             };
             let topics: Vec<&str> = topic.iter().map(String::as_str).collect();
-            return self.given(&hand, MOST, &[], &topics);
+            return self.given(None, &hand, MOST, &[], &topics);
         }
         self.points.retain(|p| {
             bears(&p.quote.text)
@@ -1012,13 +1070,16 @@ impl Practised {
         };
         let found = look(s, w, about)?;
         let Some(draft) = &self.draft else {
-            return Ok(shown(&found.fitting(&self.asked.hand(), MOST)));
+            return Ok(shown(&match (&self.situation, &self.choice) {
+                (Some(sit), Some(choice)) => found.for_choice(sit, choice, &self.asked, MOST),
+                _ => found.fitting(&self.asked.hand(), MOST),
+            }));
         };
         // What they said last is what you answer next: the simulated reply, or the ask.
         let found = found.checking(&AtHand {
             theirs: self.reply.as_ref().unwrap_or(&self.asked.theirs),
             yours: draft,
-            about: "",
+            ..AtHand::default()
         });
         Ok(found.with(on_draft(&found, draft)))
     }
@@ -1189,7 +1250,7 @@ fn at_the_door(s: &Shared, wanted: &Wanted) -> Result<Value> {
     let hand = AtHand {
         theirs: &message,
         yours: &draft,
-        about: "",
+        ..AtHand::default()
     };
     let (found, withheld) = found.fitting(&hand, ROOM).at_the_door(&kept);
     Ok(

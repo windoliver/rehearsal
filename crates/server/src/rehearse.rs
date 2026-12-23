@@ -594,11 +594,12 @@ async fn draft<V: Wire + 'static>(State(shared): State<Shared>, request: Request
         let situation = Advisor::new(db, &world, Vec::new())
             .and_then(|a| a.situation(&asked.situation))
             .map_err(|e| error(e.into()))?;
-        let about = guidance::About::Decision(&situation, Some(&asked.choice));
+        let choice = asked.choice.clone();
+        let about = guidance::About::Decision(&situation, Some(&choice));
         let found = guidance::look(shared, &world, about)
             .and_then(|found| {
                 let asked = Asked::of(db, &situation, now)?;
-                Ok(found.fitting(&asked.hand(), guidance::ROOM))
+                Ok(found.for_choice(&situation, &choice, &asked, guidance::ROOM))
             })
             .map_err(|e| internal(e.to_string()))?;
         let advice: Vec<Advice> = found
