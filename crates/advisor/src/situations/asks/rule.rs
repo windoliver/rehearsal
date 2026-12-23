@@ -8,6 +8,8 @@
 //! approval ("please go ahead"): it answers what you asked. Text quoted from an earlier
 //! message is not read ([`own_text`]). Chinese is read by the same rule: a question by its
 //! mark or a closing 吗, a request by 请, 麻烦 or 帮我. Any other language waits for a model.
+//! A chat message often leaves the mark out, so one that opens in the word order of a
+//! question is one too ([`unmarked`]).
 //!
 //! An ask that says "by Friday" or "before Wednesday" is due on the next such day after
 //! the message's own day (issue #264), and one that says "today" or "tomorrow" is due
@@ -111,6 +113,30 @@ const PLEASANTRIES: &[&str] = &[
     "你好吗",
     "还好吗",
     "最近怎么样",
+];
+
+/// What opens a chat message before the question in it: "also where is the survey".
+const LEADS: &[&str] = &[
+    "hi", "hey", "hello", "thanks", "also", "and", "so", "but", "ok", "okay", "btw", "sorry", "oh",
+];
+
+/// The verbs that stand before their subject in a question.
+const VERBS: &[&str] = &[
+    "is", "are", "was", "were", "do", "does", "did", "has", "have", "can", "could", "will",
+    "would", "should",
+];
+
+/// What starts a question in Chinese that ends in no mark: "can or can't", "where are you".
+const ASKS_CHINESE: &[&str] = &[
+    "能不能",
+    "可不可以",
+    "要不要",
+    "方不方便",
+    "有没有空",
+    "你在哪",
+    "你什么时候",
+    "你怎么看",
+    "你觉得呢",
 ];
 
 /// What a greeting starts with.
@@ -218,6 +244,52 @@ fn sure(sentence: &str) -> Option<f64> {
     }
 }
 
+/// Whether a sentence that ends in no mark has the word order of a question: "where is the
+/// survey", "Hey Maya, do we have a boat". An order ("do the count first") and a condition
+/// ("should you need it") have another subject.
+fn unmarked(sentence: &str) -> bool {
+    let s = sentence.to_lowercase();
+    let marks = ['.', '!', ':', ';', ',', '。', '！', '：', '，'];
+    if s.ends_with(marks) || PLEASANTRIES.iter().any(|p| s.contains(p)) {
+        return false;
+    }
+    let inverted = |part: &str| {
+        let mut said = words(part).skip_while(|w| LEADS.contains(w));
+        let (Some(first), Some(second)) = (said.next(), said.next()) else {
+            return false;
+        };
+        match first.strip_suffix("'s").unwrap_or(first) {
+            "where" | "when" | "who" | "why" | "how" | "what" => {
+                first.ends_with("'s") || second == "about" || VERBS.contains(&second)
+            }
+            "do" | "have" => ["you", "we", "i", "they"].contains(&second),
+            "should" => ["we", "i", "they"].contains(&second),
+            verb => {
+                let subjects = [
+                    "you", "we", "i", "they", "he", "she", "it", "this", "that", "there", "the",
+                    "your", "our", "any", "anyone",
+                ];
+                VERBS.contains(&verb) && subjects.contains(&second)
+            }
+        }
+    };
+    // Also after a name or a thank you.
+    let after = s
+        .split_once(',')
+        .filter(|(lead, _)| words(lead).count() < 4);
+    ASKS_CHINESE.iter().any(|a| s.starts_with(a))
+        || inverted(&s)
+        || after.is_some_and(|(_, rest)| inverted(rest))
+}
+
+/// Whether a sentence is only the greeting before what a message says: "Hi Maya,".
+fn only_greets(sentence: &str) -> bool {
+    let lower = sentence.to_lowercase();
+    let mut said = words(&lower);
+    let greets = |w: &str| GREETINGS.contains(&w) || LEADS.contains(&w);
+    said.next().is_some_and(greets) && said.count() < 3
+}
+
 /// The "what" of an ask that the rule finds: the start of its sentence.
 pub fn in_short(sentence: &str) -> String {
     sentence.chars().take(WHAT_CHARS).collect()
@@ -225,8 +297,13 @@ pub fn in_short(sentence: &str) -> String {
 
 /// The asks the rule finds in a message's own text, in order.
 pub fn by_rule(text: &str) -> impl Iterator<Item = Ask> {
-    sentences(&own_text(text)).into_iter().filter_map(|s| {
-        let confidence = sure(&s)?;
+    let said = sentences(&own_text(text));
+    // Only what a message opens with. Further on, a line can start in the middle of a
+    // sentence that a mail program broke.
+    let opening = said.iter().position(|s| !only_greets(s));
+    said.into_iter().enumerate().filter_map(move |(n, s)| {
+        let open = || (Some(n) == opening && unmarked(&s)).then_some(QUESTION);
+        let confidence = sure(&s).or_else(open)?;
         Some(Ask {
             what: in_short(&s),
             sentence: s,
@@ -462,6 +539,44 @@ mod tests {
         assert_eq!(sure("Is it ready?"), Some(QUESTION));
         assert_eq!(sure("Please note the change."), None);
         assert_eq!(sure("How are you?"), None);
+    }
+
+    /// "Thanks, where is the logbook" waited for an answer, and nothing said so.
+    #[test]
+    fn a_message_that_opens_in_the_order_of_a_question_needs_no_mark() {
+        let asks = |text: &str| Vec::from_iter(by_rule(text).map(|a| a.sentence));
+        for asked in [
+            "Thanks, where is the logbook we count the visits in",
+            "Hey Maya, do we have a map I can show to Dan",
+            "are you able to carry the lamp/",
+            "also where's the second gauge",
+            "how about Friday",
+            "Should we move the count",
+            "你在哪呢",
+            "能不能把图纸也发一份",
+        ] {
+            assert_eq!(asks(asked), [asked], "{asked}");
+        }
+        assert_eq!(
+            asks("Hi Maya,\nis the survey ready"),
+            ["is the survey ready"]
+        );
+        for said in [
+            "Do the count first",
+            "Have the survey ready on Monday",
+            "Should you need the map",
+            "What I need is the map",
+            "How to read the gauge",
+            "Hi, this is the survey team",
+            "I know where the map is",
+            "how are you",
+            "What is new:",
+            "看你什么时候去码头",
+            // A mail program broke the line.
+            "The gauge we looked at with the others last week\nis the one that failed",
+        ] {
+            assert_eq!(asks(said), [""; 0], "{said}");
+        }
     }
 
     /// "Please go ahead." was listed under You owe, four times over.
