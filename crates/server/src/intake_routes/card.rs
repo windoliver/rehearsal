@@ -230,6 +230,10 @@ pub(super) fn view(
         if let Some(found) = guidance::shown(&found) {
             overview["guidance"] = found;
         }
+        let them = std::collections::BTreeSet::from([&p.entity.id]);
+        if let Some(away) = facts::absent(s, &world, &them)?.into_values().next() {
+            overview["away"] = json!(away);
+        }
     }
     let statements = statements(&card, &stated_on(s, p)?, i, p);
     let attached = model.attached(s, i, p.entity.id.as_str(), &statements, None)?;

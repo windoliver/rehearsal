@@ -1,6 +1,7 @@
 import { ForYou, type Personal } from "./ForYou";
 import { StatusNote } from "./StatusNote";
 import { Citation, type Source } from "./Citation";
+import type { Away } from "./Facts";
 import { Thinking } from "./Thinking";
 import { RecoveryPhrase } from "./Phrase";
 import { Capture, emptyBox } from "../../capture/Capture";
@@ -114,6 +115,8 @@ type Raised = Pick<Situation, "quote" | "citation">;
 export type TodayData = Base & {
   personal?: Personal;
   cards: Situation[];
+  /** Whom a decision is about and who is away, now or soon. */
+  away?: Record<string, Away>;
   /** Your message each check-in waits on, by the check-in. */
   raised?: Record<string, Raised>;
   titles: Record<string, string>;

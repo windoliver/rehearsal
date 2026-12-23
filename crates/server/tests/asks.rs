@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use advisor::delivery::{Note, Notify};
 use ingest::Unwired;
-use kernel::nouns::Time;
+use kernel::nouns::{EntityId, Time};
 use kernel::schema::fixtures::load_fixtures;
 use kernel::schema::load_pack;
 use schedule::{Clock, JobContext, ManualClock};
@@ -803,6 +803,99 @@ fn a_reply_opens_with_what_your_records_hold_about_it() {
     let later = read(&file, "/view/rehearse/maya");
     let facts = later["facts"].as_array().unwrap();
     assert!(facts.iter().all(|f| f["fact"] != "meets"), "{later}");
+}
+
+/// Nobody answers while they are away. What they write of it stands first where you answer
+/// them, and on their page and a comparison beside the estimate, which knows nothing of it.
+#[test]
+fn the_days_they_write_that_they_are_away_come_up_by_themselves() {
+    let root = people("days-away");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let page = reading(&file);
+    let maya = "maya@example.invalid";
+    let mail = |id: &str, at: &str, from: &str, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": at, "thread_id": id,
+               "sender_id": from, "is_from_self": from == YOU,
+               "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    let away = || {
+        let opened = read(&file, "/view/rehearse/maya");
+        let first = opened["facts"][0].clone();
+        assert!(first.is_null() || first["fact"] == "away", "{opened}");
+        first
+    };
+    page(
+        "2026-12-02T12:00:00Z",
+        json!([
+            mail(
+                "omar",
+                "2026-12-01T09:00:00Z",
+                "tomas",
+                "I am OOO Dec 4 - 5."
+            ),
+            mail(
+                "other",
+                "2026-12-01T10:00:00Z",
+                maya,
+                "Tomas is out of office Dec 4 - 5."
+            ),
+            mail(
+                "far",
+                "2026-12-01T11:00:00Z",
+                maya,
+                "I'm on leave Dec 21 to Dec 31."
+            ),
+        ]),
+    );
+    assert_eq!(away(), Value::Null);
+    page(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail("first", "2026-12-02T13:00:00Z", maya, "OOO Dec 7 - 11."),
+            mail(
+                "report",
+                "2026-12-03T09:00:00Z",
+                maya,
+                "The map is done. OOO Dec 8 - Dec 9, then back in the hut."
+            ),
+        ]),
+    );
+    // The newer words of the same days count.
+    let found = away();
+    assert_eq!(
+        (&found["from"], &found["until"]),
+        (&json!("2026-12-08"), &json!("2026-12-09"))
+    );
+    assert_eq!(found["text"], "OOO Dec 8 - Dec 9");
+    assert_eq!(found["source"]["at"], "2026-12-03T09:00:00Z");
+    let card = read(&file, "/view/entity/maya");
+    assert_eq!(card["overview"]["away"], found, "{card}");
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let decision = advisor::situations::Advisor::new(&db, &world, Vec::new())
+        .unwrap()
+        .describe(
+            "Ask Maya for the launch dates?",
+            Some(&EntityId::new("maya")),
+            clock.now(),
+        )
+        .unwrap();
+    let shown = read(&file, &format!("/view/compare/{}", decision.id));
+    assert_eq!(shown["away"][0]["text"], found["text"], "{shown}");
+    assert!(shown["away"][0]["name"].is_string(), "{shown}");
+    // Today says it of whom a decision is about. Your agent does not get it there.
+    assert_eq!(read(&file, "/view/today")["away"], json!({"maya": found}));
+    assert!(
+        read(&file, "/view/today?door=terminal")
+            .get("away")
+            .is_none()
+    );
+
+    // Once it is over it is no news.
+    clock.set(t("2026-12-10T12:00:00Z"));
+    assert_eq!(away(), Value::Null);
 }
 
 /// Many points of a guide apply to a person. The reply and the person's card give the few

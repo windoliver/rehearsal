@@ -211,6 +211,7 @@ test("a reply opens with the method that fits it and with what your records hold
         ...Array.from({ length: 60 }, (_, n) => mail("shelf-" + n, 200 + n, MAYA, `Shelf ${n} is dusted.`)),
         mail("late", 72, "tomas@example.org", "The gauge survey starts a week late."),
         mail("map", 20, MAYA, "Could you send me the river map?"),
+        mail("away", 10, MAYA, `I'm on leave ${at(-24).slice(0, 10)} to ${at(-96).slice(0, 10)}.`),
         mail("asked", 2, MAYA, asked),
         { type: "event", native_id: "walk", source_ts: at(48), organiser: ME, title: "Harbour walk",
           start: at(-26), end: at(-27), attendees: [MAYA, ME] },
@@ -270,6 +271,7 @@ test("a reply opens with the method that fits it and with what your records hold
     const facts = page.locator('[data-panel="rehearse.facts"]');
     await expect(facts.getByRole("heading")).toHaveText(/^Worth knowing\s*From your records$/);
     await expect(facts.getByRole("listitem")).toHaveText([
+      /^Maya is away \d+ \w+.* to \d+ \w+.*\. Reply estimates do not allow for that\. I'm on leave .*demo-mail · /,
       /^The gauge survey starts a week late\.Tomas@?.*demo-mail · \d+ \w+ · also about gauge, survey$/i,
       /^You owe Maya: Could you send me the river map\?No date · Rehearse a reply$/,
       /^You meet Maya on \w+ \d+ \w+ \d\d:\d\d\.Calendar · Harbour walk$/,
@@ -285,11 +287,11 @@ test("a reply opens with the method that fits it and with what your records hold
     const checked = page.getByRole("region", { name: "Check your draft against your guides" });
     await expect(checked).toContainText("Say no in the first line, with the reason.", { timeout: 30_000 });
     await expect(checked.getByText("You say no", { exact: true })).toHaveCount(1);
-    await expect(facts.getByRole("listitem")).toHaveCount(3);
+    await expect(facts.getByRole("listitem")).toHaveCount(4);
     await shoot(page, "reply-checked");
 
     // 5. A fact leads to its record.
-    await facts.getByRole("link", { name: /demo-mail/ }).click();
+    await facts.getByRole("listitem").filter({ hasText: "starts a week late" }).getByRole("link").click();
     await expect(page).toHaveURL((url) => url.pathname === "/sources" && url.searchParams.has("record"));
     await expect(page.locator("main")).toContainText("The gauge survey starts a week late.");
     expect(errors).toEqual([]);

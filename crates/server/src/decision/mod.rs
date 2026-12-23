@@ -296,6 +296,9 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len()},
                 "address":format!("http://127.0.0.1:{}/today",s.info().port),"board":board}));
         }
+        let shown = |sit: &&situations::Situation| cards.iter().any(|c| c["id"] == sit.id.as_str());
+        let subjects = all.iter().filter(shown).map(|sit| &sit.subject);
+        let away = facts::absent(s, &w, &subjects.filter(|id| is_person(&w, id)).collect())?;
         let mut raised = std::collections::BTreeMap::new();
         for c in &board.check_ins {
             if let Some(id) = &c.raised_by {
@@ -320,7 +323,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 [now.0], |row| row.get::<_, bool>(0),
             )
         })?;
-        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
+        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"away":away,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,
@@ -375,6 +378,18 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         }
         if guidance.more > 0 {
             data["moreMethods"] = json!(guidance.more);
+        }
+        // Whom a choice asks may be away. No estimate allows for that.
+        let asked = sit.choices.iter().map(|c| c.subject(&sit.subject));
+        let asked = asked.filter(|id| is_person(&w, id)).collect();
+        let mut away = Vec::new();
+        for (person, found) in facts::absent(s, &w, &asked)? {
+            let mut found = json!(found);
+            found["name"] = json!(situations::display_name(s.db(), &w, &person)?);
+            away.push(found);
+        }
+        if !away.is_empty() {
+            data["away"] = json!(away);
         }
         if let Some(job) = &sit.job {
             let runner = Runner::new(s.db(), &w)?;

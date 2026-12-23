@@ -23,7 +23,7 @@ const WEEKDAYS: [(Weekday, &[&str]); 7] = [
     (Weekday::Sunday, &["sunday", "sun"]),
 ];
 
-const MONTHS: [&[&str]; 12] = [
+pub(super) const MONTHS: [&[&str]; 12] = [
     &["january", "jan"],
     &["february", "feb"],
     &["march", "mar"],
@@ -65,7 +65,7 @@ pub fn named_day(words: &str, zone: &TimeZone, now: Time) -> Option<Time> {
 }
 
 /// The day these words start with, read on `today`.
-fn day_at(words: &[String], today: Date) -> Option<Date> {
+pub(super) fn day_at(words: &[String], today: Date) -> Option<Date> {
     let first = words.first()?.as_str();
     match first {
         "today" | "tonight" => return Some(today),
@@ -97,7 +97,7 @@ fn day_at(words: &[String], today: Date) -> Option<Date> {
 }
 
 /// "4", or "4th".
-fn day_of_month(word: &str) -> Option<i8> {
+pub(super) fn day_of_month(word: &str) -> Option<i8> {
     let digits = word
         .strip_suffix("st")
         .or_else(|| word.strip_suffix("nd"))
@@ -108,7 +108,7 @@ fn day_of_month(word: &str) -> Option<i8> {
 }
 
 /// January is 1.
-fn month(word: &str) -> Option<i8> {
+pub(super) fn month(word: &str) -> Option<i8> {
     MONTHS
         .iter()
         .position(|names| names.contains(&word))

@@ -631,6 +631,9 @@
         },
         "guidance": {
           "description": "The guidance you accepted that applies to this person, and what disagrees (issue 337)."
+        },
+        "away": {
+          "description": "The days this person writes that they are away, now or soon."
         }
       },
       "required": [

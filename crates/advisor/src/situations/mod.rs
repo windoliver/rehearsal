@@ -38,6 +38,7 @@
 //! never does it for you.
 
 pub mod asks;
+pub mod away;
 mod candidates;
 pub mod choices;
 mod confirmed;

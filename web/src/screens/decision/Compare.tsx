@@ -41,6 +41,7 @@ import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
+import { AwayNote, type Away } from "./Facts";
 import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
 
@@ -113,6 +114,8 @@ export type Comparison = Base & {
   methods: Point[];
   /** How many other points you accepted apply. */
   moreMethods?: number;
+  /** Whom a choice asks, and the days they write that they are away. */
+  away?: (Away & { name: string })[];
   /** Where two points, or a point and what is known about a person, disagree (issue 337). */
   conflicts?: Conflict[];
   progress?: {
@@ -691,6 +694,11 @@ export function LiveCompare({ id }: { id: string }) {
               flush
             >
               {unanswered && <p className="caveat">{unanswered}</p>}
+              {v.away?.map((a) => (
+                <div className="caveat" key={a.name}>
+                  <AwayNote away={a} name={a.name} />
+                </div>
+              ))}
               {p?.budget && <p className="caveat">Needs budget · {p.budget}</p>}
               {v.guess && <GuessFirst v={v} busy={busy} answer={(a) => void post("/situations/" + key(id) + "/guess", { answer: a })} />}
               {shown && <Outcomes v={v} />}

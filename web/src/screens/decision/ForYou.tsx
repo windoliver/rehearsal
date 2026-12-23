@@ -1,5 +1,7 @@
 import { Link } from "../../app/Link";
 import { Pixel } from "../../parts/Pixel";
+import { day } from "../../time";
+import { isAway } from "./Facts";
 import { date, due, key, sentence } from "./shared";
 import type { TodayData } from "./Today";
 import "../../styles/insights.css";
@@ -58,10 +60,14 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
     const who = v.starters.subjects[next.subject];
     const name = who?.name ?? "this decision";
     const changed = v.updates?.find((n) => n.entity === next.subject);
+    const away = v.away?.[next.subject];
     return {
       label,
-      step:
-        changed?.reason === "Model updated"
+      step: away
+        ? new Date(away.from + "T00:00") > new Date()
+          ? "Leave time for a reply before " + day(away.from) + "."
+          : "Plan for no reply until they are back."
+        : changed?.reason === "Model updated"
           ? "Check the changed assumption for " + name + " before acting."
           : changed
             ? "Recheck the latest evidence for " + name + " before acting."
@@ -71,7 +77,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
                 : "Check your latest exchange with " + name + " before following up."
               : "Check the key assumption for " + name + ".",
       // The card above asks it already when it is the only one.
-      why: changed ? changed.reason + " · " + date(changed.at) : visible.length > 1 ? next.text : "",
+      why: away ? isAway(away, name) : changed ? changed.reason + " · " + date(changed.at) : visible.length > 1 ? next.text : "",
       link: "Open card",
       href: who?.name
         ? "/world/" + key(who.kind.split("/").pop()!) + "/" + key(next.subject)

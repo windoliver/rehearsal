@@ -1,7 +1,7 @@
 //! What your own records hold that helps with a reply, brought up without being asked:
-//! what was said about the same thing, what else is open between you, and when you meet
-//! next. A few of each, each with where it comes from, and nothing when nothing fits. A
-//! plain rule finds it: no model is asked and nothing is stored.
+//! the days they are away, what was said about the same thing, what else is open between
+//! you, and when you meet next. A few of each, each with where it comes from, and nothing
+//! when nothing fits. A plain rule finds it: no model is asked and nothing is stored.
 //!
 //! It is for your own screen. Your agent and the terminal have doors of their own to your
 //! records, which keep the rule for what stays on this machine (#263).
@@ -9,8 +9,9 @@
 use super::citation::{self, Asked, standing};
 use super::guidance::Practised;
 use super::*;
-use advisor::delivery::meetings;
+use advisor::delivery::{clock, meetings};
 use advisor::situations::asks::rule::sentences;
+use advisor::situations::away::{self, away};
 use commitments::{Commitments, Item, view::Way};
 use intake::methods::fit::{PART, rarity, telling, written};
 use kernel::nouns::{Event, Span, Value as Field};
@@ -21,7 +22,15 @@ use std::collections::{BTreeMap, BTreeSet};
 /// One thing worth knowing before you answer.
 #[derive(Serialize)]
 #[serde(tag = "fact", rename_all = "snake_case")]
-pub(super) enum Fact {
+pub(crate) enum Fact {
+    /// The days that they write they are away, now or soon. No estimate of when they reply
+    /// allows for them.
+    Away {
+        from: String,
+        until: String,
+        text: String,
+        source: Value,
+    },
     /// A message about the same thing, with the words both share.
     Said {
         shares: Vec<String>,
@@ -60,23 +69,104 @@ const SAME: f64 = 1.0;
 const WORDS: usize = 4;
 /// How many messages are read to find those.
 const READ: usize = 200;
+/// How far back a message that tells of days away is read.
+const TOLD: Span = Span(180 * 86_400);
 
 /// What is worth knowing for a rehearsal: for the ask, and then for what you last wrote.
 pub(super) fn worth_knowing(s: &Shared, w: &World, of: &Practised) -> Result<Vec<Fact>> {
     let handles = Handles::of_world(w);
     let ask = format!("{}\n{}", of.asked.theirs, of.asked.yours);
-    let mut facts = said(s, w, &handles, of, &ask)?;
+    let mut same = said(s, w, &handles, of, &ask)?;
     if let Some(draft) = &of.draft {
         for found in said(s, w, &handles, of, draft)? {
-            if !facts.iter().any(|f| f.record() == found.record()) {
-                facts.push(found);
+            if !same.iter().any(|f| f.record() == found.record()) {
+                same.push(found);
             }
         }
-        facts.truncate(SAID + 1);
+        same.truncate(SAID + 1);
     }
+    let mut facts = Vec::from_iter(absent(s, w, &BTreeSet::from([&of.person]))?.into_values());
+    facts.extend(same);
     facts.extend(open(s, &handles, of)?);
     facts.extend(meets(s, w, &of.person)?);
     Ok(facts)
+}
+
+/// Which of `people` are away, now or within the week, each in the words of the newest
+/// message of theirs that says so.
+pub(crate) fn absent(
+    s: &Shared,
+    w: &World,
+    people: &BTreeSet<&EntityId>,
+) -> Result<BTreeMap<EntityId, Fact>> {
+    let (db, now) = (s.db(), s.now());
+    let mut names = BTreeMap::new();
+    for person in people {
+        names.insert(*person, situations::display_name(db, w, person)?);
+    }
+    if names.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let english: Vec<String> = away::AWAY.iter().map(|w| format!("\"{w}\"")).collect();
+    // The index does not split Chinese into words.
+    let chinese: Vec<String> = away::CHINESE_AWAY
+        .iter()
+        .map(|w| format!("instr(text, '{w}')>0"))
+        .collect();
+    let rows: Vec<i64> = db.read_sql(|c| {
+        c.prepare(&format!(
+            "SELECT rowid FROM search WHERE search MATCH ?1
+             UNION SELECT rowid FROM search WHERE {} ORDER BY 1 DESC LIMIT 2000",
+            chinese.join(" OR ")
+        ))?
+        .query_map([english.join(" OR ")], |r| r.get(0))?
+        .collect()
+    })?;
+    let which = format!(
+        "o.type='message' AND o.at>={} AND o.at<=?1 AND o.seq IN (SELECT value FROM json_each(?2))",
+        now.0 - TOLD.0
+    );
+    let mut events = standing(db, &which, json!(rows).to_string(), now)?;
+    events.sort_by_key(|e| std::cmp::Reverse(e.at));
+    let handles = Handles::of_world(w);
+    let zone = crate::delivery::config(&s.settings()).zone;
+    let mut found: BTreeMap<EntityId, Vec<(away::Away, Event)>> = BTreeMap::new();
+    for e in events {
+        let text = |name: &str| e.fields.get(name).and_then(Field::as_text);
+        let sender = text("sender_id").and_then(|handle| handles.owner(handle));
+        let Some((person, name)) = sender.and_then(|id| names.get_key_value(id)) else {
+            continue;
+        };
+        let told = found.entry((*person).clone()).or_default();
+        let words = sources::files::words_of(&e).unwrap_or_default();
+        let words = format!("{}\n{words}", text("subject").unwrap_or_default());
+        // Of days told twice, the newer words count, also once those days are over.
+        let newer = told.len();
+        for when in [now, e.at] {
+            if let Some(days) = away(&words, name, e.at, when, &zone)
+                && !told[..newer]
+                    .iter()
+                    .any(|(t, _)| t.from <= days.until && days.from <= t.until)
+            {
+                told.push((days, e.clone()));
+            }
+        }
+    }
+    let (today, soon) = (clock::date(&zone, now), clock::date(&zone, now.plus(AHEAD)));
+    let next = |(person, told): (EntityId, Vec<(away::Away, Event)>)| {
+        let near = told
+            .into_iter()
+            .filter(|(days, _)| days.until >= today && days.from <= soon);
+        let (days, e) = near.min_by_key(|(days, _)| days.from)?;
+        let fact = Fact::Away {
+            from: days.from.to_string(),
+            until: days.until.to_string(),
+            text: crate::map::excerpt(&days.said, citation::QUOTED),
+            source: citation::observed(&e),
+        };
+        Some((person, fact))
+    };
+    Ok(found.into_iter().filter_map(next).collect())
 }
 
 /// Messages with a sentence that shares enough of the words that tell what `ask` is about,

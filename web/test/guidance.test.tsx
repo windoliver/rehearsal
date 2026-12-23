@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
-import { Facts, type Fact } from "../src/screens/decision/Facts";
+import { Facts, factWords, type Fact } from "../src/screens/decision/Facts";
+import { ForYou } from "../src/screens/decision/ForYou";
+import type { TodayData } from "../src/screens/decision/Today";
 import { Closest, Points, inShort, type Point } from "../src/screens/decision/Guidance";
 import { counted } from "../src/screens/decision/Library";
 import { day } from "../src/time";
@@ -77,4 +79,37 @@ test("each fact says what it is and where it comes from, and leads there", () =>
   expect(html).toContain('href="/sources?record=rec%2F1"');
   expect(html).toContain('href="/chat/maya?ask=ai-1"');
   expect(html).not.toContain("ask=ai-2");
+});
+
+test("days away are said with their words and what no estimate knows, on the same day in every zone", () => {
+  const source = { record: "rec/2", at: "2026-12-03T09:00:00Z", source: "outlook" };
+  const away: Fact = { fact: "away", from: "2026-12-14", until: "2027-01-10", text: "OOO Dec 14 - Jan 10", source };
+  const [said] = drawn(<Facts facts={[away]} person="maya" name="Maya" />).split("<li>").slice(1).map(words);
+  expect(said).toMatch(/^Maya is away 14 Dec to 10 Jan.* Reply estimates do not allow for that\. OOO Dec 14 - Jan 10 outlook · /);
+  expect(factWords({ ...away, until: away.from }, "Maya")).toMatch(/^Maya is away 14 Dec( 2026)?\.$/);
+});
+
+test("For you brings up that they are away, before or during it", () => {
+  const card = { id: "s", subject: "maya", text: "Ask Maya?", canRehearse: true, trigger: "x", deadline: "2026-12-24T09:00:00Z", choices: [] };
+  const on = (days: number) => new Date(Date.now() + days * 86_400_000).toLocaleDateString("sv");
+  const advice = (from?: string, until = from) => {
+    const v = {
+      personal: { sent: [0, 0, 0, 1], choices: 0, moves: 0, asked: 0, waited: 0, other: 0, priority: "auto", latest: null },
+      people: [], cards: [card], items: { you_owe: [], owed_to_you: [], maybe: [] },
+      starters: { subjects: { maya: { kind: "people/person", name: "Maya" } } },
+      ...(from && { away: { maya: { from, until, text: "OOTO", source: {} } } }),
+    } as unknown as TodayData;
+    return words(drawn(<ForYou v={v} visible={v.cards} busy={false} save={() => {}} />));
+  };
+  expect(advice(on(3), on(5))).toContain(`Leave time for a reply before ${day(on(3))}. Maya is away ${day(on(3))} to ${day(on(5))}.`);
+  expect(advice(on(-1), on(5))).toContain("Plan for no reply until they are back. Maya is away ");
+  expect(advice()).toContain("Check your latest exchange with Maya before following up.");
+});
+
+test("a fact goes to Claude as one line of plain text", () => {
+  const at = "2026-11-20T09:00:00Z";
+  expect(factWords({ fact: "said", shares: ["relay"], text: "The relay is dry.", source: { at, from: "me", source: "slack" } }, "Maya"))
+    .toBe("You · slack · " + day(at) + ": “The relay is dry.”");
+  expect(factWords({ fact: "open", way: "owed_to_you", what: "I will send the plan.", item: "ai-2" }, "Maya")).toBe("Maya owes me: I will send the plan.");
+  expect(factWords({ fact: "open", way: "you_owe", what: "Could you send the map?", item: "ai-1" }, "Maya")).toBe("I owe Maya: Could you send the map?");
 });

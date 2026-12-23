@@ -1,4 +1,5 @@
 import type { Guidance } from "../screens/decision/Guidance";
+import type { Away } from "../screens/decision/Facts";
 import type { At, Figure, Grounding, Item, Line, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
 import type { GraphEntity, Linked } from "./map";
 import type { Identifier } from "./world";
@@ -165,6 +166,8 @@ export interface Overview extends GraphEntity {
   recorded?: { id: string; text: string; at: string; choice: string };
   /** The guidance you accepted that applies to this person, and what disagrees (issue 337). */
   guidance?: Guidance;
+  /** The days this person writes that they are away, now or soon. */
+  away?: Away;
 }
 
 export interface EntityView extends ScreenBase {
