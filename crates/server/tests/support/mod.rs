@@ -124,8 +124,14 @@ pub fn status(file: &ServerFile) -> serde_json::Value {
 }
 
 /// Wait until `ok` holds, or fail after five seconds.
-pub fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+pub fn eventually(what: &str, ok: impl FnMut() -> bool) {
+    within(Duration::from_secs(5), what, ok);
+}
+
+/// Wait until `ok` holds, or fail after `limit`: for work that takes long beside other
+/// tests, where how long is not what the test is about.
+pub fn within(limit: Duration, what: &str, mut ok: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
     while !ok() {
         assert!(Instant::now() < deadline, "timed out waiting: {what}");
         std::thread::sleep(Duration::from_millis(10));

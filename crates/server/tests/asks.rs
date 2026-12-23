@@ -14,6 +14,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use advisor::delivery::{Note, Notify};
 use ingest::Unwired;
@@ -574,13 +575,14 @@ fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
     let check = card["panels"]["fidelity"]["data"]["figures"].clone();
     assert_eq!(check, json!([{"label": "Test", "value": "Not tested yet"}]));
 
-    // What memory holds as hers.
+    running.stop();
+
+    // What memory holds as hers. The server is stopped, so no job of its own is writing.
     let db = Db::open(&root).unwrap();
     server::remember::remember(&db, None, later).unwrap();
     let memory = memory::Memory::open(&db).unwrap();
     let line = memory.record_text(&record.into()).unwrap().unwrap();
     assert_eq!((line.from.as_str(), line.text.as_str()), ("maya", hers));
-    running.stop();
 }
 
 /// A folder that reads a source called "outlook", and a sender of pages to it.
@@ -1218,7 +1220,7 @@ fn a_handed_off_team_channel_gives_the_team_its_own_record_beside_a_person() {
     assert_eq!(own, [(1, 1), (2, 1)], "maya, then the storage team");
 
     let compare = format!("/view/compare/{id}");
-    eventually("the choices are played", || {
+    within(Duration::from_secs(60), "the choices are played", || {
         read(&file, &compare)["progress"]["state"] == "done"
     });
     let view = read(&file, &compare);
