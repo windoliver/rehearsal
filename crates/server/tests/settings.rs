@@ -8,6 +8,8 @@ mod support;
 use std::fs;
 use std::io::Write;
 
+use ingest::Unwired;
+use serde_json::json;
 use server::folder;
 use server::settings::{self, ClockTime, Review, SetError, Settings, Usd, Weekday};
 use support::*;
@@ -216,13 +218,39 @@ fn the_server_reads_settings_at_start_and_again_when_the_file_changes() {
         "[advisor]\ndaily_limit = 7\n",
     )
     .unwrap();
-    let running = start(options(&root, &clock()));
+    let routes = vec![server::core_routes(), server::screens::routes::<Unwired>()];
+    let running = start(options(&root, &clock()).routes(routes));
     let file = running.info().clone();
     assert_eq!(
         status(&file)["settings"]["values"]["advisor"]["daily_limit"],
         7
     );
 
+    settings::set(&root, "advisor.daily_limit", "2").unwrap();
+    eventually("the server reads the change", || {
+        status(&file)["settings"]["values"]["advisor"]["daily_limit"] == 2
+    });
+
+    // The page changes one too, by the same rules.
+    let set = |key: &str, value: &str| {
+        send_json(
+            &file,
+            "POST",
+            "/settings",
+            &json!({"key": key, "value": value}),
+        )
+    };
+    let (code, refused) = set("advisor.daily_limit", "many");
+    assert_eq!(code, 400, "{refused}");
+    assert!(
+        refused["error"].to_string().contains("daily_limit"),
+        "{refused}"
+    );
+    assert_eq!(set("advisor.daily_limt", "5").0, 400);
+    assert_eq!(set("advisor.daily_limit", "4").0, 200);
+    eventually("the server reads what the page changed", || {
+        status(&file)["settings"]["values"]["advisor"]["daily_limit"] == 4
+    });
     settings::set(&root, "advisor.daily_limit", "2").unwrap();
     eventually("the server reads the change", || {
         status(&file)["settings"]["values"]["advisor"]["daily_limit"] == 2

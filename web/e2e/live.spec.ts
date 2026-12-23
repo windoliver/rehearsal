@@ -300,6 +300,23 @@ test("the ledger exports its rows as CSV, and its settings link to the server's 
   const settings = await page.request.get("/settings.toml");
   expect(settings.ok()).toBe(true);
   expect(await settings.text()).toContain("[working_hours]");
+
+  // One is changed here, and the page then shows the file's new line.
+  await page.getByText("Settings for Ledger").click();
+  const change = page.locator("[data-settings] form");
+  await change.getByLabel("Change").selectOption("working_hours.start");
+  await change.getByLabel("to", { exact: true }).fill("25:00");
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(change.getByRole("status")).toContainText("nothing was changed");
+  await change.getByLabel("to", { exact: true }).fill("08:15");
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(change.getByRole("status")).toHaveText("Saved.");
+  await expect(links.filter({ hasText: "working_hours.start" })).toContainText('"08:15"');
+  // The longest name of a setting fits a phone.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(change).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  expect(await (await page.request.get("/settings.toml")).text()).toContain('start = "08:15"');
 });
 
 test("served live, no screen shows the example data the screens were built with", async ({ page, live }) => {

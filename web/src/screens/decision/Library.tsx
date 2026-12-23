@@ -389,20 +389,26 @@ function StancePicker({ library: { topics, templates }, value, choose }: {
   );
 }
 
+/** The pack drafted from a point, and its name once it is installed. */
+type Drafted = { of: string; folder: string; installed?: string };
+
 function MethodPoint({
   s,
   library,
   busy,
   post,
+  pack,
+  setPack,
 }: {
   s: Library["statements"][number];
   library: Library;
   busy: boolean;
   post: Post;
+  pack?: Drafted;
+  setPack: (pack: Drafted) => void;
 }) {
   const [kind, change] = useState(s.kind);
   const [text, write] = useState(s.text);
-  const [pack, setPack] = useState<{ folder: string; data: string }>();
   const others = library.statements.filter((p) => p.state === "note" && p.kind !== "claim" && p.id !== s.id);
   const draft = s.state === "draft";
   const path = "/methods/" + key(s.id);
@@ -523,8 +529,8 @@ function MethodPoint({
             e.preventDefault();
             const fields = new FormData(e.currentTarget);
             const ids = [s.id, ...fields.getAll("include")];
-            const result = await post<{ folder: string; data: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
-            if (result) setPack(result);
+            const result = await post<{ folder: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
+            if (result) setPack({ of: s.id, folder: result.folder });
           }}
         >
           <p>Draft YAML for this note. Review the files before installing the pack.</p>
@@ -555,11 +561,16 @@ function MethodPoint({
             <input readOnly value={pack.folder} onFocus={(e) => e.currentTarget.select()} />
           </label>
           <p>
-            Review the passages in <code>points.yaml</code>. Follow <code>README.md</code> to fill in effects and questions.
+            Before you install it, review the passages in <code>points.yaml</code>. Follow <code>README.md</code> to fill in effects and questions.
             Choices stay <b>Not forecast</b> until then. Triggers and questions in <code>drafts/</code> stay inactive.
           </p>
-          <p>After review, run this command to install or update the pack.</p>
-          <code>rehearsal --data {quote(pack.data)} pack add {quote(pack.folder)}</code>
+          <button type="button" className="btn btn-s" disabled={busy} onClick={async () => {
+            const done = await post<{ pack: string }>("/pack/add", { folder: pack.folder }, false);
+            if (done) setPack({ ...pack, installed: done.pack });
+          }}>
+            Install or update the pack
+          </button>
+          {pack.installed && <p>The pack “{pack.installed}” is in use.</p>}
         </div>
       )}
     </div>
@@ -569,9 +580,6 @@ function MethodPoint({
 /** The most one guide can be, in bytes, as the server takes it. */
 const LARGEST = 64 << 20;
 
-// Only server-provided paths enter this shell command.
-const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
-
 export function Methods() {
   const { vs, post, busy, notice } = useRemote<Library>("/methods");
   const [selected, select] = useState(() => new URLSearchParams(location.search).get("claim") ?? "");
@@ -579,6 +587,8 @@ export function Methods() {
   const [adding, open] = useState(false);
   const [file, attach] = useState<File>();
   const [called, call] = useState("");
+  // Installing its pack turns a note into a choice, drawn anew. What is said of the pack stays.
+  const [pack, setPack] = useState<Drafted>();
   return (
     <Panel
       id="world.methods"
@@ -620,6 +630,8 @@ export function Methods() {
                   library={v}
                   busy={busy}
                   post={post}
+                  pack={pack?.of === current.id ? pack : undefined}
+                  setPack={setPack}
                 />
               )}
             </div>

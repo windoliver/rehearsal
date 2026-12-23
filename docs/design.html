@@ -3059,7 +3059,7 @@ ls spec/out/                     # TLC's full output, one file per case</pre>
 <tr><td class="k">The judge's spot checks</td><td>Ledger · Check the judge, one row at a time</td><td>Drawn</td></tr>
 <tr><td class="k">Scope, the never-read list, inbox receipts, stale sources and sign-in errors</td><td>Sources</td><td>Drawn</td></tr>
 <tr><td class="k">Erase, export, snapshot</td><td>Sources · Where data lives</td><td>Drawn</td></tr>
-<tr><td class="k">Settings: limit, batch times, endpoints, budget, working hours, notifications</td><td>No screen. <code>settings.toml</code>, edited by hand or with <code>rehearsal set</code>; each screen links to the lines that govern it</td><td>By choice</td></tr>
+<tr><td class="k">Settings: limit, batch times, endpoints, budget, working hours, notifications</td><td>No screen of their own. They live in <code>settings.toml</code>. Each screen links to the lines that govern it, and changes one there; <code>rehearsal set</code> does the same</td><td>By choice</td></tr>
 </tbody></table></div>
 </div></details>
 <h3 class="indent">Interface rules</h3>
@@ -3082,7 +3082,7 @@ ls spec/out/                     # TLC's full output, one file per case</pre>
 <tr><td class="k">Local only</td><td>No font, script or image is fetched from outside.</td><td>The end-to-end run fails on any request that does not go to 127.0.0.1.</td></tr>
 <tr><td class="k">Width</td><td>From 720 px wide up, with no sideways scrolling of the page. A wide table may scroll inside its panel.</td><td>The end-to-end run opens each screen at 720 px and at 1,440 px.</td></tr>
 <tr><td class="k">View model</td><td>Each screen reads one JSON document, described by a JSON Schema with a fixture.</td><td>The screen tests and the server tests both validate against the schema.</td></tr>
-<tr><td class="k">Settings</td><td>There is no settings screen. Each screen links to the lines of <code>settings.toml</code> that govern it.</td><td>Each link is followed in the end-to-end run.</td></tr>
+<tr><td class="k">Settings</td><td>There is no settings screen. Each screen links to the lines of <code>settings.toml</code> that govern it, and changes one there.</td><td>Each link is followed in the end-to-end run, and a line is changed.</td></tr>
 </tbody></table></div>
 <p>The numbers 4.5 to 1 and 720 px are this design's proposal. The first is the common accessibility threshold for body text; the second is half of a 1,440 px laptop screen, the width the app has beside a terminal.</p>
 </div></details>

@@ -917,13 +917,14 @@ test("an accepted move becomes a choice only after installing the Methods draft"
     await expect(page.getByLabel("Kind for this pack")).toHaveValue("people/person");
     await button(page, "Draft pack").click();
     const methods = page.locator('[data-panel="world.methods"]');
-    await expect(methods).toContainText("pack add");
+    await expect(button(page, "Install or update the pack")).toBeVisible();
     await expect(methods).toContainText("Note only");
     await expect(methods).toContainText("Not forecast");
     await capture(page, "method-pack");
-    const folder = await methods.getByLabel("Draft folder").inputValue();
-    cli(["pack", "add", folder]);
+    await button(page, "Install or update the pack").click();
     await expect(methods).toContainText("Choice · ");
+    // The note is a choice now, and the page still says which pack made it one.
+    await expect(methods).toContainText(/The pack “.+” is in use\./);
     await expect(methods).toContainText("Helped 0 · harmed 0");
     cli(["recommend", "Should I check with Maya?", "--about", "maya", "--wait", "0"]);
     await page.goto(new URL("/today", page.url()).href);
