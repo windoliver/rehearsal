@@ -526,7 +526,7 @@ fn a_line_held_back_is_counted_and_takes_no_room_under_the_limit() {
     let none = held(&|_| true);
     assert_eq!((none.withheld, none.groups.len()), (5, 0));
     assert!(none.text.contains("kept on this machine"), "{}", none.text);
-    assert!(!none.text.contains("Nothing landed"), "{}", none.text);
+    assert!(!none.text.contains("Nothing to report"), "{}", none.text);
 }
 
 // ---------------------------------------------------------------------------
@@ -605,7 +605,7 @@ fn an_empty_week_drafts_a_note_that_says_nothing_happened() {
     observe(&db, &events);
     let note = draft(&db, &world, status_note::LINES);
     assert!(note.groups.is_empty(), "{:#?}", note.groups);
-    assert!(note.text.contains("Nothing landed"), "{}", note.text);
+    assert!(note.text.contains("Nothing to report"), "{}", note.text);
 }
 
 /// A later version of a stored message: its text edited, or the message deleted.

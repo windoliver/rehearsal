@@ -86,6 +86,11 @@ impl World {
 
     /// One message, as an import leaves it.
     fn message(&self, from: &str, to: &[&str], subject: &str, more: &[(&str, Field)]) {
+        self.message_on(20, from, to, subject, more);
+    }
+
+    /// The same, on a day of the month.
+    fn message_on(&self, day: u8, from: &str, to: &[&str], subject: &str, more: &[(&str, Field)]) {
         let to: Vec<String> = to.iter().map(|who| address(who)).collect();
         let text = |s: &str| Field::Text(s.to_owned());
         let mut fields = vec![
@@ -97,7 +102,8 @@ impl World {
             ("source", text("mail")),
         ];
         fields.extend(more.iter().cloned());
-        self.record("message", fields);
+        let at = format!("2026-11-{day}T10:{:02}:00Z", self.next.get());
+        self.record_at(&at, "message", fields);
     }
 
     /// One chat message, which names who wrote it and no one else.
@@ -309,12 +315,25 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
         w.record("document", fields);
     };
     // `Eli` is inside the word `Delivery`, and is not what the records are about.
-    for subject in ["Delivery dates", "Re: Delivery dates", "delivery dates"] {
-        w.message("maya", &["sam"], subject, &[]);
-        w.message("maya", &["sam"], "Eli's leave", &[]);
+    for (day, subject) in [
+        (18, "Delivery dates"),
+        (19, "Re: Delivery dates"),
+        (20, "delivery dates"),
+    ] {
+        w.message_on(day, "maya", &["sam"], subject, &[]);
+        w.message_on(day, "maya", &["sam"], "Eli's leave", &[]);
     }
-    for subject in ["Depths", "Soundings", "harbour-depths.csv", "Charts"] {
-        w.message("maya", &["sam"], subject, &file("harbour-depths.csv"));
+    for (day, subject) in [
+        (17, "Depths"),
+        (18, "Soundings"),
+        (19, "harbour-depths.csv"),
+        (20, "Charts"),
+    ] {
+        w.message_on(day, "maya", &["sam"], subject, &file("harbour-depths.csv"));
+    }
+    // Answers to one mail on the same day or the next are one exchange, and no thing of its own.
+    for day in [19, 20, 20, 20] {
+        w.message_on(day, "maya", &["sam"], "Welcome aboard", &[]);
     }
     for _ in 0..2 {
         w.message("maya", &["sam"], "Roof", &file("roof.csv"));
@@ -443,8 +462,8 @@ fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
 #[test]
 fn a_lead_you_ignored_stays_ignored() {
     let w = World::new("leads-ignore", &["maya", "pia", "noor", "dan", "rowan"]);
-    let shared = || w.message("maya", &["sam", "pia"], "Regatta", &[]);
-    (0..3).for_each(|_| shared());
+    let shared = |day| w.message_on(day, "maya", &["sam", "pia"], "Regatta", &[]);
+    (18..21).for_each(shared);
     for id in ["dan", "rowan", "pia"] {
         w.link(id, "noor");
     }
@@ -461,7 +480,7 @@ fn a_lead_you_ignored_stays_ignored() {
         let left = KINDS.map(|k| u64::from(KINDS.iter().position(|x| *x == k) > Some(n)));
         assert_eq!(w.totals(), left, "ignoring one leaves the others");
     }
-    shared();
+    shared(17);
     apart();
     w.link("maya", "noor");
     assert_eq!(w.totals(), [0, 0, 0, 0]);
@@ -501,9 +520,9 @@ fn a_name_world_already_offers_or_you_ignored_is_not_a_subject_too() {
 #[test]
 fn a_draft_from_a_lead_keeps_the_sources_of_all_its_records() {
     let w = World::new("leads-sources", &["maya", "pia"]);
-    for source in ["private", "mail", "mail", "mail", "mail", "mail"] {
+    for (day, source) in (15..21).zip(["private", "mail", "mail", "mail", "mail", "mail"]) {
         let from = [("source", Field::Text(source.into()))];
-        w.message("maya", &["sam", "pia"], "Harbour plans", &from);
+        w.message_on(day, "maya", &["sam", "pia"], "Harbour plans", &from);
     }
     let leads = w.leads();
     let thing = json!({"mode":"thing","name":"Harbour plans","kind":"topic",

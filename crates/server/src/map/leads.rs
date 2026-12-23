@@ -18,7 +18,8 @@ use super::{CAPS, Known, Model, day, quiet_before, rank, when};
 use crate::Shared;
 use crate::intake_routes::access;
 
-/// Records that make a pair, or a subject, worth a look.
+/// Records that make a pair worth a look, and the different days that a subject comes back
+/// on. A few answers to one mail are not a thing you work on.
 const TOGETHER: usize = 3;
 const RECURS: usize = 3;
 /// Links and open items that rest on an entity, and the days its last statement may be old.
@@ -438,7 +439,8 @@ impl<'a> Model<'a> {
         for (words, term) in terms {
             let has = |name: &String| holds(&words, name) || holds(name, &words);
             let n = term.records.len();
-            if n < RECURS || known.iter().any(has) {
+            let days: BTreeSet<String> = term.records.iter().map(|e| day(e.at)).collect();
+            if days.len() < RECURS || known.iter().any(has) {
                 continue;
             }
             let what = if term.file {

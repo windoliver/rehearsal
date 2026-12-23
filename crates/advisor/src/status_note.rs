@@ -575,9 +575,7 @@ fn text(
     if groups.is_empty() && withheld > 0 {
         out.push_str("\nThis week's lines are kept on this machine and not shown here.\n");
     } else if groups.is_empty() {
-        out.push_str(
-            "\nNothing landed, waits, was decided or comes next in this week's records.\n",
-        );
+        out.push_str("\nNothing to report from this week's records.\n");
     }
     for g in groups {
         out.push('\n');
