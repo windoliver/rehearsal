@@ -182,7 +182,7 @@ fn only_a_sentence_that_asks_is_read_as_asking() {
     };
     let points = [
         chapter("Report the status honestly"),
-        chapter("Giving feedback on a plan"),
+        chapter("Giving feedback on a sketch"),
         chapter("Hold on to your scope"),
         chapter("How to ask for help"),
     ];

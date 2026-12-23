@@ -7,6 +7,7 @@
 mod lookup;
 #[path = "../../server/tests/support/mod.rs"]
 mod support;
+mod utc;
 
 use std::fs;
 use std::io::Write;
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use server::ServerFile;
 use store::Db;
 use support::*;
+use utc::in_utc;
 
 /// Every source an entity has stays on this machine.
 const LOCAL: &str = "[endpoints]\ndefault = \"local\"\nwork = \"local\"\n";
@@ -228,11 +230,9 @@ fn same_three(root: &Path, file: &ServerFile, id: &str) -> Value {
     let json = |args: &[&str]| -> Value { serde_json::from_str(&ok(root, args)).unwrap() };
     assert_eq!(json(&["missing", "--json"]), every);
     assert_eq!(json(&["missing", id, "--json"]), one);
-    assert_eq!(both(call(root, "list_missing", json!({}))), every);
-    assert_eq!(
-        both(call(root, "list_missing", json!({"situation": id}))),
-        one
-    );
+    let told = |args| in_utc(&both(call(root, "list_missing", args)));
+    assert_eq!(told(json!({})), every);
+    assert_eq!(told(json!({"situation": id})), one);
     every
 }
 

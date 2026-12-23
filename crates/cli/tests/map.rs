@@ -3,6 +3,8 @@
 //! answers must be the same. The address of each answer is then opened as the screen
 //! opens it, and its count must be the same too.
 
+mod utc;
+
 use commitments::{Commitments, NoPeople, records::Record};
 use intake::Intake;
 use kernel::api::{LogId, Row, Store};
@@ -19,22 +21,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use store::Db;
-
-/// The same answer with each time in UTC: your agent gets them by the local clock.
-fn in_utc(v: &Value) -> Value {
-    match v {
-        Value::String(s) if s.len() == "2026-12-04T19:10:00-08:00".len() => {
-            let at = s.parse::<jiff::Timestamp>();
-            at.map_or_else(|_| v.clone(), |t| json!(t.to_string()))
-        }
-        Value::Array(all) => all.iter().map(in_utc).collect(),
-        Value::Object(all) => {
-            let all = all.iter().map(|(k, v)| (k.clone(), in_utc(v)));
-            Value::Object(all.collect())
-        }
-        _ => v.clone(),
-    }
-}
+use utc::in_utc;
 
 const NOW: &str = "2026-12-01T09:00:00Z";
 const BODY: &str = "The words of an invented message.";

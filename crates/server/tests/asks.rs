@@ -868,7 +868,7 @@ fn the_days_they_write_that_they_are_away_come_up_by_themselves() {
         (&found["from"], &found["until"]),
         (&json!("2026-12-08"), &json!("2026-12-09"))
     );
-    assert_eq!(found["text"], "OOO Dec 8 - Dec 9");
+    assert_eq!(found["text"], "OOO Dec 8 - Dec 9, then back in the hut.");
     assert_eq!(found["source"]["at"], "2026-12-03T09:00:00Z");
     let card = read(&file, "/view/entity/maya");
     assert_eq!(card["overview"]["away"], found, "{card}");
