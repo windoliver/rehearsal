@@ -227,7 +227,7 @@ test("somebody already in World gets the new observation, and a refused one stay
   await button(page, "Confirm and save").click();
   await expect(column(page, "People").getByRole("alert")).toContainText("The card already says: When I asked for the plan → sent it the same day.");
   await expect(column(page, "People").getByLabel("What did they do or say?")).toHaveValue("sent it a week late");
-  await expect(box(page).getByRole("status")).not.toContainText("a week late");
+  await expect(box(page).getByText("Saved", { exact: true })).toHaveCount(0);
   await button(page, "Confirm and save").click();
   await expect(box(page).getByRole("status")).toContainText("Dan: sent it a week late");
   await page.goto(new URL("/world/person/dan", page.url()).href);

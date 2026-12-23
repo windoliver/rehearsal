@@ -686,7 +686,8 @@ production("World keeps a draft apart until confirmed and the card closes edited
   await expect(beliefs).toContainText("asks for a call");
   await page.getByText("Manage card", { exact: true }).click();
   await page.getByRole("button", {name:"Rebuild card"}).click();
-  await expect(page.getByRole("status")).toContainText(/compared/i);
+  // Said beside the button. The edit above still has its own message at the top.
+  await expect(page.locator("details").filter({ hasText: "Manage card" }).getByRole("status")).toContainText(/compared/i);
   await beliefs.getByRole("button", {name:"Delete"}).click();
   await expect(beliefs).toContainText("No beliefs");
   await page.reload();

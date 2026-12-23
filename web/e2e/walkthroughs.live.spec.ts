@@ -729,7 +729,7 @@ test("walkthrough: a guide is drafted by chapter, a point used in a decision is 
 
     await f.step("By chapter", "Its points are drafted by chapter and section, without the markup.", async () => {
       await form.getByRole("button", { name: "Draft statements" }).click();
-      await expect(counts).toHaveText(/^Shift handbook\s*4 drafts$/);
+      await expect(counts).toHaveText(/^Shift handbook\s*4 drafts · added \d+ \w+$/);
       await expect(guide.getByRole("heading", { level: 4 })).toHaveText(["Intake", "Closeout"]);
       await expect(guide.getByRole("heading", { level: 5 })).toHaveText(["First hour", "Open asks", "Before you leave"]);
       // No tag, no "Claim:" prefix, and the self-check question is not a measure.
@@ -745,7 +745,7 @@ test("walkthrough: a guide is drafted by chapter, a point used in a decision is 
       await point(/waits two days/).click();
       await review.getByLabel("Applies to").selectOption("trigger:people/unanswered_ask-v1");
       await review.getByRole("button", { name: "Accept" }).click();
-      await expect(counts).toHaveText(/^Shift handbook\s*2 drafts · 2 accepted$/);
+      await expect(counts).toHaveText(/^Shift handbook\s*2 drafts · 2 accepted · added \d+ \w+$/);
       await expect(guide.locator(".method-chapter > details > summary small")).toHaveText(["2 accepted", "2 drafts"]);
     }, { seconds: 4, focus: methods.locator(".point-review") });
 

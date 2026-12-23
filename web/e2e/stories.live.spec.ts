@@ -83,7 +83,7 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     await link("World").click();
     await link("Methods").click();
     const methods = page.locator('[data-panel="world.methods"]');
-    await expect(methods.locator(".point-list button")).toHaveCount(4);
+    await expect(methods.locator(".point-list button[aria-pressed]")).toHaveCount(4);
     await expect(methods.locator(".method")).toContainText("Short review requests");
     await methods.getByLabel("Applies to").selectOption("kind:people/person");
     await methods.getByRole("button", { name: "Accept", exact: true }).click();

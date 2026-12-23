@@ -81,7 +81,7 @@
 .method-result { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:6px; padding-left:12px; border-left:3px solid var(--s1); font-size:var(--t-sm); }
 .method-result > span:first-child { flex:1 1 180px; min-width:0; }
 .method-result small { display:block; color:var(--ink-2); }
-.point-list button { font:inherit; cursor:pointer; text-align:left; padding:9px 11px; background:var(--paper); color:inherit; border:1px solid transparent; border-radius:6px; overflow-wrap:anywhere; }
+.point-list button { font:inherit; cursor:pointer; text-align:left; padding:9px 11px; background:var(--paper); color:inherit; border:1px solid transparent; border-radius:6px; overflow-wrap:anywhere; scroll-margin:4px; }
 .point-list button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-wash); }
 .point-list button:hover { border-color:var(--accent); }
 .point-list small { color:var(--ink-2); display:block; margin-bottom:3px; }
