@@ -21,12 +21,13 @@ export function shortLabel(name: string) {
 /** What a record is: how a message went, or the name of an event a pack declares. */
 export const recordName = (r: Overview["recent"][number]) => r.direction === "Event" ? r.title : r.direction;
 
-/** How someone answers you, by their own answers: what a comparison about them starts from. */
+/** How often someone writes back to you, whatever they write: what a comparison about them
+ * starts from. */
 export function answersYou(v: Pick<EntityView, "modelled">): string | undefined {
   const { counted: c, unit } = v.modelled.find((m) => m.part === "people/replied")?.method ?? {};
   if (!c) return;
   const half = c.median != null && unit ? `, half of those within ${amount(c.median, unit)}` : "";
-  return `They answered ${c.replies} of the ${c.asks} messages you sent only to them within ${range(c.days, c.days, "days")}${half}.`;
+  return `They wrote back within ${range(c.days, c.days, "days")} after ${c.replies} of the ${c.asks} messages you sent only to them${half}.`;
 }
 
 /** Who wrote a record or, where a list does not say so, what it is. */

@@ -357,7 +357,7 @@ pub fn timing(
     };
     let basis = match answering.grounding {
         Grounding::Assumed if answers.is_some() => format!(
-            "the timing layer: {}, on their own answers to you, not yet scored in Ledger",
+            "the timing layer: {}, on how they wrote back to you before, not yet scored in Ledger",
             answering.behaviour
         ),
         Grounding::Assumed => format!(

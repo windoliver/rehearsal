@@ -31,13 +31,13 @@ test("an empty weekly review is one line, and one with a forecast keeps its orde
   expect(full.match(/<h3/g)).toHaveLength(3);
 });
 
-test("how someone answers you is said in counts, with a time only when enough answers have one", () => {
+test("how often someone writes back is said in counts, with a time only when enough replies have one", () => {
   const said = (counted: object | null) =>
     answersYou({ modelled: [{ part: "people/replied", grounding: "assumed", method: { counted, unit: "hours" } }] } as never);
   expect(said({ asks: 19, replies: 18, days: 2, median: 0.54 })).toBe(
-    "They answered 18 of the 19 messages you sent only to them within 2 days, half of those within 32 minutes.",
+    "They wrote back within 2 days after 18 of the 19 messages you sent only to them, half of those within 32 minutes.",
   );
-  expect(said({ asks: 3, replies: 2, days: 2, median: null })).toBe("They answered 2 of the 3 messages you sent only to them within 2 days.");
+  expect(said({ asks: 3, replies: 2, days: 2, median: null })).toBe("They wrote back within 2 days after 2 of the 3 messages you sent only to them.");
   // Too few to say anything of them: the figure in use is the pack's.
   expect(said(null)).toBeUndefined();
 });

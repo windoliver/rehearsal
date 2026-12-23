@@ -158,7 +158,7 @@ function Modeling({ v }: { v: Card }) {
               <p>{m.about || sentence(pretty(m.form))}</p>
               {(m.chance != null || m.range) && (
                 <p>
-                  {m.counted ? "From their answers to you" : "Pack defaults"} · {m.chance != null && <>chance {Math.round(m.chance * 100)}% </>}
+                  {m.counted ? "From how they wrote back to you" : "Pack defaults"} · {m.chance != null && <>chance {Math.round(m.chance * 100)}% </>}
                   {m.range && (
                     <>
                       {" "}

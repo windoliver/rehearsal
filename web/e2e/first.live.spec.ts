@@ -474,7 +474,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(reasoning).toContainText(/50%.*starting/i);
     await expect.soft(reasoning).toContainText("Time to reply · 1 hour", {timeout:1200});
     await expect(reasoning).toContainText(/reply within two days/i);
-    await expect(reasoning).toContainText("agreement");
+    await expect(reasoning).toContainText("Anything they write back counts as a reply");
     const replyTime = page.locator(".cmp tr").filter({hasText:"Median among replies"});
     await expect.soft(replyTime).toContainText("How long until they reply?", {timeout:1500});
     await expect.soft(replyTime).toContainText("59 minutes",{timeout:1800});

@@ -183,8 +183,8 @@ test("a figure one stated chance decides is labelled as your starting estimate, 
   expect(lead([null, null])).toContain("Yes · share of runs");
 });
 
-// A comparison started from 50% and one hour, whatever the person had answered you before.
-test("a figure that starts from someone's own answers says so, and a time only once enough were timed", () => {
+// A comparison started from 50% and one hour, whatever the person had written back before.
+test("a figure that starts from how someone wrote back says so, and a time only once enough were timed", () => {
   const counted = { asks: 19, replies: 18, timed: true };
   expect(lead([1, 1], counted)).toContain("Yes · from the 19 messages you sent only to them");
   expect(lead([1, 1], counted)).not.toMatch(/estimate|share of runs/i);
@@ -194,7 +194,7 @@ test("a figure that starts from someone's own answers says so, and a time only o
   expect(after(true)).toContain("Median among replies · From the 19 messages you sent only to them");
   expect(after(false)).toContain("Median among replies · Your starting estimate");
   const theirs = [{ lead: { share: 0.9, stated: { follows: 0.9, inside: 1, counted } } }];
-  expect(squaresNote(theirs as never)).toMatch(/worked out from their answers .* differs from it by chance\.$/);
+  expect(squaresNote(theirs as never)).toMatch(/worked out from how they wrote back .* differs from it by chance\.$/);
 });
 
 // Issue 275: the demo read 49% as your starting estimate, then "18 of 40 runs" for the same

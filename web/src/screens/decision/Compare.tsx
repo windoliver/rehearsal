@@ -362,7 +362,7 @@ export function squaresNote(choices: { lead: Result["lead"] }[]): string {
   return choices.some((c) => c.lead.stated)
     ? squares +
         (countedIn(choices)
-          ? " A figure above worked out from their answers is what these runs draw from, so their count differs from it by chance."
+          ? " A figure above worked out from how they wrote back is what these runs draw from, so their count differs from it by chance."
           : " Where a figure above is your starting estimate, these runs draw from it, so their count differs from it by chance.")
     : squares;
 }
@@ -462,7 +462,7 @@ function ComparisonBasis({ v, played, touching, toggle, settled }: {
   const unit = timing && (timing.delay === 1 ? timing.unit.replace(/s$/, "") : timing.unit);
   const counted = countedIn(shown.choices);
   const assumption = timing && counted
-    ? `They answered ${counted.replies} of the ${counted.asks} messages you sent only to them in time` +
+    ? `They wrote back in time after ${counted.replies} of the ${counted.asks} messages you sent only to them` +
       (counted.timed ? ", half of those within " : ". How long a reply takes is still your starting estimate, ") +
       amount(timing.delay, timing.unit) + ". The next one may differ."
     : timing
@@ -482,7 +482,7 @@ function ComparisonBasis({ v, played, touching, toggle, settled }: {
           : "Each option is tested under the conditions saved with this comparison.";
   const scored = shown.anchor?.scored ?? 0;
   const check = reply
-    ? "A reply can arrive without agreement. Is a reply the outcome you want?"
+    ? "Anything they write back counts as a reply, even when it leaves your question open. Is a reply the outcome you want?"
     : timing
       ? `Would a higher estimate for “${v.basis?.measure}” change your choice?`
       : "Which missing input could change the result?";
