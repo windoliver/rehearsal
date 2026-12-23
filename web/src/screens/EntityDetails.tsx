@@ -15,13 +15,17 @@ import { sentence } from "./decision/shared";
 const count = (n: number, one: string, many = one + "s") => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 const words = (name: string) => sentence(name.replaceAll("_", " "));
 const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+/** What waits on you or on it, in counts. */
+export const openCounts = (t: Totals) => [
+  t.decisions && count(t.decisions, "open decision"),
+  t.promises && count(t.promises, "open request or promise", "open requests and promises"),
+].filter((c) => c !== 0);
 /** What is attached to an entity, in counts. A type with nothing in it is left out. */
 const counts = (t: Totals) => [
   t.records && count(t.records, "record"),
   t.statements && count(t.statements, "statement"),
   t.links && count(t.links, "link"),
-  t.decisions && count(t.decisions, "open decision"),
-  t.promises && count(t.promises, "open request or promise", "open requests and promises"),
+  ...openCounts(t),
 ].filter((c) => c !== 0);
 /** The counts in a line that breaks only between them, so a number never ends a line
  * without its noun. */

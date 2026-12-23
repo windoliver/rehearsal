@@ -167,6 +167,9 @@
 .km-asks th:first-child { text-align: left; width: 36%; }
 .km-asks th:last-child { width: 30%; }
 .km-asks strong { display: inline-block; margin-inline: 5px; padding: 2px 6px; border-radius: var(--r); background: var(--accent-wash); color: var(--accent); }
+.km-ranked { list-style: none; width: 100%; margin: 0; padding: 0; }
+.km-ranked li { padding: 7px 0; border-bottom: 1px solid var(--rule); }
+.km-ranked small { display: block; }
 .km-passage { width: 100%; border-top: 1px solid var(--rule); padding-top: 10px; }
 .km-passage > div, .km-passage details > div { margin-top: 6px; }
 .km-passage summary { cursor: pointer; color: var(--accent); width: fit-content; }

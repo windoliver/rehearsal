@@ -373,6 +373,31 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
     w.act(json!({"action":"confirm","id":draft["id"]}));
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
+
+    // Three meetings on three days, all read today. Those still ahead have not come back
+    // yet, and those that were called off never did.
+    for day in ["24", "25", "26"] {
+        for (title, month, status) in [
+            ("Rope audit", "2026-11", "confirmed"),
+            ("Boat day", "2026-12", "confirmed"),
+            ("Ferry drill", "2026-11", "cancelled"),
+        ] {
+            let text = |s: String| Field::Text(s);
+            let fields = vec![
+                ("title", text(title.into())),
+                ("sender_id", text(address("maya"))),
+                ("attendees", text(json!([address("eli")]).to_string())),
+                ("start", text(format!("{month}-{day}T10:00:00Z"))),
+                ("status", text(status.into())),
+                ("source", text("calendar".into())),
+            ];
+            w.record_at("2026-12-01T08:00:00Z", "event", fields);
+        }
+    }
+    assert_eq!(
+        names(&w.leads()["not_in_world"]),
+        ["harbour-depths.csv", "Rope audit"]
+    );
 }
 
 /// Issue 332. A sender is suggested from the second message on. When that leaves no one to
@@ -804,6 +829,24 @@ fn a_record_between_two_people_counts_for_sixty_days() {
     w.chat("ann", "C-quay", "C-quay", "An invented line.");
     w.chat("maya", "C-quay", "C-quay", "An invented line.");
     assert_eq!(pairs(), ["ann maya", "dan eli"]);
+
+    // A calendar read today has today's date on every meeting. One held in September says
+    // nothing of the last sixty days, and one still ahead brings the two together.
+    let met = |start: &str| {
+        let text = |s: &str| Field::Text(s.to_owned());
+        let fields = vec![
+            ("title", text("Tide talk")),
+            ("sender_id", text(&address("ann"))),
+            ("attendees", text(&json!([address("maya")]).to_string())),
+            ("start", text(start)),
+            ("source", text("calendar")),
+        ];
+        w.record_at("2026-12-01T08:00:00Z", "event", fields);
+    };
+    met("2026-09-20T10:00:00Z");
+    assert_eq!(pairs(), ["ann maya", "dan eli"]);
+    met("2026-12-05T10:00:00Z");
+    assert_eq!(pairs(), ["dan eli"]);
 }
 
 /// Issue 187: what everyone is on says nothing of two of them.

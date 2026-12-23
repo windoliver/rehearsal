@@ -601,6 +601,84 @@ fn each_statement_has_its_grounding_and_the_day_it_was_seen_or_stated() {
     running.stop();
 }
 
+/// A calendar read today dates every meeting by today, those of last week and of next week.
+#[test]
+fn a_meeting_counts_on_the_day_it_takes_place_and_never_when_it_was_called_off() {
+    let root = people("details-meetings");
+    let now = "2026-03-20T12:00:00Z";
+    let running = serve(&root, &Arc::new(ManualClock::new(t(now))));
+    let file = running.info().clone();
+    let sitting = |id: &str, start: &str, title: &str, more: Value| {
+        let mut m = json!({"type": "event", "native_id": id, "source_ts": now, "title": title,
+            "organiser": MAYA, "attendees": [SAM], "start": start});
+        for (k, v) in more.as_object().unwrap() {
+            m[k] = v.clone();
+        }
+        m
+    };
+    let wrote = "2026-03-19T09:00:00Z";
+    let held = "2026-03-17T10:00:00Z";
+    let ahead = "2026-03-31T10:00:00Z";
+    hand_in(
+        &file,
+        json!([
+            message(
+                "tide",
+                wrote,
+                MAYA,
+                &[SAM],
+                "The tide table is on the boat.",
+                json!({"subject": "Tide"})
+            ),
+            sitting(
+                "held",
+                held,
+                "Lock repairs",
+                json!({"attendees": [SAM, "tomas"]})
+            ),
+            sitting("ahead", ahead, "Boat day", json!({})),
+            sitting(
+                "off",
+                "2026-03-18T10:00:00Z",
+                "Canceled: Ferry times",
+                json!({})
+            ),
+            sitting(
+                "declined",
+                "2026-03-25T10:00:00Z",
+                "Rope count",
+                json!({"status": "cancelled"})
+            ),
+        ]),
+    );
+    let card = entity(&file, "maya");
+    let seen: Vec<_> = card["overview"]["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["at"].as_str().unwrap(), r["title"].as_str().unwrap()))
+        .collect();
+    assert_eq!(seen, [(wrote, "Tide"), (held, "Lock repairs")], "{card}");
+    let node = &card["overview"]["node"];
+    assert_eq!(node["totals"]["meetings"], 2, "{node}");
+    assert_eq!(node["last"], wrote, "{node}");
+    let why = card["overview"]["why"].as_str().unwrap();
+    assert!(why.contains("2 records in 30 days"), "{why}");
+    assert_eq!(
+        card["overview"]["meets"],
+        json!({"title": "Boat day", "at": ahead})
+    );
+    let links = card["overview"]["links"].as_array().unwrap();
+    let tomas = links.iter().find(|l| l["id"] == "tomas").unwrap();
+    assert_eq!(tomas["since"], held, "{tomas}");
+    // The page of all records says when each took place, and has the one ahead.
+    let all = read(&file, "/view/entity/maya/records?page=1");
+    let all = all["items"].as_array().unwrap().iter();
+    let all: Vec<_> = all.map(|r| r["at"].as_str().unwrap()).collect();
+    assert_eq!(all, [ahead, wrote, held]);
+    running.stop();
+}
+
 #[test]
 fn every_record_is_on_one_page_newest_first() {
     let root = people("details-pages");

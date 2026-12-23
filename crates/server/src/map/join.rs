@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use advisor::delivery::meetings;
 use advisor::situations::APP_READING;
 use intake::Intake;
 use intake::identifiers;
@@ -104,6 +105,10 @@ impl<'a> Join<'a> {
 
     pub(super) fn parties<'e>(&self, e: &'e Event) -> Parties<'a, 'e> {
         let mut found = Parties::new();
+        // A meeting that was called off brings nobody together.
+        if e.kind.as_str() == EVENT && meetings::called_off(e) {
+            return found;
+        }
         let yours = e.fields.get("is_from_self") == Some(&Value::Bool(true));
         let spoke: Parties = intake::transcript::speakers(e)
             .into_iter()

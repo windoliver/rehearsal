@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::detail::{Recent, excerpt, recent, setting, subject, text};
 use super::join::{Join, Part};
-use super::{CAPS, Model};
+use super::{CAPS, Model, took_place};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Page {
@@ -106,6 +106,11 @@ pub(super) fn files(e: &Event) -> impl Iterator<Item = String> {
     identifiers::files(e).map(|f| excerpt(&f, 200))
 }
 
+/// The order of a list of records, by when each happened.
+pub(super) fn newest_first(a: &Event, b: &Event) -> std::cmp::Ordering {
+    (took_place(b), &b.id).cmp(&(took_place(a), &a.id))
+}
+
 /// Places by key, in the order of the newest record that names each.
 #[derive(Default)]
 struct Found {
@@ -184,7 +189,7 @@ impl<'a> Model<'a> {
             .filter_map(|(n, e)| Some((n, e, part(n)?)))
             .filter(|(_, e, _)| !self.is_reading(e))
             .collect();
-        out.sort_by(|(_, a, _), (_, b, _)| (b.at, &b.id).cmp(&(a.at, &a.id)));
+        out.sort_by(|(_, a, _), (_, b, _)| newest_first(a, b));
         out
     }
 

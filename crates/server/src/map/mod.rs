@@ -177,6 +177,9 @@ pub struct Node {
     pub state: State,
     /// From 0 to 100, by [`rank::score`].
     pub score: u8,
+    /// Records in the last [`rank::RECENT`] days.
+    #[serde(skip)]
+    recent: usize,
     /// Its place among them all by [`most_important`], from 1.
     pub place: usize,
     pub totals: Totals,
@@ -397,19 +400,35 @@ fn day(t: Time) -> String {
     t.to_string()[..10].to_owned()
 }
 
+/// When a record happened. A calendar dates its record by the last change to it, and the
+/// meeting happens when it starts.
+fn took_place(e: &Event) -> Time {
+    let start = match e.kind.as_str() {
+        EVENT => detail::text(e, "start"),
+        _ => "",
+    };
+    let start = Time::parse(start).or_else(|_| Time::parse(&format!("{start}T00:00:00Z")));
+    start.unwrap_or(e.at)
+}
+
+/// Since when a record ties those on it. A meeting still ahead does since it is known.
+fn known_since(e: &Event) -> Time {
+    took_place(e).min(e.at)
+}
+
 /// When a record happened, for a reader to write in their own zone. One that says only its
 /// day gives that day, which no zone moves: an all-day meeting, a payment, and an event of a
 /// pack's own kind dated at midnight UTC, as a file with no time of day is read.
 fn when(e: &Event) -> String {
     match e.kind.as_str() {
-        EVENT if e.fields.get("all_day") == Some(&Value::Bool(true)) => day(e.at),
+        EVENT if e.fields.get("all_day") == Some(&Value::Bool(true)) => day(took_place(e)),
         TRANSACTION => {
             let date = detail::text(e, "date");
             let dated = Time::parse(&format!("{date}T00:00:00Z")).is_ok();
             if dated { date.to_owned() } else { day(e.at) }
         }
         _ if !is_record_type(&e.kind) && e.at.0.rem_euclid(86_400) == 0 => day(e.at),
-        _ => e.at.to_string(),
+        _ => took_place(e).to_string(),
     }
 }
 
@@ -428,11 +447,11 @@ fn is_quiet(open: bool, since: &str, cutoff: &str) -> bool {
     !open && on(since) <= cutoff
 }
 
-/// The order of every list of entities: by score, then the day of the newest record, then
-/// the id.
+/// The order of every list of entities: by score, then the records of the last days, which
+/// count in it only up to a number, then the day of the newest one, then the id.
 fn most_important(a: &Node, b: &Node) -> std::cmp::Ordering {
-    (b.score, on(&b.last))
-        .cmp(&(a.score, on(&a.last)))
+    (b.score, b.recent, on(&b.last))
+        .cmp(&(a.score, a.recent, on(&a.last)))
         .then_with(|| a.id.cmp(&b.id))
 }
 
@@ -588,6 +607,7 @@ impl<'a> Model<'a> {
                 continue;
             }
             let (at, sources) = (when(e), intake::sources(e));
+            let then = took_place(e);
             for (id, part) in parties {
                 let t = tallies.entry(id).or_default();
                 t.totals.records += 1;
@@ -599,18 +619,18 @@ impl<'a> Model<'a> {
                     Part::Spoke(turns) => t.totals.turns += turns.len(),
                     Part::Subject | Part::Named => {}
                 }
-                t.recent += usize::from(e.at > lately && e.at <= now);
+                t.recent += usize::from(then > lately && then <= now);
                 // A future event stays on file but does not count as past activity.
-                if e.at <= now && at > t.last {
+                if then <= now && at > t.last {
                     t.last.clone_from(&at);
                 }
-                if e.at <= now && !matches!(part, Part::Subject | Part::Named) && at > t.exchanged {
+                if then <= now && !matches!(part, Part::Subject | Part::Named) && at > t.exchanged {
                     t.exchanged.clone_from(&at);
                 }
                 t.sources.extend(sources.iter().cloned());
             }
             if !self.again.contains(&row) {
-                pairs::count(&mut self.pairs, &self.about, row, e.at, parties);
+                pairs::count(&mut self.pairs, &self.about, row, known_since(e), parties);
             }
         }
         tallies
@@ -920,6 +940,7 @@ impl<'a> Model<'a> {
                 local: kept.here([id.as_str()], &[]),
                 state,
                 score: rank::score(&signals),
+                recent: signals.records,
                 place: 0,
                 totals: t.totals,
                 last: t.last,

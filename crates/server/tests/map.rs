@@ -477,6 +477,37 @@ fn an_office_ranks_higher_when_the_berth_it_runs_matters_more() {
     w.running.stop();
 }
 
+/// Thirty recent records add all that records can. Of two with more than that, the one on
+/// the newest record came first, whatever each of them was on.
+#[test]
+fn of_two_with_the_same_score_the_one_on_more_records_leads() {
+    let w = World::new(
+        "map-same-score",
+        &[],
+        HARBOUR,
+        &[
+            ("berth-1", "harbour/berth", &[("berth_no", "B1")], &[]),
+            ("berth-2", "harbour/berth", &[("berth_no", "B2")], &[]),
+        ],
+    );
+    for (berth, records) in [("B1", 31), ("B2", 40)] {
+        for _ in 0..records {
+            w.saw("harbour/moored", LATELY, &[berth], &[]);
+        }
+    }
+    w.saw("harbour/moored", "2026-12-01T10:00:00Z", &["B1"], &[]);
+    let map = w.map();
+    let of = |id: &str| {
+        [
+            node(&map, id)["score"].clone(),
+            node(&map, id)["place"].clone(),
+        ]
+    };
+    assert_eq!(of("berth-2")[0], of("berth-1")[0]);
+    assert_eq!([of("berth-2")[1].clone(), of("berth-1")[1].clone()], [1, 2]);
+    w.running.stop();
+}
+
 /// Issue 167, point 9: the screen draws the first few of these, so what matters most leads.
 /// By name they come the other way round.
 #[test]

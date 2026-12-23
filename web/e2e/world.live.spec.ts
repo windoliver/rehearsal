@@ -219,6 +219,15 @@ test("World shows both directions of open asks and the records behind a possible
     const map = page.getByRole("region", { name: "Knowledge map" });
     const answer = map.getByRole("group", { name: "Answer" });
     await moreViews(page);
+    // Who matters most, each with why, and the whole map stays under it.
+    await map.getByRole("link", { name: "Most important" }).click({ timeout: 10_000 });
+    const ranked = answer.getByRole("listitem");
+    await expect(ranked).toHaveCount(4);
+    await expect(ranked.first()).toHaveText(/^Maya 1 of 4\. .*2 open requests/);
+    // The other three have the same score, and Tomas is on two records.
+    await expect(ranked.nth(1)).toHaveText(/^Tomas 2 of 4\. /);
+    await expect(map.getByRole("heading", { name: "You and them, most important first" })).toBeVisible();
+    await expect(map.locator(".km-index button").first()).toHaveText(/^You ↔ Maya.*open decision/);
     await map.getByRole("link", { name: "Both ways" }).click({ timeout: 10_000 });
     const table = answer.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText(["Name", "You owe", "They owe", "Last exchange"]);

@@ -14,7 +14,7 @@ use serde::Serialize;
 use super::detail::{excerpt, setting, topic};
 use super::join::Part;
 use super::records::images;
-use super::{CAPS, Model, day, quiet_before, rank};
+use super::{CAPS, Model, day, known_since, quiet_before, rank, took_place};
 use crate::Shared;
 
 /// How many of the things two people share a lead names.
@@ -167,7 +167,10 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        let first = |records: &Vec<usize>| records.iter().map(|n| self.records[*n].at).min();
+        let first = |records: &Vec<usize>| {
+            let since = records.iter().map(|n| known_since(&self.records[*n]));
+            since.min()
+        };
         // What you sent to each of two people yourself says nothing of the two.
         let from_you = |id: &str, records: &[usize]| {
             let mut records = records.iter();
@@ -230,7 +233,7 @@ impl<'a> Model<'a> {
         let mut chats: BTreeMap<String, String> = BTreeMap::new();
         for n in own.iter().copied() {
             let e = &self.records[n];
-            if day(e.at) <= cutoff {
+            if day(took_place(e)) <= cutoff {
                 continue;
             }
             let mut wrote = vec![];

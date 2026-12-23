@@ -9,7 +9,7 @@ import { useView } from "../data/source";
 import { Pixel } from "../parts/Pixel";
 import type { EntityView, Graph, GraphLink, GraphNode, MapCaps } from "../view";
 import { inRecords, shortLabel, tieWords } from "./Connections";
-import { WithYou } from "./EntityDetails";
+import { openCounts, WithYou } from "./EntityDetails";
 import { markSize } from "./Importance";
 import { across, Board, counted, entities, Mark, useArrival, type Came } from "./MapLevels";
 import { AboutLink, arrow, useLegend, type Drawn } from "./links";
@@ -84,8 +84,8 @@ interface Tie {
 /** How many lines seen only in records are drawn, and how many of those have words. */
 const SEEN = 8, NAMED = 6;
 
-/** The lines of a small world: yours with most messages first, then the links by how they
- * are known. Two entities have one line, however many links they have. */
+/** The lines of a small world: yours, to the most important first, then the links by how
+ * they are known. Two entities have one line, however many links they have. */
 export function tiesOf(graph: Graph, visible: Map<string, GraphNode>): { yours: Tie[]; others: Tie[] } {
   const invited = graph.nodes.filter((n) => n.totals.meetings > 0 && !graph.contacts.includes(n.id));
   const yours = [...graph.contacts, ...invited.map((n) => n.id)].flatMap((id) => {
@@ -98,7 +98,7 @@ export function tiesOf(graph: Graph, visible: Map<string, GraphNode>): { yours: 
       words: messages ? counted(messages, "message", "messages") : counted(meetings, "calendar event", "calendar events"),
       short: messages ? messages.toLocaleString("en") : counted(meetings, "event", "events"),
     }];
-  });
+  }).sort((a, b) => a.to.place - b.to.place);
   const others = new Map<string, Tie>();
   let seen = 0;
   for (const l of graph.links) {
@@ -242,7 +242,9 @@ export function SmallMap({ graph, visible, came, address, onDraw }: {
 
 const toneOf = (t: Tie) => (!t.links.length ? "entity" : t.links[0].known === "observed" ? "fact" : "model");
 const title = (t: Tie) => `${t.from ? shortLabel(t.from.name) : "You"} ${t.links.length ? arrow(t.links[0]) : "↔"} ${shortLabel(t.to.name)}`;
-const about = (t: Tie) => (t.links.length ? t.links.map(tieWords).join("; ") : t.words + (t.to.exchanged ? ` · last ${day(t.to.exchanged)}` : ""));
+const about = (t: Tie) => (t.links.length ? t.links.map(tieWords).join("; ") : [
+  ...openCounts(t.to.totals), t.words, t.to.exchanged && "last " + day(t.to.exchanged),
+].filter(Boolean).join(" · "));
 
 /** Every line in words, the first few until you ask for the rest. */
 function Everything({ yours, others, caps, pick, hidden }: { yours: Tie[]; others: Tie[]; caps: MapCaps; pick: (key: string) => void; hidden: number }) {
@@ -275,7 +277,7 @@ function Everything({ yours, others, caps, pick, hidden }: { yours: Tie[]; other
           : "No matched conversations yet. Check the sender and recipients in Sources and review suggested contacts in World."}
       </p>
       <div className="km-index">
-        {list(yours, "You and them", caps.contacts)}
+        {list(yours, "You and them, most important first", caps.contacts)}
         {list(others, "Between them", caps.shared)}
       </div>
     </>

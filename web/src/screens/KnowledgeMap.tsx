@@ -65,7 +65,8 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
   const requested = params.get("focus");
   const answer = useAnswer(address);
   const question = params.get("ask")?.replaceAll("-", "_");
-  const asks = question === "both_ways" || question === "passes_through";
+  const ranks = question === "top";
+  const asks = ranks || question === "both_ways" || question === "passes_through";
   const [query, search] = useState(params.get("words") ?? "");
   const [browsing, browse] = useState(false);
   const [more, showMore] = useState(false);
@@ -73,9 +74,10 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
   const words = query.trim().toLowerCase();
   const topics = useTopics(browsing ? words : "");
   // An answer is about entities, so it opens on the first one it lists. One that found
-  // nothing opens on no one, and leaves the map as it was.
+  // nothing opens on no one, and leaves the map as it was. So does the ranking of them all.
   const first = answer?.status === "ready" ? listed(answer.data)[0]?.id : undefined;
-  const nothing = answer?.status === "ready" && !first && !answer.data.entity && !answer.data.matched;
+  const every = ranks && !["kind", "group", "state", "since"].some((only) => params.has(only));
+  const nothing = every || (answer?.status === "ready" && !first && !answer.data.entity && !answer.data.matched);
   const depth = mine ? "you" : requested !== null || (answer && !nothing) ? "entity" : params.has("group") ? "group" : "map";
   const start = requested ?? first ?? graph.start;
   const focus = depth === "entity" ? graph.nodes.find((n) => n.id === start) : undefined;
@@ -223,6 +225,7 @@ export function KnowledgeMap({ graph }: { graph: Graph }) {
             </button>
             <div id="km-views" className="km-views" hidden={!more}>
               {served("map") && <>
+                <Link href="/world?ask=top" aria-current={ranks ? "page" : undefined}>Most important</Link>
                 <Link href="/world?ask=both_ways" aria-current={question === "both_ways" ? "page" : undefined}>Both ways</Link>
                 <Link href="/world?ask=passes_through" aria-current={question === "passes_through" ? "page" : undefined}>Passes through</Link>
               </>}
@@ -344,9 +347,10 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
   );
   // The quiet ones can be forgotten from here, each on its own row.
   const forgettable = a.ask === "quiet" && isLive();
+  const ranked = a.ask === "top";
   const rows: ReactNode[] = [
     ...(a.entity ? [<>{named(a.entity)} · {a.entity.why}</>] : []),
-    ...(forgettable ? [] : a.entities.map((n) => <>{named(n)} · {n.why}</>)),
+    ...(forgettable || ranked ? [] : a.entities.map((n) => <>{named(n)} · {n.why}</>)),
     ...a.links.map(tie),
     ...a.paths.map((chain) => chain.map((l, i) => <span key={i}>{i > 0 && " · "}{tie(l)}</span>)),
     ...a.leads.map((l) => <>{l.name ?? l.entities.map((n, i) => <span key={n.id}>{i > 0 && " and "}{to(n)}</span>)} · {leadWhy(l)}</>),
@@ -359,8 +363,13 @@ function Answer({ a, byId }: { a: MapAnswer; byId: Map<string, GraphNode> }) {
       <span>{a.matched} {a.about ? "links" : "matched"}{shown < a.matched && `, ${shown} shown`}</span>
       <Link href="/world?quiet=1">Show every link</Link>
       {a.note && <span>{a.note}</span>}
-      {(a.ask === "both_ways" || a.ask === "passes_through") && shown < a.matched && (
+      {(ranked || a.ask === "both_ways" || a.ask === "passes_through") && shown < a.matched && (
         <Link href={`/world?ask=${a.ask}&limit=${a.matched}`}>Show all {a.matched}</Link>
+      )}
+      {ranked && (
+        <ul className="km-ranked">
+          {a.entities.map((n) => <li key={n.id}><strong>{named(n)}</strong> <small>{n.why}</small></li>)}
+        </ul>
       )}
       {a.both_ways.length > 0 && (
         <table className="km-asks" aria-label="Open asks">

@@ -255,7 +255,9 @@ describe("the lines of a small world", () => {
 
   test("one from you to each you exchange messages with, and to one you only meet", () => {
     const nodes = [node("dan", { sent: 2, received: 5 }), node("maya", { received: 1 }), node("kim", { meetings: 1 }), node("cedar"), node("old", { sent: 9 }, "quiet")];
-    expect(said(world(nodes, [], ["old", "dan", "maya"]).yours)).toEqual(["you dan: 7 messages", "you maya: 1 message", "you kim: 1 calendar event"]);
+    // The one that matters most leads, not the one with most messages.
+    ["maya", "kim", "dan", "cedar", "old"].forEach((id, n) => { nodes.find((x) => x.id === id)!.place = n + 1; });
+    expect(said(world(nodes, [], ["old", "dan", "maya"]).yours)).toEqual(["you maya: 1 message", "you kim: 1 calendar event", "you dan: 7 messages"]);
   });
 
   test("two of them have one line, and it says what it stands for", () => {

@@ -4,17 +4,19 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use advisor::delivery::meetings;
 use anyhow::{Context, Result};
 use intake::{Draft, Intake, Mode, things::holds};
 use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
+use kernel::schema::records::EVENT;
 use serde::{Deserialize, Serialize};
 
 use super::ask::Named;
 use super::detail::{recent, subject, topic};
 use super::join::Part;
-use super::records::{Page, attached, files, is_copy};
-use super::{CAPS, Known, Model, day, quiet_before, rank, when};
+use super::records::{Page, attached, files, is_copy, newest_first};
+use super::{CAPS, Known, Model, day, quiet_before, rank, took_place, when};
 use crate::Shared;
 use crate::intake_routes::access;
 
@@ -110,7 +112,7 @@ pub(super) struct Found<'a> {
 
 /// The newest records behind a lead, as an answer gives them.
 pub(super) fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
-    records.sort_by_key(|e| std::cmp::Reverse(e.at));
+    records.sort_by(|a, b| newest_first(a, b));
     let row = |e: &Event| Behind {
         id: e.id.to_string(),
         at: when(e),
@@ -210,7 +212,7 @@ impl<'a> Model<'a> {
     /// One page of the records behind a lead, a draft or a pending identifier, from 1.
     pub fn behind(&self, s: &Shared, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
         let newest = |mut records: Vec<&'a Event>| {
-            records.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            records.sort_by(|a, b| newest_first(a, b));
             records
         };
         let records = if let Some(lead) = self.leads(s, i)?.into_iter().find(|l| l.id == id) {
@@ -250,7 +252,8 @@ impl<'a> Model<'a> {
         Ok((0..self.records.len())
             .filter(|n| {
                 let e = &self.records[*n];
-                !self.is_reading(e) && !automated.is(e) && !self.again.contains(n)
+                let off = e.kind.as_str() == EVENT && meetings::called_off(e);
+                !self.is_reading(e) && !automated.is(e) && !self.again.contains(n) && !off
             })
             .collect())
     }
@@ -259,8 +262,7 @@ impl<'a> Model<'a> {
         let score = |id: &String| rank::score(&self.standing[id].0);
         let weight = |l: &Found| (l.ends.iter().map(score).max().unwrap_or(0), l.count);
         for lead in &mut leads {
-            lead.records
-                .sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            lead.records.sort_by(|a, b| newest_first(a, b));
         }
         leads.sort_by(|a, b| {
             weight(b)
@@ -409,7 +411,7 @@ impl<'a> Model<'a> {
             file: bool,
             records: Vec<&'a Event>,
         }
-        let stay = access::Stay::read(s)?;
+        let (stay, now) = (access::Stay::read(s)?, s.now());
         // A file counts on the records it was sent with, and its copy is not one more.
         let sent = attached(self.records);
         let mut terms: BTreeMap<String, Term> = BTreeMap::new();
@@ -439,7 +441,12 @@ impl<'a> Model<'a> {
         for (words, term) in terms {
             let has = |name: &String| holds(&words, name) || holds(name, &words);
             let n = term.records.len();
-            let days: BTreeSet<String> = term.records.iter().map(|e| day(e.at)).collect();
+            let days = term
+                .records
+                .iter()
+                .map(|e| took_place(e))
+                .filter(|t| *t <= now);
+            let days: BTreeSet<String> = days.map(day).collect();
             if days.len() < RECURS || known.iter().any(has) {
                 continue;
             }

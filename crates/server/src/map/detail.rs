@@ -17,7 +17,7 @@ use sources::files::{topic_of, words_of};
 
 use super::join::Part;
 use super::records::{self, Places};
-use super::{CAPS, Common, Known, Link, Model, Node, plain, rank, when};
+use super::{CAPS, Common, Known, Link, Model, Node, plain, rank, took_place, when};
 use crate::Shared;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -322,11 +322,16 @@ impl<'a> Model<'a> {
                 }
                 mine.push(e);
             }
-            if self.is_reading(e) || !part.evidence(e) || self.again.contains(&n) {
+            // A meeting still ahead shows nothing yet.
+            if self.is_reading(e)
+                || !part.evidence(e)
+                || self.again.contains(&n)
+                || took_place(e) > s.now()
+            {
                 continue;
             }
             for item in recent(i, e, part, subject(e)) {
-                let at = newest.partition_point(|(prior, ..)| prior.at >= e.at);
+                let at = newest.partition_point(|(prior, ..)| took_place(prior) >= took_place(e));
                 newest.insert(at, (e, part, item));
                 newest.truncate(CAPS.records);
             }
