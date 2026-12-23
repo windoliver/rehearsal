@@ -829,7 +829,7 @@ export function LiveRehearse({ person }: { person: string }) {
               )}
               <Section
                 id="rehearse.notes"
-                title={last || first || !advice ? "Notes on your wording" : "Before you write"}
+                title={last || first?.draft || !advice ? "Notes on your wording" : "Before you write"}
                 empty={
                   pending ? "Wording notes will appear when this turn finishes." : advice
                     ? undefined

@@ -151,10 +151,15 @@ test("a saved guide is accepted by chapter, cited where it applies, and its conf
     await expect(take.locator(".guide-cite")).toContainText("Small steps › Asking › Steps");
     await expect(take).toContainText("does not change a simulated share");
 
-    // 5. Rehearse checks the draft against the same point.
+    // 5. Rehearse checks the draft against the same point. Until you practise one, the
+    // points are there to read first, also once the page knows that no model suggests a draft.
     await page.goto(new URL("/chat/maya?situation=" + situation + "&choice=" + encodeURIComponent("people/person_send_now"), page.url()).href);
+    const heading = page.locator('[data-panel="rehearse.notes"]').getByRole("heading").first();
     await page.getByLabel("Your draft").fill("Could you send the readings? Could you also send the map?");
+    await expect(page.getByRole("button", { name: "Practise draft" })).toBeEnabled();
+    await expect(heading).toHaveText("Before you write");
     await page.getByRole("button", { name: "Practise draft" }).click();
+    await expect(heading).toHaveText("Notes on your wording");
     const notes = page.getByRole("region", { name: "Check your draft against your guides" });
     await expect(notes).toContainText("Ask in two steps.");
     await expect(notes).toContainText("Your draft asks for 2 things at once. That goes against this point.");
