@@ -15,7 +15,7 @@ import { promisify } from "node:util";
 import { removeFolder } from "./folder";
 import { shotTheme } from "./shotTheme";
 import { agentRequest, checkAgentLinks } from "./agentLinks";
-import { searchFor } from "./walk";
+import { moreViews, searchFor } from "./walk";
 
 const run = promisify(execFile);
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -511,6 +511,7 @@ test("the agent demo opens a private, isolated decision, practises a draft and r
     await expect(personal).toContainText("1 move");
     // Maya's request is an open item you owe, so it comes before your latest choice.
     await expect(personal).toContainText(/still do this in time\.\s*Please send the river survey/);
+    await personal.getByText("What shaped this suggestion?").click();
     await personal.getByLabel("My priority").selectOption("review");
     await expect(personal).toContainText("You chose");
     await capture("tour-personal", ".personal");
@@ -985,9 +986,12 @@ test("guide review groups visible passages by chapter and section across revisio
     await page.goto(new URL("/world?methods=1", page.url()).href);
     const methods = panel(page, "world", "methods");
     const list = methods.getByRole("group", { name: "Ideas by source" });
-    await expect(list.getByRole("button")).toHaveCount(27);
+    // A long guide shows its chapters, and the points of the one that holds the open point.
     await expect(list.getByRole("heading", { level: 4 })).toHaveText(["Intake & triage", "Handoff", "Closeout"]);
-    await expect(list.locator(".method-chapter header small")).toHaveText(["9 drafts", "9 drafts", "9 drafts"]);
+    await expect(list.locator(".method-chapter > details > summary small")).toHaveText(["9 drafts", "9 drafts", "9 drafts"]);
+    await expect(list.getByRole("button")).toHaveCount(9);
+    for (const chapter of ["Handoff", "Closeout"]) await list.getByRole("heading", { name: chapter, exact: true }).click();
+    await expect(list.getByRole("button")).toHaveCount(27);
     await expect(list.getByText("Practice", { exact: true })).toHaveCount(3);
     await expect(list).not.toContainText("How do you answer?");
     await methods.getByText("Source passage").click();
@@ -1002,14 +1006,33 @@ test("guide review groups visible passages by chapter and section across revisio
     await expect(methods.locator(".method")).toContainText("Assumed belief");
     draft(html.replace("Offer a copy of the receipt.", "Offer a printed copy."));
     await page.reload();
-    await expect(list.getByRole("button")).toHaveCount(27);
+    await expect(list.getByRole("button")).toHaveCount(9);
     await expect(list.getByText("Assumed belief", { exact: false })).toHaveCount(1);
+    await list.getByRole("heading", { name: "Closeout", exact: true }).click();
+    await expect(list.getByRole("button")).toHaveCount(18);
     await list.getByRole("button", { name: /Offer a printed copy/ }).click();
     await expect(methods.locator(".method")).toContainText("Closeout");
     await expect(methods.locator(".method")).toContainText("How to do it");
     await expect(methods.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     await page.setViewportSize({ width: 375, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    // With a second guide the page opens on the list of them, and on no point.
+    const other = join(folder, "Asking well.txt");
+    writeFileSync(other, "Claim: People answer the last question.\n");
+    execFileSync(BINARY, ["--data", folder, "methods", "draft", other]);
+    await page.reload();
+    await expect(list.getByRole("heading")).toHaveText(["Shift handbook", "Asking well"]);
+    await expect(methods.locator(".method")).toHaveCount(0);
+    // Alone the list is as tall as it needs. Beside a point it is not, and keeps your choice in sight.
+    for (const name of ["Asking well", "Shift handbook"]) await list.getByRole("heading", { name }).click();
+    for (const chapter of await list.locator(".method-chapter summary").all()) await chapter.click();
+    const scrolls = () => list.evaluate((el) => { const at = el.scrollTop; el.scrollTop = 1e4; const to = el.scrollTop; el.scrollTop = at; return to; });
+    expect(await scrolls()).toBe(0);
+    const last = list.getByRole("button", { name: /the last question/ });
+    await last.click();
+    await expect(methods.locator(".method")).toContainText("People answer the last question.");
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await scrolls()).toBeGreaterThan(0);
     expect(seen.failed).toEqual([]);
   });
 });
@@ -1074,7 +1097,7 @@ test("fresh measurements prompt review and correcting an assumption leaves a dur
         document.body.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles:true}));
       }, line);
       await page.getByLabel(/Place pasted text as/).last().selectOption("record");
-      await expect(page.getByRole("link",{name:"Review in World"}).first()).toBeVisible();
+      await expect(page.locator("main")).toContainText("Saved as a document");
       await nav(page).filter({hasText:"Today"}).click();
     };
     await ingest("Packing time: 25 minutes per crate\nPacking time: 777 minutes per pallet\nCedar Mill: delivery moved to Friday.");
@@ -1128,7 +1151,9 @@ test("the demo opens on its decision, not on its own set-up, and a later edit st
   await withLauncher(page, "demo", async () => {
     const me = page.getByRole("region", { name: "For you" });
     const changes = page.getByRole("region", { name: "What changed" });
-    await expect(me).toContainText("Should I ask Maya to review section two today?");
+    // It is about the decision on the card above, which asks the question already.
+    await expect(me.locator(".my-advice")).toContainText("Check what Maya asked for before following up.");
+    await expect(me).not.toContainText("Should I ask Maya to review section two today?");
     await expect(changes).toHaveCount(0);
     await nav(page).filter({ hasText: "World" }).click();
     const map = page.getByRole("region", { name: "Knowledge map" });
@@ -1217,7 +1242,6 @@ test("field demo opens a four-choice simulation for a new kind and checks the or
       document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles:true }));
     },log);
     await page.getByLabel(/Place pasted text as/).selectOption("record");
-    await expect(page.getByRole("link",{name:"Review in World"})).toBeVisible();
     await expect(page.locator("main")).toContainText("Saved as a document");
     await expect(page.locator("main")).not.toContainText(/sha256:/i);
     await nav(page).filter({hasText:"Today"}).click();
@@ -1311,12 +1335,16 @@ test("For you separates my sent activity from incoming evidence and remembers my
   await withLauncher(page,"demo",async ()=>{
     const me = page.getByRole("region",{name:"For you"});
     const focus = me.getByLabel("My priority");
+    // What it rests on is one press away, and closed until then.
+    const basis = me.getByText("What shaped this suggestion?");
     await expect(me).toBeVisible();
+    await expect(focus).toBeHidden();
+    await basis.click();
     const prior = Number((await me.locator("[data-sent]").getAttribute("data-sent")));
     await expect(me).toContainText(prior+" sent");
     await expect(me).toContainText("0 choices");
     // The first suggestion is the demo's decision, not the launcher's own set-up (#262).
-    await expect(me).toContainText("Should I ask Maya to review section two today?");
+    await expect(me).toContainText("Check what Maya asked for before following up.");
     await expect(me).not.toContainText("changed assumption");
     await expect.soft(me.locator(".my-advice")).toContainText(/automatic.*follow-up/i, {timeout:1300});
     await focus.selectOption("review");
@@ -1335,12 +1363,14 @@ test("For you separates my sent activity from incoming evidence and remembers my
     await add(sent);
     await page.reload();
     await expect(me.locator("[data-sent]")).toHaveAttribute("data-sent",String(prior+1));
+    await basis.click();
     await focus.selectOption("follow_up");
     await expect(me).toContainText(/Maya/);
     await me.getByRole("link",{name:"Open card"}).click();
     await expect(page.getByRole("region",{name:"At a glance"})).toContainText("Thursday noon");
     await nav(page).filter({hasText:"Today"}).click();
     await expect(focus).toHaveValue("follow_up");
+    await basis.click();
     await me.getByRole("link",{name:"My connections"}).click({timeout:3000});
     const context = page.getByRole("region",{name:"Selected context"});
     await expect(context).toContainText("Your conversations");
@@ -1501,6 +1531,7 @@ test("recorded choice stays marked when the user explores other rows",async({pag
     await expect(page.locator(".choice-picker").getByText("Your choice",{exact:true})).toBeVisible();
     await nav(page).filter({hasText:"Today"}).click();
     const personal=page.getByRole("region",{name:"For you"});
+    await personal.getByText("What shaped this suggestion?").click();
     await personal.getByLabel("My priority").selectOption("review");
     await expect(personal.getByText(/ask them what they think/i).first()).toBeVisible();
   });
@@ -1610,8 +1641,8 @@ test("the draft and its plan use the completed comparison's reply timing", async
     const plan = page.getByRole("heading",{name:"If-then plan"}).locator("..");
     await expect(plan).toContainText(/check in.*2 days/i);
     await expect(plan).toContainText("If Maya hasn’t replied");
-    await expect(plan).toContainText(share+" of cases, your starting estimate");
-    await expect(plan).not.toContainText(/expected/i);
+    // The line under the draft says what it rests on, and says it once.
+    await expect(plan).not.toContainText(/of cases|expected/i);
   });
 });
 
@@ -1989,7 +2020,7 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     await expect(detail.locator(".km-state")).toContainText("Last record " + last.getDate() + " " + last.toLocaleDateString("en", {month:"short"}));
     await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
     await expect(map.getByRole("button",{name:/Reviews.*Cedar/}).last()).toHaveAccessibleDescription(/assumption/i);
-    await detail.getByText("2 more model parts").click();
+    await detail.getByText("4 model parts").click();
     await expect(detail.getByText(/Field rule 3/)).toBeVisible();
     await detail.getByText("All 9 connections").click();
     await detail.getByRole("button",{name:/Orchard 7/}).press("Enter");
@@ -1999,6 +2030,7 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     await expect(map.locator('.km-pin[aria-pressed=true]')).toBeFocused();
     await expect(detail.locator(".km-open")).toContainText("Maya");
     const filter = map.getByRole("button",{name:"Model links"});
+    await moreViews(page);
     await filter.click();
     await expect(filter).toHaveAttribute("aria-pressed","false");
     await expect(page).toHaveURL(/known=observed/);
@@ -2129,7 +2161,6 @@ test("personal walkthrough follows seven sent messages through a recorded choice
     await expect(page.locator("main")).not.toContainText("Cedar Mill");
     await expect.soft(page.getByLabel("Draft for someone else")).toHaveValue(/\nCedar\n- Next: answer Maya/, {timeout:1500});
     await me.getByText("What shaped this suggestion?").click();
-    await me.getByText("What shaped this suggestion?").click();
     await focus.selectOption("review");
     await expect(me).toContainText("No choices recorded");
     await focus.selectOption("follow_up");
@@ -2152,6 +2183,7 @@ test("personal walkthrough follows seven sent messages through a recorded choice
     await expect(panel(page, "ledger", "forecasts")).toContainText(/Maya.*reply within two days/i);
     await nav(page).filter({ hasText: "Today" }).click();
     await expect(me).toContainText("1 choice");
+    await me.getByText("What shaped this suggestion?").click();
     await focus.selectOption("review");
     await expect(me).toContainText("You chose");
     await expect(page.getByLabel("Draft for someone else")).not.toHaveValue(/\nOther\n/);

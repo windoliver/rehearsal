@@ -49,7 +49,7 @@ The four bars count messages marked as yours in the last four seven-day periods.
 |---|---|---|
 | Understand Maya’s request | In `./start map`, open Maya’s card. Choose **Plan a follow-up**, then **Check assumptions**. | One message asks for a section at a time. A comparable review with a different request would challenge a broader inference. Ask whether that format still works. |
 | Keep an estimate current | Paste `Packing time: 25 minutes per crate` as a record in Sources. Open **Today → What changed → Packing time → Review estimate**. | The starting estimate is 20. Check the conditions, save 24 if appropriate, then import `Packing time: 39 minutes per crate`. The new value is outside the current range. Earlier runs keep their original inputs. |
-| Test a review policy | Give an approved text file to the agent. Open **World → Methods** and choose the relevant point. | Check its passage. Edit the interpretation or mapping. On a card, choose **How this is modeled → Review with**. In Compare, select **Guidance used** only when it informed the choice you actually took. |
+| Test a review policy | Give an approved text file to the agent. Open **World → Methods** and choose the relevant point. | Check its passage. Edit the interpretation or mapping. On a card, choose **How this is modeled → Review with**. In Compare, tick it under **What your guides suggest here** only when it informed the choice you actually took. |
 
 The person card’s **My goal** changes the local suggestion for this visit. **Change goal** in Compare starts a new run only when you press **Run with this goal**. It offers named outcomes every choice supports in a finished, open comparison with one ranking objective. A reply and an agreement are different outcomes.
 

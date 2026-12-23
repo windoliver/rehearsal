@@ -108,7 +108,6 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     await link("Compare choices").click();
     const take = page.locator('[data-panel="compare.take"]');
     await take.getByRole("radio", { name: /send them the message now/i }).check();
-    await take.getByText("Guidance used").click();
     await take.getByRole("checkbox", { name: /Short review requests/ }).check();
     await expect(take.getByRole("button", { name: "I’m taking this" })).toBeEnabled({ timeout: 120000 });
     await expect(take.getByRole("checkbox", { name: /Short review requests/ })).toBeChecked();

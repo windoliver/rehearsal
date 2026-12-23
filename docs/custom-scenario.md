@@ -8,13 +8,13 @@ Give Claude Code or Codex this request in the repository.
 
 ## Follow the decision
 
-[Watch one upload cross the mountains · 28s](media/demos/relay.md). In **Why the runs split**, each square is a completed run. Blue means the survey arrived on time. Open **Runs** and choose **Replay run** to follow a single upload. The highlighted step and the picture move together.
+[Watch one upload cross the mountains · 28s](media/demos/relay.md). Open **Why the runs split**. Each square is a completed run. Blue means the survey arrived on time. Open **Runs** and choose **Replay run** to follow a single upload. The highlighted step and the picture move together.
 
 `./start field` opens an isolated demo with the [invented world](../integrations/examples/fieldsite-world.json), [field guide](../integrations/examples/fieldsite-guide.txt) and [station pack](../integrations/examples/fieldsite/pack.yaml). The [offline tour](tour.html#thinking) shows the same story.
 
 1. **Inspect the link.** In **World**, select **North Relay** on Cedar Ridge’s map. The team suspects a shared link adds delay. The arrow is their assumption. Ask for queue times before modeling that effect.
 2. **Check the guide.** In **Methods**, select the signal-check move. Read **Source passage**. To try it, choose **Edit mapping → Pack template → fieldsite/check_signal → Accept**. Leave the claim about faster transfers open.
-3. **Compare.** In **Today → Compare choices**, choose **Ask for a signal check** and open **Guidance used**. The method appears only for the matching choice. Leave it unchecked unless it informed your decision. Open a run to see when the survey starts and whether a receipt arrives in time.
+3. **Compare.** In **Today → Compare choices**, choose **Ask for a signal check** and read **What your guides suggest here**. The method appears only for the matching choice. Leave it unchecked unless it informed your decision. Open a run to see when the survey starts and whether a receipt arrives in time.
 4. **Review an observation.** In **Sources**, paste the [relay log](../integrations/examples/fieldsite-observation.txt) as a **record**. Open **Today → What changed → Cedar Ridge → Review estimate**. The working estimate is still four hours. Was this seven-hour transfer typical? Save seven to try the correction.
 5. **Replay.** Ask the agent to compare again using the same seed. Open the first result to check that it still uses four hours.
 

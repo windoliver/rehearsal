@@ -164,7 +164,8 @@ test("Compare shows the options and the question you wrote, in your words", asyn
   // Once taken, the Ledger, Today and Dan's map call it that too, not "send them the message now".
   const take = page.locator('[data-panel="compare.take"]');
   await take.getByRole("radio", { name: /^Ask today/ }).check();
-  await take.getByLabel("What would make you stop or change course?").fill("He is on leave.");
+  await take.getByText("What would make you stop or change course?").click();
+  await take.getByLabel("The sign to watch for").fill("He is on leave.");
   await take.getByLabel("Ask me on").fill(new Date(Date.now() + 2 * 86_400_000).toLocaleDateString("en-CA"));
   await take.getByRole("button", { name: "I’m taking this" }).click();
   await expect(take.getByRole("status")).toContainText("Recorded · Ask today.");
@@ -174,6 +175,7 @@ test("Compare shows the options and the question you wrote, in your words", asyn
   await expect(page.locator('[data-panel="ledger.detection"]')).toContainText("Ask today. You confirmed this choice in the app.");
   await page.getByRole("link", { name: /^Today/ }).first().click();
   const forYou = page.getByRole("region", { name: "For you" });
+  await forYou.getByText("What shaped this suggestion?").click();
   await forYou.getByLabel("My priority").selectOption("review");
   await expect(forYou).toContainText("You chose “Ask today”");
   await page.goto(new URL("/world?focus=dan", page.url()).href);

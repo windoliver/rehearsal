@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeFolder } from "./folder";
+import { moreViews } from "./walk";
 import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -102,21 +103,25 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(around("Maya").locator(".km-row", { hasText: "Cedar" })).toContainText("Draft · Plans");
     await page.keyboard.press("Escape");
 
-    // A link seen only in records is never worded as a relation.
-    await page.getByRole("button", { name: "Show shared · Eli" }).or(pin("3 shared records · Eli")).first().click();
+    // A link seen only in records is never worded as a relation. Its line says how much, here
+    // where it runs straight down as anywhere else.
+    await expect(map.getByRole("button", { name: "Show 1 topic · Eli", exact: true })).toBeVisible();
+    await pin("1 shared topic · Eli").click();
     await expect(chosen.getByRole("heading", { name: "Maya ↔ Eli" })).toBeVisible();
-    await expect(chosen).toContainText("Both are named on the same records. Nothing more is claimed.");
+    await expect(chosen).toContainText("1 shared topic");
+    await expect(chosen).toContainText("No influence is implied, and no simulation reads it.");
     await expect(chosen).toContainText("Seen in records, not confirmed as a relation · since " + day(at(6)));
-    await expect(chosen).toContainText("Records that name both · 3");
-    for (const n of [2, 4, 6]) await expect(chosen).toContainText("Received · demo-mail · " + day(at(n)));
-    await expect(chosen).not.toContainText("demo-mail · " + day(at(3)));
+    await expect(chosen.getByRole("heading", { name: "What both are on" })).toBeVisible();
+    // One thread with three messages is one thing they share.
+    await expect(chosen.locator(".km-places li")).toHaveText(["GaugesMaya · 3 records · demo-mail · " + day(at(2))]);
     await expect(chosen).not.toContainText("Confirmed by you");
     expect(await dashes("observed")).toBe("none");
     await expect(legend).toHaveText(/Seen in records.*Assumed link/);
     await expect(legend).not.toContainText("Confirmed link");
-    await expect(filters).not.toContainText("hidden");
 
     // Hide what was only seen. The confirmed link takes its place, solid.
+    await moreViews(page);
+    await expect(filters).not.toContainText("hidden");
     await filters.getByText("Filter links").click();
     await filters.getByLabel("Seen in records").uncheck();
     await expect(page).toHaveURL(/focus=maya&quiet=1&known=confirmed%2Cassumed$/);
@@ -124,7 +129,7 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(legend).toHaveText(/Confirmed link.*Assumed link/);
     await expect(legend).not.toContainText("Seen in records");
     await expect(map.locator('.km-plane line[data-known="observed"]')).toHaveCount(0);
-    await expect(map.getByRole("group", { name: "Shared evidence" })).not.toContainText("Eli");
+    await expect(map.locator(".km-pin", { hasText: "Eli" })).toHaveCount(0);
     await expand("Maya");
     await expect(around("Maya").locator("header span")).toHaveText("2");
     await expect(around("Maya").locator(".km-row")).toHaveCount(2);
@@ -134,8 +139,9 @@ test("a link says what it is and how it is known, and the filters in the address
     await pin("Reviews · Tomas").click();
     await expect(chosen).toContainText("Reviews · Pushes Tomas up. Strength: medium.");
     await expect(chosen).toContainText("Confirmed by you · since " + day(new Date()));
-    await expect(chosen).toContainText("Records that name both · 2");
-    for (const n of [3, 5]) await expect(chosen).toContainText("Received · demo-mail · " + day(at(n)));
+    // Two threads, with a message in each.
+    await expect(chosen).toContainText("2 shared topics");
+    await expect(chosen.locator(".km-places li")).toHaveText([3, 5].map((n) => (n === 3 ? "Boats" : "Oars") + "Maya · demo-mail · " + day(at(n))));
     await shoot(page, "filtered");
 
     // The address keeps the filters through a reload and a walk to the other end.
@@ -207,6 +213,7 @@ test("in a group a draft is dashed and a filter moves nothing, and a link opens 
 
     const before = await places();
     expect(before).toHaveLength(3);
+    await moreViews(page);
     await filters.getByText("Filter links").click();
     await filters.getByLabel("Assumed").uncheck();
     await expect(filters.getByRole("status")).toHaveText("1 link hidden");
@@ -283,14 +290,14 @@ test("a small world has you in the middle, and a line or a person shows what is 
     await expect(board.getByRole("button", { name: "You ↔ Maya · 3 messages" })).toHaveText("3 messages");
     await expect(withTomas).toHaveText("1 message");
     await expect(between).toHaveText("Weekly survey");
-    await expect(context.getByRole("button", { name: /^Maya ↔ Tomas/ })).toContainText("1 shared record · in “Weekly survey”");
+    await expect(context.getByRole("button", { name: /^Maya ↔ Tomas/ })).toContainText("1 shared topic · “Weekly survey”");
     await shoot(page, "small");
 
     // A chosen line shows the records behind it, and Escape gives the whole map back.
     await between.click();
     await expect(between).toHaveAttribute("aria-pressed", "true");
-    await expect(context).toContainText("Records that name both · 1");
-    await expect(context).toContainText("Received · demo-mail");
+    await expect(context).toContainText("What both are on");
+    await expect(context).toContainText("Maya · demo-mail");
     await withTomas.click();
     await expect(context.getByRole("heading", { name: "You and Tomas" })).toBeVisible();
     await expect(context.locator("blockquote")).toContainText("All six boats are back.");
@@ -305,7 +312,7 @@ test("a small world has you in the middle, and a line or a person shows what is 
     await expect(context).toContainText("2 received");
     await expect(context.locator("blockquote").first()).toContainText("The agenda is below.");
     await expect(context.getByRole("heading", { name: "Maya and others" })).toBeVisible();
-    await expect(context).toContainText("1 shared record · in “Weekly survey”");
+    await expect(context).toContainText("1 shared topic · “Weekly survey”");
   } finally {
     end();
   }

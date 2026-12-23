@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { markSize } from "../src/screens/Importance";
 import { removeFolder } from "./folder";
+import { moreViews } from "./walk";
 import { shotTheme } from "./shotTheme";
 
 const expect = check.configure({ timeout: 15_000 });
@@ -113,7 +114,6 @@ test("a guide is listed by chapter, leads from a used point to its Ledger row, a
     await page.goto(new URL("/s/" + situation, page.url()).href);
     const take = page.locator('[data-panel="compare.take"]');
     await take.getByRole("radio", { name: /send them the message now/i }).check();
-    await take.getByText("Guidance used").click();
     await take.getByRole("checkbox", { name: /short ask/ }).check();
     await page.getByRole("button", { name: "I’m taking this" }).click();
     await expect(take.getByRole("button", { name: "I’m taking this" })).toHaveCount(0);
@@ -125,9 +125,9 @@ test("a guide is listed by chapter, leads from a used point to its Ledger row, a
     const methods = page.locator('[data-panel="world.methods"]');
     const list = methods.getByRole("group", { name: "Ideas by source" });
     const guide = list.getByRole("region", { name: "Shift handbook" });
-    await expect(guide.locator("header").first()).toContainText("1 draft · 3 accepted · 1 note · 1 rejected");
+    await expect(guide.locator("summary").first()).toContainText("1 draft · 3 accepted · 1 note · 1 rejected");
     await expect(guide.getByRole("heading", { level: 4 })).toHaveText(["Intake", "Closeout"]);
-    await expect(guide.locator(".method-chapter header small")).toHaveText(["2 accepted", "1 draft · 1 accepted · 1 note · 1 rejected"]);
+    await expect(guide.locator(".method-chapter > details > summary small")).toHaveText(["2 accepted", "1 draft · 1 accepted · 1 note · 1 rejected"]);
     await expect(guide.getByRole("heading", { level: 5 })).toHaveText(["First hour", "Open asks", "Before you leave"]);
     await expect(guide).not.toContainText("reads the log");
 
@@ -167,6 +167,7 @@ test("a guide is listed by chapter, leads from a used point to its Ledger row, a
     const detail = map.getByRole("region", { name: "Selected context" });
     const filter = map.getByRole("switch", { name: "Guides" });
     await expect(map.locator(".km-open")).toBeVisible();
+    await moreViews(page);
     await expect(filter).not.toBeChecked();
     await expect(board).toHaveCount(0);
 

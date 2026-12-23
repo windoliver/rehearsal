@@ -135,7 +135,7 @@ test("paste a transcript, review the speakers and inspect their shared context",
     await walkTo(page, "person", "Maya");
     await expect(graph).toContainText("Eli");
     await expect(graph).not.toContainText("received");
-    await expect(graph.getByRole("group", { name: "Shared evidence" })).toContainText("1 shared record");
+    await expect(graph.getByRole("button", { name: "1 shared record · Eli" })).toBeVisible();
     await graph.getByRole("link", { name: /Maya/ }).first().click();
     const overview = page.getByRole("region", { name: "Relationship overview" });
     await expect(overview).toContainText("Please send just one section");
@@ -196,7 +196,13 @@ test("three senders with one message each: both screens say why, and World lets 
     await expect(row("noor")).toContainText("2 messages", { timeout: 15_000 });
     await expect(found).not.toContainText("Wrote once");
     await page.getByRole("link", { name: "Sources", exact: true }).click();
-    await expect(page.locator("main")).toContainText("What did the import reveal?");
+    await page.getByRole("link", { name: "Review in World" }).click();
+    // Once each is added or ignored, Sources has nothing left to offer.
+    await row("noor").getByRole("button", { name: "Add", exact: true }).click();
+    await expect(found.locator(".prop > div")).toHaveCount(0);
+    await page.getByRole("link", { name: "Sources", exact: true }).click();
+    await expect(page.locator('[data-panel="sources.inbox"]')).toBeVisible();
+    await expect(page.locator("main")).not.toContainText("What did the import reveal?");
   } finally {
     await page.close();
     cli(["down"]);

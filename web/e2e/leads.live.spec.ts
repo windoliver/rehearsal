@@ -67,14 +67,14 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     const group = (name: string) => found.getByRole("region", { name, exact: true });
     const row = (name: string) => found.locator(".prop > div").filter({ has: page.locator("b").getByText(name, { exact: true }) });
     await expect(found.getByRole("heading", { level: 3 })).toHaveText(["Not in World yet · 3", "Missing link · 1", "Much depends on it · 1"]);
-    await expect(found.getByText("Worth a look. Not a fact.")).toHaveCount(3);
+    await expect(found.getByText("Worth a look. Not a fact.")).toHaveCount(1);
     await expect(group("Not in World yet").locator(".prop > div b")).toHaveText(["Bo", "Spring regatta", "gauge-readings.csv"]);
     await expect(row("gauge-readings.csv")).toContainText("A file in 3 records. Nothing in World matches it.");
     await expect(row("Boathouse")).toContainText("3 links point here. No statement added yet.");
 
     // The pair, side by side, with the records they share.
     const pair = row("Dan and Maya");
-    await expect(pair).toContainText("On 5 records together, with no link.");
+    await expect(pair).toContainText("5 shared topics, with no link you confirmed.");
     const look = pair.getByRole("button", { name: "Look" });
     await look.focus();
     await page.keyboard.press("Enter");
@@ -186,11 +186,11 @@ test("two people on one document should talk, until one writes to the other", as
     const pin = map.getByRole("button", { name: /Same link in 3 records/ });
     await pin.click();
     const claim = map.locator(".km-claim").filter({ hasText: "Ann ↔ Cal" });
-    await expect(claim).toContainText("In common · Records of each hold the same thing, and none names both. Nothing more is claimed.");
     await expect(claim).toContainText("Same link in 3 records");
     await expect(claim).toContainText("Seen in records, not confirmed as a relation");
-    await expect(claim).toContainText("Records behind it · 3");
-    await expect(claim.getByRole("listitem")).toContainText(["before Friday", "this morning", "The tide plan is at"]);
+    await expect(claim).toContainText("What both are on");
+    // What was said in one channel is one row.
+    await expect(claim.getByRole("listitem")).toContainText([/before Friday.*Cal · 2 records/, /The tide plan is at.*Ann/]);
     for (const [width, height] of [[360, 810], [1280, 900]]) {
       await page.setViewportSize({ width, height });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -204,7 +204,7 @@ test("two people on one document should talk, until one writes to the other", as
 
     ingest({ ...post("ann", 1, "", "Could you look at the plan with me?"), channel_id: undefined, subject: "Plan", recipients: { to: ["cal@example.org"], cc: [] } });
     await page.reload();
-    await expect(map.getByRole("button", { name: /1 shared record · same link in 3 more/ })).toBeVisible();
+    await expect(map.getByRole("button", { name: /1 shared topic · same link in 3 more/ })).toBeVisible();
     await expect(group).toHaveCount(0);
   } finally {
     cli(["down"]);

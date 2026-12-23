@@ -94,8 +94,9 @@ test("World with twelve things or fewer draws each by name, with no group step",
   for (const name of ["Maya Okafor", "Northwind", "Lease, Elm St", "Storage"])
     await expect(map.getByRole("link", { name, exact: true })).toBeVisible();
   await expect(map.locator("svg path[data-known]")).not.toHaveCount(0);
-  await expect(graph.getByRole("navigation", { name: "Breadcrumb" })).toHaveText("Map");
-  await expect(graph.locator(".km-guide")).toHaveText("10 inside");
+  // Everything is drawn: there is no level to go back to, and nothing left out to explain.
+  await expect(graph.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
+  await expect(graph.locator(".km-guide")).toHaveCount(0);
 });
 
 test.describe("every row of “Where each feature lives” has its panel", () => {

@@ -113,8 +113,9 @@ test("an entity expands in place to everything attached to it, by type, and fold
       await expect(group(name)).toContainText(sorted);
       await expect(group(name).getByRole("button", { name: /^Show all/ })).toHaveCount(rows < 3 ? 0 : 1);
     }
-    await expect(ring("Maya").getByRole("region")).toHaveCount(7);
-    await expect(group("Open forecasts").locator("header span")).toHaveText("0");
+    // A type with nothing in it has no card.
+    await expect(ring("Maya").getByRole("region")).toHaveCount(5);
+    await expect(group("Open forecasts")).toHaveCount(0);
     await expect(group("Links").locator(".km-row").first()).toContainText("up strong");
     await expect(group("Records").locator(".km-row").first()).toHaveAttribute("title", SUBJECTS[0]);
 

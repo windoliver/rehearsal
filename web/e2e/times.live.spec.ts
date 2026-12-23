@@ -65,7 +65,7 @@ test("one record has the same local time on Today, the card, the map and the Led
     const card = page.getByRole("region", { name: "Relationship overview" });
     await expect(card).toContainText(`Sent ${moment(sent)} · demo-mail`);
     await expect(card).toContainText(`Received ${moment(evening)} · demo-mail`);
-    await expect(card).toContainText("Last activity " + day(sent));
+    await expect(card).toContainText("Last message " + day(sent));
 
     await screen("/world?focus=maya");
     const map = page.getByRole("region", { name: "Knowledge map" });

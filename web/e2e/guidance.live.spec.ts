@@ -96,7 +96,7 @@ test("a saved guide is accepted by chapter, cited where it applies, and its conf
     await expect(chapter.getByRole("listitem")).toHaveCount(2);
     await chapter.getByLabel("All of them apply to").selectOption("kind:people/person");
     await chapter.getByRole("button", { name: "Accept 2 drafts" }).click();
-    await expect(guide.locator("header").first()).toContainText("1 draft · 2 accepted");
+    await expect(guide.locator("summary").first()).toContainText("1 draft · 2 accepted");
     await guide.locator(".point-list, button").getByText("Put the whole request in one message.").first().click();
     await expect(methods.locator(".method")).toContainText("For the whole request at once");
     await still(page, 375);
@@ -147,7 +147,6 @@ test("a saved guide is accepted by chapter, cited where it applies, and its conf
     await expect(size).toContainText("Settled");
     const take = page.locator('[data-panel="compare.take"]');
     await take.getByRole("radio", { name: /send them the message now/i }).check();
-    await take.getByText("Guidance used").click();
     await expect(take.getByRole("checkbox")).toHaveCount(1);
     await expect(take.locator(".guide-cite")).toContainText("Small steps › Asking › Steps");
     await expect(take).toContainText("does not change a simulated share");
@@ -234,8 +233,8 @@ test("a reply opens with the method that fits it and with what your records hold
     await whole.getByLabel("All of them apply to").selectOption("kind:people/person");
     await shoot(page, "whole-guide");
     await whole.getByRole("button", { name: /^Accept \d+ drafts$/ }).click();
-    await expect(guide.locator("header").first()).toContainText(/^Reply field guide0 drafts · \d+ accepted/);
-    const points = Number((await guide.locator("header").first().innerText()).match(/(\d+) accepted/)![1]);
+    await expect(guide.locator("summary").first()).toContainText(/^Reply field guide\d+ accepted/);
+    const points = Number((await guide.locator("summary").first().innerText()).match(/(\d+) accepted/)![1]);
     await still(page, 375);
     await still(page, 320);
     await page.setViewportSize({ width: 1280, height: 900 });

@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeFolder } from "./folder";
+import { moreViews, unfold } from "./walk";
 
 test("a new quoted order reaches a four-choice delivery simulation", async ({ page }) => {
   test.setTimeout(150_000);
@@ -38,6 +39,7 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect.soft(leadTime).toContainText("4 days 14 hours", {timeout:1500});
     await expect.soft(leadTime).toContainText("3 days 14 hours to 10 days 12 hours", {timeout:1500});
     await expect.soft(leadTime).not.toContainText(/\d+\.\d+ days/, {timeout:900});
+    await unfold(page, "compare.trust");
     await expect(page.locator('[data-panel="compare.trust"]')).not.toContainText(/replies|personal|voice/i);
     await expect(page.locator('[data-panel="compare.trust"]')).toContainText("Box shipment");
     for (const choice of await choices.all()) {
@@ -70,7 +72,8 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     // One optional stop line and a day to ask it, kept with the choice.
     const day = new Date(Date.now() + 2 * 86_400_000);
     const iso = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-    await take.getByLabel("What would make you stop or change course?").fill("The boxes have not shipped by Friday");
+    await take.getByText("What would make you stop or change course?").click();
+    await take.getByLabel("The sign to watch for").fill("The boxes have not shipped by Friday");
     await take.getByLabel("Ask me on").fill(iso);
     await take.getByRole("button", { name: "I’m taking this" }).click();
     const taken = take.getByRole("status");
@@ -215,6 +218,7 @@ test("World shows both directions of open asks and the records behind a possible
     await page.goto(new URL("/world", page.url()).href);
     const map = page.getByRole("region", { name: "Knowledge map" });
     const answer = map.getByRole("group", { name: "Answer" });
+    await moreViews(page);
     await map.getByRole("link", { name: "Both ways" }).click({ timeout: 10_000 });
     const table = answer.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText(["Name", "You owe", "They owe", "Last exchange"]);
