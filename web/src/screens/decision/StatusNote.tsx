@@ -48,6 +48,14 @@ export function StatusNote() {
   const note = edited ?? data;
   if (!note) return null;
   const { text } = note;
+  // Every line cites a record, so a note with no source has no line to edit or copy.
+  const [heading, ...rest] = text.trim().split("\n");
+  if (!note.sources.length && !note.left_out)
+    return (
+      <Section id="today.note" title="Status note" note="Last 7 days">
+        <p className="src">{rest.join(" ").trim() || heading}</p>
+      </Section>
+    );
   return (
     <Section id="today.note" title="Status note" note="Last 7 days">
       <div className="interview status-note">

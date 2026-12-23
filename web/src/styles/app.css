@@ -141,6 +141,7 @@ h1, h2, h3 { margin: 0; }
 .hr { height: 1px; background: var(--rule); margin: var(--sp-6) 0; border: 0; }
 .ai-h { font: 600 var(--t-xs)/1.2 var(--f-body); text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); margin: 0 0 var(--sp-4); }
 .learn { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--sp-5); font-size: var(--t-sm); }
+.learn.split { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .learn li { margin: 0; padding-left: var(--sp-6); border-left: 2px solid var(--rule-2); }
 .learn li b { display: block; }
 .learn li span { color: var(--ink-2); }
@@ -204,6 +205,7 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .fold > summary::after { content: "+"; font: 600 var(--t-sm)/1 var(--f-mono); color: var(--ink-3); }
 .fold[open] > summary::after { content: "\2212"; }
 .fold:not([open]) > summary { border-bottom: 0; border-radius: var(--r-panel); }
+.fold > summary > span { margin-left: auto; }
 .fold .panel-b > .ai-h:not(:first-child) { margin-top: var(--sp-8); }
 .fid { display: grid; gap: var(--sp-4); font-size: var(--t-sm); }
 .fid > div { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: var(--sp-4); align-items: center; }
@@ -553,6 +555,7 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .decision-line:first-child, .method:first-child { border-top: 0; padding-top: 0; }
 .decision-line { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: center; justify-content: space-between; }
 .decision-line > div:first-child { flex: 1 1 240px; min-width: 0; }
+.decision-line:has(.guide-tick) { align-items: flex-start; }
 .decision-line label { display: block; }
 .method p, .decision-line p { margin: var(--sp-2) 0; }
 /* Compare · a choice you took: what was recorded, and Undo for ten minutes. */
@@ -561,8 +564,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .taken-note small { display: block; margin-top: var(--sp-3); color: var(--ink-2); }
 /* Compare · the optional stop line kept with a choice you take (issue 255). */
 .decision-line .stop-line { margin-top: var(--sp-5); }
+.decision-line .stop-line .interview { margin-top: var(--sp-4); }
 .decision-line .stop-line label { display: grid; }
-.stop-line small { color: var(--ink-2); font-weight: 400; }
 /* Compare · a future's changes, early sign and evidence under its row (issue 258). */
 .future-line small { display: block; margin-top: var(--sp-2); color: var(--ink-2); }
 .future-line .tag { white-space: nowrap; }

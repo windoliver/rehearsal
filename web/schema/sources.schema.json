@@ -180,6 +180,10 @@
           "$ref": "#/definitions/Text",
           "description": "Why the records suggest no one: \"Each sender wrote once\" (issue 332). World lists them."
         },
+        "people": {
+          "type": "number",
+          "description": "How many people the records suggest that you have neither added nor ignored."
+        },
         "footnote": {
           "$ref": "#/definitions/Text"
         }

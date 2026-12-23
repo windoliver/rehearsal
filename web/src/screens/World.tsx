@@ -173,6 +173,7 @@ export function World({ which }: { which: string }) {
           <>
             {!!d.statuses?.length && <Statuses statuses={d.statuses} act={act} busy={busy} />}
             {leadsOf(d) + things.length === 0 ? names : <>
+              <p className="src">Worth a look. Not a fact.</p>
               <Leads title="Not in World yet" list={d.leads.not_in_world} others={d.items.length + things.length} {...leading}>
                 {things.length > 0 && <DraftedThings things={things} act={act} busy={busy} />}
                 {names}

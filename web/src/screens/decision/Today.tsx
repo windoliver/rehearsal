@@ -571,46 +571,50 @@ export function LiveToday() {
             )}
             <ForYou v={v} visible={[...cards, ...held]} busy={busy} save={goal=>void post("/decision/priority",goal)} />
             {!!v.updates?.length && <Changes updates={v.updates} busy={busy} mark={ids=>void post("/decision/seen",ids)} />}
-            <Section id="today.more" title="More decisions" note={board.daily_limit + " a day"}>
-              {grouped.length > 0 && (
+            {grouped.length + later.length + held.length + missed.length > 0 && (
+              <Section id="today.more" title="More decisions" note={board.daily_limit + " a day"}>
                 <CountedList name="Due soon" count={grouped.length} note="Grouped for today">
                   {grouped.map(nudge)}
                 </CountedList>
-              )}
-              <CountedList
-                name="Later"
-                count={later.length}
-                note={board.next_batch ? "Next batch " + date(board.next_batch) : "Waiting for delivery"}
-              >
-                {later.map(nudge)}
-              </CountedList>
-              <CountedList name="Held back" count={held.length} note="Kept for up to 14 days">
-                {held.map((s) => (
-                  <p key={s.id}>
-                    <Link href={"/s/" + key(s.id)}>{title(s)}</Link> · {date(s.deadline)}
-                  </p>
-                ))}
-              </CountedList>
-              <CountedList name="Missed" count={missed.length} note="Past the deadline">
-                {missed.map(nudge)}
-              </CountedList>
-            </Section>
+                <CountedList
+                  name="Later"
+                  count={later.length}
+                  note={board.next_batch ? "Next batch " + date(board.next_batch) : "Waiting for delivery"}
+                >
+                  {later.map(nudge)}
+                </CountedList>
+                <CountedList name="Held back" count={held.length} note="Kept for up to 14 days">
+                  {held.map((s) => (
+                    <p key={s.id}>
+                      <Link href={"/s/" + key(s.id)}>{title(s)}</Link> · {date(s.deadline)}
+                    </p>
+                  ))}
+                </CountedList>
+                <CountedList name="Missed" count={missed.length} note="Past the deadline">
+                  {missed.map(nudge)}
+                </CountedList>
+              </Section>
+            )}
             <Section id="today.actions" title="Action items" note="From your records">
               {v.unconfirmedPeople > 0 && (
                 <p className="src" role="note">
                   {unconfirmedLine(v.unconfirmedPeople)} <Link href="/world">Review in World</Link>
                 </p>
               )}
-              <div id="my-actions" className="ai2">
-                <div>
-                  <h3 className="ai-h">You owe</h3>
-                  <Items items={v.items.you_owe} subjects={v.starters.subjects} waiting={v.items.waiting_sessions} />
+              {items > 0 ? (
+                <div id="my-actions" className="ai2">
+                  <div>
+                    <h3 className="ai-h">You owe</h3>
+                    <Items items={v.items.you_owe} subjects={v.starters.subjects} waiting={v.items.waiting_sessions} />
+                  </div>
+                  <div>
+                    <h3 className="ai-h">Owed to you</h3>
+                    <Items items={v.items.owed_to_you} subjects={v.starters.subjects} incoming />
+                  </div>
                 </div>
-                <div>
-                  <h3 className="ai-h">Owed to you</h3>
-                  <Items items={v.items.owed_to_you} subjects={v.starters.subjects} incoming />
-                </div>
-              </div>
+              ) : (
+                <p className="src">Nothing open.</p>
+              )}
               <CountedList name="Maybe" count={v.items.maybe.length} note="Dropped after 14 days">
                 {v.items.maybe.map((i) => (
                   <form

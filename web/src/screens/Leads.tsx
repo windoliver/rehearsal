@@ -96,7 +96,6 @@ export function Leads({ title, list, nodes, others = 0, children, draft, ignore,
       <h3 className="ai-h">
         {title} · {(total + others).toLocaleString("en")}
       </h3>
-      <p className="src">Worth a look. Not a fact.</p>
       {children}
       <div className="prop">
         {(all ? items : items.slice(0, first)).map((lead) => (

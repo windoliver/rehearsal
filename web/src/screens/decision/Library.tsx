@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../app/Link";
 import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
@@ -83,13 +83,13 @@ function methodTitle(title: string) {
 export const guideName = (g: Guide) => g.name + { given: "", named: " · recalled", model: " · from a model" }[g.origin];
 export const counted = (n: number, one: string, many = one) => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 
-/** A source says all four, zero too. A chapter says only what it has. */
-function Counted({ counts: c, all = false }: { counts: Standing; all?: boolean }) {
+/** What a source or a chapter has. What it has none of is not said. */
+function Counted({ counts: c }: { counts: Standing }) {
   const words = [
-    (all || c.drafts > 0) && counted(c.drafts, "draft", "drafts"),
-    (all || c.accepted > 0) && counted(c.accepted, "accepted"),
-    (all || c.notes > 0) && counted(c.notes, "note", "notes"),
-    (all || c.rejected > 0) && counted(c.rejected, "rejected"),
+    c.drafts > 0 && counted(c.drafts, "draft", "drafts"),
+    c.accepted > 0 && counted(c.accepted, "accepted"),
+    c.notes > 0 && counted(c.notes, "note", "notes"),
+    c.rejected > 0 && counted(c.rejected, "rejected"),
     c.retired > 0 && counted(c.retired, "retired"),
   ];
   return <small>{words.filter(Boolean).join(" · ")}</small>;
@@ -179,23 +179,56 @@ function LeftOut({ name, left, busy, post, select }: {
   );
 }
 
-function PointList({ library, selected, select, busy, post }: {
+/** Few enough points to show at once. */
+const FEW = 12;
+
+/** A guide or a chapter, closed until you open it or choose a point in it. Its points are
+ * drawn only then: a shelf of guides holds more than a thousand. */
+function Part({ name, label, head, first, holds, children }: {
+  name: string;
+  label: string;
+  head: ReactNode;
+  first: boolean;
+  holds: boolean;
+  children: ReactNode;
+}) {
+  const [open, set] = useState(first || holds);
+  useEffect(() => {
+    if (holds) set(true);
+  }, [holds]);
+  return (
+    <section className={name} aria-label={label}>
+      <details open={open} onToggle={(e) => set(e.currentTarget.open)}>
+        <summary>{head}</summary>
+        {open && children}
+      </details>
+    </section>
+  );
+}
+
+function PointList({ library, selected, chosen, select, busy, post }: {
   library: Library;
   selected: string;
+  /** You chose it. The first of a few is shown unasked. */
+  chosen: boolean;
   select: (id: string) => void;
   busy: boolean;
   post: Post;
 }) {
   const byId = new Map(library.statements.map((s) => [s.id, s]));
   const drafts = (ids: string[]) => ids.flatMap((id) => byId.get(id) ?? []).filter((s) => s.state === "draft");
+  const few = library.statements.length <= FEW;
+  const list = useRef<HTMLDivElement>(null);
+  // Beside a point the list is lower than it is alone, so bring back the one you chose.
+  useEffect(() => {
+    if (chosen) list.current?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
+  }, [chosen, selected]);
   return (
-    <div className="point-list" role="group" aria-label="Ideas by source">
+    <div className="point-list" role="group" aria-label="Ideas by source" ref={list}>
       {library.guides.map((g) => (
-        <section className="method-guide" key={g.origin + g.name} aria-label={guideName(g)}>
-          <header>
-            <h3>{guideName(g)}</h3>
-            <Counted counts={g.counts} all />
-          </header>
+        <Part name="method-guide" key={g.origin + g.name} label={guideName(g)} first={few}
+          holds={g.chapters.some((c) => c.points.includes(selected))}
+          head={<><h3>{guideName(g)}</h3><Counted counts={g.counts} /></>}>
           {g.origin === "given" && library.left[g.name] && (
             <LeftOut name={g.name} left={library.left[g.name]!} busy={busy} post={post} select={select} />
           )}
@@ -205,14 +238,8 @@ function PointList({ library, selected, select, busy, post }: {
           )}
           {g.chapters.map(({ chapter, counts, points: ids }) => {
             const points = ids.flatMap((id) => byId.get(id) ?? []);
-            return (
-              <div className="method-chapter" key={chapter}>
-                {chapter && (
-                  <header>
-                    <h4>{chapter}</h4>
-                    <Counted counts={counts} />
-                  </header>
-                )}
+            const inside = (
+              <>
                 <AcceptAll title={chapter ?? g.name} chapters={[{ chapter, drafts: drafts(ids) }]}
                   library={library} busy={busy} post={post} />
                 {points.map((s, i) => (
@@ -227,10 +254,18 @@ function PointList({ library, selected, select, busy, post }: {
                     </button>
                   </Fragment>
                 ))}
-              </div>
+              </>
+            );
+            return chapter ? (
+              <Part name="method-chapter" key={chapter} label={chapter} first={few} holds={ids.includes(selected)}
+                head={<><h4>{chapter}</h4><Counted counts={counts} /></>}>
+                {inside}
+              </Part>
+            ) : (
+              <Fragment key="">{inside}</Fragment>
             );
           })}
-        </section>
+        </Part>
       ))}
     </div>
   );
@@ -554,8 +589,9 @@ export function Methods() {
       empty=""
     >
       {(v) => {
-        const current =
-          v.statements.find((s) => s.id === selected) ?? v.statements[0];
+        // Several long guides are listed first, so that each of them is in sight.
+        const shelf = v.guides.length > 1 && v.statements.length > FEW;
+        const current = v.statements.find((s) => s.id === selected) ?? (shelf ? undefined : v.statements[0]);
         // One point with no chapter needs no list.
         const listed = v.statements.length > 1 || current?.chapter || v.guides.some((g) => g.counts.rejected > 0);
         return (
@@ -566,14 +602,17 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Every section is read. Methods come first, each whole: what to do, words to use and what to avoid. Up to seven points per section
-              and 200 per guide are drafted at once, and what is left out is listed.
-              Tie a point to a kind, trigger, person or question to see it in Compare and Rehearse. Where many apply, an answer gives the few
-              that fit what you are answering or writing. Claims remain assumptions until scored.
-              Link other points to installed templates or keep them as notes to draft a pack.
+              Tie a point to a kind, trigger, person or question to see it in Compare and Rehearse, where it fits. A claim stays an
+              assumption until it is scored.
             </p>
+            <details className="src">
+              <summary>How a guide is read</summary>
+              Every section is read. Methods come first, each whole: what to do, words to use and what to avoid. Up to seven points per section
+              and 200 per guide are drafted at once, and what is left out is listed. Where many points apply, an answer gives the few that
+              fit what you are answering or writing. You can also link a point to an installed template, or keep it as a note to draft a pack.
+            </details>
             <div className={listed && current ? "point-review" : undefined}>
-              {listed && <PointList library={v} selected={current?.id ?? ""} select={select} busy={busy} post={post} />}
+              {listed && <PointList library={v} selected={current?.id ?? ""} chosen={current?.id === selected} select={select} busy={busy} post={post} />}
               {current && (
                 <MethodPoint
                   key={current.id + current.state + (current.tie ? tieValue(current.tie) : "")}

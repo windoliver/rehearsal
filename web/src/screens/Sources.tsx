@@ -368,7 +368,8 @@ export function Sources({ which }: { which: string }) {
   const p = <T,>(f: (v: SourcesView) => PanelState<T>) => pick(vs, f);
   const live = isLive();
   const sources = live && vs.status === "ready" && vs.view.panels.sources.status === "ready" ? vs.view.panels.sources.data : undefined;
-  const review = sources?.rows.some(r => /[1-9]/.test(r.records)) && served("world");
+  // Once everyone they suggest is added or ignored, there is nothing left to offer.
+  const review = !!(sources?.once || sources?.people) && served("world");
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);

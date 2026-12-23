@@ -3,6 +3,7 @@ import { comparisonStory } from "../../stage/story";
 import { Fragment, useCallback, useRef, useState } from "react";
 import { Link } from "../../app/Link";
 import { date, day } from "../../time";
+import { Fold } from "../../parts/Fold";
 import { SourceHint } from "../../parts/SourceHint";
 import { Reasoning } from "../../parts/Reasoning";
 import { IntervalBar } from "../../parts/IntervalBar";
@@ -44,9 +45,11 @@ import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, typ
 import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
-/** Today's date on this machine, as a date field reads it. */
-const today = (at = new Date()) =>
-  [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+/** The date on this machine, `days` from today, as a date field reads it. */
+const dayIn = (days: number, at = new Date()) => {
+  at.setDate(at.getDate() + days);
+  return [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+};
 
 /** The completed runs that missed the goal, and up to three steps that set them apart. */
 type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
@@ -147,9 +150,10 @@ function shares(s: Shares) {
     .join(" · ");
 }
 function answers(q: Question, except?: string) {
+  const others = Object.entries(q.shares).filter(([name]) => name !== except);
   return [
-    ...Object.entries(q.shares)
-      .filter(([name]) => name !== except)
+    // Beside the share of a yes, the share of the no says nothing new.
+    ...(except && others.length === 1 ? [] : others)
       .map(([name, value]) => sentence(pretty(name)) + " " + percent(value) + "%"),
     q.not_yet > 0 && "Pending " + percent(q.not_yet) + "%",
     q.void > 0 && "Void " + percent(q.void) + "%",
@@ -265,9 +269,8 @@ export function Outcomes({ v }: { v: Comparison }) {
               </small>
               {c.questions
                 .filter((q) => q.template === ranked(c))
-                .map((q) => (
-                  <small key={q.template}>{answers(q, shown.lead.outcome)}</small>
-                ))}
+                .map((q) => answers(q, shown.lead.outcome))
+                .map((others) => others && <small key={others}>{others}</small>)}
             </>
           ) : pending,
       )}
@@ -575,7 +578,7 @@ export function LiveCompare({ id }: { id: string }) {
   const { vs, data: v, busy, post, notice, refresh } = useRemote<Comparison>("/view/compare/" + key(id), true);
   // A polling refresh can briefly unmount the form. Keep explicit selections
   // scoped to this situation and choice, and submit only still-applicable IDs.
-  const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
+  const [guidance, remember] = useState<{ for: string; ids: string[]; all?: boolean }>();
   const [exploring, explore] = useState<{ id: string; choice: string }>();
   // The optional stop line (issue 255), kept here so a refresh does not lose what you typed.
   const [stopLine, writeStop] = useState<{ for: string; line: string; on: string }>();
@@ -617,7 +620,7 @@ export function LiveCompare({ id }: { id: string }) {
   const played = v?.choices.filter((c) => c.opens.length > 0 && !c.candidate?.held_back) ?? [];
   // Held back, no pick, or nothing shown: taking a choice hard to undo says so once.
   const unbacked = !v?.guess && v?.verdict?.shown !== "recommended";
-  const stop = stopLine?.for === id ? stopLine : { for: id, line: "", on: "" };
+  const stop = stopLine?.for === id ? stopLine : { for: id, line: "", on: dayIn(7) };
   const failed = p?.state === "done" && p.runs.failed > 0 && !shown?.choices.some(c => c.done > 0);
   const pair = !failed && !p?.partial && p?.state === "done" ? shown?.order : undefined;
   const name = (id: string) => {
@@ -648,9 +651,6 @@ export function LiveCompare({ id }: { id: string }) {
         <>
           {story && <StoryButton story={story} />}
           {v && <Link href={"/world?focus=" + key(v.subject)}>Open map</Link>}
-          <Link href="/today" className="btn">
-            Today
-          </Link>
         </>
       }
     >
@@ -717,24 +717,15 @@ export function LiveCompare({ id }: { id: string }) {
                     <small>{v.guessed.words} · {percent(v.guessed.chance)}%</small>
                   </div>
                 )}
-                {shown && (
+                {!!shown?.anchor?.scored && (
                   <div>
                     <b>Your own record</b>
-                    {records.length > 1 && shown.anchor?.scored ? (
-                      records.map(([id, a]) => (
-                        <small key={id}>
-                          {sentence(v.questionText?.[id] ?? pretty(id))} · {a!.scored} scored · {shares(a!.shares)}
-                        </small>
-                      ))
-                    ) : (
-                      <small>
-                        {shown.anchor?.scored
-                          ? shown.anchor.scored + " scored · " + shares(shown.anchor.shares)
-                          : records.length > 1
-                            ? "At least one of these questions has no scored outcomes yet."
-                            : "No scored outcomes for this question yet."}
+                    {records.map(([id, a]) => (
+                      <small key={id}>
+                        {records.length > 1 && sentence(v.questionText?.[id] ?? pretty(id)) + " · "}
+                        {a!.scored} scored · {shares(a!.shares)}
                       </small>
-                    )}
+                    ))}
                   </div>
                 )}
                 {shown?.choices.some((c) => c.done) && (
@@ -873,6 +864,52 @@ export function LiveCompare({ id }: { id: string }) {
                     {!c.opens.length && (
                       <p>Not forecast. Add an effect and a shared outcome question to the pack, then reinstall it for new decisions.</p>
                     )}
+                    {v.open && methods.length > 0 && (
+                      <section className="guide-tick" aria-label="What your guides suggest here">
+                        <h3 className="ai-h">What your guides suggest here</h3>
+                        {legacy && (
+                          <p>
+                            Earlier claims still appear on all decisions.{" "}
+                            <Link href={"/world?methods=1&claim=" + key(legacy.id)}>Choose where this claim applies</Link>
+                          </p>
+                        )}
+                        {methods.slice(0, all ? undefined : GUIDANCE_LIMIT).map((m, i) => (
+                          <Fragment key={m.id}>
+                            {m.why && m.why !== methods[i - 1]?.why && <p className="src">{m.why}</p>}
+                            <label>
+                              <input
+                                type="checkbox"
+                                name="method"
+                                value={m.id}
+                                checked={checked.includes(m.id)}
+                                onChange={(e) =>
+                                  remember({
+                                    for: scope,
+                                    all,
+                                    ids: e.target.checked ? [...checked, m.id] : checked.filter((id) => id !== m.id),
+                                  })
+                                }
+                              />
+                              <span>
+                                {m.title !== "Advice" && !(m.text === c.about && !c.opens.length) && m.title + " · "}
+                                {inShort(m)}
+                              </span>
+                            </label>
+                            <GuideCitation q={m} short />
+                          </Fragment>
+                        ))}
+                        {!all && methods.length > GUIDANCE_LIMIT && (
+                          <button type="button" className="btn btn-s"
+                            onClick={() => remember({ for: scope, all: true, ids: checked })}>
+                            Show all {methods.length}
+                          </button>
+                        )}
+                        <Closest given={new Set(v.methods.map((m) => m.id)).size} more={v.moreMethods} />
+                        <p className="src">
+                          Tick what you use. The Ledger counts help or harm when the forecast is scored. {GUIDE_NOTE}
+                        </p>
+                      </section>
+                    )}
                     <details>
                       <summary>Forecast details</summary>
                       {rationale(c) && <p>{rationale(c)}</p>}
@@ -887,63 +924,21 @@ export function LiveCompare({ id }: { id: string }) {
                         <p key={q}>{asks(q)} · Not forecast.</p>
                       ))}
                     </details>
-                    {v.open && methods.length > 0 && (
+                    {v.open && (
                       <details
-                        open={guidance?.for === scope && guidance.open}
+                        className="stop-line"
+                        open={stopLine?.for === id}
                         onToggle={(e) => {
-                          const open = e.currentTarget.open;
-                          remember((prev) => (prev?.for === scope ? { ...prev, open } : { for: scope, open, ids: [] }));
+                          if (e.currentTarget.open) writeStop(stop);
                         }}
                       >
-                        <summary>Guidance used</summary>
-                        <p>
-                          Check only what informed this choice. The ledger counts help or harm when a forecast is scored.
-                          Checking a point leaves these runs unchanged. {GUIDE_NOTE}
-                        </p>
-                        {legacy && (
-                          <p>
-                            Earlier claims still appear on all decisions.{" "}
-                            <Link href={"/world?methods=1&claim=" + key(legacy.id)}>Choose where this claim applies</Link>
-                          </p>
-                        )}
-                        {methods.slice(0, all ? undefined : GUIDANCE_LIMIT).map((m) => (
-                          <Fragment key={m.id}>
-                            <label>
-                              <input
-                                type="checkbox"
-                                name="method"
-                                value={m.id}
-                                checked={checked.includes(m.id)}
-                                onChange={(e) =>
-                                  remember({
-                                    for: scope,
-                                    open: true,
-                                    all,
-                                    ids: e.target.checked ? [...checked, m.id] : checked.filter((id) => id !== m.id),
-                                  })
-                                }
-                              />
-                              {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + inShort(m)}
-                            </label>
-                            <GuideCitation q={m} short />
-                          </Fragment>
-                        ))}
-                        {!all && methods.length > GUIDANCE_LIMIT && (
-                          <button type="button" className="btn btn-s"
-                            onClick={() => remember({ for: scope, open: true, all: true, ids: checked })}>
-                            Show all
-                          </button>
-                        )}
-                        <Closest given={v.methods.length} more={v.moreMethods} />
-                      </details>
-                    )}
-                    {v.open && (
-                      <div className="interview stop-line">
-                        <div className="interview-fields">
+                        {/* A line with no date stays in view: the form cannot be sent until it has one. */}
+                        <summary onClick={(e) => stop.line.trim() && !stop.on && e.preventDefault()}>
+                          What would make you stop or change course?
+                        </summary>
+                        <div className="interview interview-fields">
                           <label>
-                            <span>
-                              What would make you stop or change course? <small>Optional</small>
-                            </span>
+                            The sign to watch for
                             <input
                               name="stop"
                               value={stop.line}
@@ -955,14 +950,14 @@ export function LiveCompare({ id }: { id: string }) {
                             <input
                               type="date"
                               name="on"
-                              min={today()}
+                              min={dayIn(0)}
                               required={stop.line.trim() !== ""}
                               value={stop.on}
                               onChange={(e) => writeStop({ ...stop, on: e.target.value })}
                             />
                           </label>
                         </div>
-                      </div>
+                      </details>
                     )}
                     {v.open && c.undo === "hard" && unbacked && (
                       <p>This is hard to undo, and the comparison recommends no choice yet.</p>
@@ -993,41 +988,65 @@ export function LiveCompare({ id }: { id: string }) {
           <ComparisonBasis v={v} played={outcomes && !failed} touching={touching?.id === id ? touching : undefined}
             toggle={toggleTouches} settled={() => refresh()} />
           {outcomes && !failed && v.job && !v.guess && (
-            <div className="three">
-              <Section id="compare.split" title="Why the runs split">
-                {!shown && <p>{v.withheld ?? "Waiting for runs."}</p>}
-                {shown?.choices.some(c => c.paths.groups.length) && (
-                  <p className="src">{squaresNote(shown.choices)}</p>
+            <>
+              <Section id="compare.ranking" title="What would change the ranking">
+                {v.missing ? (
+                  <MissingList
+                    list={v.missing}
+                    explain={(text) => explain(text) ?? text}
+                    name={name}
+                    questionText={v.questionText}
+                    open={v.open}
+                    busy={busy}
+                    mark={(entry, state) => void post("/decision/" + key(id) + "/missing/" + key(entry), { state })}
+                  />
+                ) : sensitivity?.startsWith("nothing tried changes the lead") ? (
+                  <>
+                    <p>The tests found no change in the lead.</p>
+                    <details>
+                      <summary>What was tested</summary>
+                      {said(sensitivity)}
+                    </details>
+                  </>
+                ) : (
+                  <p>{said(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
                 )}
-                <ul className="learn">
-                  {shown?.choices.map((c) => (
-                    <li key={c.choice}>
-                      <b>{sentence(name(c.choice))}</b>
-                      <RunMatrix key={v.job} paths={c.paths} outcome={shown.lead.outcome !== "yes"
-                        ? sentence(pretty(shown.lead.outcome))
-                        : shown.lead.question === "fieldsite/arrived-v1" ? "On time"
-                        : REPLIES.includes(c.question ?? shown.lead.question) ? "Reply in time" : "Yes"}/>
-                      <span>
-                        {c.paths.why
-                          ? pathSummary(c.paths.why, v.participants)
-                          : c.done
-                            ? "No split among completed paths."
-                            : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}
-                      </span>
-                      {c.paths.missed && (
-                        <WhenItMissed
-                          m={c.paths.missed}
-                          names={v.participants}
-                          miss={shown.lead.outcome === "yes" && REPLIES.includes(c.question ?? shown.lead.question)
-                            ? "No reply in time"
-                            : "Missed the goal"}
-                        />
-                      )}
-                    </li>
-                  ))}
-                </ul>
               </Section>
-              <Section id="compare.trust" title={v.subjectName && records.length < 2 ? "How far to trust this · " + v.subjectName : "How far to trust this"}>
+              {shown && (
+                <Fold id="compare.split" title="Why the runs split">
+                  {shown.choices.some(c => c.paths.groups.length) && (
+                    <p className="src">{squaresNote(shown.choices)}</p>
+                  )}
+                  <ul className="learn split">
+                    {shown.choices.map((c) => (
+                      <li key={c.choice}>
+                        <b>{sentence(name(c.choice))}</b>
+                        <RunMatrix key={v.job} paths={c.paths} outcome={shown.lead.outcome !== "yes"
+                          ? sentence(pretty(shown.lead.outcome))
+                          : shown.lead.question === "fieldsite/arrived-v1" ? "On time"
+                          : REPLIES.includes(c.question ?? shown.lead.question) ? "Reply in time" : "Yes"}/>
+                        <span>
+                          {c.paths.why
+                            ? pathSummary(c.paths.why, v.participants)
+                            : c.done
+                              ? "No split among completed paths."
+                              : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}
+                        </span>
+                        {c.paths.missed && (
+                          <WhenItMissed
+                            m={c.paths.missed}
+                            names={v.participants}
+                            miss={shown.lead.outcome === "yes" && REPLIES.includes(c.question ?? shown.lead.question)
+                              ? "No reply in time"
+                              : "Missed the goal"}
+                          />
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </Fold>
+              )}
+              <Fold id="compare.trust" title={v.subjectName && records.length < 2 ? "How far to trust this · " + v.subjectName : "How far to trust this"}>
                 {v.canRehearse && v.weakest && (
                   <p>
                     <b>Least certain model · {v.weakest.name}</b>
@@ -1052,36 +1071,15 @@ export function LiveCompare({ id }: { id: string }) {
                     {explain(g.why) ?? "Both choices have a settled record."}
                   </details>
                 ))}
-              </Section>
-              <Section id="compare.ranking" title="What would change the ranking">
-                {v.missing ? (
-                  <MissingList
-                    list={v.missing}
-                    explain={(text) => explain(text) ?? text}
-                    name={name}
-                    questionText={v.questionText}
-                    open={v.open}
-                    busy={busy}
-                    mark={(entry, state) => void post("/decision/" + key(id) + "/missing/" + key(entry), { state })}
-                  />
-                ) : sensitivity?.startsWith("nothing tried changes the lead") ? (
-                  <>
-                    <p>The tests found no change in the lead.</p>
-                    <details>
-                      <summary>What was tested</summary>
-                      {said(sensitivity)}
-                    </details>
-                  </>
-                ) : (
-                  <p>{said(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
-                )}
-              </Section>
-            </div>
+              </Fold>
+              <Fold id="compare.rounds" title="A few rounds" note="Information only" lazy>
+                <Rounds id={id} name={name} names={v.participants} questionText={v.questionText} />
+              </Fold>
+              <Fold id="compare.futures" title="Other futures" note="Played only when you ask" lazy>
+                <Futures id={id} name={name} />
+              </Fold>
+            </>
           )}
-          {outcomes && !failed && v.job && !v.guess && (
-            <Rounds id={id} name={name} names={v.participants} questionText={v.questionText} />
-          )}
-          {outcomes && !failed && v.job && !v.guess && <Futures id={id} name={name} />}
         </div>
       )}
     </Screen>

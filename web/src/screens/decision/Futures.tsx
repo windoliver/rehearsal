@@ -3,7 +3,7 @@
 // are played again under it, only when you ask, and each future gets one row that says
 // whether the lead holds.
 import { useState } from "react";
-import { key, leadWord, percent, pretty, sentence, Section, useRemote } from "./shared";
+import { key, leadWord, percent, pretty, sentence, Unread, useRemote } from "./shared";
 
 type Change =
   | { set: { behaviour: string; input: string; value: number } }
@@ -72,10 +72,10 @@ const blank = (kind: string): Draft => ({
 const running = (v: FuturesView) => v.rows.some((r) => r.state !== "done" && !r.needs_budget);
 
 export function Futures({ id, name }: { id: string; name: (choice: string) => string }) {
-  const { data: v, busy, post, notice } = useRemote<FuturesView>("/view/compare/" + key(id) + "/futures", true, running);
+  const { vs, data: v, busy, post, notice } = useRemote<FuturesView>("/view/compare/" + key(id) + "/futures", true, running);
   // What you are writing, kept for this kind so a refresh does not lose it.
   const [writing, write] = useState<Draft>();
-  if (!v) return null;
+  if (!v) return <Unread vs={vs} />;
   const draft = writing?.for === v.kind ? writing : blank(v.kind);
   const set = (d: Partial<Draft>) => write({ ...draft, ...d });
   const change = (i: number, c: Partial<Writing>) =>
@@ -159,11 +159,7 @@ export function Futures({ id, name }: { id: string; name: (choice: string) => st
     );
   };
   return (
-    <Section
-      id="compare.futures"
-      title="Other futures"
-      note={"Up to " + v.most + " for each kind · played only when you ask"}
-    >
+    <>
       {notice}
       <p>
         The checks above move one saved number. A future changes what kind of day it is. The same choices are played
@@ -296,6 +292,6 @@ export function Futures({ id, name }: { id: string; name: (choice: string) => st
         </details>
       )}
       {!room && <small>This kind has {v.most} futures. Remove one of yours to name another.</small>}
-    </Section>
+    </>
   );
 }

@@ -777,12 +777,8 @@ export function LiveRehearse({ person }: { person: string }) {
                   <div className="ask">
                     <div className="hr" />
                     <h3 className="ai-h">If-then plan</h3>
-                    {plan && (
-                      <>
-                        <p>{plan.text}</p>
-                        <p className="src">{plan.basis}</p>
-                      </>
-                    )}
+                    {/* What it rests on is the line under the draft above. */}
+                    {plan && <p>{plan.text}</p>}
                     <p>
                       Rehearsing commits no forecast.{" "}
                       {v.forecasts?.state === "committed" ? "Choice taken." : v.forecasts?.reason || "Taking the choice commits its forecasts."}

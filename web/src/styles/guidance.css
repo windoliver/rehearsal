@@ -6,6 +6,11 @@
 .guide-points p, .guide-conflict p { margin: var(--sp-1) 0; }
 .guide-advice ol { margin: var(--sp-1) 0; padding-left: 20px; display: grid; gap: 2px; }
 .guide-points > li > details > summary { cursor: pointer; font-weight: 500; }
+/* Beside a choice, each point is ticked and says where its guide has it. */
+.guide-tick { margin-bottom: var(--sp-5); }
+.guide-tick label { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; margin-top: var(--sp-4); }
+.guide-tick .guide-cite { margin: 2px 0 0 25px; padding-left: 10px; }
+.guide-tick > .btn { margin: var(--sp-4) 0 0 25px; }
 .guide-cite q { white-space: pre-line; }
 .guide-cite { border-left: 3px dashed var(--assumption); padding: 2px 0 2px 10px; font-size: var(--t-sm); min-width: 0; }
 .guide-cite summary { cursor: pointer; color: var(--ink-2); }

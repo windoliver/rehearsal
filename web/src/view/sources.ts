@@ -20,6 +20,8 @@ export interface SourceList {
   rows: SourceRow[];
   /** Why the records suggest no one: "Each sender wrote once" (issue 332). World lists them. */
   once?: Text;
+  /** How many people the records suggest that you have neither added nor ignored. */
+  people?: number;
   footnote: Text;
 }
 

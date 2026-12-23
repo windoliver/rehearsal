@@ -68,6 +68,9 @@ pub struct SourceList {
     /// Why the records suggest no person. The route fills it in: it is World's count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub once: Option<&'static str>,
+    /// How many people the records suggest that you have neither added nor ignored. This is
+    /// World's count too.
+    pub people: usize,
     pub footnote: String,
 }
 
@@ -577,6 +580,7 @@ pub fn view(db: &Db, now: Time) -> Result<SourcesView, String> {
         panels: Panels {
             sources: Panel::ready(SourceList {
                 once: None,
+                people: 0,
                 rows,
                 footnote: FOOTNOTE.into(),
             }),

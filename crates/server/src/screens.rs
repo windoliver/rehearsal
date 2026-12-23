@@ -291,6 +291,7 @@ async fn sources_view(State(shared): State<Shared>) -> Response {
         let Panel::Ready { data, .. } = &mut view.panels.sources;
         // Only a reason is missing if this fails. Sources must still open, to mend what did.
         data.once = crate::intake_routes::wrote_once(shared).unwrap_or_default();
+        data.people = crate::intake_routes::unconfirmed_people(shared, None).unwrap_or_default();
         Ok(Json(view).into_response())
     })
     .await

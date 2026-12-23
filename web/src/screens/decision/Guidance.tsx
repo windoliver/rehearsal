@@ -54,7 +54,11 @@ export type Guidance = {
 /** What a guide is, said where one is cited. */
 export const GUIDE_NOTE = "A guide says what tends to work for people in general. It does not change a simulated share.";
 
-const place = (q: Quote) => [q.name, q.chapter, q.section].filter(Boolean).join(" › ");
+/** Where a guide says it. `under` leaves out a heading that stands right above. */
+const place = (q: Quote, under = "") => {
+  const heading = q.section?.split(" / ").pop();
+  return [q.name, q.chapter, heading && under.endsWith(heading) ? undefined : q.section].filter(Boolean).join(" › ");
+};
 
 const DEFENCE = /^The defen[cs]e:/;
 
@@ -111,7 +115,7 @@ export function GuideCitation({ q, short = false }: { q: Quote; short?: boolean 
   return (
     <details className="guide-cite">
       <summary>
-        <b>Guide</b> · {place(q)}
+        <b>Guide</b> · {place(q, short ? inShort(q) : "")}
       </summary>
       {/* What stands above in full is not said twice. */}
       {!q.passage ? <p>{q.label}</p> : (short || q.passage !== q.text) && <p><q>{q.passage}</q></p>}

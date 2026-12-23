@@ -250,6 +250,9 @@ export function Screen<T extends Base>({
     </Frame>
   );
 }
+/** What a part says before its answer is in, or in place of one that could not be read. */
+export const Unread = ({ vs }: { vs: ViewState<unknown> }) => <p>{vs.status === "failed" ? vs.error : "Loading…"}</p>;
+
 export function Section({
   id,
   title,

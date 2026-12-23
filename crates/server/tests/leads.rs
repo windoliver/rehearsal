@@ -402,6 +402,10 @@ fn senders_who_each_wrote_once_are_listed_with_the_reason_until_one_writes_again
     let found = w.view()["found"]["data"]["items"].clone();
     assert_eq!(found[0]["identifier"], address("noor"), "{found}");
     assert_eq!(found[0]["detail"], "2 messages");
+    // Sources offers the review for as long as there is someone to review.
+    assert_eq!(sources()["people"], 1);
+    w.act(json!({"action":"confirm","id":found[0]["id"]}));
+    assert_eq!((people(), &sources()["people"]), (2, &json!(0)));
 }
 
 /// Point 4.
