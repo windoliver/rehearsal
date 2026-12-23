@@ -101,6 +101,8 @@ async function capture(page: Page, name: string) {
     if (name === "compare") {
       const bars = page.locator(".cmp .ivl");
       await expect(bars).toHaveCount(3);
+      // The last click left the page somewhere below. All of these fit from the first on.
+      await page.locator(".cmp").evaluate((all) => all.scrollIntoView());
       for (const bar of await bars.all()) await expect(bar).toBeInViewport({ ratio: 1 });
       await expect(page.getByText(/no past results to check this forecast against yet/)).toBeInViewport();
       const timing = page.locator(".cmp").getByText(replyTiming);
