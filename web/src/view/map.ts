@@ -253,6 +253,8 @@ interface RecordExcerpt {
   source: string;
   title: string;
   body: string;
+  /** It went to more than `caps.crowd` people, so its words are not said to you. */
+  crowd?: boolean;
 }
 
 /** One entity's part of the map. */

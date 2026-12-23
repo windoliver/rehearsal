@@ -303,6 +303,10 @@
               },
               "body": {
                 "type": "string"
+              },
+              "crowd": {
+                "type": "boolean",
+                "description": "It went to more than `caps.crowd` people, so its words are not said to you."
               }
             },
             "required": [
@@ -344,6 +348,10 @@
             },
             "body": {
               "type": "string"
+            },
+            "crowd": {
+              "type": "boolean",
+              "description": "It went to more than `caps.crowd` people, so its words are not said to you."
             }
           },
           "required": [
@@ -1328,6 +1336,10 @@
                   },
                   "body": {
                     "type": "string"
+                  },
+                  "crowd": {
+                    "type": "boolean",
+                    "description": "It went to more than `caps.crowd` people, so its words are not said to you."
                   }
                 },
                 "required": [

@@ -93,10 +93,28 @@ test("a status note folds its sources when there are more than three", () => {
   expect(note(4)).toMatch(/^<details class="src"><summary>4 sources<\/summary>/);
 });
 
+// A weekly report to a long list stood as what we know of the one who sent it.
+const personCard = (recent: { body: string; crowd?: boolean }[], sent = 0) =>
+  ({ overview: { node: { totals: { sent, received: recent.length } }, recent: recent.map((r) => ({ at: "2026-12-14T12:00:00Z", title: "", direction: "Received", source: "mail", ...r })) } }) as unknown as Parameters<typeof personSummary>[0];
+test("a card quotes what someone wrote to you before a report they sent to many", () => {
+  const said = (...recent: { body: string; crowd?: boolean }[]) => personSummary(personCard(recent), "understand").fact;
+  const report = { body: "Five things this week.", crowd: true };
+  expect(said(report, { body: "The map is on your desk." })).toBe("The map is on your desk.");
+  expect(said(report)).toBe("Five things this week.");
+});
+
+// "What we know" of a colleague read "刚到", their newest message: "just arrived".
+test("a card passes over words that tell nothing by themselves, and else counts the messages", () => {
+  const known = (...bodies: string[]) => personSummary(personCard(bodies.map((body) => ({ body })), 3), "understand");
+  expect(known("On my way", "The map is on your desk.").fact).toBe("The map is on your desk.");
+  expect(known("好啊", "河边的水位今天又升了一点").fact).toBe("河边的水位今天又升了一点");
+  expect(known("收到", ":wave:")).toMatchObject({ fact: "5 messages between you.", quoted: false });
+  expect(personSummary(personCard([]), "understand").fact).toBe("");
+});
+
 // "Yes. Please go ahead." was shown as a request to check before the next task.
 test("a card does not call a bare approval a request", () => {
-  const card = (body: string) =>
-    personSummary({ overview: { recent: [{ at: "2026-12-14T12:00:00Z", title: "", body, direction: "Received", source: "mail" }] } } as unknown as Parameters<typeof personSummary>[0], "understand");
+  const card = (body: string) => personSummary(personCard([{ body }]), "understand");
   expect(card("Yes. Please go ahead.").fact).toBe("Yes. Please go ahead.");
   expect(card("Yes. Please go ahead.").suggestion).not.toContain("request");
   const asked = card("Thanks. Please go ahead and send the invoice.");

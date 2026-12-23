@@ -11,6 +11,9 @@ import type { EntityView, Overview } from "../view";
 import { pretty, sentence, useRemote, fidelityReason } from "./decision/shared";
 import type { Library } from "./decision/Library";
 import { Advice } from "./decision/Guidance";
+import { Citation } from "./decision/Citation";
+import { isAway } from "./decision/Facts";
+import { counted } from "./MapLevels";
 import "../styles/insights.css";
 
 type Card = EntityView & { overview: Overview };
@@ -19,18 +22,28 @@ type Focus = "understand" | "plan" | "check";
 /** "Please go ahead." approves what you asked. It asks for nothing. */
 const APPROVAL = /^please (?:go ahead|proceed|carry on|continue|do(?: so)?)(?: as planned| with (?:it|this|that))?[.!]*$/i;
 
+/** Whether words tell something by themselves: more than "On my way" does. A Chinese word has
+ * about two letters. */
+const tells = (words: string) =>
+  (words.match(/\p{Script=Han}/gu)?.length ?? 0) / 2 + (words.match(/[\p{Script=Latin}\d]+/gu)?.length ?? 0) > 3;
+
 // Only quote the source. A single request can prompt a question, never a trait,
 // a new belief, or a prediction. A calendar entry has no speaker.
 export function personSummary(v: Card, goal: Focus) {
   const a = v.overview;
-  const entry = a.recent.find((e) => ["Received", "Transcript"].includes(e.direction) && e.body);
+  const theirs = a.recent.filter((e) => ["Received", "Transcript"].includes(e.direction) && tells(e.body));
+  // What they wrote to you says more than a report they sent to many.
+  const entry = theirs.find((e) => !e.crowd) ?? theirs[0];
   const request = entry?.body
     .split(/(?<=[.!?])\s+/u)
     .find((s) => /^(please |could you |can you |would you |i prefer |por favor |prefiro )/i.test(s) && !s.endsWith("…") && !APPROVAL.test(s));
-  const fact = entry ? request || entry.body : "";
+  const messages = a.node.totals.sent + a.node.totals.received;
+  const fact = entry ? request || entry.body : messages ? counted(messages, "message", "messages") + " between you." : "";
   const source = entry
     ? [entry.source, entry.direction === "Transcript" ? "Imported transcript" : "Received", date(entry.at)].join(" · ")
-    : "Check the original exchange before relying on a statement.";
+    : messages
+      ? "The newest are too short to say more."
+      : "Check the original exchange before relying on a statement.";
   const suggestion = !fact
     ? "Add one exchange in their own words. Include what you asked and what happened next."
     : goal === "check"
@@ -42,8 +55,8 @@ export function personSummary(v: Card, goal: Focus) {
         : request
           ? "Treat this as a request for that exchange. Check whether it applies again before reusing it."
           : entry
-            ? "Compare this with another exchange on the same topic before describing a pattern."
-            : "Find the original conversation and check how the response was worded.";
+            ? "Read the messages around it before you rely on it."
+            : "Read the earlier evidence, and add what you notice as an observation.";
   const gap = !fact
     ? "Their own words and the context of the exchange."
     : goal === "plan"
@@ -52,7 +65,9 @@ export function personSummary(v: Card, goal: Focus) {
         ? "Would the response change under different conditions?"
         : request
           ? "Does the same request apply to the next task?"
-          : "How often this happens in comparable circumstances.";
+          : entry
+            ? "Does this still stand?"
+            : "Which exchange shows how they work with you?";
   return {
     fact,
     source,
@@ -323,6 +338,11 @@ export function Insights({ view, intake }: { view: EntityView; intake: ReturnTyp
         ? "Check the source, then add an observation if it changes what you know."
         : "Compare the new value with the existing estimate. Adjust it only if the conditions match.";
   }
+  const away = person && v.overview.away;
+  if (away && goal === "understand") {
+    data.gap = "Who can answer for them on those days?";
+    data.suggestion = "Send what needs them before they leave, or leave it until they are back.";
+  }
   const missing = !update && goal === "understand" && served("sources")
     ? person ? (!data.fact && "conversation")
       : !v.overview.recent.length && (v.overview.estimate ? "measurement" : "evidence")
@@ -342,8 +362,12 @@ export function Insights({ view, intake }: { view: EntityView; intake: ReturnTyp
       </header>
       <div aria-live="polite">
         <Reasoning
-          known={data.quoted ? <q>{data.fact}</q> : data.fact || "No incoming excerpt on this card."}
-          source={data.source}
+          known={
+            away ? <>{isAway(away, v.overview.node.name)} Reply estimates do not allow for that. <q>{away.text}</q></>
+              : data.quoted ? <q>{data.fact}</q>
+              : data.fact || "No incoming excerpt on this card."
+          }
+          source={away ? <Citation source={away.source} /> : data.source}
           {...basis(v)}
           check={data.gap}
           next={missing ? <SourceHint need={missing} /> : data.suggestion}

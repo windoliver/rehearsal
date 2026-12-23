@@ -146,6 +146,9 @@ pub struct Recent {
     pub records: Option<usize>,
     pub title: String,
     pub body: String,
+    /// It went to more than `caps.crowd` people, so its words are not said to you.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub crowd: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -472,6 +475,7 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
             } else {
                 excerpt(line, 230)
             },
+            crowd: kind == MESSAGE && privacy::others(e).len() > CAPS.crowd,
         })
         .collect()
 }
