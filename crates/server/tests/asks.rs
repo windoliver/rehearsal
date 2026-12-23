@@ -570,6 +570,9 @@ fn an_outlook_reply_is_shown_and_counted_in_its_authors_own_words() {
         .find(|f| f["label"] == "Mean message length")
         .unwrap();
     assert_eq!(length["value"], "9.0 words", "{figures}");
+    // With no model connected nothing counts her replies, so no figure says there are none.
+    let check = card["panels"]["fidelity"]["data"]["figures"].clone();
+    assert_eq!(check, json!([{"label": "Test", "value": "Not tested yet"}]));
 
     // What memory holds as hers.
     let db = Db::open(&root).unwrap();

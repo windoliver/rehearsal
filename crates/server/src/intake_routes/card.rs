@@ -698,10 +698,11 @@ fn fidelity(s: &Shared, p: &Profile) -> Result<(String, Vec<Figure>)> {
         Verdict::Failed => "Failed",
         _ => "Not tested yet",
     };
-    let mut figures = vec![
-        figure("Test", verdict),
-        figure("Replies", gate.status.replies.to_string()),
-    ];
+    let mut figures = vec![figure("Test", verdict)];
+    // Only a check that has a model counts them. Before that, 0 would say they never replied.
+    if gate.status.messages > 0 {
+        figures.push(figure("Replies", gate.status.replies.to_string()));
+    }
     if let Some(n) = gate.status.result.as_ref().and_then(|r| r.numbers.as_ref()) {
         figures.push(figure(
             "Accuracy / baseline",

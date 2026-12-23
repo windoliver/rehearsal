@@ -24,7 +24,7 @@ import {
   leadWord,
   simulationNote,
   pathSummary,
-  fidelityReason,
+  repliesChecked,
   gapWords,
   practise,
   Pick,
@@ -1016,7 +1016,7 @@ export function LiveCompare({ id }: { id: string }) {
                   <p>
                     <b>Least certain model · {v.weakest.name}</b>
                     <br />
-                    {v.weakest.replies} replies · {fidelityReason(v.weakest.why)}
+                    {repliesChecked(v.weakest)}
                   </p>
                 )}
                 {v.record && (

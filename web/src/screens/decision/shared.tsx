@@ -60,6 +60,9 @@ export function fidelityReason(why: string) {
       .replaceAll("_", " "),
   );
 }
+/** The replies the check has counted, and why they are held back. With no model nothing has counted them. */
+export const repliesChecked = ({ replies, why }: { replies: number; why: string }) =>
+  (replies ? replies.toLocaleString("en") + (replies === 1 ? " reply · " : " replies · ") : "") + fidelityReason(why);
 export function rationale(c: Choice) {
   if (c.role === "do_nothing") return "This becomes your choice if you take no action by the deadline.";
   if (c.role === "ask_first") return "Check your assumptions before you decide.";

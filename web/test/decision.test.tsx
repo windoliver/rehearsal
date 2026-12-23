@@ -6,13 +6,19 @@ import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/
 import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
 import { Items, ModelHealth, Waits, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
-import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, said, worded } from "../src/screens/decision/shared";
+import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, repliesChecked, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
   expect(fidelityReason("not tested yet under the set-up in effect: needs more history: 299 of 300 replies")).toContain("299 of 300 replies");
   expect(fidelityReason("failed the fidelity test under the set-up in effect (gain, gain_interval)")).toMatch(/unreliable|not reliable/i);
   expect(fidelityReason("passed the fidelity test under the set-up in effect")).toMatch(/passed.*check/i);
+});
+
+test("replies are counted beside the check only once something has counted them", () => {
+  const unread = "no model and prompt set are wired yet", passed = "passed the fidelity test under the set-up in effect";
+  expect(repliesChecked({ replies: 0, why: unread })).toBe("Personal replies are unavailable because no model is connected");
+  expect(repliesChecked({ replies: 1240, why: passed })).toBe("1,240 replies · Passed the check against past messages");
 });
 
 test("a finished comparison without a recommendation never says it is waiting for runs", () => {
