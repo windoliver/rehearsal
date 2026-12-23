@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kernel::nouns::EventType;
+use kernel::nouns::{EventType, Value};
 use kernel::schema::{Pack, load_pack};
 
 const MANIFEST: &str =
@@ -147,4 +147,33 @@ fn a_pack_that_uses_another_holds_each_record_type_once() {
             .event_types
             .contains_key(&EventType::new("message"))
     );
+}
+
+/// A field reads back as the value that was written, and nothing else is a value.
+#[test]
+fn a_value_reads_back_as_what_was_written() {
+    let read = |json: &str| serde_json::from_str::<Value>(json);
+    for (json, value) in [
+        ("true", Value::Bool(true)),
+        ("\"true\"", Value::Text("true".into())),
+        ("\"12\"", Value::Text("12".into())),
+        ("\"a \\\"b\\\"\"", Value::Text("a \"b\"".into())),
+        ("12", Value::Number(12.0)),
+        ("-3", Value::Number(-3.0)),
+        ("0.25", Value::Number(0.25)),
+    ] {
+        assert_eq!(read(json).unwrap(), value, "{json}");
+    }
+    let amount = r#"{"unit":"USD","amount":"0.10"}"#;
+    let exact = read(amount).unwrap();
+    assert!(matches!(exact, Value::Decimal(_)), "{exact:?}");
+    assert_eq!(serde_json::to_string(&exact).unwrap(), amount);
+    for json in [
+        "null",
+        "[1]",
+        "{}",
+        r#"{"unit":"USD","amount":"1","of":"x"}"#,
+    ] {
+        assert!(read(json).is_err(), "{json}");
+    }
 }

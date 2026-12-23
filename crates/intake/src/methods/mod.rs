@@ -10,7 +10,7 @@ pub mod stance;
 use advisor::triggers::{self, Template};
 use anyhow::{Context, Result, ensure};
 pub use extract::Point;
-use kernel::api::{Cut, LogId, Row, Store};
+use kernel::api::{LogId, Row, Store};
 use kernel::ledger::digest;
 use kernel::nouns::{
     Belief, BeliefId, BeliefState, EntityId, Event, ForecastId, KindId, QuestionTemplateId, Time,
@@ -619,20 +619,8 @@ impl<'a> Library<'a> {
         let mut indexes = BTreeMap::<String, usize>::new();
         let mut uses = BTreeMap::<String, BTreeSet<ForecastId>>::new();
         let mut decisions = BTreeMap::<String, BTreeSet<String>>::new();
-        for (index, row) in self
-            .db
-            .read(
-                LogId::Proposed,
-                &Cut {
-                    recorded_at: self.now,
-                },
-            )?
-            .rows
-            .into_iter()
-            .enumerate()
-        {
-            let Row::Event(e) = row else { continue };
-            if e.erased || e.kind.as_str() != "methods/entry" {
+        for (seq, e) in self.db.proposed_of("methods/entry", self.now)? {
+            if e.erased {
                 continue;
             }
             match serde_json::from_str(
@@ -652,7 +640,8 @@ impl<'a> Library<'a> {
                             .collect();
                     }
                     history.left.remove(&name);
-                    history.editions.insert(name, (key, index));
+                    // Its place in the log, which the ids of its drafts are made from.
+                    history.editions.insert(name, (key, seq as usize - 1));
                 }
                 Entry::Statement(s) => {
                     if let Some(&i) = indexes.get(&s.id) {

@@ -402,3 +402,35 @@ fn the_kernel_verbs_run_on_the_store() {
         .unwrap();
     assert_eq!(ledger.rows.len(), 3);
 }
+
+/// The proposed events of one type are read without the others, each with its place in the
+/// log, and none that was recorded later.
+#[test]
+fn the_proposed_events_of_one_type_are_read_with_their_place_in_the_log() {
+    let db = fresh("proposed-of");
+    let (early, late) = (t("2026-03-02T08:00:00Z"), t("2026-03-04T08:00:00Z"));
+    for (id, kind, at) in [
+        ("p-1", "test/note", early),
+        ("p-2", "test/draft", early),
+        ("p-3", "test/note", early),
+        ("p-4", "test/draft", late),
+    ] {
+        let e = event(id, kind, at, &[], &[("text", text(id))]);
+        append_event(&db, LogId::Proposed, &e);
+    }
+    let of = |by| db.proposed_of("test/draft", by).unwrap();
+    let ids = |by| -> Vec<(i64, String)> {
+        let each = of(by).into_iter();
+        each.map(|(seq, e)| (seq, e.id.to_string())).collect()
+    };
+    assert_eq!(ids(early), [(2, "p-2".to_owned())]);
+    assert_eq!(ids(late), [(2, "p-2".to_owned()), (4, "p-4".to_owned())]);
+    // Each is what a read of the whole log gives in that place.
+    let all = db
+        .read(LogId::Proposed, &Cut { recorded_at: late })
+        .unwrap()
+        .rows;
+    for (seq, e) in of(late) {
+        assert_eq!(all[seq as usize - 1], Row::Event(e));
+    }
+}
