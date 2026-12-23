@@ -4,10 +4,12 @@
 //! The rule reads no meaning. A message shows what it does by its words: "when will it be
 //! ready" asks for a date, "I can't take this on" says no. A guide shows what a point is
 //! for by its headings: "Your lead wants a date by tonight". Where both name the same
-//! occasion the point fits, and the occasion is the reason given with it. When a message
+//! occasion the point fits, and the occasion is the reason given with it. A subject that
+//! guides have chapters on, such as a pilot, counts too, but for less. When a message
 //! does nothing the table knows, a point fits if it shares words with it that few other
 //! points have. With neither, what you ask for brings up what a guide says of asking.
-//! Otherwise no point fits.
+//! Otherwise no point fits. The table knows common phrases and no others: an agent, which
+//! reads what is meant, chooses from the titles of the chapters instead.
 use super::{extract, guide};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
@@ -56,7 +58,8 @@ struct Occasion {
     theirs: Option<&'static str>,
     yours: Option<&'static str>,
     /// How a message says it, between commas. A word that ends in a star stands for every
-    /// word that starts so.
+    /// word that starts so, `#` for a day or a week, a month or a quarter, and `..` for a
+    /// few words of the same sentence: "can't .. before" is also "can't get to it before".
     said: &'static str,
     /// How a heading names it.
     headed: &'static str,
@@ -66,6 +69,8 @@ struct Occasion {
     /// Only a heading in which somebody asks something of the reader: "A lead wants a date"
     /// is for the one who is asked, "I need a date" for the one who asks.
     asked: bool,
+    /// What the message is about, and nothing it does. It counts for less.
+    topic: bool,
 }
 
 const fn of_both(
@@ -81,6 +86,7 @@ const fn of_both(
         headed,
         asks: false,
         asked: false,
+        topic: false,
     }
 }
 
@@ -105,40 +111,69 @@ const fn of_reader(why: &'static str, said: &'static str, headed: &'static str) 
     }
 }
 
+/// One where it tells nothing who writes of it.
+const fn about(why: &'static str, said: &'static str, headed: &'static str) -> Occasion {
+    of_both(Some(why), Some(why), said, headed)
+}
+
+/// A subject that a guide has chapters on, whatever is said of it.
+const fn topic(why: &'static str, said: &'static str, headed: &'static str) -> Occasion {
+    Occasion {
+        topic: true,
+        ..about(why, said, headed)
+    }
+}
+
 /// How a message speaks of handing work over, whoever does it.
-const HANDS: &str = "hand over, handing over, handover, hand off, handing off, handoff, \
-     taking over from, 交接, 移交";
+const HANDS: &str = "hand over, handing over, handed over, handover, hand off, handing off, \
+     handoff, taking over from, take it from here, yours now, cover for me, covers for me, \
+     covering for me, while i'm out, while i'm away, is yours, are yours, last day is, \
+     交接, 移交, 交给你";
 
 /// How a message speaks of pay, whoever wants more of it.
-const PAY: &str = "a raise, pay rise, promotion, promoted, salary, 加薪, 升职, 晋升";
+const PAY: &str = "a raise, pay rise, promotion, promoted, salary, my pay, my compensation, \
+     paid more, paid less, underpaid, more than me, to the next level, to principal, my career, \
+     加薪, 涨薪, 薪资, 升职, 晋升, 职级";
+
+/// How a message says that a date will not hold, whoever moves it.
+const LATE: &str = "a delay, not ready, slip, slips, slipped, slipping, delayed, be late, behind schedule, \
+     not be ready, won't be ready, won't hit, won't meet, won't make the, miss the date, \
+     miss the deadline, postpone*, need more time, need another #, takes longer, take longer, \
+     moves by, moves to #, slips to, pushed to #, pushed out, \
+     延期, 推迟, 来不及, 做不完, 赶不上, 赶不完, 还没好, 还没做完, 要晚, 要等到, 要到周, 要到下";
 
 const OCCASIONS: &[Occasion] = &[
     of_reader(
         "They ask when it will be done",
-        "when will, when can you, when could you, when do you expect, when is it, by when, \
-         how long, how soon, eta, timeline, what date, 什么时候, 多久, 何时, 几号",
+        "when will, when can you, when could you, when do you expect, when do we get, \
+         when do i get, when is it, by when, how long, how soon, eta, timeline, what date, \
+         什么时候, 多久, 何时, 几号",
         "when will, asks when, asking when, asks me when, asking me when, how long, eta, \
          wants a date, asks for a date, asks me for a date, a date for, firm date, estimate*",
     ),
     of_reader(
         "They want it sooner",
         "sooner, days earlier, week earlier, weeks earlier, any earlier, asap, \
-         as soon as possible, move it up, bring it forward, 提前, 尽快, 加急",
+         as soon as possible, move it up, bring it forward, any chance .. before, \
+         any chance .. by, need it #, need it by, need this #, need this by, need .. by #, \
+         need .. done this #, 能提前, 提前到, 提前一, 尽快, 加急, 今天能, 今天给",
         "sooner, impossible, unrealistic, deadline*, weekends, rush*, launch date, moved up",
     ),
     of_reader(
         "They ask you to take something on",
         "take on, take over, take this, take it on, take care of, can you take the, \
-         could you take the, pick up, pick this up, cover for, own this, volunteer*, \
-         help me, help us, help with, 帮忙, 接手",
+         could you take the, pick up, pick this up, cover for, own this, also own, volunteer*, \
+         can you run, could you run, can you present, \
+         could you present, would you be willing, help me, help us, help with, \
+         帮忙, 接手, 你来负责, 你来做",
         "take on, asking for help, asks for help, asks me for help, a favour, a favor, \
          urgent request, volunteer*, workload, more work, extra work",
     ),
     of_reader(
         "They ask how it is going",
         "status update, status of, the status, progress on, any progress, update on, \
-         any update, how is it going, where are we, on track, blocked, unblocked, any blockers, \
-         进展, 进度",
+         any update, how is it going, how is .. going, where are we, where do we stand, \
+         on track, blocked, unblocked, any blockers, 进展, 进度",
         "status, progress, update, on track",
     ),
     of_theirs(
@@ -147,17 +182,32 @@ const OCCASIONS: &[Occasion] = &[
          want to own, wants to own",
         "scope, who owns what, take over my, takes over my, taking over my, takes my work",
     ),
+    about(
+        "It is about who owns the work",
+        "who owns, who own, who should own, who is responsible, who's responsible, whose job, \
+         who does what, who looks after, who maintains, who runs the, took over our, took over my, \
+         took our, 谁负责, 归谁",
+        "who owns, nobody owns, ownership, scope",
+    ),
+    about(
+        "It is about who did the work",
+        "the credit, credit for, took credit, takes credit, take credit, as his own, as her own, \
+         as their own, was hers, was his, was theirs, who built, who did the, 功劳, 抢功",
+        "credit, my work as",
+    ),
     an_ask(of_theirs(
         "They ask for your feedback",
         "your feedback, feedback on, review my, review our, review this, review the, \
-         please review, look at my, look over, take a look at, your thoughts, your comments, \
-         what do you think, 评审, 看一下, 反馈, 意见",
-        "give feedback, giving feedback, critical feedback, feedback to, feedback on",
+         please review, look at my, look at this, look over, take a look at, your thoughts, \
+         your comments, your take, what do you think, here's my draft, any good, \
+         评审, 看一下, 帮我看, 反馈, 意见, 你觉得, 怎么看",
+        "give feedback, giving feedback, critical feedback, feedback to, feedback on, \
+         feedback that",
     )),
     an_ask(of_theirs(
         "They ask you to decide",
-        "approve, approval, sign off, yes or no, ok to, okay to, which option, \
-         your decision, 批准, 审批, 同意吗",
+        "approve, approval, sign off, yes or no, ok to, okay to, your ok, your okay, \
+         your go ahead, green light, which option, your decision, 批准, 审批, 同意吗",
         "waits on me, waiting on me, waits for me, waiting for me, asks me to decide, \
          asks me to approve, wants me to decide, my approval, my decision",
     )),
@@ -166,64 +216,101 @@ const OCCASIONS: &[Occasion] = &[
         "broke, broken, your change, you caused, 坏了",
         "my change, i broke, i caused, my fault, my mistake",
     ),
-    of_both(
-        Some("They write about an outage"),
-        Some("You write about an outage"),
-        "outage*, incident*, is down, went down, are down, service down, 故障, 挂了",
+    about(
+        "It is about an outage",
+        "outage*, incident*, is down, went down, are down, been down, service down, crashed, \
+         crashes, crashing, throws errors, throwing errors, stopped working, stopped responding, \
+         故障, 挂了, 崩了, 宕机",
         "outage*, incident*",
     ),
     of_both(
         Some("They disagree"),
         Some("You disagree"),
-        "disagree*, don't agree, do not agree, not convinced, is wrong, are wrong, \
-         won't work, will not work, won't scale, will not scale, bad idea, my concern, \
-         concerns about, push back, 不同意, 不认同",
+        "disagree*, don't agree, not convinced, is wrong, are wrong, won't work, won't scale, \
+         bad idea, not a good idea, my concern, concerns about, push back, see it differently, \
+         see this differently, see that differently, don't think so, don't think your, \
+         don't think this, don't think that, don't think we should, not sure .. right, \
+         not the right, i doubt, 不同意, 不认同, 不同看法, 不同意见, 不这么看, 不太对, 有点担心",
         "disagree*, argue*, arguing, argument*, push back, pushed back, pushes back, \
-         does not agree, do not agree, cannot agree, prefers",
+         doesn't agree, don't agree, can't agree, prefers",
     ),
     of_theirs(
         "They are upset",
-        "harsh, unfair, upset, disappoint*, angry, frustrat*, annoyed, not happy, unhappy, \
-         生气, 失望, 不满",
+        "harsh, rude, unfair, upset, disappoint*, angry, frustrat*, annoyed, hurtful, hurt me, \
+         was hurt, felt hurt, offended, \
+         not happy, unhappy, let me down, let us down, fed up, sick of, tired of this, \
+         not acceptable, unacceptable, \
+         you never, you always, 生气, 失望, 不满, 过分",
         "attack, angry, upset, harsh, rude, hurt, offended, quarrel*, feud, \
-         misunderstanding*, misunderstood",
+         misunderstanding*, misunderstood, feeling heard, feel heard, take feedback",
+    ),
+    of_yours(
+        "You bring up something hard to hear",
+        "need to talk about, have to be honest, need to be honest, bothered me, made me feel, \
+         not ok with, not okay with, didn't like how, just the two of us, 不舒服",
+        "dread*, hard conversation*, difficult conversation*, hard talk*, critical feedback, \
+         feedback that",
+    ),
+    about(
+        "Two people clash",
+        "don't get along, can't work with him, can't work with her, keep fighting, keep arguing, \
+         at each other, blame each other, blaming each other, 合不来",
+        "clash*, conflict*, each other, quarrel*, feud",
     ),
     of_theirs(
         "They bring news of a delay",
-        "slip, slips, slipped, delayed, be late, behind schedule, not be ready, \
-         won't be ready, postpone*, need more time, 延期, 推迟, 来不及",
+        LATE,
         "keeps slipping, keeps missing, misses its, missing its, always late, runs late, \
          late again",
     ),
     of_yours(
         "You bring news of a delay",
-        "slip, slips, slipped, delayed, a delay, be late, behind schedule, miss the date, \
-         miss the deadline, not be ready, won't be ready, not ready, postpone*, \
-         need more time, take longer, 延期, 推迟, 来不及, 做不完, 赶不上, 赶不完",
+        LATE,
         "bad news, miss the, miss its, miss my, be late, running late, is slipping, \
          are slipping, a delay",
     ),
     of_yours(
+        "You bring bad news",
+        "bad news, unfortunately, i'm afraid, sorry to say, we lost, didn't get the, didn't win, \
+         坏消息, 很遗憾, 可惜",
+        "bad news",
+    ),
+    of_yours(
         "You say no",
-        "can't take, cannot take, can't do, cannot do, can't make, not able to, unable to, \
-         won't be able, have to say no, say no to, decline, no capacity, don't have time, \
-         do not have time, plate is full, fully booked, 没时间, 做不了, 接不了, 没空",
+        "can't take, can't do, can't commit, can't help, can't get to, \
+         can't .. by, can't .. before, can't .. until, can't .. today, can't .. tomorrow, \
+         can't .. this #, can't .. next #, won't get to, won't have time, # won't work, not possible, not able to, unable to, won't be able, not this #, \
+         not right now, have to say no, say no to, have to pass, rather not, decline, \
+         no capacity, at capacity, no bandwidth, don't have time, don't have the time, \
+         plate is full, hands are full, fully booked, swamped, have to drop, has to drop, \
+         has to give, the earliest i, \
+         没时间, 做不了, 接不了, 没空, 给不了, 帮不了, 来不了, 去不了, 顾不上, 太忙, \
+         忙不过来, 事情太多, 最早周, 最早下, 最早要",
         "say no, saying no, declin*, refus*, turn down, take on, workload, too much work, \
          fully booked, overloaded",
     ),
     of_yours(
         "You own a mistake",
-        "my mistake, my fault, i was wrong, i broke, i caused, my change, apologi*, \
-         sorry for, sorry about, sent the wrong, sent you the wrong, gave you the wrong, \
-         by mistake, 我的错, 是我的问题, 道歉, 搞错, 弄错, 发错",
+        "my mistake, my fault, my bad, i was wrong, it was me, that was me, that's on me, \
+         i broke, i caused, my change, i should have told, i should have said, \
+         i should have asked, i should have checked, i should have .. sooner, i shouldn't have, \
+         i forgot, i messed up, \
+         i got .. wrong, i sent .. wrong, i sent .. off, not how i meant, not what i meant, \
+         didn't mean to, apologi*, sorry for, sorry about, sent the wrong, sent you the wrong, \
+         gave you the wrong, by mistake, \
+         我的错, 是我的问题, 道歉, 搞错, 弄错, 发错, 我忘了",
         "my change, i broke, i caused, i was wrong, my fault, mistake, mistakes, apolog*, \
          repair trust, went wrong",
     ),
     of_yours(
         "You follow up",
-        "following up, follow up, nudge, any news, any word, reminder, remind you, checking in, \
-         still waiting, haven't heard, have not heard, ask again, ask them again, \
-         ask him again, ask her again, question again, message again, 跟进, 提醒你, 催",
+        "following up, follow up, bumping, bump this, nudge, pinging you, ping you, any news, \
+         any word, any luck, any update, any progress, did you get a chance, \
+         did you have a chance, had a chance to, \
+         did you see my, have you seen my, did you get my, seen my, circling back, circle back, \
+         reminder, remind you, checking in, still waiting, haven't heard, ask again, \
+         ask them again, ask him again, ask her again, question again, message again, \
+         跟进, 提醒你, 催, 有结果了, 有消息, 有进展, 看到了吗, 怎么样了",
         "nobody answers, nobody answered, not answer, no answer, no reply, heard nothing, \
          goes quiet, went quiet, silence, follow up, following up, remind*, \
          ask again, asking again, chas*",
@@ -231,14 +318,16 @@ const OCCASIONS: &[Occasion] = &[
     an_ask(of_yours(
         "You ask for a decision",
         "approve, approval, sign off, your decision, a decision, decide, which option, \
-         yes or no, 批准, 审批, 拍板",
+         yes or no, your go ahead, the go ahead, a go ahead, green light, your ok, your okay, \
+         批准, 审批, 拍板, 您定, 你定, 定一下",
         "need a decision, needs a decision, a decision from, need approval, to approve, \
          a yes or no",
     )),
     of_yours(
         "You ask what they think",
         "what they think, what do you think, what you think, your opinion, your view, \
-         your views, your input, 你怎么看, 你的意见, 你的看法",
+         your views, your input, your thoughts, your take, look at my, review my, read my, \
+         feedback on my, 你怎么看, 你的意见, 你的看法, 帮我看",
         "better question*, good question*, open question*, questions that, their opinion, \
          their view, their views, their input, for feedback",
     ),
@@ -251,20 +340,25 @@ const OCCASIONS: &[Occasion] = &[
     an_ask(of_yours(
         "You ask for help",
         "help me, help us, can you help, could you help, would you help, need help, \
-         your help, 帮我, 帮忙",
+         your help, a hand with, i'm stuck, can't figure, does anyone, anyone here, anyone who, \
+         帮我, 帮忙",
         "i need help, need help from, to ask for help, asking for help from",
     )),
     of_yours(
         "You give thanks",
-        "great job, good job, well done, great work, nice work, congrat*, \
-         could not have done, couldn't have done, 辛苦, 恭喜",
+        "great job, good job, well done, great work, nice work, congrat*, thanks so much for, \
+         thank you so much for, saved us, saved me, saved my, saved our, \
+         couldn't have done, 辛苦, 恭喜, 太感谢, 多亏",
         "thank*, praise*, recognis*, recogniz*, appreciat*, credit",
     ),
     of_yours(
         "You announce a decision",
-        "decided to, we decided, have decided, announc*, from now on, shut down, \
-         deprecat*, will be removed, 决定, 宣布",
-        "announc*, deprecat*, shutdown*, shut down, unpopular",
+        "decided to, we decided, have decided, have chosen to, we chose, we're stopping, \
+         we will stop, announc*, starting #, starting next #, from # on, as of #, as of next #, \
+         shut down, be turned off, be switched off, be retired, sunset*, deprecat*, \
+         will be removed, goes away on, goes dark, will go away, 决定, 宣布, 停用, 下线",
+        "we announced, i announced, was announced, to announce, announcing, announcement*, \
+         deprecat*, shutdown*, shut down, unpopular",
     ),
     of_theirs(
         "They hand something over",
@@ -279,17 +373,47 @@ const OCCASIONS: &[Occasion] = &[
     of_reader(
         "They bring up pay or a promotion",
         PAY,
-        "for a raise, wants a raise, for a promotion, wants a promotion, wants to be promoted",
+        "for a raise, wants a raise, for a promotion, wants a promotion, wants to be promoted, \
+         about pay",
     ),
     of_yours(
         "You bring up pay or a promotion",
         PAY,
-        "promotion*, promoted, salary, a raise, my pay, job offer",
+        "promotion*, promoted, salary, a raise, my pay, about pay, job offer",
     ),
     of_theirs(
         "They ask for a better price",
-        "discount*, lower price, better price, cheaper, 折扣",
+        "discount*, lower price, better price, cheaper, too expensive, price .. high, \
+         can't afford, over budget, percent off, match the price, your quote, \
+         折扣, 太贵, 便宜, 超预算, 让一点",
         "discount*, price, pricing",
+    ),
+    topic(
+        "It is about a pilot",
+        "pilot, proof of concept, poc, 试点",
+        "pilot*, trial*, proof of concept",
+    ),
+    topic(
+        "It is about a talk or slides",
+        "my talk, my slides, my deck, the slides, the deck, my presentation, the keynote, \
+         演讲, 幻灯片, 汇报",
+        "slide*, a talk, your talk, my talk, talks, presentation*, audience*, demo, demos",
+    ),
+    topic(
+        "It is about what comes first",
+        "priorit*, too many projects, which one first, drop one, 优先级, 先做哪",
+        "priorit*, what not to do, what matters, too many",
+    ),
+    topic(
+        "It is about hiring",
+        "candidate*, interview*, hire, hiring, the offer, 候选人, 面试, 招人",
+        "hire, hiring, candidate*, interviewing",
+    ),
+    topic(
+        "It is about explaining something",
+        "explain .. to, in plain, in simple terms, in normal, not technical, non technical, \
+         讲清楚, 说清楚, 解释一下",
+        "explain technical, plain words, to explain, jargon",
     ),
     of_theirs(
         "They share good news",
@@ -298,7 +422,8 @@ const OCCASIONS: &[Occasion] = &[
     ),
     of_theirs(
         "They bring up a reorganisation or a rumour",
-        "reorg*, layoff*, laid off, rumour*, rumor*, 裁员, 重组",
+        "reorg*, restructur*, layoff*, laid off, rumour*, rumor*, be merged with, \
+         being merged with, i heard our, i heard we, 裁员, 重组, 架构调整, 并到",
         "reorg*, restructur*, layoff*, laid off, rumour*, rumor*, in confidence",
     ),
 ];
@@ -316,32 +441,63 @@ const PLAIN_ASK: Occasion = an_ask(of_yours(
 /// The words of a sentence that asks for something without a question mark.
 const ASKS: &str = "please, can you, could you, would you, will you, can we, could we, \
      need you, need your, want you, i need, we need, let me know, how long, how soon, when can, \
-     when will, any, 请, 麻烦, 能不能, 吗, 帮我, 什么时候, 多久";
+     when will, any, did you, have you, want to talk, like to talk, 请, 麻烦, 能不能, 吗, 帮我, 什么时候, 多久";
 
 /// Politeness that says nothing of what a message does.
 const POLITE: &str = "sorry for the late, sorry for the slow, sorry for the delay, \
-     sorry for my late, sorry about the delay, apologies for the delay, apologies for the late";
+     sorry for my late, sorry about the delay, apologies for the delay, apologies for the late, \
+     can't wait";
+
+/// Two ways to write one thing, and the one that the phrases above use.
+const SAME: &[(&str, &str)] = &[
+    ("can not", "can't"),
+    ("cannot", "can't"),
+    ("cant", "can't"),
+    ("do not", "don't"),
+    ("dont", "don't"),
+    ("did not", "didn't"),
+    ("didnt", "didn't"),
+    ("does not", "doesn't"),
+    ("doesnt", "doesn't"),
+    ("will not", "won't"),
+    ("wont", "won't"),
+    ("have not", "haven't"),
+    ("isn't", "is not"),
+    ("aren't", "are not"),
+    ("wasn't", "was not"),
+    ("i am", "i'm"),
+    ("im", "i'm"),
+];
 
 /// A heading with one of these words asks something of the reader, unless it is about "I".
-const ASKED: &str = "ask, asks, asked, asking, want, wants, wanted, request*, say, says";
+const ASKED: &str = "ask, asks, asked, asking, want, wants, wanted, request*, say, says, \
+     set, sets, expects, demands";
 
 /// Words that do not tell what a message is about, and those of asking and of days.
-const COMMON: &str = "about after again all also and answer any approve are ask back been before \
+const COMMON: &str = "about after again all also and answer any approve are ask attached back been before \
      being but call can can't chat check confirm could day did didn't does doesn't don't done each \
-     even every find follow for free from full get give going good got had happy has have hello \
+     even every find follow for free from full get give going good got had happy has have haven't hello \
      help here hey him his how i'm it's its join just keep know last let let's like live look made \
-     make many may meet message month more most much need new next not now off one only other our \
+     make many may meet message month more most much need new next not now off one only open other our \
      out over own part people please put question ready really review right same say see send share \
      she should show some someone start still sure take talk team tell than thank thanks that \
-     that's the their them then there these they thing think this those thread time today tomorrow \
-     too two update use very want was way week well were what when where which while who why will \
-     with without word work would write year yes yesterday yet you you're your \
+     that's the their them then there these they thing think this those thread through time too two \
+     update use very want was way well were what when where which while who why will with \
+     without won't word work would write yes yesterday yet you you're your";
+
+/// Words for a day, or for a time as long as a week or more.
+const DAYS: &str = "today tonight tomorrow week weekend month quarter year \
      monday tuesday wednesday thursday friday saturday sunday \
      january february march april june july august september october november december";
 
 /// Characters of a Chinese sentence that carry no subject.
 const PARTICLES: &str = "的了是我你他她它们这那在有和就不也都很能会可以要把给吗呢吧啊么什怎一个上下来去到\
      说还没对请好再想让帮做看明今昨天点半分时候月日年周号另外发跟为与或及被从向于等";
+
+/// The words that `..` in a phrase may stand for, at most.
+const GAP: usize = 4;
+/// Stands between two sentences, so that no phrase goes from one into the next.
+const STOP: &str = ".";
 
 /// A text in lower case, and its words in order.
 struct Plain {
@@ -351,25 +507,40 @@ struct Plain {
 
 impl Plain {
     fn of(text: &str) -> Plain {
-        let text = text.to_lowercase().replace('’', "'");
-        let words = text
-            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
-            .map(|w| w.trim_matches('\''))
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect();
-        Plain { text, words }
+        Plain::without(text, "")
     }
 
     /// The same without what politeness adds.
     fn plainly(text: &str) -> Plain {
-        let mut read = Plain::of(text);
-        let mut words = read.words.join(" ");
-        for polite in POLITE.split(", ") {
-            words = words.replace(polite, " ");
+        Plain::without(text, POLITE)
+    }
+
+    fn without(text: &str, phrases: &str) -> Plain {
+        let text = text.to_lowercase().replace('’', "'");
+        let mut words = " ".to_owned();
+        for piece in text.split_whitespace() {
+            let parts = piece.split(|c: char| !(c.is_alphanumeric() || c == '\''));
+            for word in parts
+                .map(|w| w.trim_matches('\''))
+                .filter(|w| !w.is_empty())
+            {
+                words += word;
+                words.push(' ');
+            }
+            if piece.ends_with(['.', '!', '?', ';', ':']) && words.len() > 1 {
+                words += STOP;
+                words.push(' ');
+            }
         }
-        read.words = words.split_whitespace().map(str::to_owned).collect();
-        read
+        for (other, one) in SAME {
+            words = words.replace(&format!(" {other} "), &format!(" {one} "));
+        }
+        for phrase in phrases.split(", ").filter(|p| !p.is_empty()) {
+            words = words.replace(&format!(" {phrase} "), " ");
+        }
+        let words = words.trim_end_matches([' ', '.']).split_whitespace();
+        let words = words.map(str::to_owned).collect();
+        Plain { text, words }
     }
 
     /// How many of these phrases, between commas, stand in it, each in words of its own:
@@ -382,22 +553,32 @@ impl Plain {
                 return self.text.contains(phrase);
             }
             let phrase: Vec<&str> = phrase.split(' ').collect();
-            let is = |(word, wanted): (&String, &&str)| match wanted.strip_suffix('*') {
-                Some(start) => word.starts_with(start),
-                None => word == wanted,
-            };
-            let at = (0..self.words.len()).find(|at| {
-                let end = at + phrase.len();
-                end <= self.words.len()
-                    && !taken[*at..end].contains(&true)
-                    && self.words[*at..end].iter().zip(&phrase).all(is)
-            });
-            if let Some(at) = at {
-                taken[at..at + phrase.len()].fill(true);
+            let mut starts = 0..self.words.len();
+            let found = starts.find_map(|at| Some((at, self.end(&phrase, at, &taken)?)));
+            if let Some((at, end)) = found {
+                taken[at..end].fill(true);
             }
-            at.is_some()
+            found.is_some()
         };
         phrases.split(", ").filter(|phrase| says(phrase)).count()
+    }
+
+    /// Where a phrase ends that starts at a word, if it stands there.
+    fn end(&self, phrase: &[&str], at: usize, taken: &[bool]) -> Option<usize> {
+        let Some((wanted, rest)) = phrase.split_first() else {
+            return Some(at);
+        };
+        let left = &self.words[at..];
+        if *wanted == ".." {
+            let within = left.iter().take_while(|w| *w != STOP).count().min(GAP);
+            return (at..=at + within).find_map(|at| self.end(rest, at, taken));
+        }
+        let word = left.first().filter(|_| !taken[at])?;
+        let is = match wanted.strip_suffix('*') {
+            Some(start) => word.starts_with(start),
+            None => word == wanted || *wanted == "#" && DAYS.split_whitespace().any(|d| d == word),
+        };
+        is.then(|| self.end(rest, at + 1, taken))?
     }
 
     /// The starts of the words that tell what it is about, each with the word itself.
@@ -441,7 +622,10 @@ fn stem(word: &str) -> &str {
 
 fn common(word: &str) -> bool {
     /// The common words and their starts, but for "not", which is also that of "note".
-    static WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| COMMON.split_whitespace().collect());
+    static WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+        let words = COMMON.split_whitespace();
+        words.chain(DAYS.split_whitespace()).collect()
+    });
     static STARTS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
         let words = WORDS.iter().filter(|w| **w != "not");
         words.map(|w| stem(w)).collect()
@@ -535,6 +719,8 @@ const REMEMBER: f64 = 3.5;
 const STEP: f64 = 2.5;
 /// What you write matters more than what you answer.
 const OWN: f64 = 1.3;
+/// What it is about matters less than what it does.
+const TOPIC: f64 = 0.7;
 /// How rare the words must be, taken together, that a point shares with a message when
 /// nothing else says that it fits, and what they count beside the occasion.
 const ALIKE: f64 = 1.25;
@@ -670,7 +856,9 @@ fn fitting_what(points: &[Candidate], hand: &AtHand, occasions: &[Done], named: 
             let mut score = 0.0;
             let mut best: Option<(f64, &str)> = None;
             for (o, reason, own) in occasions.iter().filter(|(.., own)| speaks(p, *own)) {
-                let fit = r.fits(o, p.section.is_none()) * if *own { OWN } else { 1.0 };
+                let side = if *own { OWN } else { 1.0 };
+                let part = if o.topic { TOPIC } else { 1.0 };
+                let fit = r.fits(o, p.section.is_none()) * side * part;
                 if fit > best.map_or(0.0, |(fit, _)| fit) {
                     best = Some((fit, reason));
                 }

@@ -132,6 +132,43 @@ fn a_message_that_no_guide_is_about_brings_up_nothing() {
     assert_eq!(found("I sent you the wrong map yesterday."), 1);
 }
 
+/// The same thing is said in many ways: with words in the middle, any day at the end, or
+/// "cannot". A phrase never goes from one sentence into the next.
+#[test]
+fn a_phrase_is_found_with_other_words_in_it_and_in_one_sentence() {
+    let under = |section| Candidate {
+        guide: "Notes",
+        chapter: None,
+        section: Some(section),
+        text: "Put it in the first line.",
+        claim: false,
+        yours: false,
+        record: 0,
+    };
+    let no = [under("You say no to a job")];
+    for (words, fits) in [
+        ("I cannot paint the whole fence by Friday.", true),
+        ("I can not get to the pumps before June.", true),
+        ("Thursday won’t work, the boat is out.", true),
+        ("I can't see the lamp. By the way, the boat is back.", false),
+        ("I can't wait to see the lamps by the quay!", false),
+        ("The new rope won't work.", false),
+    ] {
+        assert_eq!(!fitting(&no, &yours(words)).is_empty(), fits, "{words}");
+    }
+    // What a message is only about counts for less than what it does.
+    let points = [
+        under("Run a trial that decides something"),
+        under("They set an unrealistic date"),
+    ];
+    let both = "Can the pilot at the mill start sooner?";
+    let found: Vec<usize> = fitting(&points, &theirs(both))
+        .iter()
+        .map(|f| f.at)
+        .collect();
+    assert_eq!(found, [1, 0]);
+}
+
 #[test]
 fn only_a_sentence_that_asks_is_read_as_asking() {
     let chapter = |chapter| Candidate {
@@ -145,7 +182,7 @@ fn only_a_sentence_that_asks_is_read_as_asking() {
     };
     let points = [
         chapter("Report the status honestly"),
-        chapter("Give feedback that helps"),
+        chapter("Giving feedback on a plan"),
         chapter("Hold on to your scope"),
         chapter("How to ask for help"),
     ];
@@ -215,7 +252,7 @@ fn a_choice_that_names_what_you_do_is_looked_up_by_that() {
             Some("Nobody answers your note about the pumps"),
             "Name the pump.",
         ),
-        of("Ask better questions", None, "Ask which step worries them."),
+        of("Ask a good question", None, "Ask which step worries them."),
         of(
             "Leave it alone",
             Some("You wonder how long to wait for the mill"),
@@ -275,9 +312,9 @@ fn what_you_ask_for_brings_up_how_to_ask_where_nothing_else_fits() {
         record: 0,
     };
     let points = [
-        of("Get your request answered", None),
+        of("Word your request", None),
         of(
-            "Get your request answered",
+            "Word your request",
             Some("A colleague's request arrived as a plan"),
         ),
         of(

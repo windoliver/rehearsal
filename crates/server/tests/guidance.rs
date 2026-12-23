@@ -639,7 +639,7 @@ fn from_many_points_an_answer_gives_the_few_that_fit_the_words_at_hand() {
     let asking = "people/person_ask_them";
     let open = f.point(
         "Question guide",
-        "<html><body><h1>Ask better questions</h1><p>Move: Ask which step worries them.</p>\
+        "<html><body><h1>Ask a good question</h1><p>Move: Ask which step worries them.</p>\
          </body></html>",
         everyone(),
     );
@@ -742,6 +742,25 @@ fn your_agent_gets_the_points_that_fit_the_words_it_gives() {
     assert_eq!(points[0].1, "They ask when it will be done", "{points:?}");
     assert!(points.len() <= 5, "{points:?}");
     assert_eq!(told["more"], all - points.len());
+    // Most messages say it in words that the rule does not know. So every chapter that
+    // applies is named, and one of them is given whole.
+    let chapters = told["chapters"]["Reply field guide"].as_array().unwrap();
+    assert_eq!(chapters.len(), 3, "{told}");
+    let title = chapters[1].as_str().unwrap();
+    let whole = ask(json!({"person": "maya", "chapter": title.to_uppercase()}));
+    let points = whole["points"].as_array().unwrap();
+    assert!(!points.is_empty(), "{whole}");
+    assert!(points.iter().all(|p| p["chapter"] == title), "{whole}");
+    assert_eq!(whole["more"], all - points.len());
+    assert!(whole.get("chapters").is_none(), "{whole}");
+    for wrong in [
+        json!({"person": "maya", "chapter": "Boats"}),
+        json!({"person": "maya", "situation": decision, "message": "When?"}),
+        json!({}),
+    ] {
+        let (code, refused) = send_json(f.file(), "POST", "/guidance", &wrong);
+        assert_eq!(code, 400, "{wrong}: {refused}");
+    }
     // Of a whole mail, only what its author wrote.
     let mail = "Thanks, that was all.\n\nOn Mon, 30 Nov 2026 at 09:12, Sam wrote:\n\
                 > When will the valves be ready?";
@@ -761,6 +780,21 @@ fn your_agent_gets_the_points_that_fit_the_words_it_gives() {
     );
     let told = f.read("/guidance?person=maya");
     assert_eq!(ids(&told["points"]), [&*hers]);
+
+    // Asked about someone you did not name, the guides still answer, without that point.
+    let told = ask(json!({"message": "When will the valves be ready?"}));
+    assert_eq!(told["about"], "people in general", "{told}");
+    let points = given(&told["points"]);
+    assert_eq!(points[0].1, "They ask when it will be done", "{points:?}");
+    assert_eq!(told["more"], all - points.len(), "{told}");
+    let whole = ask(json!({"chapter": title}));
+    assert!(
+        whole["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["chapter"] == title)
+    );
 }
 
 // Sentence 12 with many points: a side is heard in a few voices, the ones given here
