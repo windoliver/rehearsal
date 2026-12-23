@@ -149,6 +149,9 @@ export function World({ which }: { which: string }) {
   );
   const found = p((v) => v.panels.found);
   const hasProposals = found.status !== "ready" || foundIn(found.data) > 0;
+  // Leads and one-way addresses are only worth a look, so they do not push the map down.
+  const mapFirst = found.status === "ready" && graph.status === "ready" && graph.data.nodes.length > 0 &&
+    foundIn(found.data) === leadsOf(found.data) + (found.data.held?.length ?? 0);
   const once = found.status === "ready" && !guided ? found.data.once : undefined;
   const leading = {
     nodes: graph.status === "ready" ? graph.data.nodes : [],
@@ -258,7 +261,7 @@ export function World({ which }: { which: string }) {
       />
       <div className="stack">
         {!start && notice}
-        {live && !guided && hasProposals && proposals}
+        {live && !guided && hasProposals && !mapFirst && proposals}
         {live && (guided || start || intake.status !== "ready" || !!intake.data.pending?.length) && interview}
         <Panel id="world.graph" title="Knowledge map"
           note={/[?&](focus|me|ask|guides)\b/.test(location.search) ? "Select a node to show details"
@@ -267,6 +270,7 @@ export function World({ which }: { which: string }) {
           empty={live && /[?&](focus|group)=/.test(location.search) ? "This card is unavailable." : once ? `${once.why}, so no one is suggested yet. Choose who to add under “Wrote once”.` : live && hasProposals ? "Your connections appear here after you add a person." : "No people, projects or things yet. Add a source or describe something to add."}>
           {(d) => <KnowledgeMap graph={d} />}
         </Panel>
+        {live && !guided && hasProposals && mapFirst && proposals}
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&
           graph.status === "ready" && graph.data.nodes.length === 0 && !hasProposals && interview}
         {live && <button className="model-toggle" aria-expanded={settings} onClick={() => showSettings(!settings)}>

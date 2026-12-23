@@ -130,6 +130,12 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     cli(["ingest", "--stdin"], JSON.stringify({ source: "demo-mail", account_id: "sam@example.com", records: [message("eli", 0, "Spring regatta")] }));
     await page.reload();
     await expect(group("Not in World yet").locator(".prop > div b")).toHaveText(["Bo", "gauge-readings.csv"]);
+    // Someone to add comes before the map. What is only worth a look comes after it.
+    const first = page.locator('[data-panel^="world."]').first();
+    await expect(first).toHaveAttribute("data-panel", "world.found");
+    await row("Bo").getByRole("button", { name: "Ignore" }).click();
+    await expect(first).toHaveAttribute("data-panel", "world.graph");
+    await expect(group("Not in World yet").locator(".prop > div b")).toHaveText(["gauge-readings.csv"]);
     expect(new Set(writes)).toEqual(new Set(["/intake"]));
   } finally {
     cli(["down"]);
