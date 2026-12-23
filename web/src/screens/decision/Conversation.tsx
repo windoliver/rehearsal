@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "../../app/Link";
+import { agentServed, fillAgent } from "../../app/Agent";
 import { navigate } from "../../app/router";
 import { day } from "../../time";
 import { ShareBar } from "../../parts/ShareBar";
@@ -7,7 +8,7 @@ import { RunTimeline } from "../../parts/RunTimeline";
 import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, request, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
 import { Citation, type Source } from "./Citation";
-import { Facts, type Fact } from "./Facts";
+import { Facts, factWords, type Fact } from "./Facts";
 import { Advice, type Guidance } from "./Guidance";
 import { StoryScene } from "./StoryScene";
 import { SET_UP, type LocalModelState } from "../LocalModel";
@@ -58,6 +59,8 @@ type Chat = Base & {
   guidance?: Guidance;
   /** What your records hold that helps here. */
   facts?: Fact[];
+  /** The words of the decision that the rehearsal practises. */
+  decision?: string;
 };
 type Answering = { item: string; what: string; sentence: string; source: string; at: string };
 type Simulation = Base & {
@@ -557,6 +560,18 @@ export function LiveRehearse({ person }: { person: string }) {
   const take = async () => {
     if (v?.choice && v.situation) await post("/situations/" + key(v.situation) + "/take", { choice: v.choice });
   };
+  /** Put what is on this page in Claude's message box. You read it there before you send it. */
+  function askClaude() {
+    const words = draft.trim() || last?.draft;
+    fillAgent([
+      `Help me ${v!.ask ? "answer" : "write to"} ${name}.`,
+      v!.ask ? `They wrote: “${v!.ask.sentence}”` : v!.decision && `My decision: “${v!.decision}”`,
+      practised && chosen && `What I want to do: ${sentence(practised)}.`,
+      ...(v!.facts ?? []).map((f) => "- " + factWords(f, name!)),
+      words && `My draft: “${words}”`,
+      `${words ? "Say what you would change and why, and write it out." : "Write a short draft."} Use my guides where they fit, and name the chapter.`,
+    ].filter(Boolean).join("\n"));
+  }
   const actions = (
     <>
       {situation && <Link href={"/s/" + key(situation)}>Compare choices</Link>}
@@ -684,6 +699,12 @@ export function LiveRehearse({ person }: { person: string }) {
                       <blockquote>{v.ask.sentence}</blockquote>
                     </figure>
                   )}
+                  {!v.ask && v.decision && (
+                    <figure className="msg answering">
+                      <figcaption className="meta"><b>Your decision</b></figcaption>
+                      <blockquote>{v.decision}</blockquote>
+                    </figure>
+                  )}
                   {v.prefixWhy && <p>{v.prefixWhy}</p>}
                   {v.prefix && <Timeline steps={v.prefix} />}
                   <Messages
@@ -764,6 +785,11 @@ export function LiveRehearse({ person }: { person: string }) {
                     <option value="email">Email</option>
                   </select>
                   {channel === "message" && <small className="src">Enter to practise · Shift+Enter for a new line</small>}
+                  {agentServed() && (
+                    <button type="button" className="btn" onClick={askClaude}>
+                      Ask Claude
+                    </button>
+                  )}
                   <button disabled={busy || !draft.trim()} className="btn btn-p">
                     Practise draft
                   </button>

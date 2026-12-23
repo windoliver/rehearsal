@@ -9,7 +9,7 @@ import "../styles/agent.css";
 // the screen you have open, never into a link. A step that needs your permission waits
 // here for your answer.
 
-type Item = { id: number; who: "you" | "claude" | "tool" | "note" | "error"; text: string; state?: string | null };
+export type Item = { id: number; who: "you" | "claude" | "tool" | "note" | "error"; text: string; state?: string | null };
 export type AgentView = {
   state: "off" | "working" | "idle" | "stopped" | "failed" | "missing";
   reason?: string | null;
@@ -192,6 +192,24 @@ export async function askAgent(text: string): Promise<void> {
   await request("/agent/say", { method: "POST", body: JSON.stringify({ text, page: window.location.pathname }) });
 }
 
+/** Words from another screen, until the panel puts them in its message box. */
+let words = "";
+const takers = new Set<() => void>();
+
+/** Show the panel with `text` in its message box. It goes to Claude when you press Send. */
+export function fillAgent(text: string): void {
+  words = text;
+  setOpen(true);
+  takers.forEach((take) => take());
+}
+
+/** Ask Claude to read what is new in these sources, which the app cannot read by itself. */
+export const askToRead = (sources: string[]) =>
+  fillAgent(
+    "Read what is new in " + new Intl.ListFormat("en").format(sources) + " with my connectors, and hand it in to Rehearsal. " +
+      "get_scope says how. Then tell me in a line for each what came in.",
+  );
+
 /** The panel's switch, under the screens in the sidebar. */
 export function AgentKey() {
   const open = useAgentOpen();
@@ -218,15 +236,39 @@ function ranOut(items: Item[]): number | undefined {
   return last?.state === "ran_out" ? last.id : undefined;
 }
 
-function Line({ item, again }: { item: Item; again?: ReactNode }) {
-  if (item.who === "tool") {
+/** Claude Code's own look for its tools. It says nothing of what was read or done. */
+const inner = (i: Item) => i.who === "tool" && i.text.startsWith("ToolSearch");
+
+/**
+ * What Claude did, in a line: one of Rehearsal's own tools by its name in words, and any
+ * other as the server names it. What it was given opens below, when that is a list of fields.
+ */
+export function Step({ item }: { item: Item }) {
+  const [, tool, given] = /^(.*?)(?:: ([\s\S]*))?$/.exec(item.text)!;
+  const own = /^rehearsal · (.*)$/.exec(tool)?.[1].replaceAll("_", " ");
+  const name = own ? "Rehearsal · " + own : tool;
+  const state = item.state && item.state !== "done" && <span className="agent-tag"> · {item.state}</span>;
+  if (!given?.startsWith("{")) {
     return (
       <p className="agent-tool" data-state={item.state ?? undefined}>
-        <span className="agent-tag">Tool</span> {item.text}
-        {item.state && <span className="agent-tag"> · {item.state}</span>}
+        {given ? name + ": " + given : name}
+        {state}
       </p>
     );
   }
+  return (
+    <details className="agent-tool" data-state={item.state ?? undefined}>
+      <summary>
+        {name}
+        {state}
+      </summary>
+      <code>{given}</code>
+    </details>
+  );
+}
+
+function Line({ item, again }: { item: Item; again?: ReactNode }) {
+  if (item.who === "tool") return <Step item={item} />;
   const label = { you: "You", claude: "Claude", note: "Note", error: "Error" }[item.who];
   return (
     <div className={`agent-${item.who}`} data-who={item.who}>
@@ -499,11 +541,29 @@ function Sources({ view, post, check, busy }: { view: AgentView; post: Post; che
 function Panel() {
   const { data, refresh, post, busy, notice } = useRemote<AgentView>("/view/agent", true, busyWhile);
   const [text, setText] = useState("");
+  // Whether another screen put words in the box, until you send or remove them.
+  const [given, give] = useState(false);
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const field = useId();
   useEffect(() => onEvent("agent", () => refresh()), [refresh]);
   useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    const take = () => {
+      const put = words;
+      words = "";
+      if (!put) return;
+      // What you typed stays, and the same words are not put twice.
+      setText((typed) => (typed.includes(put) ? typed : typed.trim() ? typed.trimEnd() + "\n\n" + put : put));
+      give(true);
+      input.current?.focus();
+    };
+    take();
+    takers.add(take);
+    return () => {
+      takers.delete(take);
+    };
+  }, []);
   const size =
     (data?.items.length ?? 0) + (data?.approvals.length ?? 0) + (data?.questions.length ?? 0) + (data?.items.at(-1)?.text.length ?? 0);
   useEffect(() => {
@@ -518,6 +578,7 @@ function Panel() {
     if (!words) return;
     const sent = await post("/agent/say", { text: words, page: window.location.pathname });
     if (sent) setText("");
+    if (sent) give(false);
   }
   return (
     <aside id="agent" className="agent" aria-label="Claude">
@@ -547,7 +608,7 @@ function Panel() {
             computer, with your sign-in and Rehearsal&rsquo;s tools, and it sees which screen you have open.
           </p>
         )}
-        {data?.items.map((i) => (
+        {data?.items.filter((i) => !inner(i)).map((i) => (
           <Line
             key={i.id}
             item={i}
@@ -615,7 +676,7 @@ function Panel() {
         <textarea
           id={field}
           ref={input}
-          rows={3}
+          rows={given ? 8 : 3}
           value={text}
           placeholder="Ask Claude"
           disabled={missing}
@@ -627,6 +688,7 @@ function Panel() {
             }
           }}
         />
+        {given && !!text.trim() && <small className="src">Written from this page. It goes to Claude when you press Send.</small>}
         <button type="submit" className="btn btn-p" disabled={busy || missing || !text.trim()}>
           Send
         </button>

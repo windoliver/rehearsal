@@ -20,6 +20,22 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::Db;
 
+/// The same answer with each time in UTC: your agent gets them by the local clock.
+fn in_utc(v: &Value) -> Value {
+    match v {
+        Value::String(s) if s.len() == "2026-12-04T19:10:00-08:00".len() => {
+            let at = s.parse::<jiff::Timestamp>();
+            at.map_or_else(|_| v.clone(), |t| json!(t.to_string()))
+        }
+        Value::Array(all) => all.iter().map(in_utc).collect(),
+        Value::Object(all) => {
+            let all = all.iter().map(|(k, v)| (k.clone(), in_utc(v)));
+            Value::Object(all.collect())
+        }
+        _ => v.clone(),
+    }
+}
+
 const NOW: &str = "2026-12-01T09:00:00Z";
 const BODY: &str = "The words of an invented message.";
 
@@ -341,10 +357,8 @@ impl World {
         let (code, route) = self.http("POST", &format!("/map/{question}"), Some(&fields));
         assert_eq!(code, 200, "{route}");
         assert_eq!(said, route, "the CLI and the route differ");
-        assert_eq!(
-            tool["structuredContent"], route,
-            "the tool and the route differ"
-        );
+        let told = in_utc(&tool["structuredContent"]);
+        assert_eq!(told, route, "the tool and the route differ");
         for private in [BODY, "Lighthouse keys", "bo@example.invalid"] {
             assert!(!route.to_string().contains(private), "{private}: {route}");
         }
@@ -899,7 +913,15 @@ fn items_note_both_ways_and_context_hold_back_the_same_at_each_door() {
     let (out, _) = typed(&["items", "--json"]);
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), listed);
     let tool = w.tool("list_action_items", &json!({}));
-    assert_eq!(tool["structuredContent"], listed);
+    let tool = &tool["structuredContent"];
+    assert_eq!(tool["withheld"], listed["withheld"]);
+    assert!(has(tool, "check the map"), "{tool}");
+    assert!(!has(tool, "boathouse") && !has(tool, "noor"), "{tool}");
+    // How many were ever found there reads as what is open.
+    assert!(
+        listed["sources"].is_array() && tool.get("sources").is_none(),
+        "{tool}"
+    );
     assert!(has(&listed, "check the map"), "{listed}");
     assert!(
         !has(&listed, "boathouse") && !has(&listed, "noor"),
@@ -1159,7 +1181,12 @@ fn what_stays_on_this_machine_is_counted_and_not_named() {
     // A count would say what is known of it, so this says only that it was not searched.
     let (_, a) = w.http("POST", "/map/find", Some(&json!({"words":"lighthouse"})));
     assert_eq!((&a["matched"], &a["withheld"]), (&json!(0), &json!(0)));
-    assert!(a["note"].as_str().unwrap().contains("name and kind only"));
+    // Claude searched for who is away, and said that there was no record of it.
+    let note = a["note"].as_str().unwrap();
+    assert!(
+        note.contains("does not mean that there is no record"),
+        "{note}"
+    );
     assert_eq!(w.open(a["address"].as_str().unwrap())["matched"], 1);
     let dated = json!({"words":"noor","since":"2026-11-25"});
     let (_, a) = w.http("POST", "/map/find", Some(&dated));

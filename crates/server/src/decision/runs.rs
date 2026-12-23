@@ -147,9 +147,13 @@ pub(super) async fn begin<V: Wire>(
     .await
 }
 
-/// What your guides and your records have for a rehearsal, brought up without being asked.
+/// What a rehearsal is about, and what your guides and your records have for it, brought up
+/// without being asked.
 fn help(s: &Shared, w: &World, of: &Value, data: &mut Value) -> Result<()> {
     let of = guidance::Practised::read(s, w, of)?;
+    if let Some(text) = of.decision() {
+        data["decision"] = json!(text);
+    }
     if let Some(found) = of.guidance(s, w)? {
         data["guidance"] = found;
     }

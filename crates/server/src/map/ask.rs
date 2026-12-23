@@ -743,7 +743,7 @@ impl<'m> Asked<'m, '_> {
         let mut out = self.rows(matches, format!("Matches for “{}”", query.trim()));
         if shallow {
             out.note = Some(
-                "Entities kept on this machine are matched by name and kind only. The address matches the rest of what is known of them too.".into(),
+                "Entities kept on this machine are matched by name and kind only, and messages are not searched. So no match does not mean that there is no record. The address matches the rest of what is known of those entities too.".into(),
             );
         }
         Ok(out)

@@ -619,6 +619,7 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .msg .reply-basis, .reply-timing p, .dist + .reply-basis { margin: var(--sp-4) 0 0; }
 .decision-screen .composer label { flex-basis: 100%; }
 .decision-screen .composer button { margin-left: auto; }
+.decision-screen .composer button + button { margin-left: 0; }
 .decision-screen .composer:focus-within { border-color: var(--accent); }
 .decision-screen .composer :is(select, button) { min-height: 36px; }
 .record-question { display: flex; flex-wrap: wrap; align-items: end; }

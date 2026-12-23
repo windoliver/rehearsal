@@ -20,6 +20,9 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "turn" | "seed" | "from" => json!({"type":"integer","minimum":0}),
                 "days" | "limit" => json!({"type":"integer","minimum":1}),
                 "state" => json!({"type":"string","enum":["active","quiet"]}),
+                "situation" => {
+                    json!({"type":"string","description":"The id of a decision, from list_situations"})
+                }
                 "known" => {
                     json!({"type":"string","description":"confirmed, observed or assumed, or more than one with commas between"})
                 }
@@ -144,7 +147,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         );
         tool(
             "get_context",
-            "Read an entity's card, evidence and open items.",
+            "Read an entity's card, evidence and open items. An answer that is only a link means that what is known about them is kept on this machine: say that and give the link. It never means that there is no record.",
             &["entity"],
             &["entity"],
         );
@@ -168,7 +171,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         );
         tool(
             "list_action_items",
-            "Read action items in both directions and possible items.",
+            "Read action items in both directions and possible items. Those kept on this machine are only counted under withheld, with the page that lists them: say so, and do not say that there are none.",
             &[],
             &[],
         );
@@ -486,7 +489,12 @@ impl Door {
                 &format!("/checkins/{}/answer", key(&a["id"])?),
                 &json!({"answer":a["answer"]}),
             ),
-            "list_action_items" => get("/items"),
+            "list_action_items" => {
+                let mut items = get("/items")?;
+                // How many were ever found reads as what is open now.
+                items.as_object_mut().map(|o| o.remove("sources"));
+                Ok(items)
+            }
             "confirm_item" => post(
                 &format!("/items/{}/confirm", key(&a["id"])?),
                 &json!({"owner":a["owner"]}),

@@ -29,8 +29,9 @@
 .agent-you, .agent-claude, .agent-note, .agent-error { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-sm); line-height: 1.5; }
 .agent-you { align-self: flex-end; max-width: 88%; background: var(--surface-2); border-radius: var(--r); padding: var(--sp-3) var(--sp-4); }
 .agent-claude { color: var(--ink); }
-.agent-claude :is(p, ul, ol, pre) { margin: 0 0 var(--sp-3); }
-.agent-claude :is(p, ul, ol, pre):last-child { margin-bottom: 0; }
+.agent-claude :is(p, ul, ol, pre, blockquote) { margin: 0 0 var(--sp-3); }
+.agent-claude :is(p, ul, ol, pre, blockquote):last-child { margin-bottom: 0; }
+.agent-claude blockquote { padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--rule-2); background: var(--surface-2); }
 .agent-claude :is(ul, ol) { padding-left: 1.3em; }
 .agent-claude pre { padding: var(--sp-3); border-radius: var(--r); background: var(--surface-2); overflow-x: auto; white-space: pre; }
 .agent-claude code { font-family: var(--f-mono); font-size: 0.95em; }
@@ -38,6 +39,8 @@
 .agent-error { border-left: 3px solid var(--crit); padding-left: var(--sp-3); }
 .agent-tool { font: 400 var(--t-xs)/1.45 var(--f-mono); color: var(--ink-2); overflow-wrap: anywhere; }
 .agent-tool[data-state="failed"], .agent-tool[data-state="running"] { color: var(--ink); }
+.agent-tool summary { cursor: pointer; }
+.agent-tool code { display: block; margin-top: var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-tag { color: var(--ink-2); }
 .agent-approval { display: grid; gap: var(--sp-3); background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); padding: var(--sp-4); }
 .agent-approval p { margin: 0; font-size: var(--t-sm); }

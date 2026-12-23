@@ -192,7 +192,11 @@ test("a reply opens with the method that fits it and with what your records hold
   await page.emulateMedia({ reducedMotion: "reduce" });
   const data = mkdtempSync(join(tmpdir(), "rehearsal-reply-"));
   const cli = (args: string[], input?: string) =>
-    execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+    execFileSync(join(ROOT, "target/debug/rehearsal"), ["--data", data, ...args], {
+      encoding: "utf8", input,
+      // The Claude panel opens here, with the stand-in: no test calls a model.
+      env: { ...process.env, REHEARSAL_CLAUDE: join(ROOT, "crates/server/tests/fixtures/fake-claude") },
+    });
   const ME = "sam@example.com";
   const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString().slice(0, 19) + "Z";
   const mail = (id: string, hours: number, from: string, body_text: string) => ({
@@ -280,6 +284,24 @@ test("a reply opens with the method that fits it and with what your records hold
     await still(page, 375);
     await still(page, 320);
     await page.setViewportSize({ width: 1280, height: 900 });
+
+    // The same goes to Claude's message box, and no further until you press Send.
+    await page.getByLabel("Your draft").fill("I will look into it.");
+    await page.getByRole("button", { name: "Ask Claude" }).click();
+    const side = page.getByRole("complementary", { name: "Claude" });
+    const box = side.getByRole("textbox", { name: "Message to Claude" });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue(/^Help me answer Maya\.\nThey wrote: “When will the gauge survey be ready\?”\n- Maya is away /);
+    const put = await box.inputValue();
+    expect(put).toContain("My draft: “I will look into it.”");
+    await expect(side).toContainText("It goes to Claude when you press Send.");
+    const panel = await (await page.request.get(new URL("/view/agent", page.url()).href)).json();
+    expect(panel.items).toEqual([]);
+    // Asked again, the same words are not put twice.
+    await page.getByRole("button", { name: "Ask Claude" }).click();
+    await expect(box).toHaveValue(put);
+    await shoot(page, "reply-ask-claude");
+    await side.getByRole("button", { name: "Close" }).click();
 
     // 4. A practised draft is checked against the point that fits what it does.
     await page.getByLabel("Your draft").fill("Sorry, I cannot take this on before June.");
