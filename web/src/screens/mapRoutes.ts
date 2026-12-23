@@ -199,6 +199,8 @@ export interface Joined<S extends Stop> {
   /** What it says where its words have no room. These have their place before those of a
    * line without it, whose words are cut instead. */
   short?: string;
+  /** One of yours. The words of these have their place before any other. */
+  yours?: boolean;
 }
 
 /** The words on a line: how high they are and how wide at most, with the space around them
@@ -306,8 +308,8 @@ export function around<S extends Stop>(shape: Space & { height: number }, stops:
     })).sort((p, q) => p.crossed - q.crossed || p.n - q.n).map(({ p }) => ({ ...p, wide, text, cost }));
   };
   const put = new Map<number, Place>();
-  for (const first of [true, false]) {
-    const rows = lines.flatMap(({ words, short }, i) => (words && first === !!short ? [{ i, places: short
+  for (const turn of [0, 1, 2]) {
+    const rows = lines.flatMap(({ words, short, yours }, i) => (words && turn === (yours ? 0 : short ? 1 : 2) ? [{ i, places: short
       ? [...placesOf(i, words, 0), ...placesOf(i, short, 1)]
       : WORDS.widths.filter((most, n) => !n || most < widthOf(words)).flatMap((most, lost) => placesOf(i, words, lost, most)) }] : []));
     for (const [i, p] of seat(rows, [...put.values()])) put.set(i, p);

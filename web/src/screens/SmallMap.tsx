@@ -82,7 +82,7 @@ interface Tie {
 }
 
 /** How many lines seen only in records are drawn, and how many of those have words. */
-const SEEN = 8, NAMED = 3;
+const SEEN = 8, NAMED = 6;
 
 /** The lines of a small world: yours with most messages first, then the links by how they
  * are known. Two entities have one line, however many links they have. */
@@ -156,7 +156,7 @@ export function SmallMap({ graph, visible, came, address, onDraw }: {
     const at = new Map<string, Stop>([...spots.map((s) => [s.node.id, s] as const), [you, middle]]);
     let seen = 0;
     const named = (t: Tie) => !t.links.length || t.links[0].known !== "observed" || ++seen <= NAMED;
-    const routes = around(ring, [middle, ...spots], ties.map((t) => ({ from: at.get(t.from?.id ?? you)!, to: at.get(t.to.id)!, words: named(t) ? t.words : "", short: t.short })));
+    const routes = around(ring, [middle, ...spots], ties.map((t) => ({ from: at.get(t.from?.id ?? you)!, to: at.get(t.to.id)!, words: named(t) ? t.words : "", short: t.short, yours: !t.from })));
     return new Map(ties.map((t, n) => [t.key, routes[n]]));
   }, [ring, drawn]);
   const chosen = ties.find((t) => t.key === picked);
@@ -173,7 +173,7 @@ export function SmallMap({ graph, visible, came, address, onDraw }: {
   const left = [
     hidden > 0 && `${visible.size.toLocaleString("en")} active, ${hidden.toLocaleString("en")} quiet and hidden`,
     seen < others.length && `${seen} of ${others.length} links between them drawn. Point at a name for all of its own`,
-    graph.unlisted > 0 && counted(graph.unlisted, "pair shares", "pairs share") + ` only what went to more than ${graph.caps.crowd} people, which draws no line`,
+    graph.unlisted > 0 && `No line for ${counted(graph.unlisted, "pair", "pairs")}: all they share went to more than ${graph.caps.crowd} people`,
   ].filter(Boolean).join(" · ");
   const mark = (node: GraphNode, x: number, y: number, size: number) => (
     <Mark key={node.id} node={node} x={x} y={y} size={size} href={address(node)} look={look} />
