@@ -89,6 +89,18 @@ impl WorkingHours {
         Err("the working time does not end".into())
     }
 
+    /// The last second of what is due `due`. A date given as a day is kept as its last
+    /// second in UTC, and here that day ends on this clock.
+    pub fn ends(&self, due: Time) -> Time {
+        if due.0.rem_euclid(86_400) != 86_399 {
+            return due;
+        }
+        let day = Timestamp::from_second(due.0).map(|t| t.to_zoned(TimeZone::UTC).date());
+        day.map_err(|e| e.to_string())
+            .and_then(|day| self.wall(day, 24 * 60))
+            .map_or(due, |next| Time(next - 1))
+    }
+
     /// The moment a wall-clock time, in minutes after midnight, falls on `date` here.
     fn wall(&self, date: Date, minutes: u32) -> Result<i64, String> {
         let (date, minutes) = if minutes == 24 * 60 {

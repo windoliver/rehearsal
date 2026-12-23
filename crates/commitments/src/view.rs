@@ -150,13 +150,13 @@ impl Commitments<'_> {
         let record_of_owner = self.kept_rate(&item.owner.key(), now)?;
         let open = item.state == State::Open;
         let at_risk = open
-            && item.due.is_some_and(|due| {
+            && item.due.map(|d| hours.ends(d)).is_some_and(|due| {
                 now <= due
                     && item.p_kept.is_some_and(|p| p < AT_RISK_BELOW)
                     && few_days_left(hours, now, due, AT_RISK_DAYS)
             });
         Ok(Shown {
-            late: item.late(now),
+            late: item.late(hours, now),
             at_risk,
             record_of_owner,
             leaves_at: (item.state == State::Maybe).then(|| item.listed_at.plus(MAYBE_FOR)),

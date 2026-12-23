@@ -2,6 +2,7 @@
 //! thread, the sentence it came from, and where it stands (design §08 "Action item").
 
 use kernel::nouns::{EntityId, EventId, Time};
+use scoring::calendar::WorkingHours;
 use serde::Serialize;
 use store::rusqlite::{self, Connection, OptionalExtension, Row, params};
 
@@ -217,9 +218,9 @@ impl Item {
         }
     }
 
-    /// Past its date, inside the grace.
-    pub fn late(&self, now: Time) -> bool {
-        self.state == State::Open && self.due.is_some_and(|d| now > d)
+    /// Past its date where these hours are kept, inside the grace.
+    pub fn late(&self, hours: &WorkingHours, now: Time) -> bool {
+        self.state == State::Open && self.due.is_some_and(|d| now > hours.ends(d))
     }
 
     /// You owe it.

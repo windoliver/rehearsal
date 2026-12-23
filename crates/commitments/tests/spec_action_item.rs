@@ -20,6 +20,7 @@ use commitments::records::Record;
 use commitments::{Commitments, FirstWording, Found, Reader, State};
 use judge::{Rubric, Verdict};
 use kernel::nouns::{Event, Time};
+use scoring::calendar::WorkingHours;
 use spec::action_item::{Config, ItemState, Observation, Property, System, check};
 use support::*;
 
@@ -197,6 +198,7 @@ impl System for Real {
 
     fn observe(&self) -> Observation {
         let now = step_time(self.step);
+        let utc = WorkingHours::office(jiff::tz::TimeZone::UTC);
         let items = self
             .folder
             .commitments()
@@ -205,7 +207,7 @@ impl System for Real {
             .into_iter()
             .filter(|i| i.thread.as_deref() == Some(THREAD))
             .map(|i| match i.state {
-                State::Maybe | State::Open if i.late(now) => ItemState::Late,
+                State::Maybe | State::Open if i.late(&utc, now) => ItemState::Late,
                 State::Maybe | State::Open => ItemState::Open,
                 State::Done if i.kept == Some(true) => ItemState::Kept,
                 State::Done | State::Broken => ItemState::Slipped,
