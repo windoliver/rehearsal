@@ -243,7 +243,7 @@ test("a group shows its entities with those of other groups at its edge, and eve
   await expect(page).toHaveURL(new RegExp(`/world\\?focus=${chosen}&open=1$`));
   await expect(crumbs(page)).toHaveText("Map › person › " + called);
   await expect(map(page).getByRole("group", { name: "Attached to " + called })).toBeVisible({ timeout: 30_000 });
-  await expect(map(page).getByRole("region", { name: "Selected context" }).getByRole("heading", { name: called })).toBeVisible();
+  await expect(map(page).getByRole("region", { name: "Selected context" }).getByRole("heading", { name: called, exact: true })).toBeVisible();
   // 9. This level in words too.
   await expect(map(page).getByRole("group", { name: "Evidence and connections" })).toHaveAccessibleDescription(new RegExp(`^${called}, person\\. Active\\. \\d+ connections: `));
 

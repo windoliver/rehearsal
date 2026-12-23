@@ -33,6 +33,18 @@ export const RINGS = {
 type Ring = (typeof RINGS)["wide"];
 const YOU = 68;
 
+/** A phone's board without the rows above and below that no one is in, so that a few are on
+ * screen together. */
+export function fitted(ring: Ring, places: number): Ring {
+  if (ring.height !== RINGS.narrow.height) return ring;
+  const rows = [ring.middle.y, ...ring.seats.slice(0, places).map(([, y]) => y)];
+  const up = Math.min(...rows) - 40;
+  return {
+    ...ring, height: Math.max(...rows) - up + 88, middle: { ...ring.middle, y: ring.middle.y - up },
+    seats: ring.seats.map(([x, y]) => [x, y - up]),
+  };
+}
+
 /** The board's shape, with its width in steps, so that words get the room there is. */
 function useRing(whole: RefObject<HTMLElement | null>, board: RefObject<HTMLElement | null>) {
   const [ring, set] = useState<Ring>(RINGS.wide);
@@ -116,14 +128,16 @@ export function SmallMap({ graph, visible, came, address, onDraw }: {
 }) {
   const whole = useRef<HTMLDivElement>(null);
   const board = useRef<HTMLElement>(null);
-  const ring = useRing(whole, board);
+  const shape = useRing(whole, board);
   const [picked, pick] = useState<string>();
   const [near, look] = useState<string>();
   useArrival(board, came, came.current?.entity ? [came.current.entity] : []);
   const me = graph.nodes.find((n) => n.you);
   const you = me?.id ?? "";
   // A hidden entity keeps its place, so showing the quiet ones moves nothing.
-  const spots = graph.groups.flatMap((g) => g.inside).filter((id) => id !== me?.id).flatMap((id, n) => {
+  const inside = graph.groups.flatMap((g) => g.inside).filter((id) => id !== me?.id);
+  const ring = useMemo(() => fitted(shape, inside.length), [shape, inside.length]);
+  const spots = inside.flatMap((id, n) => {
     const node = visible.get(id);
     const [x, y] = ring.seats[n];
     return node ? [{ node, x, y, size: markSize(node.score), other: false, small: node.state === "quiet" }] : [];

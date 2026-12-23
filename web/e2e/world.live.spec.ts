@@ -161,8 +161,9 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await expect(graph.getByRole("region", { name: "Selected context" })).toContainText("Mill Road");
     await expect(graph.locator(".relation-list")).toHaveCount(0);
     await page.goto(all);
-    // The linked pair is there together on the map.
+    // The linked pair is there together on the map, on one screen of the phone.
     const target = entity("Packing time");
+    await target.scrollIntoViewIfNeeded();
     for (const end of [target, entity("Cedar Mill")]) await expect(end).toBeInViewport({ ratio: 1 });
     await target.press("Enter");
     await graph.getByRole("link", { name: /Open Packing time/ }).press("Enter");
@@ -268,7 +269,7 @@ test("an answer from the terminal opens on the map with its selection, filters a
     await expect(answer).toContainText(top.entities[0].why);
     await expect(answer).not.toContainText("Field Desk");
     // With no entity asked about, the map is on the first one listed.
-    await expect(page.getByRole("heading", { name: top.entities[0].name })).toBeVisible();
+    await expect(page.getByRole("heading", { name: top.entities[0].name, exact: true })).toBeVisible();
 
     const path = ask("path", "North Relay", "Field Desk");
     expect(path.paths[0]).toHaveLength(2);
@@ -276,7 +277,7 @@ test("an answer from the terminal opens on the map with its selection, filters a
     await expect(answer).toContainText("North Relay → South Relay");
     await expect(answer).toContainText("South Relay → Field Desk");
     // The map is on the entity asked about.
-    await expect(page.getByRole("heading", { name: "North Relay" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "North Relay", exact: true })).toBeVisible();
 
     await page.goto(ask("find", "relay", "--limit", "1").address);
     await expect(answer).toContainText("2 matched, 1 shown");

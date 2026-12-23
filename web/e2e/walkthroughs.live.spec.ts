@@ -159,7 +159,7 @@ test("walkthrough: the whole map opens on its groups and narrows to one entity",
       await first.click();
       await expect(crumbs).toHaveText("Map › project › " + called);
       await expect(map.getByRole("group", { name: "Attached to " + called })).toBeVisible({ timeout: 30_000 });
-      await expect(detail.getByRole("heading", { name: called })).toBeVisible();
+      await expect(detail.getByRole("heading", { name: called, exact: true })).toBeVisible();
       await expect(detail).toContainText(/Ranks \d+ of \d+\./);
     }, { seconds: 4 });
 

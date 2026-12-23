@@ -3,7 +3,7 @@
 import { describe, expect, test } from "vitest";
 import { bubble, edgeSeat, seat, SHAPES, spotUrl } from "../src/screens/MapLevels";
 import { around, room, router, type Stop } from "../src/screens/mapRoutes";
-import { RINGS, tiesOf } from "../src/screens/SmallMap";
+import { fitted, RINGS, tiesOf } from "../src/screens/SmallMap";
 import type { Graph, GraphLink, GraphNode } from "../src/view";
 
 const key = ({ x, y }: { x: number; y: number }) => x.toFixed(3) + "/" + y;
@@ -192,6 +192,25 @@ describe("the board of a small world", () => {
       for (const [i, a] of placed.entries()) for (const b of placed.slice(i + 1)) if (meet(a, b)) wrong.push(`${width}, ${n} people: words cover words`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  test("a phone's board is as tall as the rows with someone in them, and moves no one beside another", () => {
+    const heights = Array.from({ length: 13 }, (_, n) => {
+      const ring = fitted(RINGS.narrow, n);
+      const [here, there] = [ring, RINGS.narrow].map(({ middle, seats }) => seats.slice(0, n).map(([x, y]) => [x, y - middle.y]));
+      expect(here).toEqual(there);
+      const all = [ring.middle, ...ring.seats.slice(0, n).map(([x, y]) => ({ x, y }))].map((p) => ({ ...p, size: 72, other: false, small: true }));
+      for (const s of all) for (const b of boxes("narrow", s, 260)) expect([n, b.y - b.h >= 0, b.y + b.h <= ring.height]).toEqual([n, true, true]);
+      return ring.height;
+    });
+    expect(heights).toEqual([128, 254, 254, 380, 380, 500, 620, 620, 620, 620, 620, 620, 620]);
+    expect(fitted(RINGS.wide, 1)).toBe(RINGS.wide);
+  });
+
+  test("a line that goes round you keeps clear of you, so it does not read as one of yours", () => {
+    const stops = items("wide", () => 45).slice(0, 5), you = room(RINGS.wide, stops[0]);
+    const lines = around(RINGS.wide, stops, [[1, 3], [2, 4]].map(([a, b]) => ({ from: stops[a], to: stops[b], words: "" })));
+    for (const { d } of lines) for (const p of points(d, 504, 24)) expect(Math.hypot(p.x - you.x, p.y - you.y) - you.radius).toBeGreaterThan(5 + 8);
   });
 
   test("two lines round the same item keep apart", () => {

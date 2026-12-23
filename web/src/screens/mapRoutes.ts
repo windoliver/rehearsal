@@ -248,8 +248,9 @@ export function around<S extends Stop>(shape: Space & { height: number }, stops:
     const ends = (1 << a) | (1 << b);
     const clear = (p: Point, q: Point) => rooms.every((r, n) => ends & (1 << n) || misses(p, q, r));
     if (clear(rooms[a], rooms[b])) return { line: [rooms[a], rooms[b]] as Point[], clear };
-    // Two lines round the same item keep a little apart, so they do not read as one.
-    const lane = bent++ % 3;
+    // A line keeps clear of what it goes round, where there is room, so it does not read as
+    // one that ends there. Two round the same item keep a little apart.
+    const lane = 1 + (bent++ % 3);
     for (const n of [lane, 0]) {
       const { points, between } = (lanes[n] ??= ways(1 + 6 * n));
       const best = points.map(() => ({ length: Infinity, before: -1, done: false }));
