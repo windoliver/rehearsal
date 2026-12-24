@@ -284,7 +284,7 @@ mod tests {
             (
                 "Outlook on Windows",
                 "________________________________\n\nFrom: Sam Rivera <sam@example.com>\n\
-                 Sent: Wednesday, December 9, 2026 11:00 AM\nTo: Maya Lin <maya@example.com>\n\
+                 Sent: Thursday, December 3, 2026 9:30 AM\nTo: Maya Lin <maya@example.com>\n\
                  Subject: Survey map\n\nIs the survey map done?",
             ),
             (
@@ -304,7 +304,7 @@ mod tests {
             ),
             (
                 "a block a connector put on one line",
-                "From: Sam Rivera <sam@example.com> Sent: Wednesday, December 9, 2026 11:00 AM \
+                "From: Sam Rivera <sam@example.com> Sent: Thursday, December 3, 2026 9:30 AM \
                  To: Maya Lin <maya@example.com> Subject: Survey map Is the survey map done?",
             ),
             (
