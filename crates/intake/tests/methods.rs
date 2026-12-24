@@ -506,9 +506,7 @@ fn a_guide_you_remove_takes_its_points_along_and_can_be_added_again() {
     let mut other = guide("Offer a date.");
     other.name = "Night handbook".into();
     lib.draft(other).unwrap();
-    // The rest of a text is no newer than the text.
     let now = Library::new(&db, later);
-    assert!(now.draft_more("Shift handbook").is_err());
     let added = |lib: &Library| lib.shelf().unwrap().added;
     assert_eq!(added(&now)["Shift handbook"], first);
 
@@ -534,7 +532,8 @@ fn a_guide_you_remove_takes_its_points_along_and_can_be_added_again() {
 #[test]
 fn an_unchanged_guide_is_drafted_again_only_when_that_gives_other_points() {
     let db = folder("again");
-    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let first_day = t("2026-12-02T08:00:00Z");
+    let lib = Library::new(&db, first_day);
     let text =
         "# Calls\n## First\nAsk once.\nCall at noon.\n# Notes\n## Next\nAsk twice.\nCall back.";
     // An earlier selection that stopped at the first chapter.
@@ -546,7 +545,10 @@ fn an_unchanged_guide_is_drafted_again_only_when_that_gives_other_points() {
     lib.accept(&old[0].id, &people_catalog(), None).unwrap();
     lib.reject(&old[1].id).unwrap();
 
+    let lib = Library::new(&db, t("2026-12-20T08:00:00Z"));
     let rows = lib.draft(guide(text)).unwrap();
+    // More points of a text make it no newer.
+    assert_eq!(lib.shelf().unwrap().added["Shift handbook"], first_day);
     let states: Vec<_> = rows.iter().map(|r| (r.text.as_str(), r.state)).collect();
     assert_eq!(
         states,

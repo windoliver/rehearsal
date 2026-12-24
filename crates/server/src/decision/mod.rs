@@ -309,9 +309,10 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
         away.retain(|id, _| subjects.contains(id));
         // The app's own sync brings in nothing new from a source that an agent reads for it.
         let handed = crate::views::sources::handed_in(db).map_err(|e| anyhow!(e))?;
-        let read = handed.iter().filter_map(|(_, last)| *last).min();
-        let names = || handed.iter().map(|(id, _)| id).collect::<Vec<_>>();
-        let handed = read.map(|t| json!({"names": names(), "read": format::ago(t, now)}));
+        let handed: Vec<_> = handed
+            .iter()
+            .filter_map(|(id, last)| last.map(|t| json!({"name": id, "read": format::ago(t, now)})))
+            .collect();
         let mut raised = std::collections::BTreeMap::new();
         for c in &board.check_ins {
             if let Some(id) = &c.raised_by {

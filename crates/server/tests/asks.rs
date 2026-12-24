@@ -980,6 +980,9 @@ fn today_lists_what_comes_in_the_next_days() {
     clock.set(t("2026-12-06T20:00:00Z"));
     let later = read(&file, "/view/today");
     assert_eq!(titles(&later), ["Hut trip", "Weekly review"]);
+    clock.set(t("2026-12-07T20:00:00Z"));
+    let after = read(&file, "/view/today");
+    assert_eq!(titles(&after), ["Weekly review"]);
 }
 
 /// Sync now did nothing for what an agent hands in, and said nothing of it. Today gave the
@@ -1004,7 +1007,7 @@ fn sync_now_on_the_page_names_what_only_your_agent_reads() {
     };
     let page = reading(&file);
     assert_eq!(press(), Value::Null, "nothing was read yet");
-    assert_eq!(read(&file, "/view/today")["handed"], Value::Null);
+    assert_eq!(read(&file, "/view/today")["handed"], json!([]));
 
     let mail = json!({"type": "message", "native_id": "m1", "thread_id": "m1",
         "source_ts": "2026-12-03T09:00:00Z", "sender_id": "maya@example.invalid",
@@ -1013,8 +1016,28 @@ fn sync_now_on_the_page_names_what_only_your_agent_reads() {
     page("2026-12-03T12:00:00Z", json!([mail]));
     clock.set(t("2026-12-03T14:00:00Z"));
     assert_eq!(press(), json!(["outlook"]));
-    // It read nothing, so the mail is still as old as the hand-in.
-    let handed = json!({"names": ["outlook"], "read": "2 h ago"});
+    // It read nothing, so the mail is still as old as the hand-in, also when the chat is newer.
+    let chat = json!({"type": "message", "native_id": "c1", "thread_id": "c1",
+        "source_ts": "2026-12-03T13:00:00Z", "sender_id": "maya@example.invalid",
+        "is_from_self": false, "recipients": {"to": [YOU], "cc": []},
+        "body_text": "The oars are in the shed."});
+    for (path, body) in [
+        ("/scope", json!({"action": "add", "source": "slack"})),
+        (
+            "/scope",
+            json!({"action": "allow", "source": "slack", "on": "all"}),
+        ),
+        (
+            "/ingest",
+            json!({"source": "slack", "account_id": YOU, "records": [chat]}),
+        ),
+    ] {
+        let (code, done) = send_json(&file, "POST", path, &body);
+        assert_eq!(code, 200, "{path}: {done}");
+    }
+    clock.set(t("2026-12-03T15:00:00Z"));
+    let handed =
+        json!([{"name": "outlook", "read": "3 h ago"}, {"name": "slack", "read": "1 h ago"}]);
     assert_eq!(read(&file, "/view/today")["handed"], handed);
     // A program's sync has no page to ask your agent on.
     let (_, report) = send_json(&file, "POST", "/sync", &json!({}));

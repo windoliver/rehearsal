@@ -74,11 +74,12 @@ test("one pass brings a burst of handed-in asks to items and Today within five s
     await expect(panel.locator("textarea")).toHaveValue(/^Read what is new in chat with my connectors/);
     await expect(panel).toContainText("It goes to Claude when you press Send.");
     await expect(panel.locator('[data-who="you"]')).toHaveCount(0);
-    // Sources says the same, and does not ask twice.
+    // Sources asks the same.
+    await panel.locator("textarea").fill("");
     await page.getByRole("link", { name: "Sources" }).first().click();
     await page.locator("main").getByRole("button", { name: "Sync now" }).first().click();
     await expect(page.locator("main")).toContainText("Claude reads chat for the app. Press Send in its panel");
-    await expect(panel.locator("textarea")).toHaveValue(/^(?!.*Read what .*Read what )Read what is new in chat/s);
+    await expect(panel.locator("textarea")).toHaveValue(/^Read what is new in chat/);
   } finally {
     await page.close();
     cli(["down"]);

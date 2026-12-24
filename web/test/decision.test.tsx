@@ -6,7 +6,7 @@ import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/
 import type { Counted } from "../src/view/estimate";
 import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
-import { ComingUp, Items, ModelHealth, Waits, comingNote, todayCounts } from "../src/screens/decision/Today";
+import { ComingUp, Items, ModelHealth, Waits, comingNote, lastRead, todayCounts } from "../src/screens/decision/Today";
 import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, repliesChecked, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
@@ -276,6 +276,14 @@ test("model health names only triggers that need a look, and no empty figures", 
 test("the panel says due now only when a check-in is due", () => {
   expect(comingNote(0)).toBe("Next 7 days");
   expect(comingNote(2)).toBe("Due now");
+});
+
+// Today gave the older of two times for both sources, beside a page that said otherwise.
+test("each source your agent reads says when it was read, and those read together say it once", () => {
+  const [mail, chat] = [{ name: "outlook", read: "1 h ago" }, { name: "slack", read: "5 h ago" }];
+  expect(lastRead([mail])).toBe("Last read from outlook 1 h ago. ");
+  expect(lastRead([mail, chat])).toBe("Last read from outlook 1 h ago and slack 5 h ago. ");
+  expect(lastRead([mail, { ...chat, read: mail.read }])).toBe("Last read from outlook and slack 1 h ago. ");
 });
 
 // Your calendar and the days somebody is away were in the records, and Today named neither.

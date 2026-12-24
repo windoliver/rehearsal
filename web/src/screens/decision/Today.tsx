@@ -139,8 +139,8 @@ export type TodayData = Base & {
     questions?: Record<string, string>;
   };
   sync?: string;
-  /** The sources that only an agent reads for the app, and how long ago it last did. */
-  handed?: { names: string[]; read: string } | null;
+  /** The sources that only an agent reads for the app, and how long ago it last read each. */
+  handed?: { name: string; read: string }[];
   pendingRecords: number;
   /** People your records name that you have not confirmed. Asks are read only from
    * people you confirmed (issue 261). */
@@ -175,6 +175,13 @@ export const todayCounts = (decide: number, held: number, items: number) =>
     decide || held ? "" : "Nothing to decide",
     `${items} open action ${items === 1 ? "item" : "items"}`,
   ].filter(Boolean).join(" · ") + ".";
+/** When each source that your agent reads for the app was last read. */
+export function lastRead(sources: NonNullable<TodayData["handed"]>) {
+  const list = (parts: string[]) => new Intl.ListFormat("en").format(parts);
+  const together = (read: string) => sources.filter((s) => s.read === read).map((s) => s.name);
+  const times = [...new Set(sources.map((s) => s.read))];
+  return "Last read from " + list(times.map((read) => list(together(read)) + " " + read)) + ". ";
+}
 /** Why "You owe" may be empty: asks from people you have not confirmed are not read.
  * `rehearsal items` prints the same line. */
 export const unconfirmedLine = (n: number) =>
@@ -603,8 +610,8 @@ export function LiveToday() {
                 {v.pendingRecords} {v.pendingRecords === 1 ? "record" : "records"} waiting to be read.{" "}
                 Model reads, if enabled, wait for the next scheduled run.{" "}
               </span>
-            ) : v.handed
-              ? "Last read from " + new Intl.ListFormat("en").format(v.handed.names) + " " + v.handed.read + ". "
+            ) : v.handed?.length
+              ? lastRead(v.handed)
               : v.sync && "Last sync " + v.sync + ". "}
             {(!v.sync || !v.people.length) && <Link href="/sources">Add a source</Link>}
           </>

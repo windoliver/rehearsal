@@ -771,6 +771,15 @@ fn a_meeting_counts_on_the_day_it_takes_place_and_never_when_it_was_called_off()
     let wrote = "2026-03-19T09:00:00Z";
     let held = "2026-03-17T10:00:00Z";
     let ahead = "2026-03-31T10:00:00Z";
+    let since = || {
+        let card = entity(&file, "maya");
+        let links = card["overview"]["links"].as_array().unwrap();
+        links.iter().find(|l| l["id"] == "tomas").unwrap()["since"].clone()
+    };
+    // One still ahead ties the two on it from the day it is known.
+    let boat = json!({"attendees": [SAM, "tomas"]});
+    hand_in(&file, json!([sitting("ahead", ahead, "Boat day", boat)]));
+    assert_eq!(since(), now);
     hand_in(
         &file,
         json!([
@@ -788,7 +797,6 @@ fn a_meeting_counts_on_the_day_it_takes_place_and_never_when_it_was_called_off()
                 "Lock repairs",
                 json!({"attendees": [SAM, "tomas"]})
             ),
-            sitting("ahead", ahead, "Boat day", json!({})),
             sitting(
                 "off",
                 "2026-03-18T10:00:00Z",
@@ -820,9 +828,7 @@ fn a_meeting_counts_on_the_day_it_takes_place_and_never_when_it_was_called_off()
         card["overview"]["meets"],
         json!({"title": "Boat day", "at": ahead})
     );
-    let links = card["overview"]["links"].as_array().unwrap();
-    let tomas = links.iter().find(|l| l["id"] == "tomas").unwrap();
-    assert_eq!(tomas["since"], held, "{tomas}");
+    assert_eq!(since(), held);
     // The page of all records says when each took place, and has the one ahead.
     let all = read(&file, "/view/entity/maya/records?page=1");
     let all = all["items"].as_array().unwrap().iter();
