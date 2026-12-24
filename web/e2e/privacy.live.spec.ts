@@ -169,6 +169,7 @@ test("Where data lives exports, takes a snapshot, and deletes everything on the 
   await page.goto(up.link);
   await page.goto("/sources");
   await expect(page.locator("main[data-ready='true']")).toBeVisible();
+  await page.getByText("Automated senders, storage, privacy and local model").click();
   const home = page.locator('[data-panel="sources.home"]');
   await expect(home).toContainText("encrypted");
   await expect(home).not.toContainText("not encrypted");

@@ -1,0 +1,79 @@
+// The short answers that open a card, Today and a comparison.
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test } from "vitest";
+import { Brief } from "../src/screens/Brief";
+import { ForYou } from "../src/screens/decision/ForYou";
+import { Why } from "../src/screens/decision/Compare";
+import type { TodayData } from "../src/screens/decision/Today";
+import type { EntityView } from "../src/view";
+
+const words = (node: ReactNode) => renderToStaticMarkup(node).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+const at = "2026-11-20T09:00:00Z";
+const source = { at, from: "Maya", source: "mail", record: "rec-1" };
+const view = (overview: object, kind = "person") =>
+  ({ name: "Maya", kind, overview: { attached: [], ...overview } }) as unknown as EntityView;
+
+test("a card opens with what they work on and what is open with you", () => {
+  const html = renderToStaticMarkup(<Brief view={view({
+    doing: [{ what: "Harbor map", at, source }, { what: "Pilot rota", at, source }],
+    attached: [{ type: "promises", total: 1, items: [{ id: "i", way: "you_owe", what: "Send the plan", due: null }] }],
+  })} />);
+  // Two points of one message name it once.
+  expect(html.match(/<li>/g)).toHaveLength(3);
+  expect(html.match(/Maya · mail/g)).toHaveLength(1);
+  expect(html).toContain("<b>You owe</b> · Send the plan");
+  expect(html).not.toContain("Nothing is open");
+});
+
+test("a card says so when no record tells, and a project has no such line", () => {
+  expect(words(<Brief view={view({})} />)).toContain("Not known. No message of theirs");
+  expect(words(<Brief view={view({})} />)).toContain("Nothing is open between you and Maya.");
+  // A thing with nothing open says nothing.
+  expect(words(<Brief view={view({}, "project")} />)).toBe("");
+});
+
+test("what an agent read can be taken back, and what their own message says cannot", () => {
+  const wrong = (id: string) => <button>{"Not right " + id}</button>;
+  const item = { what: "the map", quote: "Maya draws the map.", at, source };
+  expect(words(<Brief wrong={wrong} view={view({ doing: [{ ...item, draft: "d1" }] })} />)).toContain("Read by your agent Not right d1");
+  expect(words(<Brief wrong={wrong} view={view({ doing: [item] })} />)).not.toContain("Not right");
+});
+
+const today = (more: object) => ({
+  personal: { sent: [1], choices: 0, moves: 0, asked: 0, waited: 0, other: 0, priority: "auto" },
+  cards: [], coming: [], people: [], items: { you_owe: [], owed_to_you: [], maybe: [] },
+  starters: { subjects: { maya: { name: "Maya", kind: "people/person" } }, examples: {} }, ...more,
+}) as unknown as TodayData;
+const forYou = (v: TodayData) => words(<ForYou v={v} visible={v.cards} busy={false} save={() => {}} />);
+
+test("For you says nothing needs you, and what comes next, when that is so", () => {
+  const quiet = forYou(today({ coming: [{ from: at, title: "Harbor sync", with: ["maya"] }] }));
+  expect(quiet).toContain("Nothing needs a reply or a decision from you now. Next · Harbor sync");
+  expect(quiet).not.toContain("No choices recorded");
+});
+
+test("For you lists what to do, the late one first, and the next two after it", () => {
+  const owe = (id: string, what: string, more = {}) => ({ id, what, sentence: what, to: { kind: "person", entity: "maya" }, owner: { kind: "you" }, late: false, at_risk: false, ...more });
+  const said = forYou(today({ items: { you_owe: [
+    owe("a", "Send the map"), owe("b", "Pay the crane", { late: true, due: at }), owe("c", "Book the hut", { due: "2026-12-01T09:00:00Z" }), owe("d", "Oil the winch", { late: true, due: at }),
+  ], owed_to_you: [], maybe: [] } }));
+  const order = ["Pay the crane", "Answer Maya: Oil the winch", "Answer Maya: Book the hut"].map((s) => said.indexOf(s));
+  expect(order.every((n) => n >= 0)).toBe(true);
+  expect([...order].sort((x, y) => x - y)).toEqual(order);
+  expect(said).not.toContain("Send the map");
+});
+
+test("a comparison of two people says why both are there and what it leaves open", () => {
+  const raised = { by: "you" as const, at };
+  const doing = [{ what: "Harbor map", at, source }];
+  const both = words(<Why raised={raised} compared={[{ entity: "maya", name: "Maya", doing }, { entity: "dan", name: "Dan", doing: [] }]} />);
+  expect(both).toContain("Maya and Dan are together because the same ask could go to either of them.");
+  expect(both).toContain("It does not say who knows the answer.");
+  expect(both).toMatch(/Maya · working on Harbor map/);
+  expect(both).toMatch(/Dan · not known what they work on/);
+  const one = words(<Why raised={{ by: "record", at, quote: "Can you check it?" }} name="Maya" />);
+  expect(one).toContain("A record about Maya raised it on");
+  expect(one).toContain("Can you check it?");
+  expect(one).not.toContain("together");
+});

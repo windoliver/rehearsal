@@ -763,8 +763,11 @@ type Check = {
   outcome: string;
   outcomes: { outcome: string; means: string }[];
 };
-export function SpotCheck() {
+/** `waiting` hears how many replies wait for your check. */
+export function SpotCheck({ waiting }: { waiting?: (n: number) => void }) {
   const { vs, post, busy, notice } = useRemote<{ checks: Check[] }>("/judge/checks");
+  const n = vs.status === "ready" ? vs.view.checks.length : undefined;
+  useEffect(() => { if (n !== undefined) waiting?.(n); }, [n, waiting]);
   return (
     <Panel
       id="ledger.judge"

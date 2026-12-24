@@ -61,7 +61,7 @@ test("Harbor, its team and its status are added only after review", async ({ pag
     await page.goto(new URL("/world", page.url()).href);
     const found = page.locator('[data-panel="world.found"]');
     const fresh = found.getByRole("region", { name: "Not in World yet" });
-    const statements = found.getByRole("region", { name: "Statements to confirm" });
+    const statements = found.getByRole("region", { name: "Is this right?" });
     const row = (name: string) => fresh.locator(".prop > div").filter({ has: page.locator("b", { hasText: name }) });
     await expect(row("Harbor billing migration")).toContainText("“" + said[0] + "”");
     await expect(row("Harbor billing migration")).toContainText("2 records · Chat channel C-harbor");

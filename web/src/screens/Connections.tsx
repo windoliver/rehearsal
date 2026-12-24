@@ -254,7 +254,8 @@ export function Relationship({
             <h2>Communication</h2>
             <NextMeeting meets={a.meets} />
             {a.recent.length > 0 ? (
-              <>
+              <details className="more-records">
+                <summary>How much you wrote, and about what</summary>
                 <Exchange data={a.node.totals} name={short} />
                 <p className="src">
                   {last} · {a.node.sources.join(" · ")}
@@ -268,7 +269,7 @@ export function Relationship({
                     ))}
                   </div>
                 )}
-              </>
+              </details>
             ) : (
               <p>
                 No matching conversations yet. <Link href="/sources">Add a source</Link> to see activity here.
@@ -302,7 +303,8 @@ export function Relationship({
         )}
         <div className="portrait">
           <h2>{person || a.recent.length ? "Recent evidence" : "Your observations"}</h2>
-          {a.recent.slice(0, 2).map((event, n) => (
+          {/* A person's newest message is quoted above. A measurement is what a thing's page is for. */}
+          {a.recent.slice(0, person ? 0 : 2).map((event, n) => (
             <div className="source-line" key={n}>
               <small>
                 {event.direction === "Transcript" ? "Transcript · imported" : recordName(event)} {date(event.at)} · {event.source}
@@ -310,10 +312,10 @@ export function Relationship({
               <p>{event.body || event.title}</p>
             </div>
           ))}
-          {a.recent.length > 2 && (
+          {a.recent.length > (person ? 0 : 2) && (
             <details className="more-records">
-              <summary>Earlier evidence</summary>
-              {a.recent.slice(2).map((event, n) => (
+              <summary>{person ? "Recent records" : "Earlier evidence"}</summary>
+              {a.recent.slice(person ? 0 : 2).map((event, n) => (
                 <div className="source-line" key={n}>
                   <small>
                     {recordName(event)} · {date(event.at)} · {event.source}

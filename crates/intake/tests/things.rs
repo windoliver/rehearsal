@@ -255,7 +255,7 @@ fn a_hand_in_with_anything_its_records_do_not_say_is_refused_whole() {
     let wrong = [
         ("is shipped", with(blocked(), "/status", json!("shipped"))),
         (
-            "is not a thing",
+            "is not in World or a draft",
             with(blocked(), "/about", json!("Quay crane")),
         ),
         (
@@ -431,6 +431,47 @@ fn a_draft_named_like_an_entity_waits_for_the_choice_and_each_choice_settles_it(
         assert_eq!(f.waiting().0, []);
         assert!(f.open().profiles.contains_key(long));
     }
+}
+
+/// What a record plainly says a person works on needs no yes. What is unsure is asked.
+#[test]
+fn what_a_person_works_on_shows_at_once_unless_the_record_leaves_room_for_doubt() {
+    let f = Folder::new();
+    let maya = json!({"name": "Maya", "entity": {"id": "maya", "kind": "people/person"}});
+    f.open()
+        .save_profile(serde_json::from_value(maya).unwrap())
+        .unwrap();
+    let works = json!({"about": "Maya", "status": "move of invoices to the new ledger",
+        "record": "mail-1", "excerpt": "The move of invoices to the new ledger starts Monday."});
+    let made_up = with(works.clone(), "/status", json!("leading the ledger team"));
+    let refused = f.hand_in(json!({"statuses": [made_up]})).unwrap_err();
+    assert!(refused.to_string().contains("copy the status"), "{refused}");
+
+    let mut unsure = works.clone();
+    unsure["unsure"] = json!(true);
+    unsure["status"] = json!("the new ledger");
+    let done = f.hand_in(json!({"statuses": [works, unsure]})).unwrap();
+    assert_eq!((done.shown.len(), done.statuses.len()), (1, 1));
+    let doing = || -> Vec<(String, String)> {
+        let i = f.open();
+        let said = i.doing().unwrap().into_iter();
+        said.map(|(who, s)| (who.to_owned(), s.id())).collect()
+    };
+    let shown = doing();
+    assert_eq!((shown.len(), shown[0].0.as_str()), (1, "maya"));
+    assert_eq!(
+        f.waiting().1,
+        [("maya".to_owned(), "the new ledger".to_owned())],
+        "only the unsure one asks"
+    );
+    // You take it back, and the same words are not handed in again.
+    f.open().ignore(&shown[0].1).unwrap();
+    assert_eq!(doing(), []);
+    let works = json!({"about": "Maya", "status": "move of invoices to the new ledger",
+        "record": "mail-1", "excerpt": "The move of invoices to the new ledger starts Monday."});
+    let again = f.hand_in(json!({"statuses": [works]})).unwrap();
+    assert_eq!((again.shown.len(), again.skipped.len()), (0, 1));
+    assert_eq!(doing(), []);
 }
 
 #[test]

@@ -12,7 +12,7 @@ import { shotTheme } from "./shotTheme";
 const ROOT = join(import.meta.dirname, "..", "..");
 const DAY = 86_400_000;
 
-test("a missing link, a recurring subject and an entity much rests on are leads, and nothing is added for you", async ({ page }) => {
+test("two people often together, a recurring subject and an entity much rests on are leads, and nothing is added for you", async ({ page }) => {
   test.setTimeout(180_000);
   const data = mkdtempSync(join(tmpdir(), "rehearsal-leads-"));
   const cli = (args: string[], input?: string) =>
@@ -66,7 +66,7 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     const found = page.locator('[data-panel="world.found"]');
     const group = (name: string) => found.getByRole("region", { name, exact: true });
     const row = (name: string) => found.locator(".prop > div").filter({ has: page.locator("b").getByText(name, { exact: true }) });
-    await expect(found.getByRole("heading", { level: 3 })).toHaveText(["Not in World yet · 3", "Missing link · 1", "Much depends on it · 1"]);
+    await expect(found.getByRole("heading", { level: 3 })).toHaveText(["Not in World yet · 3", "Much depends on it · 1", "Often together · 1"]);
     await expect(found.getByText("Worth a look. Not a fact.")).toHaveCount(1);
     await expect(group("Not in World yet").locator(".prop > div b")).toHaveText(["Bo", "Spring regatta", "gauge-readings.csv"]);
     await expect(row("gauge-readings.csv")).toContainText("A file in 3 records. Nothing in World matches it.");
@@ -74,7 +74,7 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
 
     // The pair, side by side, with the records they share.
     const pair = row("Dan and Maya");
-    await expect(pair).toContainText("5 shared topics, with no link you confirmed.");
+    await expect(pair).toContainText("5 shared topics.");
     const look = pair.getByRole("button", { name: "Look" });
     await look.focus();
     await page.keyboard.press("Enter");
@@ -100,30 +100,14 @@ test("a missing link, a recurring subject and an entity much rests on are leads,
     await page.setViewportSize({ width: 1280, height: 900 });
     expect(writes).toEqual([]);
 
-    // A draft has both ends and no word of what ties them. Only your Confirm makes it a link.
+    // Two people often together is something to know. Nobody is asked to draw a link for it.
+    await expect(found.getByRole("button", { name: /link/i })).toHaveCount(0);
     const form = page.locator("form.interview");
-    const map = page.getByRole("region", { name: "Knowledge map" });
-    const relations = map.locator(".relation-list");
     await row("Spring regatta").getByRole("button", { name: "Draft", exact: true }).click();
+    await expect(form.getByLabel("What are you adding?")).toHaveValue("thing");
     await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Spring regatta");
-    await behind.getByRole("button", { name: "Draft a link" }).click();
-    await expect(form.getByLabel("What are you adding?")).toHaveValue("link");
-    await expect(form.locator("select[name=from]")).toHaveValue("dan");
-    await expect(form.locator("select[name=to]")).toHaveValue("maya");
-    await expect(form.getByLabel("Name", { exact: true })).toHaveValue("");
-    await form.getByLabel("Describe it in one sentence").fill("Dan checks what Maya measures.");
-    await form.getByLabel("Name", { exact: true }).fill("checks for");
-    const saved = page.waitForResponse((r) => new URL(r.url()).pathname === "/intake" && r.request().method() === "POST");
-    await form.getByRole("button", { name: "Save draft" }).click();
-    expect((await (await saved).json()).sources, "the draft keeps where its lead came from").toContain("demo-mail");
-    await expect(pair).toHaveCount(0);
-    await expect(page.locator('[data-panel="world.intake"]')).toContainText("Dan → Maya");
-    // The map shows your draft, and says it is one (issue 168).
-    await expect(relations).toContainText(/Dan → Maya · checks for.* · assumed, not confirmed/);
-    await page.locator('[data-panel="world.intake"]').getByRole("button", { name: "Confirm" }).click();
-    await expect(relations).toContainText("Dan → Maya · checks for");
-    await expect(relations).not.toContainText("not confirmed");
-    await expect(group("Missing link")).toHaveCount(0);
+    await pair.getByRole("button", { name: "Hide" }).click();
+    await expect(group("Often together")).toHaveCount(0);
 
     await row("Spring regatta").getByRole("button", { name: "Ignore" }).click();
     await expect(row("Spring regatta")).toHaveCount(0);

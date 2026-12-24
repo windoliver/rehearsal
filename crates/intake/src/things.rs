@@ -86,14 +86,18 @@ pub struct Held {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusDraft {
-    /// The name of the thing it is about.
+    /// The name of the thing it is about, or of a person in World.
     pub about: String,
-    /// The word the record uses, such as shipped, blocked, paused or cancelled.
+    /// The word the record uses, such as shipped, blocked, paused or cancelled. For a
+    /// person, the words that say what they are working on.
     pub status: String,
     /// The record's ID.
     pub record: String,
     /// The sentence that says it, copied exactly.
     pub excerpt: String,
+    /// True when the record leaves room for doubt. The user is then asked about it.
+    #[serde(default)]
+    pub unsure: bool,
 }
 
 /// A draft you have not decided on.
@@ -158,6 +162,14 @@ pub struct Said {
     pub said: Status,
     pub record: String,
     pub quote: String,
+    /// It waits for your yes. What a record plainly says a person works on does not: their
+    /// card shows it with the record, and you can take it back.
+    #[serde(default = "asks")]
+    pub ask: bool,
+}
+
+fn asks() -> bool {
+    true
 }
 
 impl Said {
@@ -208,6 +220,9 @@ pub struct Receipt {
     pub drafted: Vec<String>,
     /// Statuses that wait for you, as `about · status`.
     pub statuses: Vec<String>,
+    /// What people are working on, which their cards show already.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<String>,
     pub skipped: Vec<String>,
 }
 
@@ -458,6 +473,32 @@ impl Intake<'_> {
         statuses.chain(identifiers).collect()
     }
 
+    /// What records say people are working on, as an agent handed it in, each with the card
+    /// it is for. The newest comes first. What waits for your yes is not among them.
+    pub fn doing(&self) -> Result<Vec<(&str, Said)>> {
+        let mut said: Vec<Said> = self
+            .rows()?
+            .into_values()
+            .filter_map(|row| match row.entry {
+                Entry::Status(s) if row.offered && !s.ask => Some(s),
+                _ => None,
+            })
+            .collect();
+        if said.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (past, records) = (self.past_drafts()?, self.records()?);
+        let desk = Desk::new(self, &records)?;
+        said.retain(|s| !past.contains(&s.id()) && desk.says(&s.record, &s.quote));
+        said.sort_by_key(|s| std::cmp::Reverse(s.said.at));
+        let card = |s: Said| {
+            let card = self.merged.get(&s.about).unwrap_or(&s.about);
+            let (id, _) = self.profiles.get_key_value(card)?;
+            Some((id.as_str(), s))
+        };
+        Ok(said.into_iter().filter_map(card).collect())
+    }
+
     /// The drafts that wait for you. A status waits until its thing is in World.
     pub fn offered(&self, records: &[Event]) -> Result<Offered> {
         let mut out = Offered::default();
@@ -474,8 +515,8 @@ impl Intake<'_> {
             }
             match self.current(&desk, row.entry)? {
                 Some(Entry::Thing(t)) => out.things.push(t),
-                Some(Entry::Status(s)) => out.statuses.push(s),
-                None => {}
+                Some(Entry::Status(s)) if s.ask => out.statuses.push(s),
+                Some(Entry::Status(_)) | None => {}
             }
         }
         out.things
@@ -550,17 +591,20 @@ impl Intake<'_> {
         };
         let kind = self.profiles.get(&id).map(|p| p.entity.kind.as_str());
         ensure!(
-            kind.map_or(things.contains(&id), |kind| !kind.ends_with("/person")),
-            "{about} is not a thing in World or a draft"
+            kind.is_some() || things.contains(&id),
+            "{about} is not in World or a draft"
         );
+        let person = kind.is_some_and(|kind| kind.ends_with("/person"));
+        let limit = if person { 120 } else { 40 };
         let e = desk.cited(&draft.record, &draft.excerpt)?;
         let (status, quote) = (flat(&draft.status), flat(&draft.excerpt));
         ensure!(
             !status.is_empty()
-                && status.chars().count() <= 40
+                && status.chars().count() <= limit
                 && quote.chars().count() <= 300
                 && holds(&quote.to_lowercase(), &status.to_lowercase()),
-            "Quote the sentence that says {about} is {status}, in up to 300 characters"
+            "Quote the sentence that says {about} is {status}, in up to 300 characters, and \
+             copy the status from it in up to {limit}"
         );
         Ok(Said {
             about: id,
@@ -571,6 +615,7 @@ impl Intake<'_> {
             },
             record: e.id.to_string(),
             quote,
+            ask: draft.unsure || !person,
         })
     }
 
@@ -638,7 +683,11 @@ impl Intake<'_> {
                     .push(format!("{label} · you decided on it before"));
                 continue;
             }
-            out.statuses.push(label);
+            if s.ask {
+                out.statuses.push(label);
+            } else {
+                out.shown.push(label);
+            }
             // The first record to say it that day is the one quoted.
             if !rows.contains_key(&id) {
                 let entry = Entry::Status(s);
@@ -846,6 +895,13 @@ impl Intake<'_> {
             let status = offered.statuses.iter().find(|s| s.id() == id);
             status.map(Said::id)
         });
+        let key = match key {
+            Some(key) => Some(key),
+            None => {
+                let mut shown = self.doing()?.into_iter().map(|(_, s)| s.id());
+                shown.find(|s| s == id)
+            }
+        };
         if let Some(key) = &key {
             self.decide(key, "ignore")?;
         }

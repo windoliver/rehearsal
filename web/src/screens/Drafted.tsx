@@ -42,7 +42,7 @@ export function DraftedThings({ things, ...actions }: { things: DraftedThing[] }
 }
 
 export function Statuses({ statuses, ...actions }: { statuses: SaidStatus[] } & Actions) {
-  const title = "Statements to confirm";
+  const title = "Is this right?";
   return (
     <section className="leads" aria-label={title}>
       <h3 className="ai-h">{title} · {statuses.length}</h3>

@@ -9,6 +9,7 @@ import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Rich } from "../parts/Rich";
 import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
 import { answersYou, Exchange, howKnown, linkLabel, NextMeeting, shortLabel, tieWords, wroteIt } from "./Connections";
+import { Brief } from "./Brief";
 import { useMapUrl } from "./MapLevels";
 import { sentence } from "./decision/shared";
 
@@ -72,23 +73,25 @@ function Rows({ rows }: { rows: Row[] }) {
   );
 }
 
-/** Between you and an entity: what you exchanged and about what, how it answers you, who
+/** `brief` when what is open and the next meeting stand above it already.
+ *
+ * Between you and an entity: what you exchanged and about what, how it answers you, who
  * wrote last and in which words, and what one still owes the other. */
-export function WithYou({ view }: { view: EntityView }) {
+export function WithYou({ view, brief }: { view: EntityView; brief?: boolean }) {
   const o = view.overview!;
   const name = shortLabel(view.name);
   const { records, sent, received, meetings, turns } = o.node.totals;
   const met = sent + received + meetings + turns > 0;
   const last = o.last_message;
   const open = o.attached.find((g) => g.type === "promises");
-  if (!met && !open?.total && !o.meets) return null;
+  if (!met && (brief || (!open?.total && !o.meets))) return null;
   // A message to several people is not between the two of you.
   const others = turns ? 0 : records - sent - received - meetings;
   const answers = answersYou(view);
   return (
     <>
       <h4>You and {name}</h4>
-      <NextMeeting meets={o.meets} />
+      {!brief && <NextMeeting meets={o.meets} />}
       {met && <Exchange data={o.node.totals} name={name} />}
       {sent + received > 0 && others > 0 && (
         <small>{count(others, "more record")} {others === 1 ? "names" : "name"} {name}, such as group mail and calendar notices.</small>
@@ -101,7 +104,7 @@ export function WithYou({ view }: { view: EntityView }) {
           <small>{line(last.direction === "Sent" ? "You wrote last" : name + " wrote last", day(last.at), last.body && last.title)}</small>
         </blockquote>
       )}
-      {open && open.total > 0 && (
+      {!brief && open && open.total > 0 && (
         <>
           <Rows
             rows={open.items.map((p) => ({
@@ -243,7 +246,8 @@ export function Records({ of, other }: { of: string; other?: string }) {
   );
 }
 
-/** `children` is what the map already says of its focus, after the short answer. */
+/** The short answer first, then what links it to others. Messages, counts and places are
+ * behind a click. `children` is what the map already says of its focus. */
 export function EntityDetails({ view, caps, children }: { view: EntityView; caps: MapCaps; children?: ReactNode }) {
   const [all, showAll] = useState(false);
   const name = shortLabel(view.name);
@@ -260,11 +264,8 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
         <StateBadge badge={{ text: quietLabel(node) ?? "Active", tone: node.state === "quiet" ? "neutral" : "good" }} />
         <small>{node.last ? "Last record " + day(node.last) : t.records ? "No past record yet" : "No record yet"}</small>
       </div>
-      {counts(t).length > 0 && <p><Tally totals={t} /></p>}
-      <WithYou view={view} />
+      <Brief view={view} />
       <WithOthers links={links} name={name} caps={caps} />
-      <h4>Importance</h4>
-      <p>Ranks {why}</p>
       {key.length > 0 && (
         <>
           <h4>Key statements</h4>
@@ -276,13 +277,20 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
           <Statements rows={key} />
         </>
       )}
-      <ReadMore places={places} />
-      {facts.length > 0 && (
-        <>
-          <h4>What is known</h4>
-          <Rows rows={facts} />
-        </>
-      )}
+      <details>
+        <summary>Messages and records</summary>
+        {counts(t).length > 0 && <p><Tally totals={t} /></p>}
+        <WithYou view={view} brief />
+        <ReadMore places={places} />
+        {facts.length > 0 && (
+          <>
+            <h4>What is known</h4>
+            <Rows rows={facts} />
+          </>
+        )}
+        <h4>Importance</h4>
+        <p>Ranks {why}</p>
+      </details>
       {children}
       <details onToggle={(e) => showAll(e.currentTarget.open)}>
         <summary>All details</summary>

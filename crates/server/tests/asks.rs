@@ -814,6 +814,123 @@ fn a_reply_opens_with_what_your_records_hold_about_it() {
     assert!(facts.iter().all(|f| f["fact"] != "meets"), "{later}");
 }
 
+/// What somebody works on is read from their newest report, in their own words and with its
+/// message. What you write, and what a report says is in the way, is not it.
+#[test]
+fn what_somebody_says_they_work_on_is_on_their_card_and_on_today() {
+    let root = people("doing");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let page = reading(&file);
+    let maya = "maya@example.invalid";
+    let mail = |id: &str, at: &str, from: &str, subject: &str, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": at, "thread_id": id,
+               "sender_id": from, "is_from_self": from == YOU, "subject": subject,
+               "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    let card = || read(&file, "/view/entity/maya")["overview"]["doing"].clone();
+    let what = |items: &Value| -> Vec<String> {
+        let items = items.as_array().unwrap().iter();
+        items
+            .map(|i| i["what"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    page(
+        "2026-12-01T12:00:00Z",
+        json!([
+            mail(
+                "hello",
+                "2026-11-30T09:00:00Z",
+                maya,
+                "Lunch",
+                "Soup today?"
+            ),
+            mail(
+                "mine",
+                "2026-11-30T10:00:00Z",
+                YOU,
+                "Weekly update",
+                "- Boat rota\n- Rope order"
+            ),
+        ]),
+    );
+    assert_eq!(card(), Value::Null, "nothing of theirs says it");
+    page(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail(
+                "report",
+                "2026-12-02T09:00:00Z",
+                maya,
+                "Weekly update",
+                "- Harbor map: two of five sheets drawn\n- Winter pilot rota\n\nBlockers:\n- The crane"
+            ),
+            mail(
+                "chat",
+                "2026-12-03T09:00:00Z",
+                maya,
+                "Re: ropes",
+                "I'm working on the rope list. Back soon."
+            ),
+        ]),
+    );
+    let found = card();
+    assert_eq!(
+        what(&found),
+        ["Harbor map: two of five sheets drawn", "Winter pilot rota"],
+        "a report says more than one later sentence"
+    );
+    assert_eq!(found[0]["source"]["at"], "2026-12-02T09:00:00Z");
+    assert!(found[0]["source"]["record"].is_string(), "{found}");
+    let today = read(&file, "/view/today");
+    assert_eq!(
+        today["doing"],
+        json!([{"entity": "maya", "items": found}]),
+        "{today}"
+    );
+    // Your agent does not get it there.
+    let agent = read(&file, "/view/today?door=terminal");
+    assert_eq!(agent.get("doing"), None, "{agent}");
+
+    // Work told weeks ago may be over.
+    clock.set(t("2027-02-03T12:00:00Z"));
+    assert_eq!(card(), Value::Null);
+}
+
+/// A comparison says who asked it. One ask put to two people says why both are there.
+#[test]
+fn a_comparison_says_why_it_is_there_and_who_is_in_it() {
+    let root = people("why-compared");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
+    let (maya, tomas) = (EntityId::new("maya"), EntityId::new("tomas"));
+    let one = advisor
+        .describe("Ask Maya for the launch dates?", Some(&maya), clock.now())
+        .unwrap();
+    let shown = read(&file, &format!("/view/compare/{}", one.id));
+    assert_eq!(
+        shown["raised"],
+        json!({"by": "you", "at": "2026-12-03T12:00:00Z", "quote": null})
+    );
+    assert_eq!(shown.get("compared"), None, "{shown}");
+    let two = advisor
+        .describe_candidates("Who can check the map?", &[maya, tomas], clock.now())
+        .unwrap();
+    let shown = read(&file, &format!("/view/compare/{}", two.id));
+    let who: Vec<_> = shown["compared"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["entity"].as_str().unwrap(), &c["doing"]))
+        .collect();
+    assert_eq!(who, [("maya", &json!([])), ("tomas", &json!([]))]);
+}
+
 /// Nobody answers while they are away. What they write of it stands first where you answer
 /// them, and on their page and a comparison beside the estimate, which knows nothing of it.
 #[test]

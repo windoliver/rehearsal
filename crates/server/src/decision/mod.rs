@@ -3,6 +3,7 @@
 pub(crate) mod attention;
 pub(crate) mod citation;
 mod coming;
+pub(crate) mod doing;
 pub(crate) mod facts;
 pub(crate) mod feedback;
 pub(crate) mod guidance;
@@ -292,8 +293,8 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 "signs":signs}));
         }
         // Who is away in the next days, and what else comes in them.
-        let people = w.entities.keys().filter(|id| is_person(&w, id));
-        let mut away = facts::absent(s, &w, &people.collect())?;
+        let people: std::collections::BTreeSet<_> = w.entities.keys().filter(|id| is_person(&w, id)).collect();
+        let mut away = facts::absent(s, &w, &people)?;
         let mut coming = coming::list(s, &w, &away, board.review_at)?;
         if let Some(held) = held {
             let (fired, listed) = (board.check_ins.len(), coming.len());
@@ -303,6 +304,10 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len(),"coming":listed-coming.len()},
                 "address":format!("http://127.0.0.1:{}/today",s.info().port),"board":board}));
         }
+        let read = intake::Intake::stored(db, w.schema.clone(), now)?;
+        let mut doing: Vec<_> = doing::of(s, &w, &read, &people)?.into_iter().collect();
+        doing.sort_by_key(|(_, items)| std::cmp::Reverse(items.iter().map(|i| i.at).max()));
+        let doing: Vec<_> = doing.iter().map(|(who, items)| json!({"entity":who,"items":items})).collect();
         // A card says it of the person it is about.
         let shown = |sit: &&situations::Situation| cards.iter().any(|c| c["id"] == sit.id.as_str());
         let subjects: std::collections::BTreeSet<_> = all.iter().filter(shown).map(|sit| &sit.subject).collect();
@@ -337,7 +342,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 [now.0], |row| row.get::<_, bool>(0),
             )
         })?;
-        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"away":away,"coming":coming,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
+        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"away":away,"doing":doing,"coming":coming,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,
@@ -383,6 +388,24 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             // Your options that could not be played, and your question (issue #266).
             "unplayed":sit.unplayed,"predict":sit.predict,
             "record":card.record,"note":sit.note});
+        // Why you see this: who raised it, when and in which words.
+        let raised = citation::Asked::of(s.db(), sit, now)?;
+        data["raised"] = json!({"by":if sit.trigger==triggers::DESCRIBED {"you"} else {"record"},
+            "at":sit.raised_at,"quote":Some(raised.theirs).filter(|words| !words.is_empty())});
+        // One ask put to several: who they are, and what each works on.
+        let put_to: std::collections::BTreeSet<_> = sit.choices.iter()
+            .filter_map(|c| c.candidate.as_ref()).map(|c| &c.subject).collect();
+        if put_to.len() > 1 {
+            let read = intake::Intake::stored(s.db(), w.schema.clone(), now)?;
+            let mut doing = doing::of(s, &w, &read, &put_to)?;
+            let mut compared = vec![];
+            for c in sit.choices.iter().filter_map(|c| c.candidate.as_ref()) {
+                compared.push(json!({"entity":c.subject,
+                    "name":situations::display_name(s.db(), &w, &c.subject)?,
+                    "doing":doing.remove(&c.subject).unwrap_or_default()}));
+            }
+            data["compared"] = json!(compared);
+        }
         // The guidance you accepted that applies, and where it disagrees (issue 337).
         let asked = citation::Asked::of(s.db(), sit, now)?;
         let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?

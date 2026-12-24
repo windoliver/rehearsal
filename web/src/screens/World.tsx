@@ -125,7 +125,7 @@ export function World({ which }: { which: string }) {
   const summary = live && graph.status === "ready"
     ? [`${graph.data.nodes.length} confirmed`,
        links > 0 && `${links} modelled ${links === 1 ? "link" : "links"}`,
-       "Shared records show who appeared together."].filter(Boolean).join(" · ")
+       links === 0 && "Shared records show who appeared together."].filter(Boolean).join(" · ")
     : vs.status === "ready" ? vs.view.summary : "";
   const intake = p((v) => v.panels.intake);
   // Reloading after "Save draft" must return to review, never create a duplicate.
@@ -157,8 +157,7 @@ export function World({ which }: { which: string }) {
     nodes: graph.status === "ready" ? graph.data.nodes : [],
     busy,
     ignore: (l: FoundLead) => void act("ignore", { id: l.id }),
-    draft: ({ id, name, entities }: FoundLead) =>
-      open(name ? { mode: "thing", name, lead: id } : { mode: "link", from: entities[0].id, to: entities[1].id, lead: id }),
+    draft: ({ id, name }: FoundLead) => open({ mode: "thing", name: name ?? undefined, lead: id }),
   };
   const proposals = (
     <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
@@ -178,9 +177,10 @@ export function World({ which }: { which: string }) {
                 {things.length > 0 && <DraftedThings things={things} act={act} busy={busy} />}
                 {names}
               </Leads>
-              <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
               <Leads title="Should talk" list={d.leads.should_talk} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
+              {/* Something to know, and nothing to do: their records say it by themselves. */}
+              <Leads title="Often together" list={d.leads.missing_link} {...leading} />
             </>}
             {d.once && <>
               {(d.items.length > 0 || leadsOf(d) + things.length > 0) && <div className="hr" />}

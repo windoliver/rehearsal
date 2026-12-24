@@ -44,6 +44,7 @@ pub mod choices;
 mod confirmed;
 mod decide;
 pub mod detect;
+pub mod doing;
 mod due;
 pub mod gate;
 pub mod guess;

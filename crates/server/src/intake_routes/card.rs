@@ -4,7 +4,7 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
-    decision::{citation::Asked, facts, guidance},
+    decision::{citation::Asked, doing, facts, guidance},
     map::{
         Wanted,
         filter::{self, Filter},
@@ -238,6 +238,9 @@ pub(super) fn view(
         let them = std::collections::BTreeSet::from([&p.entity.id]);
         if let Some(away) = facts::absent(s, &world, &them)?.into_values().next() {
             overview["away"] = json!(away);
+        }
+        if let Some(items) = doing::of(s, &world, i, &them)?.into_values().next() {
+            overview["doing"] = json!(items);
         }
         if let Some((title, at)) = facts::meets(s, &world, &p.entity.id, READ)? {
             overview["meets"] = json!({"title": title, "at": at});

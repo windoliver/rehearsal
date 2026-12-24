@@ -106,6 +106,7 @@ async function sourcesScreen(page: Page) {
   // One primary action, and it works: it opens the file chooser.
   await expect(page.locator("main .btn-p")).toHaveText(["Add a source"]);
   await expect(page.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  await page.getByText("Automated senders, storage, privacy and local model").click();
   // Nothing offered that does nothing yet: Where data lives exports and deletes (package 6.3).
   await expect(page.getByRole("button", { name: /everything/ })).toHaveText(["Export everything", "Delete everything"]);
   await expect(nav(page)).toHaveText(["Today", "World", "Ledger", "Sources"]);
@@ -791,6 +792,7 @@ test("notices are counted by sender and a sender can be overruled either way", a
   await page.getByLabel("Your email addresses").fill("sam@example.com");
   await page.getByLabel("An export file to add").setInputFiles({ name: "notices.mbox", mimeType: "application/mbox", buffer: Buffer.from(mbox) });
   await expect(page.locator("[data-note]")).toContainText("3 new records");
+  await page.getByText("Automated senders, storage, privacy and local model").click();
   const automated = panel(page, "sources", "automated");
   await expect(automated).toContainText("2 records from 1 sender are read as automated");
   const builds = automated.locator(".klist > div").filter({ hasText: "builds@code.test" });
@@ -1152,7 +1154,7 @@ test("the demo opens on its decision, not on its own set-up, and a later edit st
     const me = page.getByRole("region", { name: "For you" });
     const changes = page.getByRole("region", { name: "What changed" });
     // It is about the decision on the card above, which asks the question already.
-    await expect(me.locator(".my-advice")).toContainText("Check what Maya asked for before following up.");
+    await expect(me.locator(".my-advice")).toContainText("Answer Maya before following up: ");
     await expect(me).not.toContainText("Should I ask Maya to review section two today?");
     await expect(changes).toHaveCount(0);
     await nav(page).filter({ hasText: "World" }).click();
@@ -1344,7 +1346,7 @@ test("For you separates my sent activity from incoming evidence and remembers my
     await expect(me).toContainText(prior+" sent");
     await expect(me).toContainText("0 choices");
     // The first suggestion is the demo's decision, not the launcher's own set-up (#262).
-    await expect(me).toContainText("Check what Maya asked for before following up.");
+    await expect(me).toContainText("Answer Maya before following up: ");
     await expect(me).not.toContainText("changed assumption");
     await expect.soft(me.locator(".my-advice")).toContainText(/automatic.*follow-up/i, {timeout:1300});
     await focus.selectOption("review");
@@ -1458,7 +1460,7 @@ test("the demo's decision is the first block on Today, with Compare choices on t
     await expect(panel(page, "today", "note")).toBeVisible();
     const left = await blocks(".cols > .stack:first-child");
     expect(left[0]).toBe("today.situations");
-    const after = ["For you", "What changed", "today.more", "today.actions"];
+    const after = ["For you", "today.doing", "What changed", "today.more", "today.actions"];
     expect(left.slice(1)).toEqual(after.filter((b) => left.includes(b)));
     expect(await blocks(".cols > aside")).toEqual(["today.checkins", "today.note", "today.model"]);
     const compare = await card.getByRole("link", { name: "Compare choices" }).getAttribute("href");

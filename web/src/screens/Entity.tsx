@@ -1,4 +1,5 @@
 import { Link } from "../app/Link";
+import { Brief } from "./Brief";
 import { Insights } from "./Insights";
 import { RecordIdentifiers } from "./RecordIdentifiers";
 import { ConfirmedStatuses } from "./Drafted";
@@ -113,6 +114,13 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
       <div className="stack">
         {notice}
         {live && forget.dialog}
+        {live && v?.overview && (
+          <div className="insight">
+            <Brief view={v} heading="h2" wrong={(id) => (
+              <button type="button" className="btn btn-s" disabled={busy} onClick={() => act("ignore", { id })}>Not right</button>
+            )} />
+          </div>
+        )}
         {live && v?.overview && <Insights key={"insights-"+entity} view={v} intake={intake} />}
         {live && !!v?.overview?.statuses?.length && <ConfirmedStatuses statuses={v.overview.statuses} />}
         {live && v?.overview && <RecordIdentifiers key={"identifiers-"+entity} overview={v.overview} act={act} busy={busy} />}

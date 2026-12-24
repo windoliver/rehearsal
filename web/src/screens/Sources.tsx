@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import type { AutomatedSenders, DataHome, InboxAnswers, InboxRoute, Panel as PanelState, SourcesView } from "../view";
+import type { AutomatedSenders, DataHome, InboxAnswers, InboxItem, InboxRoute, Panel as PanelState, SourceList, SourcesView } from "../view";
 import { isLive, pick, served, useView } from "../data/source";
 import { Frame } from "../app/App";
 import { Link } from "../app/Link";
@@ -369,6 +369,22 @@ function CitedRecord({ record }: { record: string }) {
   );
 }
 
+/** What needs you here, or that nothing does. */
+function Now({ list, inbox }: { list: SourceList; inbox: InboxItem[] }) {
+  const asks = inbox.filter((i) => i.answers);
+  const stuck = list.rows.filter((r) => ["warn", "serious", "crit"].includes(r.state.tone));
+  if (!list.rows.length) return null;
+  return (
+    <div className="now" role="status">
+      {asks.length + stuck.length === 0 && (
+        <p><b>Nothing here needs you.</b> {list.rows.length === 1 ? "Your source is" : `Your ${list.rows.length} sources are`} listed below.</p>
+      )}
+      {stuck.map((r) => <p key={r.name}><b>{r.name} needs a look.</b> <Rich value={r.state.text} />{r.stateNote && <> · <Rich value={r.stateNote} /></>}</p>)}
+      {asks.length > 0 && <p><b>{asks.length === 1 ? "1 item in the inbox needs" : asks.length + " items in the inbox need"} your answer.</b></p>}
+    </div>
+  );
+}
+
 export function Sources({ which }: { which: string }) {
   const vs = useView<SourcesView>("sources", undefined, which);
   const p = <T,>(f: (v: SourcesView) => PanelState<T>) => pick(vs, f);
@@ -501,6 +517,7 @@ export function Sources({ which }: { which: string }) {
             <Link className="btn btn-p" href="/world">{sources?.once ? "Choose in World" : "Review in World"}</Link>
           </div>
         )}
+        {sources && !review && <Now list={sources} inbox={vs.status === "ready" && vs.view.panels.inbox.status === "ready" ? vs.view.panels.inbox.data.items : []} />}
         {live && <WatchStatus />}
         {live && (
           <details className="agent-import" open={!!need || initial !== "file"}>
@@ -566,12 +583,6 @@ export function Sources({ which }: { which: string }) {
             </>
           )}
         </Panel>
-        <Panel id="sources.automated" title="Automated senders" panel={p((v) => v.panels.automated)}
-          heading={(d) => ({ note: d.rows.length > 0 ? d.summary : undefined })}
-          isEmpty={(d) => !live && d.rows.length === 0}
-          empty="No record is marked automated. Mail with an Auto-Submitted, List-Id, List-Unsubscribe or Precedence: bulk header, a no-reply or bot sender, or a bot's chat message is marked as it arrives.">
-          {(d) => <Automated d={d} live={live} busy={busy} run={run} />}
-        </Panel>
         <div className={over ? "drop over" : "drop"} data-drop={live ? "" : undefined} {...drop}>
           <Panel
             id="sources.inbox"
@@ -625,6 +636,15 @@ export function Sources({ which }: { which: string }) {
             )}
           </Panel>
         </div>
+        <details className="history" open={!live || params.get("model") === "set-up"}>
+        <summary>Automated senders, storage, privacy and local model</summary>
+        <div className="stack">
+        <Panel id="sources.automated" title="Automated senders" panel={p((v) => v.panels.automated)}
+          heading={(d) => ({ note: d.rows.length > 0 ? d.summary : undefined })}
+          isEmpty={(d) => !live && d.rows.length === 0}
+          empty="No record is marked automated. Mail with an Auto-Submitted, List-Id, List-Unsubscribe or Precedence: bulk header, a no-reply or bot sender, or a bot's chat message is marked as it arrives.">
+          {(d) => <Automated d={d} live={live} busy={busy} run={run} />}
+        </Panel>
         <div className="two">
           <Panel id="sources.home" title="Where data lives" panel={p((v) => v.panels.home)} isEmpty={(d) => d.figures.length === 0} empty="No data is stored yet.">
             {(d) => <Home d={d} live={live} say={setNote} />}
@@ -635,6 +655,8 @@ export function Sources({ which }: { which: string }) {
         </div>
         {/* Rehearse links here; brought into view once the panels above have their height. */}
         {live && <LocalModel open={params.get("model") === "set-up" && vs.status === "ready"} />}
+        </div>
+        </details>
       </div>
     </Frame>
   );
