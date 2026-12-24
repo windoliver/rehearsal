@@ -130,7 +130,7 @@ pub(super) fn used(s: &Shared, points: &[Statement]) -> Result<Used> {
             .choices
             .iter()
             .find(|c| Some(&c.choice) == choice.choice.as_ref())
-            .map(|c| &c.about);
+            .map(|c| c.words());
         for point in points {
             let credited: Vec<_> = sit
                 .committed

@@ -1035,8 +1035,8 @@ fn a_stated_delay_is_never_at_the_triggers_instant() {
 }
 
 /// #267. What a stated range gives one trigger, worked out rather than drawn, is what its
-/// draws come to: the share of triggers it follows at all, and the share of those inside
-/// a question's window. Each case puts the draws where the working matters: a delay's
+/// draws come to: the share of triggers it follows at all, the share of those inside a
+/// question's window, and how long those take. Each case puts the draws where the working matters: a delay's
 /// tail past the window, a chance held at 0 or 1, a window that opens late or ends early.
 #[test]
 fn a_stated_range_worked_out_is_what_its_draws_come_to() {
@@ -1122,11 +1122,28 @@ fn a_stated_range_worked_out_is_what_its_draws_come_to() {
             .unwrap_or_else(|| panic!("{assumed:?} is worked out"));
         let b = build(&case.def).unwrap();
         let (mut follows, mut inside) = (0u64, 0u64);
+        let mut waits = Vec::new();
         for seed in 0..DRAWS {
             if let Some(e) = react(b.as_ref(), &case, seed).first() {
                 follows += 1;
-                inside += u64::from(opened < e.at && e.at <= due);
+                if opened < e.at && e.at <= due {
+                    inside += 1;
+                    waits.push(e.at.since(t(AT)).0 as f64);
+                }
             }
+        }
+        // Within a wait worked out for a share, that share of the drawn ones have landed.
+        assert_eq!(worked.wait.is_some(), inside > 0, "{assumed:?}");
+        for (share, wait) in [0.1, 0.5, 0.9].iter().zip(worked.wait.unwrap_or_default()) {
+            let below = waits.iter().filter(|w| **w < wait).count() as f64;
+            let upto = waits.iter().filter(|w| **w <= wait).count() as f64;
+            let (n, error) = (waits.len().max(1) as f64, 0.01);
+            assert!(
+                inside == 0 || (below / n <= share + error && share - error <= upto / n),
+                "{assumed:?} at {delay} h: {share} within {wait} s, drawn {} to {}",
+                below / n,
+                upto / n
+            );
         }
         let close = |worked: f64, drawn: u64, of: u64| {
             let share = drawn as f64 / of as f64;

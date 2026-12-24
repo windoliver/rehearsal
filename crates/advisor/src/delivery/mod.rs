@@ -402,6 +402,24 @@ impl<'a> Delivery<'a> {
         tables::nudge_of(self.db, &nudge_id(kind, of))
     }
 
+    /// The same nudges by due time, and of those due together the one with the newest
+    /// message first. One import gives every decision it raises the same deadline.
+    fn newest_first(&self, mut nudges: Vec<Nudge>) -> Result<Vec<Nudge>> {
+        let asked: BTreeMap<String, Option<Time>> = self
+            .advisor()?
+            .situations()?
+            .into_iter()
+            .map(|s| (s.id, s.raised_by_at))
+            .collect();
+        nudges.sort_by_key(|n| {
+            (
+                n.due,
+                std::cmp::Reverse(asked.get(&n.of).copied().flatten()),
+            )
+        });
+        Ok(nudges)
+    }
+
     /// Past their date and never delivered.
     pub fn missed(&self) -> Result<Vec<Nudge>> {
         tables::nudges(self.db, Some(NudgeState::Missed))
@@ -577,7 +595,7 @@ impl<'a> Delivery<'a> {
             notified: false,
         };
         let mut due_soon = 0;
-        for n in tables::nudges(self.db, Some(NudgeState::Waiting))? {
+        for n in self.newest_first(tables::nudges(self.db, Some(NudgeState::Waiting))?)? {
             if n.ready_at > now || !n.eligible {
                 continue;
             }
@@ -648,7 +666,7 @@ impl<'a> Delivery<'a> {
         let mut grouped = Vec::new();
         let mut later = Vec::new();
         let mut missed = Vec::new();
-        for n in self.nudges()? {
+        for n in self.newest_first(self.nudges()?)? {
             match n.state {
                 NudgeState::Delivered if n.delivered_at.is_some_and(|t| t >= since) => {
                     if n.grouped {

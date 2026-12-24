@@ -1,4 +1,5 @@
 import type { Guidance } from "../screens/decision/Guidance";
+import type { Away } from "../screens/decision/Facts";
 import type { At, Figure, Grounding, Item, Line, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
 import type { GraphEntity, Linked } from "./map";
 import type { Identifier } from "./world";
@@ -16,6 +17,8 @@ export interface Belief {
   confidence: number;
   evidence: Text;
   lastSeen: At;
+  /** You stated it long ago, and nobody has said since that it still holds. */
+  old?: boolean;
   /** Observed when a record supports it, else assumed. */
   grounding?: Grounding;
   /** Active, candidate, expiring, lowered. */
@@ -165,6 +168,10 @@ export interface Overview extends GraphEntity {
   recorded?: { id: string; text: string; at: string; choice: string };
   /** The guidance you accepted that applies to this person, and what disagrees (issue 337). */
   guidance?: Guidance;
+  /** The days this person writes that they are away, now or soon. */
+  away?: Away;
+  /** The next meeting with this person, as far ahead as your calendar was read. */
+  meets?: { title: string; at: string };
 }
 
 export interface EntityView extends ScreenBase {
@@ -174,6 +181,8 @@ export interface EntityView extends ScreenBase {
   initials: Text;
   kind: Text;
   summary: Text;
+  /** The line that says what this is, as you gave it. */
+  about?: Text;
   modelled: Array<{
     part: Text;
     grounding: Grounding;
@@ -185,6 +194,9 @@ export interface EntityView extends ScreenBase {
       reads: string[];
       on: string[];
       chance: number | null;
+      /** Their own answers to you, once there are enough of them: the chance and the range
+       * come from these. `days` is how long an ask had; `median` is in `unit`. */
+      counted?: { asks: number; replies: number; days: number; median: number | null } | null;
       unit: string | null;
       range: { param: string; low: number; high: number; best: number; sure: number } | null;
       /** The name of the estimate `range` is for. */

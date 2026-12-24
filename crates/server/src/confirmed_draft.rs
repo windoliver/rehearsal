@@ -116,6 +116,8 @@ struct Shown {
     goes: Option<Goes>,
     /// Why one cannot be confirmed.
     why: Option<String>,
+    /// The choice in the words Compare shows: yours when you described it, or the pack's.
+    called: Option<String>,
     /// The draft confirmed for the situation now, for this choice or another.
     draft: Option<Confirmed>,
     /// The agent door gives only the page's link, so the draft is copied by hand.
@@ -134,9 +136,13 @@ async fn goes(State(shared): State<Shared>, request: Request) -> Response {
             Err(Error::Refused(why) | Error::Invalid(why)) => (None, Some(why)),
             Err(e) => return Err(error(e)),
         };
+        let decision = a.situation(&asked.situation).map_err(error)?;
+        let mut choices = decision.choices.into_iter();
+        let choice = choices.find(|c| c.choice == asked.choice);
         Ok(Shown {
             goes,
             why,
+            called: choice.map(|c| c.words().to_owned()),
             draft: a.confirmed_draft(&asked.situation, now).map_err(error)?,
             by_hand: local_only(shared)?,
         })

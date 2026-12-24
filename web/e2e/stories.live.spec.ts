@@ -83,7 +83,7 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     await link("World").click();
     await link("Methods").click();
     const methods = page.locator('[data-panel="world.methods"]');
-    await expect(methods.locator(".point-list button")).toHaveCount(4);
+    await expect(methods.locator(".point-list button[aria-pressed]")).toHaveCount(4);
     await expect(methods.locator(".method")).toContainText("Short review requests");
     await methods.getByLabel("Applies to").selectOption("kind:people/person");
     await methods.getByRole("button", { name: "Accept", exact: true }).click();
@@ -108,7 +108,6 @@ test("tour replay connects the policy, evidence, choice and a supplier correctio
     await link("Compare choices").click();
     const take = page.locator('[data-panel="compare.take"]');
     await take.getByRole("radio", { name: /send them the message now/i }).check();
-    await take.getByText("Guidance used").click();
     await take.getByRole("checkbox", { name: /Short review requests/ }).check();
     await expect(take.getByRole("button", { name: "I’m taking this" })).toBeEnabled({ timeout: 120000 });
     await expect(take.getByRole("checkbox", { name: /Short review requests/ })).toBeChecked();

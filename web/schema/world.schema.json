@@ -180,7 +180,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 7,
+          "const": 9,
           "description": "Goes up when a name or a meaning here changes."
         },
         "description": {
@@ -222,7 +222,7 @@
           "items": {
             "$ref": "#/definitions/GraphLink"
           },
-          "description": "Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common."
+          "description": "Every confirmed link, then every assumed one, then the pairs with the most topics together, then those with the most in common."
         },
         "relations": {
           "type": "array",
@@ -518,6 +518,10 @@
           "type": "string",
           "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
         },
+        "exchanged": {
+          "type": "string",
+          "description": "When you last exchanged something with it (`At`). Left out if you have not."
+        },
         "since": {
           "type": "string",
           "description": "When its quiet counts from (`At`): its last record or, with none yet, when you added it or last changed it. A quiet entity is quiet since then."
@@ -669,6 +673,26 @@
           "minimum": 0,
           "description": "Records that name both ends."
         },
+        "topics": {
+          "type": "number",
+          "minimum": 0,
+          "description": "What those are about: each subject or chat once."
+        },
+        "together": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same in words: \"3 shared topics\"."
+        },
+        "crowd": {
+          "type": "boolean",
+          "description": "They all went to more people than `caps.crowd`, which says little about these two."
+        },
         "common": {
           "anyOf": [
             {
@@ -679,6 +703,17 @@
             }
           ],
           "description": "With no record that names both, this is what links them."
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What says most of the two, by name: of what both are on, the subject or chat with the fewest others or, with none, what the two have in common."
         },
         "drawn": {
           "type": "boolean",
@@ -696,7 +731,11 @@
         "strength",
         "since",
         "records",
+        "topics",
+        "together",
+        "crowd",
         "common",
+        "on",
         "drawn"
       ],
       "additionalProperties": false
@@ -1234,6 +1273,10 @@
         },
         "count": {
           "type": "number"
+        },
+        "about": {
+          "$ref": "#/definitions/Text",
+          "description": "What a thread is about: the subject of its newest record."
         }
       },
       "required": [

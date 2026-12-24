@@ -62,6 +62,9 @@ h1, h2, h3 { margin: 0; }
 .settings-note { margin-top: var(--sp-9); padding-top: var(--sp-5); border-top: 1px solid var(--rule); font-size: var(--t-s); color: var(--ink-2); display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-6); align-items: baseline; }
 .settings-note a { color: var(--ink-2); }
 .settings-note a code { color: var(--ink); }
+.settings-note :is(input, select) { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--rule-2); border-radius: var(--r); padding: 5px 8px; max-width: 100%; }
+.settings-note :is(form, label) { min-width: 0; max-width: 100%; }
+.settings-note p { flex-basis: 100%; margin: 0; }
 
 /* ---------- layout ---------- */
 .stack { display: flex; flex-direction: column; gap: var(--sp-7); min-width: 0; }
@@ -141,6 +144,7 @@ h1, h2, h3 { margin: 0; }
 .hr { height: 1px; background: var(--rule); margin: var(--sp-6) 0; border: 0; }
 .ai-h { font: 600 var(--t-xs)/1.2 var(--f-body); text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); margin: 0 0 var(--sp-4); }
 .learn { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--sp-5); font-size: var(--t-sm); }
+.learn.split { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .learn li { margin: 0; padding-left: var(--sp-6); border-left: 2px solid var(--rule-2); }
 .learn li b { display: block; }
 .learn li span { color: var(--ink-2); }
@@ -175,7 +179,7 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .leads + .leads { margin-top: var(--sp-6); padding-top: var(--sp-6); border-top: 1px solid var(--rule); }
 .leads > .src { margin: 0 0 var(--sp-4); }
 .leads > .prop + .prop { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--rule); }
-.leads > .btn { margin-top: var(--sp-4); }
+.leads > .btn, .show-all { margin-top: var(--sp-4); }
 .behind { grid-column: 1 / -1; min-width: 0; padding: var(--sp-5); background: var(--surface-2); border-radius: var(--r); }
 .behind h4 { margin: var(--sp-5) 0 var(--sp-2); font: 600 var(--t-sm)/1.3 var(--f-body); }
 .behind h4:first-child { margin-top: 0; }
@@ -204,6 +208,7 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .fold > summary::after { content: "+"; font: 600 var(--t-sm)/1 var(--f-mono); color: var(--ink-3); }
 .fold[open] > summary::after { content: "\2212"; }
 .fold:not([open]) > summary { border-bottom: 0; border-radius: var(--r-panel); }
+.fold > summary > span { margin-left: auto; }
 .fold .panel-b > .ai-h:not(:first-child) { margin-top: var(--sp-8); }
 .fid { display: grid; gap: var(--sp-4); font-size: var(--t-sm); }
 .fid > div { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: var(--sp-4); align-items: center; }
@@ -398,8 +403,8 @@ button.chip[aria-pressed="true"] { border-color: var(--accent); background: var(
 .hours-ax { display: flex; justify-content: space-between; font: 400 var(--t-2xs)/1 var(--f-mono); color: var(--ink-2); margin-top: var(--sp-2); }
 
 /* ---------- ledger ---------- */
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-6); }
-@container screen (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tiles:not(.panel) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-6); }
+@container screen (max-width: 760px) { .tiles:not(.panel) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .tile { padding: var(--sp-6) var(--sp-7); }
 .tile span { display: block; font-size: var(--t-sm); color: var(--ink-2); }
 .tile b { display: block; font: 700 var(--t-2xl)/1.15 var(--f-display); font-stretch: 90%; margin: var(--sp-2) 0 var(--sp-1); }
@@ -553,6 +558,7 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .decision-line:first-child, .method:first-child { border-top: 0; padding-top: 0; }
 .decision-line { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: center; justify-content: space-between; }
 .decision-line > div:first-child { flex: 1 1 240px; min-width: 0; }
+.decision-line:has(.guide-tick) { align-items: flex-start; }
 .decision-line label { display: block; }
 .method p, .decision-line p { margin: var(--sp-2) 0; }
 /* Compare · a choice you took: what was recorded, and Undo for ten minutes. */
@@ -561,8 +567,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .taken-note small { display: block; margin-top: var(--sp-3); color: var(--ink-2); }
 /* Compare · the optional stop line kept with a choice you take (issue 255). */
 .decision-line .stop-line { margin-top: var(--sp-5); }
+.decision-line .stop-line .interview { margin-top: var(--sp-4); }
 .decision-line .stop-line label { display: grid; }
-.stop-line small { color: var(--ink-2); font-weight: 400; }
 /* Compare · a future's changes, early sign and evidence under its row (issue 258). */
 .future-line small { display: block; margin-top: var(--sp-2); color: var(--ink-2); }
 .future-line .tag { white-space: nowrap; }
@@ -616,6 +622,7 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .msg .reply-basis, .reply-timing p, .dist + .reply-basis { margin: var(--sp-4) 0 0; }
 .decision-screen .composer label { flex-basis: 100%; }
 .decision-screen .composer button { margin-left: auto; }
+.decision-screen .composer button + button { margin-left: 0; }
 .decision-screen .composer:focus-within { border-color: var(--accent); }
 .decision-screen .composer :is(select, button) { min-height: 36px; }
 .record-question { display: flex; flex-wrap: wrap; align-items: end; }
@@ -712,6 +719,7 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
   min-width: 0; overflow-wrap: anywhere;
 }
 .portrait h2 { margin: 0; font: 600 var(--t-lg)/1.3 var(--f-display); }
+.portrait h3 { margin: 14px 0 6px; }
 .exchange { display: flex; align-items: center; gap: 12px; margin: 17px 0; }
 .contact-dot { display: grid; justify-items: center; gap: 4px; max-width: 27%; font-weight: 600; text-align: center; }
 .exchange-track { flex: 1; text-align: center; }

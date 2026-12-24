@@ -12,7 +12,7 @@
     "graph": {
       "status": "ready",
       "data": {
-        "version": 7,
+        "version": 9,
         "description": "6 groups. person, 4 entities. account, 2 entities. contract, 1 entity. project, 1 entity. vendor, 1 entity. team, 1 entity.",
         "start": "maya",
         "caps": {
@@ -446,7 +446,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -460,7 +464,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -474,7 +482,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -488,7 +500,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -502,7 +518,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -516,7 +536,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -530,7 +554,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -544,7 +572,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           },
           {
@@ -558,7 +590,11 @@
             "strength": null,
             "since": "2026-01-05T00:00:00Z",
             "records": 0,
+            "topics": 0,
+            "together": null,
+            "crowd": false,
             "common": null,
+            "on": null,
             "drawn": true
           }
         ],

@@ -3,7 +3,7 @@
 // there on the same runs. Information only: it changes no share above and no
 // recommendation, and gives no one a payoff.
 import { day } from "../../time";
-import { key, pathSummary, percent, pretty, sentence, Section, useRemote } from "./shared";
+import { key, pathSummary, percent, pretty, sentence, Unread, useRemote } from "./shared";
 
 type NextMove = { choice: string; runs: number; failed: number; reached: number };
 type Response = { step: string | null; runs: number; share: number; wait: number; next: NextMove[] };
@@ -40,14 +40,14 @@ export function Rounds({
   names?: Record<string, string>;
   questionText?: Record<string, string>;
 }) {
-  const { data: v } = useRemote<RoundsView>("/view/compare/" + key(id) + "/rounds", true, waiting);
-  if (!v) return null;
+  const { vs, data: v } = useRemote<RoundsView>("/view/compare/" + key(id) + "/rounds", true, waiting);
+  if (!v) return <Unread vs={vs} />;
   const r = v.rounds;
   const person = (entity: string) => (Object.hasOwn(names, entity) ? names[entity] : sentence(entity));
   const total = r?.moves.reduce((n, m) => n + m.runs, 0) ?? 0;
   const goal = r ? sentence(questionText[r.lead.question] ?? r.lead.question) + " · " + sentence(r.lead.outcome) : "";
   return (
-    <Section id="compare.rounds" title="A few rounds" note="From the runs above · information only">
+    <>
       <p>
         Round 1 is your move. Round 2 is what came back by the next round, halfway to the goal’s date. Round 3 plays
         each next move from there, on the same runs. No one is given a payoff: each person does what their model does.
@@ -74,7 +74,7 @@ export function Rounds({
             ))}
           </ul>
           {r.unplayed && <p className="caveat">{r.unplayed}</p>}
-          <ul className="learn rounds">
+          <ul className="learn split rounds">
             {r.moves.map((m) => (
               <li key={m.choice} data-move={m.choice}>
                 <b>{sentence(name(m.choice))}</b>
@@ -83,7 +83,7 @@ export function Rounds({
                   {m.responses.map((x) => {
                     const best = Math.max(x.wait, ...x.next.map((n) => n.reached));
                     const lead = x.next.length > 0 && [x.wait, ...x.next.map((n) => n.reached)].filter((s) => s === best).length === 1;
-                    const tag = (share: number) => lead && share === best && <span className="tag">Most runs reach the goal</span>;
+                    const tag = (share: number) => lead && share === best && <span className="tag">Highest here</span>;
                     return (
                       <li key={x.step ?? "nothing"} data-response={x.step ?? "nothing"}>
                         {x.step ? pathSummary(x.step, names) : "Nothing back yet"} · {of(x.share, m.runs)}
@@ -113,6 +113,6 @@ export function Rounds({
           <p className="src">Each figure is a share of these runs as played, not a chance, and is not adjusted toward your record.</p>
         </>
       )}
-    </Section>
+    </>
   );
 }

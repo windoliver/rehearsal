@@ -4,7 +4,7 @@ import { RecordIdentifiers } from "./RecordIdentifiers";
 import { ConfirmedStatuses } from "./Drafted";
 import { Relationship, shortLabel } from "./Connections";
 import { served } from "../data/source";
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import type { EntityView, Panel as PanelState } from "../view";
 import { useIntake } from "./intake";
 import { useForget } from "./erase";
@@ -17,6 +17,43 @@ import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Table } from "../parts/Table";
 import { Avatar, Figures, ItemList } from "../parts/Lists";
 import { Rich } from "../parts/Rich";
+
+/** Corrects the name and the description, rebuilds the card or forgets the person. */
+function Manage({ entity, view: v, children }: { entity: string; view: EntityView; children: ReactNode }) {
+  const { act, busy, notice } = useIntake();
+  return (
+    <details className="history">
+      <summary>Manage card</summary>
+      <div className="manage">
+        <form
+          className="interview"
+          key={JSON.stringify([v.name, v.about])}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act("describe", { entity, ...Object.fromEntries(new FormData(e.currentTarget)) });
+          }}
+        >
+          <label>
+            Name
+            <input name="name" required defaultValue={v.name} />
+          </label>
+          <label>
+            Description
+            <input name="about" defaultValue={v.about} />
+          </label>
+          <div className="actions">
+            <button className="btn" disabled={busy}>Save name and description</button>
+          </div>
+        </form>
+        {notice}
+        <div className="actions">
+          <button type="button" className="btn" disabled={busy} onClick={() => act("rebuild", { entity })}>Rebuild card</button>
+          {children}
+        </div>
+      </div>
+    </details>
+  );
+}
 
 export function Entity({ which, entity }: { which: string; entity: string }) {
   const live = isLive();
@@ -33,6 +70,13 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
   const nonPerson = live && v && v.kind !== "person";
   const between = p((x) => x.panels.between);
   const showBetween = !nonPerson || between.status !== "ready" || between.data.figures.length > 0;
+  if (forget.gone)
+    return (
+      <Frame vs={vs} title="Entity card">
+        <Head title="Entity card" summary="This card was erased." actions={served("world") && <Link href="/world">Open World</Link>} />
+        <div className="stack">{forget.dialog}</div>
+      </Frame>
+    );
   return (
     <Frame vs={vs} title={title} settings={v?.settings}>
       <Head
@@ -109,6 +153,7 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
                       <StateBadge badge={b.state} />
                     </td>
                     {b.id && <td><div className="actions">
+                      {b.old && <button type="button" className="btn btn-s" disabled={busy} onClick={() => act("observe", { entity, when: b.when, then: b.then })}>Still true</button>}
                       <button type="button" className="btn btn-s" disabled={busy} onClick={() => edit({ id: b.id! })}>Edit</button>
                       <button type="button" className="btn btn-s" disabled={busy} onClick={() => act("delete", { entity, id: b.id })}>Delete</button>
                     </div></td>}
@@ -176,10 +221,7 @@ export function Entity({ which, entity }: { which: string; entity: string }) {
         </div>
         </div>
         </details>
-        {live && <details className="history"><summary>Manage card</summary><div className="actions">
-          <button type="button" className="btn" disabled={busy || !v} onClick={() => act("rebuild", { entity })}>Rebuild card</button>
-          {v?.kind === "person" && forget.button}
-        </div></details>}
+        {live && v && <Manage entity={entity} view={v}>{v.kind === "person" && forget.button}</Manage>}
       </div>
     </Frame>
   );

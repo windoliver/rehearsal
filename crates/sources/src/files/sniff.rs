@@ -267,12 +267,14 @@ fn telegram(text: &str) -> bool {
             .is_some_and(serde_json::Value::is_array)
 }
 
-/// Digits, then a separator, `n` times: `12/03/2024`, `2024-03-12`.
+/// The date a WhatsApp entry starts with, `12/03/2024`, and what follows it. The app never
+/// writes the year first, so `2024-03-12` is some other transcript.
 fn date_at(s: &str) -> Option<&str> {
     let mut rest = s;
     for part in 0..3 {
         let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        if !(1..=4).contains(&digits) {
+        let written = if part == 2 { 2..=4 } else { 1..=2 };
+        if !written.contains(&digits) {
             return None;
         }
         rest = &rest[digits..];
@@ -452,6 +454,14 @@ mod tests {
     fn what_code_does_not_know_is_text_or_unknown_never_a_guess() {
         assert_eq!(
             sniff("notes.txt", b"Ideas for the offsite.\nBring snacks."),
+            Sniffed::Text
+        );
+        // A transcript with the year first is not the WhatsApp export it was taken for.
+        assert_eq!(
+            sniff(
+                "x",
+                b"[2026-12-21 09:30] Maya: hello\n[2026-12-21 09:31] Sam: hi\n"
+            ),
             Sniffed::Text
         );
         // A name is not a format: an `.mbox` of plain text is text.

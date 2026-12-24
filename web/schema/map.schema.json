@@ -101,7 +101,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 7,
+          "const": 9,
           "description": "The version of the model it was read from."
         },
         "ask": {
@@ -474,6 +474,10 @@
                   "stated",
                   "unknown"
                 ]
+              },
+              "read": {
+                "type": "boolean",
+                "description": "It is counted from events that are `read`."
               }
             },
             "required": [
@@ -507,6 +511,9 @@
               },
               "last": {
                 "type": "string"
+              },
+              "read": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -518,7 +525,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "Most often first, then those no record shows yet."
+          "description": "Most often first, then those no record shows yet. `read`: the app read each of these off a record, so `totals` has told of that record."
         }
       },
       "required": [

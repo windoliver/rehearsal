@@ -132,7 +132,7 @@ impl From<learn::LearnError> for Error {
 impl From<crate::situations::Error> for Error {
     fn from(e: crate::situations::Error) -> Error {
         match e {
-            crate::situations::Error::NotFound(id) => Error::NotFound(format!("situation {id}")),
+            crate::situations::Error::NotFound(id) => Error::NotFound(format!("decision {id}")),
             crate::situations::Error::Invalid(why) => Error::Invalid(why),
             crate::situations::Error::Refused(why) => Error::Refused(why),
             crate::situations::Error::Store(why) => Error::Store(why),
@@ -823,10 +823,10 @@ impl<'a> Rehearse<'a> {
             _ => None,
         };
         let message = timing::message(self.world, &r.person, r.choice.as_ref());
-        let history = if linked.is_none() && !turns.is_empty() {
-            triggers::observed(self.db, now)?.0
+        let (history, marks) = if linked.is_none() && !turns.is_empty() {
+            triggers::observed_with_marks(self.db, now)?
         } else {
-            Vec::new()
+            Default::default()
         };
         let mut shown = Vec::with_capacity(turns.len());
         for t in &turns {
@@ -835,10 +835,10 @@ impl<'a> Rehearse<'a> {
                 draft: t.draft.clone(),
                 channel: t.channel,
                 at: t.at,
-                notes: notes(&t.draft),
+                notes: notes(&t.draft, r.ask.is_some()),
                 timing: linked.clone().unwrap_or_else(|| {
                     let before: Vec<_> = history.iter().filter(|e| e.at < t.at).cloned().collect();
-                    timing::timing(self.world, &before, message.as_ref(), &t.frame)
+                    timing::timing(self.world, &before, &marks, message.as_ref(), &t.frame)
                 }),
                 reply: self.reply(&r.person, t, &draws, &gate, now)?,
             });
@@ -1015,7 +1015,8 @@ impl<'a> Rehearse<'a> {
                 "{person} is not in the world: ask about one of its people"
             )));
         }
-        ask::ask(self.db, person, question, now)
+        let name = crate::situations::display_name(self.db, self.world, person)?;
+        ask::ask(self.db, person, &name, question, now)
     }
 
     /// Who to brief first: a person the world relates this one to, of the same kind.

@@ -6,13 +6,16 @@ mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use advisor::runs::{Lead, Played, Runner, Runs, Shown, Step};
-use kernel::api::{LogId, Row, Store};
+use advisor::runs::{Counted, Lead, Played, Runner, Runs, Shown, Step};
+use advisor::situations::APP_READING;
+use kernel::api::{Cursor, LogId, Row, Store};
 use kernel::engine::{self, Frame, Run};
 use kernel::ledger::{
     Forecast, Loss, Origin, Resolution, Resolved, Rule, Score, SettledBy, SetupKey, brier,
 };
-use kernel::nouns::{EntityId, EventType, QuestionTemplateId, Span, Time, Value};
+use kernel::nouns::{
+    EntityId, Event, EventId, EventType, QuestionTemplateId, SourceId, Span, Time, Value,
+};
 use kernel::questions::Distribution;
 use schedule::{JobTable, SeedState};
 use store::Db;
@@ -1152,6 +1155,50 @@ fn one_assumed_chance_alone_shows_as_itself_for_any_seed() {
     );
 }
 
+/// The reply time follows from the same stated range. Read off the 20 or so runs that got
+/// a reply, it was 37 minutes for one seed and 8 hours for another, beside a best guess of
+/// one hour. Worked out, it is the same for every seed, and near what you stated.
+#[test]
+fn the_time_to_a_reply_from_your_estimate_is_the_same_for_any_seed() {
+    let (world, _) = people();
+    let db = folder("stated-time");
+    let runner = Runner::new(&db, &world).unwrap();
+    let mut shown_times = BTreeSet::new();
+    for seed in 1..=4 {
+        let mut a = ask(&["person_send_now", "person_do_nothing"]);
+        a.runs = runs(40, 40);
+        a.seed = seed;
+        let job = format!("seed-{seed}");
+        runner.create(&job, &a, now()).unwrap();
+        let shown = finish(&runner, &job);
+        let time = |i: usize| {
+            let asked = &shown.choices[i].questions;
+            asked
+                .iter()
+                .find(|q| q.template.as_str() == "people/reply_after-v1")
+        };
+        let reply = time(0).unwrap();
+        let spread = reply.spread.as_ref().unwrap();
+        assert!(
+            reply.stated && (0.9..=1.0).contains(&spread.median),
+            "{reply:?}"
+        );
+        assert!(spread.low < 0.25 && spread.high > 24.0, "{spread:?}");
+        // The runs behind it are still counted.
+        let yes: f64 = shown.choices[0]
+            .paths
+            .groups
+            .iter()
+            .map(|g| f64::from(g.runs) * g.lead)
+            .sum();
+        assert_eq!(f64::from(spread.runs), yes.round());
+        shown_times.insert(format!("{} {} {}", spread.low, spread.median, spread.high));
+        // Nothing is sent, so no time is shown.
+        assert!(time(1).is_none_or(|q| q.spread.is_none() && !q.stated));
+    }
+    assert_eq!(shown_times.len(), 1, "{shown_times:?}");
+}
+
 /// Sentence 2: a fitted reply keeps the share of runs as its figure.
 #[test]
 fn a_fitted_reply_still_shows_its_share_of_runs() {
@@ -1223,17 +1270,39 @@ fn a_worked_out_figure_is_what_the_runs_come_to() {
                 .stated(i, ranked)
                 .unwrap_or_else(|| panic!("{} on {ranked} is worked out", choice.template));
             let observer = question.predicate_observer().unwrap();
+            let timed = plan.questions[i]
+                .iter()
+                .find(|q| matches!(q.answer, kernel::questions::AnswerShape::Number { .. }));
+            let mut times = Vec::new();
             let hits = (0..RUNS)
                 .filter(|run| {
                     let r =
                         engine::simulate_run(&played, &forms, &history, &plan.frame, choice, *run)
                             .unwrap();
+                    let log = r.log(&history, &plan.frame);
+                    let time = timed.map(|q| q.predicate_observer().unwrap().read(&log));
+                    if let Some(Reading::Value { value, .. }) = time {
+                        times.push(value.as_number().unwrap());
+                    }
                     matches!(
-                        observer.read(&r.log(&history, &plan.frame)),
+                        observer.read(&log),
                         Reading::Value { value: Value::Text(t), .. } if t == stated.hit
                     )
                 })
                 .count();
+            // How long it takes, for the choices that send something to a person.
+            let worked = timed.and_then(|q| plan.stated_time(i, &q.template));
+            assert_eq!(worked.is_some(), !times.is_empty(), "{}", choice.template);
+            if let Some(t) = worked {
+                for (share, time) in [(0.1, t.low), (0.5, t.median), (0.9, t.high)] {
+                    let below = times.iter().filter(|x| **x <= time).count() as f64;
+                    let drawn = below / times.len() as f64;
+                    assert!(
+                        (drawn - share).abs() < 0.04,
+                        "{share} within {time}: {drawn}"
+                    );
+                }
+            }
             let worked = stated.share(&stated.hit);
             let share = hits as f64 / RUNS as f64;
             let error = (worked * (1.0 - worked) / RUNS as f64).sqrt();
@@ -1251,4 +1320,117 @@ fn a_worked_out_figure_is_what_the_runs_come_to() {
         3,
         "{checked:?}"
     );
+}
+
+/// Eight messages to Maya on eight days, `answered` of them within three minutes, and her
+/// source read up to `read_to`.
+fn wrote_to_maya(db: &Db, name: &str, from: &str, answered: usize, read_to: Time) {
+    let maya = vec![EntityId::new("maya")];
+    let maya_at = |more: &str| format!(r#"{{"to":["maya@example.invalid"{more}],"cc":[]}}"#);
+    let alone = maya_at("");
+    // The message as its source gave it, and what the app read in it, which names only the
+    // message.
+    let read = |kind: &str, n: usize, at: Time, to: &str| {
+        let event = |kind: &str, entities, fields: &[(&str, &str)]| {
+            let fields = fields.iter();
+            let fields = fields.map(|(k, v)| ((*k).to_owned(), Value::Text((*v).into())));
+            let mut e = Event::draft(kind, at, entities, fields.collect());
+            e.id = EventId::new(format!("{name}-{kind}-{n}"));
+            e.recorded_at = now();
+            e
+        };
+        let via = r#"[{"source":"mail","native_id":"x"}]"#;
+        let mut mail = event("message", vec![], &[("seen_via", via), ("recipients", to)]);
+        mail.id = EventId::new(format!("{name}-{kind}-{n}-mail"));
+        let of = [("source", APP_READING), ("record", mail.id.as_str())];
+        let reading = event(kind, maya.clone(), &of);
+        [Row::Event(mail), Row::Event(reading)]
+    };
+    let sent = |n: usize| t(from).plus(Span(n as i64 * 86_400));
+    let rows: Vec<Row> = (0..8)
+        .map(|n| read("people/message", n, sent(n), &alone))
+        .chain((0..answered).map(|n| read("people/replied", n, sent(n).plus(Span(180)), &alone)))
+        // What went to her and a list asks nothing of her, and silence on it says nothing.
+        .chain((8..11).map(|n| {
+            let list = maya_at(r#","crew@example.invalid""#);
+            read(
+                "people/message",
+                n,
+                sent(0).plus(Span(3_600 * n as i64)),
+                &list,
+            )
+        }))
+        .flatten()
+        .collect();
+    let cursor = Cursor {
+        source: SourceId::new("mail"),
+        position: name.into(),
+        watermark: read_to,
+    };
+    db.append(LogId::Observed, now(), &rows, Some(&cursor))
+        .unwrap();
+}
+
+/// The pack states even odds within an hour until your own record says something. Maya has
+/// answered nine of ten in minutes: that is what the comparison plays, shows and saves.
+#[test]
+fn someone_who_answers_you_is_compared_on_their_own_record() {
+    let (world, _) = people();
+    let db = folder("own-answers");
+    // Two more are in the pack's fortnight, both answered.
+    wrote_to_maya(&db, "feb", "2026-02-16T09:00:00Z", 7, as_of());
+    let runner = Runner::new(&db, &world).unwrap();
+    let mut a = ask(&["person_send_now", "person_do_nothing"]);
+    a.runs = runs(40, 40);
+    let plan = runner.create("before", &a, now()).unwrap();
+    let theirs = plan.answers.as_ref().expect("her record is in the plan");
+    assert_eq!((theirs.asks, theirs.replies), (10, 9));
+
+    let shown = finish(&runner, "before");
+    let send = &shown.choices[0];
+    let expected = (9.0 + 3.0 * 0.5) / 13.0;
+    assert!((send.lead.raw - expected).abs() < 0.005, "{:?}", send.lead);
+    let from = send.lead.stated.as_ref().and_then(|s| s.counted);
+    let nine_of_ten = Counted {
+        asks: 10,
+        replies: 9,
+        timed: true,
+    };
+    assert_eq!(from, Some(nine_of_ten));
+    let line = &shown.words;
+    let line = line
+        .iter()
+        .find(|w| w.starts_with("people/person_send_now:"));
+    let line = line.unwrap();
+    assert!(
+        line.contains("the 10 messages you sent only to them"),
+        "{line}"
+    );
+    assert!(!line.contains("estimate"), "{line}");
+    // The runs themselves play it too: at even odds, 40 of them would come to about 20.
+    let groups = &send.paths.groups;
+    let yes: f64 = groups.iter().map(|g| f64::from(g.runs) * g.lead).sum();
+    assert!(yes >= 27.0, "{yes} of 40 runs");
+    let after = QuestionTemplateId::new("people/reply_after-v1");
+    let time = send.questions.iter().find(|q| q.template == after).unwrap();
+    let median = time.spread.as_ref().unwrap().median;
+    assert!(
+        median < 0.2,
+        "minutes, not the hour the pack states: {median}"
+    );
+    // Sending nothing still gets no reply.
+    assert_eq!(shown.choices[1].lead.raw, 0.0);
+
+    // Eight she never answered are read later. A saved comparison stays as it was. A new
+    // one counts them.
+    wrote_to_maya(&db, "jan", "2026-01-12T09:00:00Z", 0, as_of());
+    let again = Runner::new(&db, &world).unwrap();
+    assert_eq!(again.shown("before", now()).unwrap(), shown);
+    let plan = again.create("after", &a, now()).unwrap();
+    let theirs = plan.answers.unwrap();
+    assert_eq!((theirs.asks, theirs.replies), (18, 9));
+
+    // Asked about someone you hardly wrote to, the pack's figures stand, and say so.
+    a.subject = EntityId::new("tomas");
+    assert_eq!(again.create("tomas", &a, now()).unwrap().answers, None);
 }

@@ -300,6 +300,32 @@ test("the ledger exports its rows as CSV, and its settings link to the server's 
   const settings = await page.request.get("/settings.toml");
   expect(settings.ok()).toBe(true);
   expect(await settings.text()).toContain("[working_hours]");
+
+  // One is changed here, and the page then shows the file's new line.
+  await page.getByText("Settings for Ledger").click();
+  const change = page.locator("[data-settings] form");
+  await change.getByLabel("Change").selectOption("working_hours.start");
+  await change.getByLabel("to", { exact: true }).fill("25:00");
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(change.getByRole("status")).toContainText("nothing was changed");
+  await change.getByLabel("to", { exact: true }).fill("08:15");
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(change.getByRole("status")).toHaveText("Saved.");
+  await expect(links.filter({ hasText: "working_hours.start" })).toContainText('"08:15"');
+  // The longest name of a setting fits a phone.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(change).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  expect(await (await page.request.get("/settings.toml")).text()).toContain('start = "08:15"');
+
+  // What decides whether an agent may read your records says so, and is changed here too.
+  await page.goto("/sources");
+  await page.getByText("Settings for Sources").click();
+  await expect(page.locator("[data-settings] p")).toContainText("local keeps your records on this machine");
+  await change.getByLabel("to", { exact: true }).fill("hosted");
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(change.getByRole("status")).toHaveText("Saved.");
+  await expect(links.filter({ hasText: "endpoints.default" })).toContainText('"hosted"');
 });
 
 test("served live, no screen shows the example data the screens were built with", async ({ page, live }) => {
@@ -660,7 +686,8 @@ production("World keeps a draft apart until confirmed and the card closes edited
   await expect(beliefs).toContainText("asks for a call");
   await page.getByText("Manage card", { exact: true }).click();
   await page.getByRole("button", {name:"Rebuild card"}).click();
-  await expect(page.getByRole("status")).toContainText(/compared/i);
+  // Said beside the button. The edit above still has its own message at the top.
+  await expect(page.locator("details").filter({ hasText: "Manage card" }).getByRole("status")).toContainText(/compared/i);
   await beliefs.getByRole("button", {name:"Delete"}).click();
   await expect(beliefs).toContainText("No beliefs");
   await page.reload();

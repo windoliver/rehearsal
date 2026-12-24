@@ -203,6 +203,8 @@ fn recommend_shows_the_situation_and_take_and_dismiss_answer_it() {
         "worked out, not counted: {out}"
     );
     assert!(!out.contains("of runs (80%:"), "{out}");
+    let (nothing, _) = choice_lines(&out, "people/person_do_nothing");
+    assert!(nothing.contains("0%, as nothing is sent ("), "{nothing}");
     assert!(out.contains("What would flip the lead:"), "{out}");
     assert!(out.contains("untested"), "{out}");
 

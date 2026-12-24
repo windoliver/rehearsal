@@ -182,6 +182,26 @@ pub struct Door {
 /// client's response to it. The person answers in the client's own prompt, so the answer
 /// never passes through the agent's tool arguments.
 pub type Ask<'a> = dyn FnMut(&Value) -> Result<Value, String> + 'a;
+/// The tools of an import. A cursor or a watermark goes back to the app as it came.
+const IMPORTS: [&str; 4] = ["get_scope", "ingest_records", "ingest_file", "sync"];
+
+/// Every time in an answer, by this machine's clock. An agent gives the day it reads, and in
+/// UTC the evening here can be the next one.
+fn by_local_clock(v: &mut Value, zone: &jiff::tz::TimeZone) {
+    match v {
+        Value::String(s) if s.ends_with('Z') => {
+            if let Ok(t) = s.parse::<jiff::Timestamp>() {
+                *s = t
+                    .to_zoned(zone.clone())
+                    .strftime("%Y-%m-%dT%H:%M:%S%:z")
+                    .to_string();
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|v| by_local_clock(v, zone)),
+        Value::Object(all) => all.values_mut().for_each(|v| by_local_clock(v, zone)),
+        _ => {}
+    }
+}
 fn error(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
@@ -248,7 +268,10 @@ impl Door {
                     Ok(value) if name == "approve" && self.approvals => {
                         json!({"content":[{"type":"text","text":value.to_string()}],"isError":false})
                     }
-                    Ok(value) => {
+                    Ok(mut value) => {
+                        if !IMPORTS.contains(&name) {
+                            by_local_clock(&mut value, &jiff::tz::TimeZone::system());
+                        }
                         // Only one projection. The local-only case must not
                         // include even a mode, draft, sample count or reason.
                         let (text, data) = if value["local_only"] == true
@@ -361,5 +384,22 @@ impl Door {
         let answer = ask(&question)?;
         let result = &answer["result"];
         Ok(result["action"] == "accept" && result["content"]["yes"] == true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claude read "2026-12-05T03:10:00Z" and said that it was due on the 5th.
+    #[test]
+    fn an_answer_gives_each_time_by_the_local_clock() {
+        let zone = jiff::tz::TimeZone::get("America/Los_Angeles").unwrap();
+        let mut told = json!({"due":"2026-12-05T03:10:00Z","day":"2026-12-08",
+            "all":[{"at":"2026-07-01T12:00:00Z"}],"text":"Due 2026-12-05T03:10:00Z","name":"Z"});
+        by_local_clock(&mut told, &zone);
+        let expected = json!({"due":"2026-12-04T19:10:00-08:00","day":"2026-12-08",
+            "all":[{"at":"2026-07-01T05:00:00-07:00"}],"text":"Due 2026-12-05T03:10:00Z","name":"Z"});
+        assert_eq!(told, expected);
     }
 }

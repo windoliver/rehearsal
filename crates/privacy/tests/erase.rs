@@ -433,6 +433,127 @@ fn after_forget_a_search_of_the_folder_finds_nothing_of_theirs() {
     assert_eq!(versions, 2, "a new version of his card");
 }
 
+/// What the app reads off a record names it by its id. The record's marker keeps that id, so
+/// the read-back must not take it for her words.
+#[test]
+fn an_id_a_marker_keeps_is_not_reported_as_left() {
+    let db = keyed("forget-markers");
+    let id = "5d0440053e221863b8446405d106ff178b87a67bc490cc2272c32de980b69bba";
+    let at = t("2026-11-02T09:00:00Z");
+    append(&db, note(id, at, &[ODALYS], "The lantern audit moves"));
+    let mut read = note("e-read", at, &[ODALYS], "");
+    read.fields.insert("record".into(), text(id));
+    append(&db, read);
+    let who = Subject::Person(vec![EntityId::new(ODALYS)]);
+    let done = erase::erase(&db, &who, now()).unwrap();
+    assert_eq!(done.store.records, 2);
+    assert!(done.left.is_empty(), "{:?}", done.left);
+}
+
+/// What was read out of her message goes with it. What anyone else sent, or may have sent,
+/// stays: a reply named under her message, a document that also came as a file of its own,
+/// and one attached to either of two mails that share a place in two files.
+#[test]
+fn only_what_was_read_out_of_her_messages_goes_with_them() {
+    let db = keyed("forget-inside");
+    let at = t("2026-11-02T09:00:00Z");
+    db.write_sql(|tx| {
+        tx.execute_batch(
+            "CREATE TABLE ingest_lines (record TEXT, source TEXT, account TEXT, native TEXT);",
+        )
+    })
+    .unwrap();
+    let place = "message 3 (line 40)";
+    for (id, kind, about, lines) in [
+        ("hers", "message", ODALYS, &["page 1"][..]),
+        ("attached", "document", "", &["page 1#tally.csv#a"]),
+        ("reply", "message", TEODOR, &["page 1#reply 1"]),
+        ("both", "document", "", &["page 1#plan.csv#b", "plan.csv"]),
+        ("placed", "message", ODALYS, &[place]),
+        ("beside", "message", TEODOR, &[place]),
+        (
+            "either",
+            "document",
+            "",
+            &["message 3 (line 40)#rota.csv#c"],
+        ),
+    ] {
+        let about: Vec<&str> = Some(about).filter(|a| !a.is_empty()).into_iter().collect();
+        append(&db, event(id, kind, at, &about, &[]));
+        for line in lines {
+            db.write_sql(|tx| {
+                tx.execute(
+                    "INSERT INTO ingest_lines VALUES (?1, 'mail', 'me', ?2)",
+                    [id, line],
+                )
+            })
+            .unwrap();
+        }
+    }
+    let who = Subject::Person(vec![EntityId::new(ODALYS)]);
+    erase::erase(&db, &who, now()).unwrap();
+    let kept: String = db
+        .read_sql(|c| {
+            c.query_row(
+                "SELECT group_concat(id, ' ' ORDER BY seq) FROM observed WHERE erased = 0",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(kept, "reply both beside either");
+}
+
+/// The review queue names someone by the address they were found at, and someone you typed
+/// in by name alone. A namesake at another address keeps their place in it.
+#[test]
+fn a_namesake_keeps_their_place_in_the_review_queue() {
+    let db = keyed("forget-namesake");
+    let at = t("2026-11-01T08:00:00Z");
+    db.put_kind(&person_kind(), at).unwrap();
+    db.put_entity(&person(ODALYS, "odalys.fenwick@example.org"), at)
+        .unwrap();
+    db.write_sql(|tx| {
+        tx.execute_batch("CREATE TABLE intake_versions (object TEXT, file TEXT, body TEXT);")?;
+        tx.execute(
+            "INSERT INTO intake_versions
+             VALUES ('entity:' || ?1, 'odalys.yaml', '{\"name\":\"Odalys Fenwick\"}')",
+            [ODALYS],
+        )
+    })
+    .unwrap();
+    for (id, from) in [
+        ("found", "odalys.fenwick@example.org"),
+        ("typed", ""),
+        ("namesake", "odalys@example.com"),
+    ] {
+        let input = serde_json::json!({"name": "Odalys Fenwick", "from": from, "to": ""});
+        let entry = serde_json::json!({"id": id, "draft": {"input": input}});
+        let entry = [("entry", text(&entry.to_string()))];
+        append_event(
+            &db,
+            LogId::Proposed,
+            &event(id, "intake/draft", at, &[], &entry),
+        );
+    }
+    let who = Subject::Person(vec![EntityId::new(ODALYS)]);
+    erase::erase(&db, &who, now()).unwrap();
+    let kept: String = db
+        .read_sql(|c| {
+            c.query_row(
+                "SELECT json_group_array(json_extract(fields, '$.entry')) FROM proposed
+                 WHERE erased = 0",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert!(
+        kept.contains("odalys@example.com") && !kept.contains("found") && !kept.contains("typed"),
+        "only the namesake's row stays: {kept}"
+    );
+}
+
 /// Erase while another thread asks for a snapshot, as the daily job or `rehearsal
 /// snapshot` may. What the erasure says is left is what a search finds: nothing.
 fn erased_beside_a_snapshot(db: &Arc<Db>, subject: &Subject) {

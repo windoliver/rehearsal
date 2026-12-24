@@ -373,6 +373,7 @@ impl Session {
                         automated: None,
                         channel_id: None,
                         sender_id: from.into(),
+                        sender_name: None,
                         recipients: Recipients {
                             to: vec![to.into()],
                             cc: Vec::new(),

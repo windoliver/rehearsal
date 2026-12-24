@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { searchFor } from "./walk";
+import { searchFor, unfold } from "./walk";
 
 const root = join(import.meta.dirname, "../..");
 const bin = process.env.REHEARSAL_BIN || join(root, "target/debug/rehearsal");
@@ -109,7 +109,7 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await expect(methods.locator(".method-source")).toContainText("Ask for a signal check");
     await methods.getByText("Edit mapping").click();
     await methods.getByLabel("Pack template").selectOption("fieldsite/check_signal");
-    await expect(methods.locator("select[name=target] option:checked")).toHaveText("Check signal · Fieldsite");
+    await expect(methods.getByLabel("Pack template").locator("option:checked")).toHaveText("Check signal · Fieldsite");
     await show(methods, "method");
     await methods.getByRole("button", { name: "Accept", exact: true }).click();
     await expect(move).toContainText("Choice · Check signal · Fieldsite");
@@ -120,6 +120,7 @@ test("field demo connects a relay to a station and applies a reviewed method onl
     await expect(page.locator('[data-panel="compare.outcomes"]')).not.toContainText("Waiting for simulation results.");
     await pauseForVideo();
     await expect(page.getByRole("radio")).toHaveCount(4);
+    await unfold(page, "compare.split");
     const matrix = page.locator('[data-panel="compare.split"] .run-matrix');
     await expect(matrix).toHaveCount(4);
     for (const row of await matrix.all()) {
@@ -130,9 +131,10 @@ test("field demo connects a relay to a station and applies a reviewed method onl
       await expect(row).toHaveAccessibleName(new RegExp(hits + " of " + count + " completed runs"));
     }
     await page.getByRole("radio", { name: /Start the survey upload now/ }).check();
-    await expect(page.getByText("Guidance used")).toHaveCount(0);
+    const suggests = page.getByRole("region", { name: "What your guides suggest here" });
+    await expect(suggests).toHaveCount(0);
     await page.getByRole("radio", { name: /Ask for a signal check/ }).check();
-    await page.getByText("Guidance used").click();
+    await expect(suggests).toBeVisible();
     const choice = page.getByRole("checkbox", { name: /Ask for a signal check/i });
     await expect.soft(choice).not.toHaveAccessibleName(/fieldsite\//, {timeout:1200});
     await expect(choice).toBeVisible();

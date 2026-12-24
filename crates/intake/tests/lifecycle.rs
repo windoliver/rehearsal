@@ -1,5 +1,5 @@
 //! #23, builds 1 and 3–7. Real logs and a real engine, no model endpoint.
-use intake::{Intake, Interview};
+use intake::{Intake, Interview, Profile};
 use kernel::api::{Cut, LogId, Row, Store};
 use kernel::engine::{Forms, Frame, simulate_run};
 use kernel::ledger::SetupKey;
@@ -180,6 +180,50 @@ fn both_sides_of_a_direct_exchange_count_but_not_the_owner_or_a_group_copy() {
     assert_eq!(items[0].input.from, "rae@example.org");
     assert_eq!(items[0].count, 2);
     assert_eq!(items[0].sources, ["mail"]);
+    assert_eq!(items[0].input.sentence, "2 messages");
+
+    // What a calendar sent for Rae is a record, and no message of theirs.
+    for (id, subject) in [
+        ("yes", "Accepted: Harbour walk"),
+        ("off", "Canceled: Harbour walk"),
+    ] {
+        let from = ("sender_id", "rae@example.org");
+        record(&db, id, &[from, ("subject", subject), ("source", "mail")]);
+    }
+    let items = open(&db).discover().unwrap().drafts;
+    assert_eq!(items[0].count, 4);
+    assert_eq!(items[0].input.sentence, "2 messages");
+}
+
+#[test]
+fn a_person_is_described_by_what_you_said_and_not_by_an_old_count() {
+    let about = |description: &str| {
+        let profile = serde_json::from_value::<Profile>(json!({
+            "name": "Rae", "description": description,
+            "entity": {"id": "rae", "kind": "people/person", "keys": {}}
+        }));
+        profile.unwrap().about().to_owned()
+    };
+    for count in [
+        "1 message",
+        "52 messages",
+        "Recurring person in 6 records",
+        "12 turns · speaker in this transcript only",
+        "Only receives your messages. A list or a group?",
+    ] {
+        assert_eq!(about(count), "", "{count}");
+    }
+    assert_eq!(
+        about("Harbour team · rae@example.org · 52 messages"),
+        "Harbour team · rae@example.org"
+    );
+    for yours in [
+        "Rae books the harbour.",
+        "Answers messages",
+        "Sends 12 messages a day · on call",
+    ] {
+        assert_eq!(about(yours), yours);
+    }
 }
 
 #[test]

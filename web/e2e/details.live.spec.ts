@@ -74,8 +74,8 @@ test("an entity's details say if it is active, what is attached and where to rea
     await expect(detail.getByRole("heading", { name: "Maya", exact: true })).toBeVisible();
     await expect(detail).toContainText("Active");
     await expect(detail).toContainText("Last record " + day(1));
-    await expect(detail).toContainText(/23 records · \d+ statements · 1 link · 1 open question · 1 open request or promise/);
-    await expect(detail).toContainText(/Ranks 1 of \d+\. 1 open decision about it\. 1 open request or promise with it\. .*\d+ records in 30 days\./);
+    await expect(detail).toContainText("23 records · 1 statement · 1 link · 1 open decision · 1 open request or promise");
+    await expect(detail).toContainText(/Ranks 1 of \d+\. 1 open decision\. 1 open request or promise\. .*\d+ records in 30 days\./);
     const key = detail.locator(".km-claim").first();
     await expect(key).toContainText("When the draft was ready → Replied that afternoon");
     await expect(key).toContainText(/assumed Your statement · .* · /);
@@ -113,8 +113,8 @@ test("an entity's details say if it is active, what is attached and where to rea
     await expect(detail).toContainText("Records · 23");
     await expect(detail).toContainText("→ Cedar · Reviews · up medium");
     await expect(detail).toContainText("Confirmed by you · since " + day(0));
-    await expect(detail).toContainText("Received · demo-mail · " + day(1));
-    await expect(detail).not.toContainText("Received · demo-mail · " + day(25));
+    await expect(detail).toContainText("Maya · demo-mail · " + day(1));
+    await expect(detail).not.toContainText("Maya · demo-mail · " + day(25));
     // What her kind declares: what a record shows, and what none shows yet.
     await expect(detail.getByRole("listitem").filter({ hasText: /^Asked you · 1/ }).first()).toContainText("last " + day(1));
     await expect(detail).toContainText("Load · not known yet");
@@ -122,8 +122,8 @@ test("an entity's details say if it is active, what is attached and where to rea
     await shoot("all-details");
     await detail.getByRole("button", { name: "Next records" }).click();
     await expect(detail).toContainText("2 / 2");
-    await expect(detail).toContainText("Received · demo-mail · " + day(25));
-    await expect(detail).not.toContainText("Received · demo-mail · " + day(1));
+    await expect(detail).toContainText("Maya · demo-mail · " + day(25));
+    await expect(detail).not.toContainText("Maya · demo-mail · " + day(1));
     expect(await pins()).toEqual(place);
 
     // Cedar is on Maya's map. Its details open beside it and the map stays on Maya.
@@ -131,7 +131,7 @@ test("an entity's details say if it is active, what is attached and where to rea
     const cedar = detail.getByRole("region", { name: "About Cedar" });
     await expect(cedar.locator(".km-state")).toContainText("Active");
     await expect(cedar).toContainText("No record yet");
-    await expect(cedar).toContainText(/0 records · \d+ statements? · 1 link · /);
+    await expect(cedar).toContainText("1 statement · 1 link");
     await expect(cedar).toContainText("No record names a thread, file or link.");
     await expect(detail.getByRole("link", { name: "Open Cedar’s card ↗" })).toHaveAttribute("href", "/world/project/cedar");
     // Choosing it also expands it in place (#165). Folded again, the map is as it was.
@@ -178,16 +178,27 @@ test("an entity's details say if it is active, what is attached and where to rea
     // Five key statements at most, and every one of them under All details.
     for (const then of ["asks for the date in writing", "replies within one day", "sends notes in the margin", "asks for one section at a time", "sends a short list"])
       await page.evaluate(async (then) => {
-        const body = JSON.stringify({ action: "observe", entity: "maya", when: "a draft is long", then });
+        const body = JSON.stringify({ action: "observe", entity: "maya", when: "a draft is long", then, both: true });
         const reply = await fetch("/intake", { method: "POST", headers: { "content-type": "application/json" }, body });
         if (!reply.ok) throw new Error(await reply.text());
       }, then);
     await page.goto(new URL("/world?focus=maya", page.url()).href);
-    await expect(detail).toContainText("5 of 7, most confident first");
+    await expect(detail).toContainText("5 of 6, most confident first");
     await expect(detail.locator(".km-claim")).toHaveCount(5);
     await detail.getByText("All details", { exact: true }).click();
-    await expect(detail).toContainText("Statements · 7");
-    await expect(detail.locator(".km-claim")).toHaveCount(5 + 7);
+    await expect(detail).toContainText("Statements · 6");
+    await expect(detail.locator(".km-claim")).toHaveCount(5 + 6);
+
+    // A link you confirmed can be taken back on her card, and it leaves the map with it.
+    await page.goto(new URL("/world/person/maya", page.url()).href);
+    const card = page.getByRole("region", { name: "Relationship overview" });
+    await card.getByText("Review connections").click();
+    await card.getByRole("button", { name: "Remove Reviews → Cedar" }).click();
+    await expect(page.locator("main")).toContainText("Connection removed. Earlier runs keep their original assumptions.");
+    await expect(card.getByText("Review connections")).toHaveCount(0);
+    await page.goto(new URL("/world?focus=maya", page.url()).href);
+    await expect(detail).toContainText("6 statements");
+    await expect(map).not.toContainText("Reviews");
   } finally {
     cli(["down"]);
     removeFolder(data);

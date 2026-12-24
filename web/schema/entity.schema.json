@@ -28,6 +28,10 @@
     "summary": {
       "$ref": "#/definitions/Text"
     },
+    "about": {
+      "$ref": "#/definitions/Text",
+      "description": "The line that says what this is, as you gave it."
+    },
     "modelled": {
       "type": "array",
       "items": {
@@ -71,6 +75,41 @@
                   "number",
                   "null"
                 ]
+              },
+              "counted": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "asks": {
+                        "type": "number"
+                      },
+                      "replies": {
+                        "type": "number"
+                      },
+                      "days": {
+                        "type": "number"
+                      },
+                      "median": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "asks",
+                      "replies",
+                      "days",
+                      "median"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Their own answers to you, once there are enough of them: the chance and the range come from these. `days` is how long an ask had; `median` is in `unit`."
               },
               "unit": {
                 "type": [
@@ -248,6 +287,18 @@
               "direction": {
                 "type": "string"
               },
+              "by": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/Text"
+                },
+                "description": "Who wrote it, in a list that says so. A row for several has each of them once."
+              },
+              "records": {
+                "type": "number",
+                "minimum": 0,
+                "description": "How many records a row stands for, when that is more than one."
+              },
               "source": {
                 "type": "string"
               },
@@ -256,6 +307,10 @@
               },
               "body": {
                 "type": "string"
+              },
+              "crowd": {
+                "type": "boolean",
+                "description": "It went to more than `caps.crowd` people, so its words are not said to you."
               }
             },
             "required": [
@@ -267,6 +322,51 @@
             ],
             "additionalProperties": false
           }
+        },
+        "last_message": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "$ref": "#/definitions/At"
+            },
+            "direction": {
+              "type": "string"
+            },
+            "by": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Text"
+              },
+              "description": "Who wrote it, in a list that says so. A row for several has each of them once."
+            },
+            "records": {
+              "type": "number",
+              "minimum": 0,
+              "description": "How many records a row stands for, when that is more than one."
+            },
+            "source": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "crowd": {
+              "type": "boolean",
+              "description": "It went to more than `caps.crowd` people, so its words are not said to you."
+            }
+          },
+          "required": [
+            "at",
+            "direction",
+            "source",
+            "title",
+            "body"
+          ],
+          "additionalProperties": false,
+          "description": "The newest message between you, which can be older than all of those."
         },
         "topics": {
           "type": "array",
@@ -543,6 +643,26 @@
         },
         "guidance": {
           "description": "The guidance you accepted that applies to this person, and what disagrees (issue 337)."
+        },
+        "away": {
+          "description": "The days this person writes that they are away, now or soon."
+        },
+        "meets": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "at"
+          ],
+          "additionalProperties": false,
+          "description": "The next meeting with this person, as far ahead as your calendar was read."
         }
       },
       "required": [
@@ -615,6 +735,10 @@
         "last": {
           "type": "string",
           "description": "When its last record is dated (`At`), as of the app's clock. Empty if it has none yet."
+        },
+        "exchanged": {
+          "type": "string",
+          "description": "When you last exchanged something with it (`At`). Left out if you have not."
         },
         "since": {
           "type": "string",
@@ -754,6 +878,10 @@
                   "stated",
                   "unknown"
                 ]
+              },
+              "read": {
+                "type": "boolean",
+                "description": "It is counted from events that are `read`."
               }
             },
             "required": [
@@ -787,6 +915,9 @@
               },
               "last": {
                 "type": "string"
+              },
+              "read": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -798,7 +929,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "Most often first, then those no record shows yet."
+          "description": "Most often first, then those no record shows yet. `read`: the app read each of these off a record, so `totals` has told of that record."
         }
       },
       "required": [
@@ -852,6 +983,25 @@
           "type": "number",
           "description": "Records that name both ends."
         },
+        "topics": {
+          "type": "number",
+          "description": "What those are about: each subject or chat once."
+        },
+        "together": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same in words: \"3 shared topics\"."
+        },
+        "crowd": {
+          "type": "boolean",
+          "description": "They all went to more people than `caps.crowd`, which says little about these two."
+        },
         "common": {
           "anyOf": [
             {
@@ -862,6 +1012,17 @@
             }
           ],
           "description": "With no record that names both, this is what links them."
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What says most of the two, by name: of what both are on, the subject or chat with the fewest others or, with none, what the two have in common."
         },
         "drawn": {
           "type": "boolean",
@@ -888,6 +1049,7 @@
       "required": [
         "about",
         "common",
+        "crowd",
         "direction",
         "drawn",
         "id",
@@ -896,10 +1058,13 @@
         "known",
         "label",
         "name",
+        "on",
         "records",
         "relation",
         "since",
-        "strength"
+        "strength",
+        "together",
+        "topics"
       ],
       "additionalProperties": false,
       "description": "A link of one entity, from its side."
@@ -1172,6 +1337,18 @@
                   "direction": {
                     "type": "string"
                   },
+                  "by": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/definitions/Text"
+                    },
+                    "description": "Who wrote it, in a list that says so. A row for several has each of them once."
+                  },
+                  "records": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "How many records a row stands for, when that is more than one."
+                  },
                   "source": {
                     "type": "string"
                   },
@@ -1180,6 +1357,10 @@
                   },
                   "body": {
                     "type": "string"
+                  },
+                  "crowd": {
+                    "type": "boolean",
+                    "description": "It went to more than `caps.crowd` people, so its words are not said to you."
                   }
                 },
                 "required": [
@@ -1779,6 +1960,10 @@
         },
         "lastSeen": {
           "$ref": "#/definitions/At"
+        },
+        "old": {
+          "type": "boolean",
+          "description": "You stated it long ago, and nobody has said since that it still holds."
         },
         "grounding": {
           "$ref": "#/definitions/Grounding",

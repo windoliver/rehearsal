@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeFolder } from "./folder";
+import { moreViews } from "./walk";
 import { film } from "./film";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -159,7 +160,7 @@ test("walkthrough: the whole map opens on its groups and narrows to one entity",
       await first.click();
       await expect(crumbs).toHaveText("Map › project › " + called);
       await expect(map.getByRole("group", { name: "Attached to " + called })).toBeVisible({ timeout: 30_000 });
-      await expect(detail.getByRole("heading", { name: called })).toBeVisible();
+      await expect(detail.getByRole("heading", { name: called, exact: true })).toBeVisible();
       await expect(detail).toContainText(/Ranks \d+ of \d+\./);
     }, { seconds: 4 });
 
@@ -256,8 +257,8 @@ test("walkthrough: Maya's details say what is active and attached, and expanding
       await expect(detail).toContainText("Last record " + day(1));
     }, { seconds: 3, focus: detail });
 
-    await f.step("What is open", "23 records, 1 open question and 1 open request. She ranks first.", async () => {
-      await expect(detail).toContainText(/23 records · \d+ statements · 1 link · 1 open question · 1 open request or promise/);
+    await f.step("What is open", "23 records, 1 open decision and 1 open request. She ranks first.", async () => {
+      await expect(detail).toContainText("23 records · 1 statement · 1 link · 1 open decision · 1 open request or promise");
       await expect(detail).toContainText(/Ranks 1 of \d+\./);
     }, { seconds: 4, focus: detail });
 
@@ -383,7 +384,7 @@ test("walkthrough: leads say who should talk and which link is missing, and add 
       await map.getByRole("button", { name: /Same link in 3 records/ }).click();
       const claim = map.locator(".km-claim").filter({ hasText: "Ann ↔ Cal" });
       await expect(claim).toContainText("Seen in records, not confirmed as a relation");
-      await expect(claim).toContainText("Nothing more is claimed.");
+      await expect(claim).toContainText("No influence is implied");
     }, { seconds: 4 });
 
     await page.goto(new URL("/world?focus=maya", page.url()).href);
@@ -391,7 +392,7 @@ test("walkthrough: leads say who should talk and which link is missing, and add 
     await expect(pair).toBeVisible({ timeout: 60_000 });
     await f.step("Missing link", "Dan and Maya are on 5 records together, with no link between them.", async () => {
       await pair.scrollIntoViewIfNeeded();
-      await expect(pair).toContainText("On 5 records together, with no link.");
+      await expect(pair).toContainText("5 shared topics, with no link you confirmed.");
       await pair.getByRole("button", { name: "Look" }).click();
       await expect(pair.getByRole("region", { name: "Behind Dan and Maya" })).toContainText("Records · 5");
     }, { seconds: 4, focus: pair });
@@ -713,7 +714,7 @@ test("walkthrough: a guide is drafted by chapter, a point used in a decision is 
     await expect(methods.getByRole("button", { name: "Add a method" })).toBeVisible({ timeout: 60_000 });
     const list = methods.getByRole("group", { name: "Ideas by source" });
     const guide = list.getByRole("region", { name: "Shift handbook" });
-    const counts = guide.locator("header").first();
+    const counts = guide.locator("summary").first();
     const point = (words: RegExp) => list.getByRole("button", { name: words });
     const review = methods.locator(".method");
     const form = methods.locator("form.interview").filter({ has: page.getByLabel("Method name") });
@@ -728,7 +729,7 @@ test("walkthrough: a guide is drafted by chapter, a point used in a decision is 
 
     await f.step("By chapter", "Its points are drafted by chapter and section, without the markup.", async () => {
       await form.getByRole("button", { name: "Draft statements" }).click();
-      await expect(counts).toContainText("4 drafts · 0 accepted · 0 notes · 0 rejected");
+      await expect(counts).toHaveText(/^Shift handbook\s*4 drafts · added \d+ \w+$/);
       await expect(guide.getByRole("heading", { level: 4 })).toHaveText(["Intake", "Closeout"]);
       await expect(guide.getByRole("heading", { level: 5 })).toHaveText(["First hour", "Open asks", "Before you leave"]);
       // No tag, no "Claim:" prefix, and the self-check question is not a measure.
@@ -744,8 +745,8 @@ test("walkthrough: a guide is drafted by chapter, a point used in a decision is 
       await point(/waits two days/).click();
       await review.getByLabel("Applies to").selectOption("trigger:people/unanswered_ask-v1");
       await review.getByRole("button", { name: "Accept" }).click();
-      await expect(counts).toContainText("2 drafts · 2 accepted · 0 notes · 0 rejected");
-      await expect(guide.locator(".method-chapter header small")).toHaveText(["2 accepted", "2 drafts"]);
+      await expect(counts).toHaveText(/^Shift handbook\s*2 drafts · 2 accepted · added \d+ \w+$/);
+      await expect(guide.locator(".method-chapter > details > summary small")).toHaveText(["2 accepted", "2 drafts"]);
     }, { seconds: 4, focus: methods.locator(".point-review") });
 
     const decision = "Should I send Maya the gauge readings?";
@@ -754,7 +755,6 @@ test("walkthrough: a guide is drafted by chapter, a point used in a decision is 
       const situation = world.cli(["recommend", decision, "--about", "maya", "--wait", "60"]).match(/sit-\w+/)![0];
       await page.goto(new URL("/s/" + situation, page.url()).href);
       await take.getByRole("radio", { name: /send them the message now/i }).check();
-      await take.getByText("Guidance used").click();
       await take.getByRole("checkbox", { name: /short ask/ }).check();
       await take.getByRole("checkbox", { name: /short ask/ }).scrollIntoViewIfNeeded();
       await page.waitForTimeout(600);
@@ -795,6 +795,7 @@ test("walkthrough: a guide is drafted by chapter, a point used in a decision is 
     const board = map.getByRole("group", { name: "Guide · Shift handbook" });
     await f.step("On the map", "Turn on Guides. The map joins each accepted point to what it is tied to.", async () => {
       await page.goto(new URL("/world?focus=maya", page.url()).href);
+      await moreViews(page);
       await map.getByRole("switch", { name: "Guides" }).check();
       await expect(board.getByRole("region", { name: "Intake" }).getByRole("button")).toHaveCount(2);
       await expect(board).not.toContainText(/worth waiting|what is left/);

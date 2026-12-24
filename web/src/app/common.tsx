@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Action, SettingLine } from "../view";
-import { settingsHref } from "../data/source";
+import { isLive, settingsHref } from "../data/source";
+import { request } from "../screens/decision/shared";
 import { Link } from "./Link";
 
 /** A button, or a link styled as one when it opens another screen. */
@@ -66,6 +67,52 @@ export function summaryOf(status: "loading" | "failed" | "ready", ready: () => R
   return ready();
 }
 
+/** A value as the form takes it: a list by its commas, and words without quotes. */
+const typed = (value: string) => value.replace(/["[\]]/g, "");
+
+/** Change one of these settings here. The server checks the value, as `rehearsal set` does. */
+function ChangeSetting({ settings }: { settings: SettingLine[] }) {
+  const [key, pick] = useState(settings[0].key);
+  const now = settings.find((s) => s.key === key) ?? settings[0];
+  const [value, write] = useState<string>();
+  const [said, say] = useState("");
+  const [busy, mark] = useState(false);
+  async function save() {
+    mark(true);
+    say("");
+    try {
+      await request("/settings", { method: "POST", body: JSON.stringify({ key: now.key, value }) });
+      write(undefined);
+      say("Saved.");
+    } catch (e) {
+      say(e instanceof Error ? e.message : "This could not be saved.");
+    } finally {
+      mark(false);
+    }
+  }
+  return (
+    <form
+      className="actions"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label>
+        Change{" "}
+        <select value={now.key} onChange={(e) => { pick(e.target.value); write(undefined); say(""); }}>
+          {settings.map((s) => <option key={s.key}>{s.key}</option>)}
+        </select>
+      </label>
+      <label>
+        to <input value={value ?? typed(now.value)} onChange={(e) => { write(e.target.value); say(""); }} />
+      </label>
+      <button className="btn btn-s" disabled={busy || !value?.trim()}>Save</button>
+      <span role="status">{said}</span>
+    </form>
+  );
+}
+
 /** The settings.toml lines that govern this screen. There is no settings screen. */
 export function SettingsLinks({ settings }: { settings: SettingLine[] | undefined }) {
   if (!settings || settings.length === 0) return null;
@@ -80,9 +127,13 @@ export function SettingsLinks({ settings }: { settings: SettingLine[] | undefine
           line {s.line}
         </a>
       ))}
-      <span>
-        Change one with <code>rehearsal set &lt;key&gt; &lt;value&gt;</code>.
-      </span>
+      {settings.some((s) => s.key.startsWith("endpoints.")) && (
+        <p>
+          <code>local</code> keeps your records on this machine: Claude, other agents and the terminal get a count and a link. Any other
+          word, such as <code>hosted</code>, lets them read your records.
+        </p>
+      )}
+      {isLive() && <ChangeSetting settings={settings} />}
     </footer>
   );
 }

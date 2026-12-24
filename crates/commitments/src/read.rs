@@ -1,8 +1,9 @@
 //! Reading later records for open items (Build 9). Whether a promise was kept settles by
 //! rule where a record shows it: a promise only to write back is kept when its owner
-//! writes in the thread, and not by an automatic reply (issue 234). Otherwise the judge of 3.3 reads each later message of the
-//! thread against the rubric this package writes. With no rubric, or one the judge will
-//! not read with, nothing is read: the judge never guesses.
+//! writes in the conversation, and not by an automatic reply (issue 234). A conversation
+//! is a thread with those above it and below it. Otherwise the judge of 3.3 reads each
+//! later message of the conversation against the rubric this package writes. With no
+//! rubric, or one the judge will not read with, nothing is read: the judge never guesses.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +13,7 @@ use serde::Serialize;
 use store::rusqlite::params;
 
 use crate::item::{self, Item, Mark, ShowsAs, State};
-use crate::records::{self, Record, for_item, promise_of, sent_to, wrote};
+use crate::records::{self, Conversations, Record, for_item, promise_of, sent_to, wrote};
 use crate::{Commitments, Result};
 
 /// The judge and the rubric it reads later records against.
@@ -34,12 +35,18 @@ pub struct Read {
 }
 
 /// The later records an item's outcome would show in, up to `until`: the messages of
-/// its thread, or for an item with no thread, those between its owner and the person it
-/// was promised to. For an item you owe that is more than writing back, your decisions in
-/// coding-agent sessions are among them too (issue 135). Records that state it are not.
-pub(crate) fn later(c: &Commitments<'_>, item: &Item, until: Time) -> Result<Vec<Record>> {
+/// its conversation, or for an item with no thread, those between its owner and the
+/// person it was promised to. For an item you owe that is more than writing back, your
+/// decisions in coding-agent sessions are among them too (issue 135). Records that state
+/// it are not.
+pub(crate) fn later(
+    c: &Commitments<'_>,
+    joined: &Conversations,
+    item: &Item,
+    until: Time,
+) -> Result<Vec<Record>> {
     let mut found = match &item.thread {
-        Some(thread) => records::in_thread(c.db, thread, item.found_at, until)?,
+        Some(t) => records::in_conversation(c.db, joined, t, item.found_at, until)?,
         None => records::exchanged(c.db, &item.owner, &item.to, item.found_at, until)?,
     };
     if item.owner.is_you() && item.shows_as != ShowsAs::Reply {
@@ -77,6 +84,10 @@ impl Commitments<'_> {
             .db
             .read_sql(|c| item::query(c, "i.state = 'open'", &[]))?;
         let automated = records::automated(self.db)?;
+        let joined = match open.is_empty() {
+            true => Conversations::default(),
+            false => Conversations::read(self.db)?,
+        };
         for item in open {
             let until = item.end().map_or(now, |end| end.min(now));
             // Each record read for the item, and whether the rule passed over it as an
@@ -90,7 +101,7 @@ impl Commitments<'_> {
                 rows.collect()
             })?;
             let promise = records::one(self.db, &item.record)?;
-            for r in later(self, &item, until)? {
+            for r in later(self, &joined, &item, until)? {
                 let machine = automated.is(&r.event);
                 // You have since said its sender is a person: it is read again.
                 let again = |passed_over: &bool| *passed_over && !machine;
@@ -182,7 +193,7 @@ impl Commitments<'_> {
 
     /// Whether every later record of an item up to `until` has been read for it.
     pub(crate) fn all_read(&self, item: &Item, until: Time) -> Result<bool> {
-        let later = later(self, item, until)?;
+        let later = later(self, &Conversations::read(self.db)?, item, until)?;
         let read: Vec<String> = self.db.read_sql(|c| {
             let mut q = c.prepare("SELECT record FROM commitments_readings WHERE item = ?1")?;
             let rows = q.query_map([&item.id], |r| r.get(0))?;

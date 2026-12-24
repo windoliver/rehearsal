@@ -55,6 +55,9 @@ test("Today's first run tells you how to connect Gmail and says when it is conne
     await expect(steps.nth(3)).toContainText("Come back to this page. It checks by itself.");
     // A work account can have Gmail turned off, which only its owner can change.
     await expect(step).toContainText("If Gmail shows Request or is not listed, an owner of Cedar Ridge has to turn it on first.");
+    // Outlook is connected already, so there is something to begin with before Gmail.
+    const begin = "Claude can already read Outlook. To use it now, open Start with an agent and choose Ask Claude here.";
+    await expect(step.getByRole("status")).toHaveText(begin);
     expect(posts).toEqual(["/agent/sources"]);
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
@@ -70,7 +73,7 @@ test("Today's first run tells you how to connect Gmail and says when it is conne
     };
     await leave();
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(step.getByRole("status")).toHaveText("Checked. Gmail is not on sam@example.com, Cedar Ridge yet.");
+    await expect(step.getByRole("status")).toHaveText("Checked. Gmail is not on sam@example.com, Cedar Ridge yet. " + begin);
 
     // Gmail added there: Check again finds it, and the page says what comes next.
     writeFileSync(sources, JSON.stringify([

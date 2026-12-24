@@ -45,8 +45,8 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
     const world = new URL("/world?focus=harbor-billing-migration", page.url()).href;
     await page.goto(world);
     const detail = page.getByRole("region", { name: "Selected context" });
-    await expect(detail).toContainText("0 records");
     // It has no record yet, and it was added just now (#169).
+    await expect(detail).toContainText("No record yet");
     expect(map("quiet")).toBe(0);
     expect(note()[0]).toMatchObject({ name: "Other", lines: [{ part: "next" }] });
     const found = page.locator('[data-panel="world.found"] .identifier-review');
@@ -55,7 +55,7 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
       await expect(row).toContainText(count + " records");
       await row.getByRole("button", { name: "Look" }).click({ timeout: 15_000 });
       await expect(row.getByRole("heading", { name: /^Records · / })).toHaveText("Records · " + count);
-      await expect(detail).toContainText(count === 5 ? "0 records" : "5 records");
+      await expect(detail).toContainText(count === 5 ? "No record yet" : "5 records");
       await row.getByRole("combobox").selectOption("harbor-billing-migration");
       await row.getByRole("button", { name: /^Confirm (chat channel|meeting series)$/ }).click();
       await expect(row).toHaveCount(0);

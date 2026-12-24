@@ -2,6 +2,8 @@
 //! decision as the commands. Only the fields used by these screens leave here.
 pub(crate) mod attention;
 pub(crate) mod citation;
+mod coming;
+pub(crate) mod facts;
 pub(crate) mod feedback;
 pub(crate) mod guidance;
 mod guides;
@@ -59,10 +61,12 @@ pub fn routes_with<V: Wire + 'static, D: crate::remember::Door>() -> RouteModule
             Route::post("/methods", methods::draft::<D>),
             Route::post("/methods/pack", methods::pack),
             Route::post("/methods/more", methods::more),
+            Route::post("/methods/remove", methods::remove),
             Route::post("/methods/accept", methods::accept),
             Route::post("/methods/{id}", methods::review),
             Route::post("/methods/{id}/tie", methods::tie),
             Route::get("/guidance", guidance::door),
+            Route::post("/guidance", guidance::ask),
             Route::post("/guidance/settle", guidance::settle),
             Route::post("/decision/review/{id}", review),
             Route::post("/decision/priority", personal::priority),
@@ -215,9 +219,25 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
         // The futures a trigger is an early sign of (issue 258), read once a card was
         // raised by a trigger: a decision you described is a sign of none.
         let mut futures = None;
+        // The message a card or a check-in is about: its words, and where they came from.
         // A situation can surface before the memory job has stored its episode.
         // Use only visible observed text for that fallback, never a method document.
         let mut observed = None;
+        let mut evidence = |id: &kernel::nouns::EventId| -> Result<(Option<String>, Option<Value>)> {
+            if let Some(line) = memory.record_text(id)? {
+                let source = citation::remembered(&line);
+                return Ok((Some(citation::quoted(line.text)), Some(source)));
+            }
+            if observed.is_none() {
+                observed = Some(triggers::observed(db, now)?.0);
+            }
+            let record = citation::raised_by(observed.as_deref().unwrap_or_default(), id);
+            let quote = record.and_then(|e| {
+                let other = || ["sentence", "title"].iter().find_map(|field| e.fields.get(*field)?.as_text());
+                sources::files::words_of(e).or_else(|| other().map(str::to_owned))
+            });
+            Ok((quote.map(citation::quoted), record.map(citation::observed)))
+        };
         for sit in all.iter().filter(|s| s.state.pending()) {
             if sit.deadline < now || sit.state == situations::State::Dismissed {
                 continue;
@@ -225,19 +245,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
             let (quote, citation) = if sit.trigger == triggers::DESCRIBED {
                 (Some(sit.text.clone()), None)
             } else if let Some(id) = &sit.raised_by {
-                if let Some(line) = memory.record_text(id)? {
-                    let source = citation::remembered(&line);
-                    (Some(line.text), Some(source))
-                } else {
-                    if observed.is_none() {
-                        observed = Some(triggers::observed(db, now)?.0);
-                    }
-                    let record = citation::raised_by(observed.as_deref().unwrap_or_default(), id);
-                    let quote = record
-                        .and_then(|e| ["body_text", "sentence", "title"].iter().find_map(|field| e.fields.get(*field)?.as_text()))
-                        .map(str::to_owned);
-                    (quote, record.map(citation::observed))
-                }
+                evidence(id)?
             } else {
                 (None, None)
             };
@@ -283,12 +291,34 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 "choices":sit.choices,"verdict":verdict,"note":sit.note,"asked":sit.asked,
                 "signs":signs}));
         }
+        // Who is away in the next days, and what else comes in them.
+        let people = w.entities.keys().filter(|id| is_person(&w, id));
+        let mut away = facts::absent(s, &w, &people.collect())?;
+        let mut coming = coming::list(s, &w, &away, board.review_at)?;
         if let Some(held) = held {
-            let fired = board.check_ins.len();
+            let (fired, listed) = (board.check_ins.len(), coming.len());
             board.check_ins.retain(|c| !held.check_in(c, &all));
-            return Ok(json!({"cards":cards,
-                "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len()},
+            coming.retain(|c| !held.coming(c));
+            return Ok(json!({"cards":cards,"coming":coming,
+                "withheld":{"situations":withheld,"check_ins":fired-board.check_ins.len(),"coming":listed-coming.len()},
                 "address":format!("http://127.0.0.1:{}/today",s.info().port),"board":board}));
+        }
+        // A card says it of the person it is about.
+        let shown = |sit: &&situations::Situation| cards.iter().any(|c| c["id"] == sit.id.as_str());
+        let subjects: std::collections::BTreeSet<_> = all.iter().filter(shown).map(|sit| &sit.subject).collect();
+        away.retain(|id, _| subjects.contains(id));
+        // The app's own sync brings in nothing new from a source that an agent reads for it.
+        let handed = crate::views::sources::handed_in(db).map_err(|e| anyhow!(e))?;
+        let handed: Vec<_> = handed
+            .iter()
+            .filter_map(|(id, last)| last.map(|t| json!({"name": id, "read": format::ago(t, now)})))
+            .collect();
+        let mut raised = std::collections::BTreeMap::new();
+        for c in &board.check_ins {
+            if let Some(id) = &c.raised_by {
+                let (quote, citation) = evidence(id)?;
+                raised.insert(c.id.as_str(), json!({"quote":quote,"citation":citation}));
+            }
         }
         let titles = all.iter().map(|s| (s.id.as_str(), s.text.as_str())).collect::<std::collections::BTreeMap<_, _>>();
         let ledger = Ledger::read(db, now)?;
@@ -307,12 +337,13 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
                 [now.0], |row| row.get::<_, bool>(0),
             )
         })?;
-        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"board":board,"titles":titles,"starters":starters(db,&w,&a,now)?,
+        Ok(json!({"settings":settings(s),"personal":personal::profile(db,now,&all)?,"updates":attention::list(db,now,None,&all)?,"hasRecords":has_records,"cards":cards,"away":away,"coming":coming,"board":board,"raised":raised,"titles":titles,"starters":starters(db,&w,&a,now)?,
             "people":w.entities.keys().collect::<Vec<_>>(),"triggers":a.triggers(now)?,
             "items":items,"corrected":corrected,"scored":summary.scored,"score":summary.score,
             "baseline":summary.best_baseline,"calibration":summary.calibration_error,"health":health,
             "pendingRecords":s.handoffs().pending(),
             "unconfirmedPeople":crate::intake_routes::unconfirmed_people(s, Some(&w.schema))?,
+            "handed":handed,
             "sync":crate::simulate::last_sync(db).map_err(|e|anyhow!(e))?.map(|t|format::ago(t,now))}))
     })
     .await
@@ -353,10 +384,27 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             "unplayed":sit.unplayed,"predict":sit.predict,
             "record":card.record,"note":sit.note});
         // The guidance you accepted that applies, and where it disagrees (issue 337).
-        let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?;
+        let asked = citation::Asked::of(s.db(), sit, now)?;
+        let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?
+            .for_each(sit, &asked, guidance::MOST_TICKED);
         data["methods"] = json!(guidance.followed().collect::<Vec<_>>());
         if !guidance.conflicts.is_empty() {
             data["conflicts"] = json!(guidance.conflicts);
+        }
+        if guidance.more > 0 {
+            data["moreMethods"] = json!(guidance.more);
+        }
+        // Whom a choice asks may be away. No estimate allows for that.
+        let asked = sit.choices.iter().map(|c| c.subject(&sit.subject));
+        let asked = asked.filter(|id| is_person(&w, id)).collect();
+        let mut away = Vec::new();
+        for (person, found) in facts::absent(s, &w, &asked)? {
+            let mut found = json!(found);
+            found["name"] = json!(situations::display_name(s.db(), &w, &person)?);
+            away.push(found);
+        }
+        if !away.is_empty() {
+            data["away"] = json!(away);
         }
         if let Some(job) = &sit.job {
             let runner = Runner::new(s.db(), &w)?;

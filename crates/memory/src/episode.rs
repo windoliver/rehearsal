@@ -22,7 +22,7 @@ pub struct Line {
     pub at: Time,
     /// Who wrote it: an entity id, or `me`.
     pub from: String,
-    /// Its text, exactly as the record holds it.
+    /// Its text as the record holds it, without an earlier message it quotes.
     pub text: String,
 }
 
@@ -201,6 +201,30 @@ impl Memory<'_> {
             },
             Time(recorded),
         )))
+    }
+
+    /// The newest message `who` wrote before `before`, of those stored by then.
+    pub fn last_written(&self, who: &EntityId, before: Time) -> Result<Option<Line>> {
+        Ok(self.db.read_sql(|c| {
+            c.query_row(
+                "SELECT l.record, l.source, l.at, l.author, l.text
+                 FROM memory_people p JOIN memory_episodes e ON e.id = p.episode
+                 JOIN memory_lines l ON l.episode = e.id
+                 WHERE p.entity = ?1 AND l.author = ?1 AND l.at < ?2 AND e.recorded_at <= ?2
+                 ORDER BY l.at DESC, l.record LIMIT 1",
+                params![who.as_str(), before.0],
+                |r| {
+                    Ok(Line {
+                        record: EventId::new(r.get::<_, String>(0)?),
+                        source: SourceId::new(r.get::<_, String>(1)?),
+                        at: Time(r.get(2)?),
+                        from: r.get(3)?,
+                        text: r.get(4)?,
+                    })
+                },
+            )
+            .optional()
+        })?)
     }
 
     /// The stored line of a record in an episode about `who`, with its episode and thread.

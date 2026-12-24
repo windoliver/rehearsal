@@ -1,5 +1,7 @@
 import { Link } from "../../app/Link";
 import { Pixel } from "../../parts/Pixel";
+import { day } from "../../time";
+import { isAway } from "./Facts";
 import { date, due, key, sentence } from "./shared";
 import type { TodayData } from "./Today";
 import "../../styles/insights.css";
@@ -40,7 +42,7 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
       };
     return {
       label,
-      step: promise.late ? "Confirm a new date for this overdue commitment." : "Check that you can still meet this commitment.",
+      step: promise.late ? "This is overdue. Reply, or agree a new date." : "Check that you can still do this in time.",
       why: promise.what + " · " + (due(promise) ?? "No due date"),
       link: "Review action items",
       href: "#my-actions",
@@ -58,17 +60,24 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
     const who = v.starters.subjects[next.subject];
     const name = who?.name ?? "this decision";
     const changed = v.updates?.find((n) => n.entity === next.subject);
+    const away = v.away?.[next.subject];
     return {
       label,
-      step:
-        changed?.reason === "Model updated"
+      step: away
+        ? new Date(away.from + "T00:00") > new Date()
+          ? "Leave time for a reply before " + day(away.from) + "."
+          : "Plan for no reply until they are back."
+        : changed?.reason === "Model updated"
           ? "Check the changed assumption for " + name + " before acting."
           : changed
             ? "Recheck the latest evidence for " + name + " before acting."
             : next.canRehearse
-              ? "Check what " + name + " asked for before following up."
+              ? owed.some((i) => i.to.entity === next.subject)
+                ? "Check what " + name + " asked for before following up."
+                : "Check your latest exchange with " + name + " before following up."
               : "Check the key assumption for " + name + ".",
-      why: changed ? changed.reason + " · " + date(changed.at) : next.text,
+      // The card above asks it already when it is the only one.
+      why: away ? isAway(away, name) : changed ? changed.reason + " · " + date(changed.at) : visible.length > 1 ? next.text : "",
       link: "Open card",
       href: who?.name
         ? "/world/" + key(who.kind.split("/").pop()!) + "/" + key(next.subject)
@@ -115,51 +124,46 @@ export function ForYou({
   const { label, step, why, link, href } = suggest(v, me, visible);
   return (
     <section aria-label="For you" className="personal card">
-      <div>
-        <h2>
-          <Pixel icon="you" /> For you
-        </h2>
-        <label>
-          My priority
-          <select disabled={busy} value={me.priority} onChange={(e) => save(e.target.value)}>
-            <option value="auto">What needs attention (automatic)</option>
-            <option value="follow_up">Plan a follow-up</option>
-            <option value="promises">Keep my commitments</option>
-            <option value="review">Learn from my choices</option>
-          </select>
-        </label>
-      </div>
-      <div className="my-history">
-        <div className="my-weeks" role="img" aria-label={"Sent messages per week, oldest first. " + me.sent.join(", ")}>
-          {me.sent.map((n, i) => (
-            <span key={i} title={n + " sent"} style={{ height: Math.max(5, (100 * n) / max) + "%" }} data-empty={!n} />
-          ))}
-        </div>
-        <div>
-          <small>Last 28 days</small>
-          <b data-sent={total}>
-            {total} sent · {me.choices} choice{me.choices === 1 ? "" : "s"}
-          </b>
-          {me.choices > 0 && (
-            <small>
-              {me.moves} move{me.moves === 1 ? "" : "s"} · {me.asked} asked first · {me.waited} waited
-              {me.other > 0 && " · " + me.other + " other"}
-            </small>
-          )}
-          <small>
-            {v.items.you_owe.length} open commitment{v.items.you_owe.length === 1 ? "" : "s"}
-          </small>
-          {v.people.length > 0 && <Link href="/world?me">My connections</Link>}
-        </div>
-      </div>
+      <h2>
+        <Pixel icon="you" /> For you
+      </h2>
       <div className="my-advice" aria-live="polite">
         <small>{label}</small>
         <b>{step}</b>
-        <p>{why}</p>
+        {why && <p>{why}</p>}
         {href.startsWith("#") ? <a href={href}>{link}</a> : <Link href={href}>{link}</Link>}
       </div>
       <details>
         <summary>What shaped this suggestion?</summary>
+        <div className="my-basis">
+          <label>
+            My priority
+            <select disabled={busy} value={me.priority} onChange={(e) => save(e.target.value)}>
+              <option value="auto">What needs attention (automatic)</option>
+              <option value="follow_up">Plan a follow-up</option>
+              <option value="promises">Keep my commitments</option>
+              <option value="review">Learn from my choices</option>
+            </select>
+          </label>
+          <div className="my-weeks" role="img" aria-label={"Sent messages per week, oldest first. " + me.sent.join(", ")}>
+            {me.sent.map((n, i) => (
+              <span key={i} title={n + " sent"} style={{ height: Math.max(5, (100 * n) / max) + "%" }} data-empty={!n} />
+            ))}
+          </div>
+          <div>
+            <small>Last 28 days</small>
+            <b data-sent={total}>
+              {total} sent · {me.choices} choice{me.choices === 1 ? "" : "s"}
+            </b>
+            {me.choices > 0 && (
+              <small>
+                {me.moves} move{me.moves === 1 ? "" : "s"} · {me.asked} asked first · {me.waited} waited
+                {me.other > 0 && " · " + me.other + " other"}
+              </small>
+            )}
+            {v.people.length > 0 && <Link href="/world?me">My connections</Link>}
+          </div>
+        </div>
         <p>
           Each bar covers seven days of imported messages marked as sent by you, oldest first. Only choices you confirmed here
           count. Missing sources can leave gaps.

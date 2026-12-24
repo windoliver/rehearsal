@@ -11,6 +11,7 @@ const commands = [
   ["today", "Check decisions and changes", "/today"],
   ["sources", "Choose a source or file", "/sources"],
   ["world", "Explore the knowledge map", "/world"],
+  ["top", "See who and what matters most now", "/world?ask=top"],
   ["context", "Find a subject or enter its ID", "/world"],
   ["chat", "Practise privately with a person · /chat maya", "/world"],
   ["compare", "Describe a decision", "/today?describe"],

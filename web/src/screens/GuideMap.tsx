@@ -7,6 +7,7 @@ import { navigate, useLocation } from "../app/router";
 import { kindIcon, Pixel } from "../parts/Pixel";
 import type { GraphNode } from "../view";
 import { shortLabel } from "./Connections";
+import { PointText, inShort } from "./decision/Guidance";
 import { counted, guideName, shortName, Uses, type Guide, type Library, type Statement, type Target } from "./decision/Library";
 import { sentence, useRemote } from "./decision/shared";
 import { markSize } from "./Importance";
@@ -47,6 +48,14 @@ export function place(chapters: (string | null)[][], size: (key: string) => numb
     pins[i].y = Math.min(y, i + 1 < pins.length ? pins[i + 1].y - step(key, pins[i + 1].key) : height - BELOW - more(key));
   }
   return { height, cards: tops.map((top, i) => ({ top, height: heights[i] })), pins };
+}
+
+/** A line from one place to another, across in % and down in pixels. In a long guide the
+ * lines to what is far down are so steep that they run into each other. Those go straight
+ * across to a lane they share, and along it. */
+export function wires([x1, y1]: [number, number], [x2, y2]: [number, number], lane: number) {
+  if (Math.abs(y2 - y1) <= 2 * STAGE) return [[x1, y1, x2, y2]];
+  return [[x1, y1, lane, y1], [lane, y1, lane, y2], [lane, y2, x2, y2]];
 }
 
 const SYMBOL: Record<Target["type"] | Statement["kind"], string> = {
@@ -128,7 +137,7 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
   const open = (s: Statement) => (
     <button type="button" key={s.id} className="km-row" data-tone="model" onClick={() => select(s.id)}>
       <i aria-hidden="true">{SYMBOL[s.kind]}</i>
-      <span>{s.text}</span>
+      <span>{inShort(s)}</span>
     </button>
   );
   const waiting = [
@@ -141,16 +150,20 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
         <div className="km-plane" role="group" aria-label={"Guide · " + guideName(guide)}>
           <div className="km-stage" style={{ height: layout.height }}>
             <svg aria-hidden="true">
-              {layout.cards.map(({ top }, i) => (
-                <line key={i} x1="12%" y1={middle} x2="26%" y2={top + HEAD / 2} data-tone="entity"
+              {layout.cards.flatMap(({ top }, i) => wires([12, middle], [26, top + HEAD / 2], 12).map(([x1, y1, x2, y2], w) => (
+                <line key={i + "." + w} x1={x1 + "%"} y1={y1} x2={x2 + "%"} y2={y2} data-tone="entity"
                   data-active={selection === "guide" || chapters[i].points.includes(point!)} />
-              ))}
-              {chapters.flatMap((c, i) => c.points.map((s, n) => {
-                const pin = s.target && layout.pins.find((p) => p.key === keyOf(s.target!));
-                return pin && (
-                  <line key={s.id} x1="68%" y1={layout.cards[i].top + HEAD + ROW * (n + 0.5)} x2="86%" y2={pin.y}
-                    data-tone="model" data-known="confirmed" data-active={selection === s.id || selection === pin.key} />
-                );
+              )))}
+              {chapters.flatMap((c, i) => c.points.flatMap((s, n) => {
+                const at = s.target ? layout.pins.findIndex((p) => p.key === keyOf(s.target!)) : -1;
+                if (at < 0) return [];
+                const { key, y } = layout.pins[at];
+                // Each thing that points are tied to has a lane of its own.
+                const lane = 70 + (10 * (at + 1)) / (layout.pins.length + 1);
+                return wires([68, layout.cards[i].top + HEAD + ROW * (n + 0.5)], [86, y], lane).map(([x1, y1, x2, y2], w) => (
+                  <line key={s.id + "." + w} x1={x1 + "%"} y1={y1} x2={x2 + "%"} y2={y2}
+                    data-tone="model" data-known="confirmed" data-active={selection === s.id || selection === key} />
+                ));
               }))}
             </svg>
             <button type="button" className="km-pin" data-tone="entity" style={{ left: "12%", top: middle }}
@@ -166,10 +179,10 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
                 </header>
                 {c.points.map((s) => (
                   <button type="button" key={s.id} className="km-row" data-tone="model" title={s.text}
-                    aria-label={[s.text, tieWords(s), s.decisions.length > 0 && "used in " + counted(s.decisions.length, "decision", "decisions")].filter(Boolean).join(" · ")}
+                    aria-label={[inShort(s), tieWords(s), s.decisions.length > 0 && "used in " + counted(s.decisions.length, "decision", "decisions")].filter(Boolean).join(" · ")}
                     aria-pressed={selection === s.id} onClick={() => select(s.id)}>
                     <i aria-hidden="true">{SYMBOL[s.kind]}</i>
-                    <span>{s.text}</span>
+                    <span>{inShort(s)}</span>
                     {s.decisions.length > 0 && <small>Used {s.decisions.length}×</small>}
                     <em>{tieWords(s)}</em>
                   </button>
@@ -205,7 +218,8 @@ function Board({ guide, library, nodes }: { guide: Guide; library: Library; node
         {point ? (
           <>
             <small className="km-kicker">{sentence(point.kind)}</small>
-            <h3>{point.text}</h3>
+            <h3>{inShort(point)}</h3>
+            {point.text.includes("\n") && <PointText text={point.text} />}
             <p>{[point.chapter, point.section].filter(Boolean).join(" › ")}</p>
             <p>{tieOf(point) ? <>Tied to <b>{tieWords(point)}</b>. You chose this. It stays an assumption until outcomes are scored.</> : "No tie yet. This earlier claim applies to all decisions."}</p>
             <Uses s={point} />

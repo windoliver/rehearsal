@@ -1,10 +1,11 @@
 import { Pixel } from "../parts/Pixel";
-import { useState } from "react";
-import type { Linked, Overview, Totals } from "../view";
+import { useRef, useState } from "react";
+import type { At, EntityView, Linked, Overview, Totals } from "../view";
 import { Link } from "../app/Link";
 import { date, datedDay, day } from "../time";
 import { navigate } from "../app/router";
 import { served } from "../data/source";
+import { amount, range } from "./decision/shared";
 import { post } from "./erase";
 import type { useIntake } from "./intake";
 
@@ -20,16 +21,31 @@ export function shortLabel(name: string) {
 /** What a record is: how a message went, or the name of an event a pack declares. */
 export const recordName = (r: Overview["recent"][number]) => r.direction === "Event" ? r.title : r.direction;
 
-export const sharedRecords = (n: number) => `${n} shared ${n === 1 ? "record" : "records"}`;
+/** How often someone writes back to you, whatever they write: what a comparison about them
+ * starts from. */
+export function answersYou(v: Pick<EntityView, "modelled">): string | undefined {
+  const { counted: c, unit } = v.modelled.find((m) => m.part === "people/replied")?.method ?? {};
+  if (!c) return;
+  const half = c.median != null && unit ? `, half of those within ${amount(c.median, unit)}` : "";
+  return `They wrote back within ${range(c.days, c.days, "days")} after ${c.replies} of the ${c.asks} messages you sent only to them${half}.`;
+}
+
+/** Who wrote a record or, where a list does not say so, what it is. */
+export function wroteIt(r: Overview["recent"][number]) {
+  const by = (r.by ?? []).map(shortLabel);
+  return by.length > 3 ? `${by.slice(0, 3).join(", ")} and ${by.length - 3} more` : by.join(", ") || recordName(r);
+}
 
 /** A link in words. One you stated also says what the records of both ends show. */
-export const linkLabel = (l: Linked) => (l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · "));
+export const linkLabel = (l: Pick<Linked, "known" | "label" | "together" | "common">) =>
+  l.known === "observed" ? l.label : [l.label, ...inRecords(l)].join(" · ");
 
-/** What is behind a link: the records that name both ends, then what others of them both hold. */
-export const inRecords = (l: Pick<Linked, "records" | "common">) => [
-  ...(l.records ? [sharedRecords(l.records)] : []),
-  ...(l.common ? [l.common.label] : []),
-];
+/** The same, with the name of what says most of the two and, for a draft, that it is one. */
+export const tieWords = (l: Parameters<typeof linkLabel>[0] & Pick<Linked, "on" | "topics">) =>
+  [linkLabel(l), l.on && `${l.topics > 1 ? "such as " : ""}“${l.on}”`, l.known === "assumed" && "assumed, not confirmed"].filter(Boolean).join(" · ");
+
+/** What is behind a link: what both ends are on, then what other records of them both hold. */
+export const inRecords = (l: Pick<Linked, "together" | "common">) => [l.together, l.common?.label].filter((words) => words != null);
 
 const KNOWN = {
   confirmed: "Confirmed by you · since ",
@@ -45,7 +61,7 @@ export const howKnown = (l: Pick<Linked, "known" | "since">) => KNOWN[l.known] +
 export const since = (l: Pick<Linked, "known" | "since">) =>
   l.known === "confirmed" && l.since.endsWith("T00:00:00Z") ? l.since.slice(0, 10) : l.since;
 
-function Exchange({ data: a, name }: { data: Totals; name: string }) {
+export function Exchange({ data: a, name }: { data: Totals; name: string }) {
   const total = a.sent + a.received;
   return (
     <div className="exchange">
@@ -179,9 +195,13 @@ function LinkEditor({ data: a, intake }: { data: Overview; intake: ReturnType<ty
               </select>
             </label>
           </div>
-          <div>
+          <div className="actions">
             <button className="btn" disabled={intake.busy}>
               Save connection
+            </button>
+            <button type="button" className="btn" disabled={intake.busy} aria-label={`Remove ${previous.label} → ${name}`}
+              onClick={() => void intake.act("unlink", { entity: a.node.id, previous })}>
+              Remove
             </button>
           </div>
         </form>
@@ -189,6 +209,13 @@ function LinkEditor({ data: a, intake }: { data: Overview; intake: ReturnType<ty
     </details>
   );
 }
+
+/** The next meeting that they are in too. */
+export const NextMeeting = ({ meets }: Pick<Overview, "meets">) =>
+  meets ? <p>You meet next on {date(meets.at)} · {meets.title}</p> : null;
+
+/** What you stated before of the same situation. */
+type Held = { id: string; when: string; then: string; at: At };
 
 export function Relationship({
   overview: a,
@@ -202,19 +229,35 @@ export function Relationship({
   intake: ReturnType<typeof useIntake>;
 }) {
   const [editing, edit] = useState(false);
+  // What the card holds of the same situation. You say what holds now.
+  const [held, hold] = useState<Held[]>();
+  const form = useRef<HTMLFormElement>(null);
+  function said() {
+    const fields = new FormData(form.current!);
+    return { entity: a.node.id, when: fields.get("when"), then: fields.get("then") };
+  }
+  function close() {
+    hold(undefined);
+    edit(false);
+  }
 
   const short = shortLabel(name);
+  const { node } = a;
+  // A record can name them without a word between you.
+  const last = node.totals.turns ? "Imported " + day(node.last)
+    : node.exchanged ? "Last message " + day(node.exchanged) : "Last record " + day(node.last);
   return (
     <section aria-label="Relationship overview" className="relationship">
       <div className="contact-grid">
         {person && (
           <div className="portrait">
             <h2>Communication</h2>
+            <NextMeeting meets={a.meets} />
             {a.recent.length > 0 ? (
               <>
                 <Exchange data={a.node.totals} name={short} />
                 <p className="src">
-                  {a.node.totals.turns ? "Imported" : "Last activity"} {day(a.node.last)} · {a.node.sources.join(" · ")}
+                  {last} · {a.node.sources.join(" · ")}
                 </p>
                 {a.topics.length > 0 && (
                   <div className="subject-tags">
@@ -292,10 +335,13 @@ export function Relationship({
           ) : (
             <form
               className="interview"
+              ref={form}
+              onInput={() => hold(undefined)}
               onSubmit={async (e) => {
                 e.preventDefault();
-                const form = new FormData(e.currentTarget);
-                if (await intake.act("observe", { entity: a.node.id, when: form.get("when"), then: form.get("then") })) edit(false);
+                const reply = await intake.act("observe", { ...said(), both: !!held });
+                if (reply && reply.held) hold(reply.held as Held[]);
+                else if (reply) close();
               }}
             >
               {a.observation && <p>Based on these two messages. Check or adjust the timing before saving.</p>}
@@ -318,11 +364,28 @@ export function Relationship({
                   placeholder={person ? "Asks for one section at a time" : "Processing starts the next day"}
                 />
               </label>
+              {held && (
+                <div role="status" className="held">
+                  <b>The card already says this of it:</b>
+                  <ul className="learn">
+                    {held.map((h) => (
+                      <li key={h.id}>
+                        {h.when} → <b>{h.then}</b>
+                        <span>Your statement · {day(h.at)}</span>{" "}
+                        <button type="button" className="btn btn-s" disabled={intake.busy}
+                          onClick={async () => (await intake.act("edit", { ...said(), id: h.id })) && close()}>
+                          Replace it
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="actions">
                 <button className="btn btn-p" disabled={intake.busy}>
-                  Save observation
+                  {held ? "Keep both" : "Save observation"}
                 </button>
-                <button type="button" className="btn" onClick={() => edit(false)}>
+                <button type="button" className="btn" onClick={close}>
                   Cancel
                 </button>
               </div>

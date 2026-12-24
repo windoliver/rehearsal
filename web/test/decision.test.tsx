@@ -3,16 +3,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Comparison, Outcomes, squaresNote } from "../src/screens/decision/Compare";
+import type { Counted } from "../src/view/estimate";
 import { sourceLabel } from "../src/screens/decision/Citation";
 import { lessonRecord } from "../src/screens/decision/Library";
-import { Items, ModelHealth, checkInNote, nextReview, todayCounts } from "../src/screens/decision/Today";
-import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, said, worded } from "../src/screens/decision/shared";
+import { ComingUp, Items, ModelHealth, Waits, comingNote, lastRead, todayCounts } from "../src/screens/decision/Today";
+import { Pick, date, due, fidelityReason, leadWord, pretty, rationale, repliesChecked, said, worded } from "../src/screens/decision/shared";
 
 test("rehearsal explains the reliability check in everyday language", () => {
   expect(fidelityReason("no model and prompt set are wired yet")).toMatch(/no model is connected/i);
   expect(fidelityReason("not tested yet under the set-up in effect: needs more history: 299 of 300 replies")).toContain("299 of 300 replies");
   expect(fidelityReason("failed the fidelity test under the set-up in effect (gain, gain_interval)")).toMatch(/unreliable|not reliable/i);
   expect(fidelityReason("passed the fidelity test under the set-up in effect")).toMatch(/passed.*check/i);
+});
+
+test("replies are counted beside the check only once something has counted them", () => {
+  const unread = "no model and prompt set are wired yet", passed = "passed the fidelity test under the set-up in effect";
+  expect(repliesChecked({ replies: 0, why: unread })).toBe("Personal replies are unavailable because no model is connected");
+  expect(repliesChecked({ replies: 1240, why: passed })).toBe("1,240 replies · Passed the check against past messages");
 });
 
 test("a finished comparison without a recommendation never says it is waiting for runs", () => {
@@ -80,7 +87,9 @@ test("a listed move is an option, not an endorsement", () => {
 });
 
 // #204. Compare read "0.61 hours" and "80% interval · 0.34–17.22".
-function answer(template: string, spread: { unit: string; low: number; median: number; high: number }) {
+type Spread = { unit: string; low: number; median: number; high: number };
+/** With `counted`, every figure is worked out from their own answers. */
+function answer(template: string, spread: Spread, counted?: Counted) {
   const lead = "people/replies_within-v1";
   const v = {
     choices: [],
@@ -88,10 +97,10 @@ function answer(template: string, spread: { unit: string; low: number; median: n
       choices: [
         {
           choice: "people/person_send_now",
-          lead: { share: 0.6, low: 0.5, high: 0.7 },
+          lead: { share: 0.6, low: 0.5, high: 0.7, ...(counted && { stated: { follows: 0.6, inside: 1, counted } }) },
           questions: [
             { template: lead, shares: { yes: 0.6, no: 0.4 }, not_yet: 0, void: 0 },
-            { template, shares: {}, not_yet: 0, void: 0, spread },
+            { template, shares: {}, not_yet: 0, void: 0, spread, stated: !!counted },
           ],
           failed: 0,
           asked: 40,
@@ -129,14 +138,14 @@ test("Compare writes a shared unit once, and leaves a number that is not a time 
 });
 
 // #267. One assumed 50% read 45% in one folder and 55% in another: shares of 40 runs.
-function lead(stated: (number | null)[]) {
+function lead(stated: (number | null)[], counted?: Counted) {
   const question = "people/replies_within-v1";
   const v = {
     choices: [],
     shown: {
       choices: stated.map((inside, i) => ({
         choice: "fx/c" + i,
-        lead: { share: 0.4896, low: 0.4, high: 0.6, ...(inside == null ? {} : { stated: { follows: 0.5, inside } }) },
+        lead: { share: 0.4896, low: 0.4, high: 0.6, ...(inside == null ? {} : { stated: { follows: 0.5, inside, counted } }) },
         questions: [{ template: question, shares: { yes: 0.4896, no: 0.5104 }, not_yet: 0, void: 0, stated: inside != null }],
         failed: 0,
         asked: 40,
@@ -172,6 +181,20 @@ test("a figure one stated chance decides is labelled as your starting estimate, 
   expect(mixed).toContain("80% interval · 40–60%");
   // None worked out: as before.
   expect(lead([null, null])).toContain("Yes · share of runs");
+});
+
+// A comparison started from 50% and one hour, whatever the person had written back before.
+test("a figure that starts from how someone wrote back says so, and a time only once enough were timed", () => {
+  const counted = { asks: 19, replies: 18, timed: true };
+  expect(lead([1, 1], counted)).toContain("Yes · from the 19 messages you sent only to them");
+  expect(lead([1, 1], counted)).not.toMatch(/estimate|share of runs/i);
+  expect(lead([1, null], counted)).toMatch(/From the 19 messages you sent only to them .* Share of runs/);
+  const hours = { unit: "hours", low: 0.34, median: 0.61, high: 17.22 };
+  const after = (timed: boolean) => answer("people/reply_after-v1", hours, { ...counted, timed });
+  expect(after(true)).toContain("Median among replies · From the 19 messages you sent only to them");
+  expect(after(false)).toContain("Median among replies · Your starting estimate");
+  const theirs = [{ lead: { share: 0.9, stated: { follows: 0.9, inside: 1, counted } } }];
+  expect(squaresNote(theirs as never)).toMatch(/worked out from how they wrote back .* differs from it by chance\.$/);
 });
 
 // Issue 275: the demo read 49% as your starting estimate, then "18 of 40 runs" for the same
@@ -250,21 +273,62 @@ test("model health names only triggers that need a look, and no empty figures", 
 
 // UI audit: "Check-ins · Due now" sat above "Weekly review · Mon 21 Dec", six days away,
 // with nothing due.
-test("check-ins say due now only when one is due, and the review line says it is next", () => {
-  expect(checkInNote(0)).toBeUndefined();
-  expect(checkInNote(2)).toBe("Due now");
-  const monday = Date.parse("2026-12-15T12:00:00Z");
-  expect(nextReview("2026-12-21T09:00:00Z", monday)).toMatch(/^Next weekly review · \w{3} 2\d Dec/);
-  expect(nextReview("2026-12-14T09:00:00Z", monday)).toMatch(/^Weekly review due · \w{3} 1\d Dec/);
-  expect(nextReview(undefined)).toBe("No weekly review scheduled.");
+test("the panel says due now only when a check-in is due", () => {
+  expect(comingNote(0)).toBe("Next 7 days");
+  expect(comingNote(2)).toBe("Due now");
 });
 
-// UI audit: every choice of a situation you described read "One option to compare.", and
+// Today gave the older of two times for both sources, beside a page that said otherwise.
+test("each source your agent reads says when it was read, and those read together say it once", () => {
+  const [mail, chat] = [{ name: "outlook", read: "1 h ago" }, { name: "slack", read: "5 h ago" }];
+  expect(lastRead([mail])).toBe("Last read from outlook 1 h ago. ");
+  expect(lastRead([mail, chat])).toBe("Last read from outlook 1 h ago and slack 5 h ago. ");
+  expect(lastRead([mail, { ...chat, read: mail.read }])).toBe("Last read from outlook and slack 1 h ago. ");
+});
+
+// Your calendar and the days somebody is away were in the records, and Today named neither.
+test("what comes up says when, what and with whom, and the first few show", () => {
+  const subjects = { maya: { name: "Maya Lin", kind: "people/person" }, dan: { name: "Dan Ortiz", kind: "people/person" } };
+  const coming = [
+    { from: "2026-12-14T10:00:00Z", title: "Harbour walk", with: ["maya", "dan", "kim", "ana", "tomas"] },
+    { from: "2026-12-14T15:00:00Z", title: "Shelf check", with: [] },
+    { from: "2026-12-15", until: "2026-12-17", with: ["dan"] },
+    { from: "2026-12-16", title: "Quay closed", with: [] },
+    { from: "2026-12-16T09:00:00Z", title: "Oar count", with: ["dan"] },
+    { from: "2026-12-18T09:00:00Z", title: "Weekly review", with: [] },
+  ];
+  const html = (checks: Parameters<typeof ComingUp>[0]["checks"]) =>
+    renderToStaticMarkup(<ComingUp coming={coming} checks={checks} subjects={subjects} />);
+  const rows = html([]).match(/<li>.*?<\/li>/g)!.map((row) => row.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+  expect(rows).toHaveLength(5);
+  expect(rows[0]).toMatch(/^\|\w{3} 14 Dec \d\d:\d\d\|Harbour walk · \|Maya Lin\|, \|Dan Ortiz\|, \|Kim\| and 2 more\|$/);
+  expect(rows[1]).toMatch(/\|Shelf check\|$/);
+  expect(rows[2]).toBe("|15 Dec to 17 Dec|Dan Ortiz| is away|");
+  expect(rows[3]).toBe("|16 Dec|Quay closed|");
+  expect(html([])).toContain('href="/world?focus=dan&amp;open=1"');
+  expect(html([])).toContain("Show all 6");
+  // A check-in that prepares a meeting names it already, above the list.
+  const prepared = { title: "Harbour walk", start: "2026-12-14T10:00:00Z", people: [], to_raise: [] };
+  expect(html([{ meeting: prepared }])).not.toContain("Harbour walk");
+  expect(renderToStaticMarkup(<ComingUp coming={[]} checks={[]} subjects={{}} />)).toContain("Nothing in the next 7 days.");
+});
+
+// "Your message is still awaiting a reply." said neither whose reply nor to which message.
+test("a check-in about a message says whom you wait for and shows the message", () => {
+  const citation = { record: "m1", from: "You", source: "outlook", at: "2026-12-20T17:20:00Z" };
+  const html = renderToStaticMarkup(<Waits on={{ quote: "Did the relay parts arrive?", citation }} who="Dan Ortiz" />);
+  expect(html.replace(/<[^>]+>/g, "")).toMatch(/^Dan Ortiz · Did the relay parts arrive\? · You · outlook · \d+ Dec/);
+  expect(html).toContain('href="/sources?record=m1"');
+  expect(renderToStaticMarkup(<Waits who="Dan Ortiz" />)).toBe("");
+});
+
+// UI audit: every choice of a situation you described read "One option to compare.", each
+// other one the name of the rule that raised it ("Available for unanswered ask."), and
 // the Today subtitle repeated the held-back note that each card already gives.
-test("a choice you described has no filler line, and Today's subtitle counts", () => {
+test("a choice has no filler line, and Today's subtitle counts", () => {
   const move = (trigger: string) => ({ choice: "wait", about: "Wait", why: "a move the pack lists for " + trigger, role: "move", opens: [], not_forecast: [] });
   expect(rationale(move("advisor/described"))).toBe("");
-  expect(rationale(move("delivery/late"))).toBe("Available for late.");
+  expect(rationale(move("delivery/late"))).toBe("");
   expect(todayCounts(0, 1, 1)).toBe("1 held back · 1 open action item.");
   expect(todayCounts(2, 0, 3)).toBe("2 to decide · 3 open action items.");
   expect(todayCounts(0, 0, 0)).toBe("Nothing to decide · 0 open action items.");

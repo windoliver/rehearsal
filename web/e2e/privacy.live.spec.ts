@@ -143,6 +143,10 @@ test("Forget this person asks twice, shows what will go, and erases only on the 
   await expect(page.getByRole("status")).toContainText("Erased 2 records", { timeout: 60_000 });
   await expect(page.getByRole("status")).toContainText("Checked: nothing of it is left");
   await expect(ask).toHaveCount(0);
+  // Her card is gone, which is no error: the page says so and leads on.
+  await expect(page.getByText("This card was erased.")).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("Could not load");
+  await expect(page.getByRole("link", { name: "Open World" })).toBeVisible();
 
   // Asked again, she is no one the app knows.
   const again = await page.request.post("/privacy/forget/plan", { data: { person: "maya" } });

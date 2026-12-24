@@ -9,7 +9,12 @@
 
 export type Known = { id: string; name: string; kind: string };
 /** One thing a person did, and the situation they did it in. */
-export type Act = { when: string; did: string };
+export type Act = {
+  when: string;
+  did: string;
+  /** You were told what the card says of this situation already. */
+  told?: boolean;
+};
 export type Item = {
   key: string;
   /** The name as the text writes it, longest first. */
@@ -495,7 +500,7 @@ export function fill(x: Sorted, { of, field }: Pick<Question, "of" | "field">, v
       if (i.key !== of) return i;
       if (act) {
         const acts = i.acts.length ? [...i.acts] : [{ when: "", did: "" }];
-        acts[+act[2]] = { ...acts[+act[2]], [act[1]]: value };
+        acts[+act[2]] = { ...acts[+act[2]], [act[1]]: value, told: undefined };
         return { ...i, acts };
       }
       const same = field === "kind" && i.maybe.find((k) => value === "known:" + k.id);

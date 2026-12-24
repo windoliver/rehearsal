@@ -197,15 +197,20 @@ fn seeded(name: &str) -> Folder {
             Time::parse("2026-12-08T10:00:00Z").unwrap(),
         )
         .unwrap();
-    // No scheduled job is due again, whether or not it ran yet. The daily snapshot would
-    // change what two searches find, and a snapshot or an episode filed between the two
-    // asks changes the plan that was shown, so nothing is erased.
-    let put_off = db
+    drop(db);
+    put_off_jobs(&root);
+    folder
+}
+
+/// No scheduled job is due again, whether or not it ran yet. The daily snapshot would
+/// change what two searches find, and a snapshot or an episode filed between the two asks
+/// changes the plan that was shown, so nothing is erased.
+fn put_off_jobs(root: &Path) {
+    let put_off = Db::open(root)
+        .unwrap()
         .write_sql(|tx| tx.execute("UPDATE schedule SET next_due = ?1", [Time::LATEST.0]))
         .unwrap();
     assert!(put_off > 0, "the jobs are scheduled");
-    drop(db);
-    folder
 }
 
 #[test]
@@ -265,6 +270,169 @@ fn forget_asks_twice_prints_what_goes_and_leaves_nothing_of_theirs() {
         "his message stays, here and in the snapshot: {his:#?}"
     );
     assert!(export.is_file(), "an export is yours to delete");
+}
+
+/// Six invented messages in one mail file: two from Odalys, one to her, three of Teodor's.
+fn mail_file() -> String {
+    let me = "Me <me@example.com>";
+    let odalys = "Odalys Fenwick <odalys@example.org>";
+    let teodor = "Teodor Brask <teodor@example.net>";
+    [
+        (teodor, me, "The harbour crane schedule slips by a week."),
+        (
+            odalys,
+            me,
+            "The quarterly lantern audit moves to the annex.",
+        ),
+        (
+            odalys,
+            me,
+            "Bring the quillwort samples to the annex on Thursday.",
+        ),
+        (
+            me,
+            odalys,
+            "I will bring the quillwort samples before the lantern audit.",
+        ),
+        (teodor, me, "The crane is back on Monday, all being well."),
+        (teodor, me, "The crane log is in the shared folder."),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (from, to, body))| {
+        format!(
+            "From MAILER-DAEMON Tue Dec  8 09:0{i}:00 2026\nFrom: {from}\nTo: {to}\nSubject: Note {i}\n\
+             Date: Tue, 08 Dec 2026 09:0{i}:00 +0000\nMessage-ID: <n{i}@example.org>\n\n{body}\n\n"
+        )
+    })
+    .collect()
+}
+
+/// Drop a file as the Sources screen does. Returns the answer.
+fn dropped(root: &Path, name: &str, bytes: String) -> serde_json::Value {
+    let f = server::folder::read_server_file(root).unwrap();
+    let answer = reqwest::blocking::Client::new()
+        .post(format!("http://127.0.0.1:{}/drop?name={name}", f.port))
+        .header("Authorization", format!("Bearer {}", f.token))
+        .header("X-Rehearsal-Me", "me@example.com")
+        .body(bytes)
+        .send()
+        .unwrap();
+    let (status, body) = (answer.status(), answer.text().unwrap());
+    assert!(status.is_success(), "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+/// A mail file holds everyone's messages at once. Forgetting one person takes the app's
+/// copies of the file and the proposal that found them in it. Everyone else's messages stay,
+/// and the same file added again brings nothing of theirs back.
+#[test]
+fn forget_reaches_the_mail_file_they_came_in() {
+    let folder = Folder(scratch("forget-mail"));
+    let root = folder.0.clone();
+    ok(rehearsal(&root, &["up"], None));
+    ok(rehearsal(&root, &["down"], None));
+    put_off_jobs(&root);
+    ok(rehearsal(&root, &["up"], None));
+    let added = dropped(&root, "first.mbox", mail_file());
+    assert_eq!(added["counts"]["added"], 6, "{added}");
+    let drafts = ok(rehearsal(&root, &["intake", "list", "--json"], None));
+    let drafts: serde_json::Value = serde_json::from_str(&drafts).unwrap();
+    for name in ["Odalys Fenwick", "Teodor Brask"] {
+        let of = drafts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["name"] == name);
+        let id = of.unwrap_or_else(|| panic!("no draft of {name}: {drafts}"))["id"].clone();
+        let confirm = ["intake", "confirm", id.as_str().unwrap()];
+        ok(rehearsal(&root, &confirm, None));
+    }
+    let hers = [&HERS[..], &["Odalys Fenwick"]].concat();
+    ok(rehearsal(&root, &["down"], None));
+    let before = search(&root, &hers).join("\n");
+    for place in ["rehearsal.db: ", "blobs/", "inbox/first.mbox: ", "kinds/"] {
+        assert!(before.contains(place), "seeded {place}: {before}");
+    }
+
+    let out = ok(rehearsal(
+        &root,
+        &["forget", "Odalys Fenwick"],
+        Some("yes\nOdalys Fenwick\n"),
+    ));
+    ok(rehearsal(&root, &["down"], None));
+    let left = search(&root, &hers);
+    assert!(left.is_empty(), "nothing of hers is left: {left:#?}");
+    assert!(out.contains("Checked: nothing of it is left"), "{out}");
+    let his = search(&root, &[HIS]);
+    assert!(
+        his.contains(&format!("rehearsal.db: {HIS}")),
+        "his messages stay: {his:#?}"
+    );
+
+    // The same file again, as from an export taken before.
+    ok(rehearsal(&root, &["up"], None));
+    let again = dropped(&root, "again.mbox", mail_file());
+    assert_eq!(again["counts"]["added"], 0, "{again}");
+    ok(rehearsal(&root, &["down"], None));
+    let back = search(&root, &hers);
+    assert!(back.is_empty(), "nothing of hers comes back: {back:#?}");
+}
+
+/// A document someone sent goes with them, unless someone else sent it too.
+#[test]
+fn forget_takes_the_documents_only_they_sent() {
+    let folder = Folder(scratch("forget-attached"));
+    let root = folder.0.clone();
+    ok(rehearsal(&root, &["scope", "add", "mail"], None));
+    ok(rehearsal(&root, &["scope", "allow", "mail", "all"], None));
+    let rule = ["scope", "allow", "mail", "person", "odalys@example.org"];
+    ok(rehearsal(&root, &rule, None));
+    let csv = |name: &str, data: &str| serde_json::json!({"name": name, "media_type": "text/csv", "data": data});
+    // "item,count\nlantern audit,42\n" and "day,crew\nharbour crane,3\n", in base64.
+    let own = csv("tally.csv", "aXRlbSxjb3VudApsYW50ZXJuIGF1ZGl0LDQyCg==");
+    let shared = csv("rota.csv", "ZGF5LGNyZXcKaGFyYm91ciBjcmFuZSwzCg==");
+    let mut page: serde_json::Value = serde_json::from_str(&page(
+        "mail",
+        &[
+            ("1", "odalys@example.org", "Two files for Thursday."),
+            ("2", "teodor@example.net", "The rota again."),
+        ],
+    ))
+    .unwrap();
+    page["records"][0]["attachments"] = serde_json::json!([own, shared]);
+    page["records"][1]["attachments"] = serde_json::json!([shared]);
+    let page = page.to_string();
+    ok(rehearsal(&root, &["ingest", "--stdin"], Some(&page)));
+    ok(rehearsal(&root, &["down"], None));
+    fs::write(
+        root.join("kinds/odalys.yaml"),
+        "name: Odalys Fenwick\nentity:\n  id: oda\n  kind: people/person\n  keys:\n    email: odalys@example.org\n  stated: {}\n",
+    )
+    .unwrap();
+    put_off_jobs(&root);
+    let out = ok(rehearsal(
+        &root,
+        &["forget", "Odalys Fenwick"],
+        Some("yes\nOdalys Fenwick\n"),
+    ));
+    assert!(
+        out.contains("nothing else of it is left in the data folder")
+            && out.contains("rehearsal scope remove mail allow person odalys@example.org"),
+        "the rule that names her is yours to drop, and is no failure: {out}"
+    );
+    ok(rehearsal(&root, &["down"], None));
+    let left = search(
+        &root,
+        &["lantern audit", "tally.csv", "Two files for Thursday"],
+    );
+    assert!(left.is_empty(), "only she sent that file: {left:#?}");
+    let his = search(&root, &[HIS]);
+    assert!(
+        his.contains(&format!("rehearsal.db: {HIS}"))
+            && his.iter().any(|p| p.starts_with("blobs/")),
+        "he sent the rota too, so it stays: {his:#?}"
+    );
 }
 
 #[test]

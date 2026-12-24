@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "../../app/Link";
+import { agentServed, fillAgent } from "../../app/Agent";
 import { navigate } from "../../app/router";
 import { day } from "../../time";
 import { ShareBar } from "../../parts/ShareBar";
@@ -7,6 +8,7 @@ import { RunTimeline } from "../../parts/RunTimeline";
 import { type Base, date, key, percent, pretty, sentence, pathSummary, fidelityReason, rehearsal, request, Screen, Section, useRemote } from "./shared";
 import type { Paths } from "./Compare";
 import { Citation, type Source } from "./Citation";
+import { Facts, factWords, type Fact } from "./Facts";
 import { Advice, type Guidance } from "./Guidance";
 import { StoryScene } from "./StoryScene";
 import { SET_UP, type LocalModelState } from "../LocalModel";
@@ -52,8 +54,13 @@ type Chat = Base & {
   prefixWhy?: string;
   /** The ask you owe this person that the rehearsal answers (issue 270). */
   ask?: Answering;
-  /** What the guidance you accepted says of the last draft (issue 337). */
+  /** What the guidance you accepted says of the last draft, or of the ask before one
+   * (issue 337). */
   guidance?: Guidance;
+  /** What your records hold that helps here. */
+  facts?: Fact[];
+  /** The words of the decision that the rehearsal practises. */
+  decision?: string;
 };
 type Answering = { item: string; what: string; sentence: string; source: string; at: string };
 type Simulation = Base & {
@@ -77,7 +84,7 @@ type Simulation = Base & {
 /** A first draft: a suggestion for the draft box, never a forecast. */
 type First = { draft?: string | null; assumed: string[]; why?: string; voice?: string; guidance?: Guidance };
 type EvidenceLine = Source & { record: string; text?: string | null };
-type Answer = {
+export type Answer = {
   question: string;
   as_of: string;
   answer: string;
@@ -93,21 +100,25 @@ type Answer = {
     records: EvidenceLine[];
   }[];
   words: EvidenceLine[];
+  /** Set when the question asks when they last wrote: the time of the message in `words`. */
+  last?: string;
   guidance?: Guidance;
 };
 /** A card row in the app's words. The server's `line` says the same with UTC days, for a
  * reader with no screen. */
 function summary(r: Answer["rows"][number]) {
-  const said = r.situation + (r.origin === "stated" ? ", " : ": ") + r.behaviour;
+  const said = r.situation.replace(/^when\s+/i, "") + (r.origin === "stated" ? ", " : ": ") + r.behaviour;
   if (r.origin === "stated" && !r.count && !r.against) return `You stated, on ${day(r.first)}: when ${said}.`;
   const counted = `${r.count} ${r.count === 1 ? "record" : "records"} for, ${r.against} against, from ${day(r.first)} to ${day(r.last)}.`;
   return `${r.origin === "stated" ? "You stated: when" : "When"} ${said}. ${counted}`;
 }
+/** How many messages show at once, the newest first. The rest open below them. */
+const FIRST = 3;
 function Evidence({ lines }: { lines: EvidenceLine[] }) {
   if (!lines.length) return null;
-  return (
+  const list = (some: EvidenceLine[]) => (
     <ul className="learn">
-      {lines.map((c) => (
+      {some.map((c) => (
         <li key={c.record}>
           {c.text && <q className="ev">{c.text}</q>}
           <span className="src">
@@ -117,18 +128,30 @@ function Evidence({ lines }: { lines: EvidenceLine[] }) {
       ))}
     </ul>
   );
+  const newest = [...lines].sort((a, b) => b.at.localeCompare(a.at));
+  const more = lines.length - FIRST;
+  return (
+    <>
+      {list(newest.slice(0, FIRST))}
+      {more > 0 && (
+        <details>
+          <summary>{more} more {more === 1 ? "message" : "messages"}</summary>
+          {list(newest.slice(FIRST))}
+        </details>
+      )}
+    </>
+  );
 }
 
 // A card entry can have several citations. A separate matching message is
 // evidence in its own right, never a citation for the preceding entry.
-function PastEvidence({ answer, again }: { answer: Answer; again?: () => void }) {
+export function PastEvidence({ answer, name = "They", again }: { answer: Answer; name?: string; again?: () => void }) {
   const found = answer.rows.length > 0 || answer.words.length > 0;
   return (
     <section className="past-evidence" aria-label="Past evidence">
       <div role="status">
-        {found
-          ? "From your records as of " + day(answer.as_of) + "."
-          : answer.answer}
+        {answer.last ? `${name} last wrote on ${day(answer.last)}.`
+          : found ? "From your records as of " + day(answer.as_of) + "." : answer.answer}
       </div>
       {answer.rows.map((r) => (
         <div key={r.belief}>
@@ -162,7 +185,7 @@ function Timeline({ steps, run }: { steps: Step[]; run?: Simulation }) {
           </span>
           {"engine" in e ? (
             <div className="gm" data-state-line="">
-              <b>Engine · {sentence(pretty(e.engine))}</b>
+              <b>Simulated event · {sentence(pretty(e.engine))}</b>
               {e.who.length > 0 && " · " + (e.names ?? e.who.map(sentence)).join(", ")}
               {Object.entries(e.fields).map(([k, v]) => (
                 <span key={k}>
@@ -279,6 +302,8 @@ const NO_WRITER = "no model is set up to read your records";
 /** The draft you confirmed for a situation, and where one for this choice would go (#232). */
 type Sending = {
   goes: { recipient: string; about?: string } | null;
+  /** The choice in the words Compare shows. */
+  called?: string;
   draft: { choice: string; text: string; recipient: string; confirmed_at: string; deadline: string } | null;
   by_hand: boolean;
 };
@@ -323,6 +348,11 @@ function ForYourAgent({ sending, choice, draft, busy, error, confirm, withdraw }
     </section>
   );
 }
+/** The query of these values, less the ones that are missing. */
+function search(values: Record<string, string | null>) {
+  const given = Object.entries(values).filter((v): v is [string, string] => !!v[1]);
+  return given.length ? "?" + new URLSearchParams(given) : "";
+}
 function go(result?: Rehearsal) {
   if (result) navigate(rehearsal(result.person, result.rehearsal));
 }
@@ -365,7 +395,7 @@ export function LiveRehearse({ person }: { person: string }) {
     // Opened from an ask you owe on Today: the rehearsal answers it. A saved one keeps it.
     asked = query.get("ask");
   const { vs, data: v, busy: posting, post, notice, refresh } = useRemote<Chat>(
-    "/view/rehearse/" + key(person) + (id ? "/" + key(id) : asked ? "?ask=" + key(asked) : ""), true);
+    "/view/rehearse/" + key(person) + (id ? "/" + key(id) : search({ ask: asked, situation: sit, choice })), true);
   // Kept while the view is read again, so the title and the buttons stay. Until the first
   // read lands they name no one.
   const known = useRef<string>(undefined);
@@ -401,6 +431,9 @@ export function LiveRehearse({ person }: { person: string }) {
   const thread = useRef<HTMLDivElement>(null);
   // What is confirmed for this decision, read again when the decision moves on.
   const about = v?.situation ?? sit, chosen = v?.choice ?? choice;
+  // The choice by the name Compare gives it. With no decision behind it, the pack's own.
+  const reading = !!about && sending === undefined;
+  const practised = !chosen ? "Private rehearsal" : sending?.called ?? (reading ? "" : pretty(chosen).replace(/^person /, ""));
   async function readSending() {
     if (about && chosen) setSending(await send<Sending>("goes", { situation: about, choice: chosen }).catch(() => null));
   }
@@ -518,14 +551,27 @@ export function LiveRehearse({ person }: { person: string }) {
   const last = turns.at(-1),
     p = last?.reply.predictions;
   const base = "/rehearse/" + key(id ?? "");
-  // Of the last draft you practised, or of the suggested one before that.
-  const advice = last ? v?.guidance : first?.guidance;
+  // Of the last draft you practised, or of the suggested one before that. With neither,
+  // what fits the ask or the decision itself.
+  const advice = last ? v?.guidance : first?.guidance ?? v?.guidance;
   const plan = v?.plan;
   const canSample = v?.mode === "simulated" && v.resample?.allowed;
   const canTake = v?.take?.open && last;
   const take = async () => {
     if (v?.choice && v.situation) await post("/situations/" + key(v.situation) + "/take", { choice: v.choice });
   };
+  /** Put what is on this page in Claude's message box. You read it there before you send it. */
+  function askClaude() {
+    const words = draft.trim() || last?.draft;
+    fillAgent([
+      `Help me ${v!.ask ? "answer" : "write to"} ${name}.`,
+      v!.ask ? `They wrote: “${v!.ask.sentence}”` : v!.decision && `My decision: “${v!.decision}”`,
+      practised && chosen && `What I want to do: ${sentence(practised)}.`,
+      ...(v!.facts ?? []).map((f) => "- " + factWords(f, name!)),
+      words && `My draft: “${words}”`,
+      `${words ? "Say what you would change and why, and write it out." : "Write a short draft."} Use my guides where they fit, and name the chapter.`,
+    ].filter(Boolean).join("\n"));
+  }
   const actions = (
     <>
       {situation && <Link href={"/s/" + key(situation)}>Compare choices</Link>}
@@ -596,7 +642,7 @@ export function LiveRehearse({ person }: { person: string }) {
           <Section
             id="rehearse.chat"
             title={ask ? "Ask about " + name : v.mode === "simulated" ? "Conversation" : timingOnly ? "Timing practice" : "Draft practice"}
-            note={v.choice || choice ? sentence(pretty((v.choice || choice)!).replace(/^person /, "")) : "Private rehearsal"}
+            note={ask ? undefined : sentence(practised)}
           >
             {ask ? (
               <>
@@ -638,7 +684,7 @@ export function LiveRehearse({ person }: { person: string }) {
                     </button>
                   </div>
                 </form>
-                {answer && <PastEvidence answer={answer} again={() => void askAbout()} />}
+                {answer && <PastEvidence answer={answer} name={name} again={() => void askAbout()} />}
               </>
             ) : (
               <>
@@ -651,6 +697,12 @@ export function LiveRehearse({ person }: { person: string }) {
                         <b>Answering {name}</b> · {v.ask.source} · {day(v.ask.at)}
                       </figcaption>
                       <blockquote>{v.ask.sentence}</blockquote>
+                    </figure>
+                  )}
+                  {!v.ask && v.decision && (
+                    <figure className="msg answering">
+                      <figcaption className="meta"><b>Your decision</b></figcaption>
+                      <blockquote>{v.decision}</blockquote>
                     </figure>
                   )}
                   {v.prefixWhy && <p>{v.prefixWhy}</p>}
@@ -700,7 +752,7 @@ export function LiveRehearse({ person }: { person: string }) {
                 {answer && (answer.rows.length > 0 || answer.words.length > 0) && (
                   <details className="draft-reference">
                     <summary>Past evidence · {answer.question}</summary>
-                    <PastEvidence answer={answer} />
+                    <PastEvidence answer={answer} name={name} />
                   </details>
                 )}
                 <form
@@ -733,6 +785,11 @@ export function LiveRehearse({ person }: { person: string }) {
                     <option value="email">Email</option>
                   </select>
                   {channel === "message" && <small className="src">Enter to practise · Shift+Enter for a new line</small>}
+                  {agentServed() && (
+                    <button type="button" className="btn" onClick={askClaude}>
+                      Ask Claude
+                    </button>
+                  )}
                   <button disabled={busy || !draft.trim()} className="btn btn-p">
                     Practise draft
                   </button>
@@ -746,12 +803,8 @@ export function LiveRehearse({ person }: { person: string }) {
                   <div className="ask">
                     <div className="hr" />
                     <h3 className="ai-h">If-then plan</h3>
-                    {plan && (
-                      <>
-                        <p>{plan.text}</p>
-                        <p className="src">{plan.basis}</p>
-                      </>
-                    )}
+                    {/* What it rests on is the line under the draft above. */}
+                    {plan && <p>{plan.text}</p>}
                     <p>
                       Rehearsing commits no forecast.{" "}
                       {v.forecasts?.state === "committed" ? "Choice taken." : v.forecasts?.reason || "Taking the choice commits its forecasts."}
@@ -795,9 +848,14 @@ export function LiveRehearse({ person }: { person: string }) {
                   )}
                 </Section>
               )}
+              {!!v.facts?.length && (
+                <Section id="rehearse.facts" title="Worth knowing" note="From your records">
+                  <Facts facts={v.facts} person={person} name={name!} />
+                </Section>
+              )}
               <Section
                 id="rehearse.notes"
-                title="Notes on your wording"
+                title={last || first?.draft || !advice ? "Notes on your wording" : "Before you write"}
                 empty={
                   pending ? "Wording notes will appear when this turn finishes." : advice
                     ? undefined
@@ -836,7 +894,7 @@ export function LiveRehearse({ person }: { person: string }) {
                   </>
                 )}
                 <Advice guidance={advice} situation={situation} done={() => refresh()}
-                  title={last ? "Check your draft against your guides" : "Guidance this draft follows"} />
+                  title={last ? "Check your draft against your guides" : first?.guidance ? "Guidance this draft follows" : "What your guides suggest here"} />
               </Section>
               <Section id="rehearse.variations" title="Try a variation" empty={pending ? "You can type your follow-up now." : !last ? "Practise a draft to try other wording." : undefined}>
                 <div className="chips">

@@ -1,4 +1,5 @@
 import { removeFolder } from "./folder";
+import { unfold } from "./walk";
 import { shotTheme } from "./shotTheme";
 import { test as base, expect as check, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
@@ -100,8 +101,10 @@ async function capture(page: Page, name: string) {
     if (name === "compare") {
       const bars = page.locator(".cmp .ivl");
       await expect(bars).toHaveCount(3);
+      // The last click left the page somewhere below. All of these fit from the first on.
+      await page.locator(".cmp").evaluate((all) => all.scrollIntoView());
       for (const bar of await bars.all()) await expect(bar).toBeInViewport({ ratio: 1 });
-      await expect(page.getByText("Your own record", { exact: true })).toBeInViewport();
+      await expect(page.getByText(/no past results to check this forecast against yet/)).toBeInViewport();
       const timing = page.locator(".cmp").getByText(replyTiming);
       await button(page, "Show other outcomes").click();
       await expect(timing).toBeVisible();
@@ -243,6 +246,7 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await expect(gap.locator(".tag")).toHaveText("Untested", { timeout: 180000 });
   // Before a click scrolls the page: the action is on the first screen.
   await expect(button(page, "I’m taking this").last()).toBeInViewport({ ratio: 1 });
+  await unfold(page, "compare.trust");
   await gap.locator("summary").click();
   await expect(gap).toContainText("no settled record yet for choices of type");
   await expect(
@@ -261,7 +265,9 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
   await guide.click();
   // Issue 254: each choice that missed says how often, beside its squares. The reply
   // model has no input that tells a silent run from one with a reply.
+  await unfold(page, "compare.split");
   const split = page.locator('[data-panel="compare.split"] .learn > li');
+  await expect(split.first()).toBeVisible();
   await expect(split).toHaveCount(3);
   for (const row of await split.all()) {
     const n = await row.locator(".run-matrix [data-result]").count();
@@ -422,8 +428,9 @@ test("a future named in Compare is played when asked and its early sign shows on
   await link(page, "Compare choices").first().click();
   await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
   const futures = page.locator('[data-panel="compare.futures"]');
+  await unfold(page, "compare.futures");
   await expect(futures).toContainText("No future is named for this kind yet.");
-  await expect(futures).toContainText("played only when you ask");
+  await expect(futures).toContainText("Played only when you ask");
   await futures.getByText("Name a future", { exact: true }).click();
   const form = page.getByRole("form", { name: "Name a future" });
   await form.getByLabel("What is different?").fill("Ann is away all week");
@@ -479,6 +486,7 @@ test("a person who holds a comparison back is named by their card, and the round
   }
   // What the runs found is held back everywhere on Compare, so the rounds do not show it.
   const rounds = page.locator('[data-panel="compare.rounds"]');
+  await unfold(page, "compare.rounds");
   await expect(rounds).toContainText("Dee Marsh · not tested yet");
   await expect(rounds).not.toContainText("Who is involved");
 });
@@ -490,6 +498,7 @@ test("Compare plays a few rounds: who is involved, what came back and each next 
   await link(page, "Compare choices").first().click();
   await expect(page.locator('[data-job="done"]')).toBeVisible({ timeout: 180000 });
   const rounds = page.locator('[data-panel="compare.rounds"]');
+  await unfold(page, "compare.rounds");
   await expect(rounds).toContainText("Who is involved");
   // Ann is named as Compare names her elsewhere: this world gives her no display name.
   await expect(rounds).toContainText(/ann · replied in \d+ of \d+ runs/i);
@@ -561,7 +570,6 @@ test("older claims stay visible until reviewed and each choice starts with three
   await button(page, "Confirm and save").click();
   await link(page, "Compare choices").first().click();
   const take = page.locator('[data-panel="compare.take"]');
-  await take.getByText("Guidance used").click();
   const compare = page.url();
   await expect(take.getByRole("checkbox", { name: /Brief reminders/ })).toBeVisible();
   const choose = take.getByRole("link", { name: "Choose where this claim applies" });
@@ -595,7 +603,6 @@ test("older claims stay visible until reviewed and each choice starts with three
   }
   await page.goto(compare);
   await take.getByRole("radio", { name: /send them the message now/i }).check();
-  await take.getByText("Guidance used").click();
   await expect(take.getByRole("checkbox")).toHaveCount(3);
   await expect(page.locator(".cmp")).toContainText(replyTiming, { timeout: 180000 });
   await capture(page, "claim-limit");
@@ -605,7 +612,6 @@ test("older claims stay visible until reviewed and each choice starts with three
   await take.getByRole("checkbox", { name: /Context helps/ }).check();
   await expect(take.getByRole("checkbox", { name: /Context helps/ })).toBeChecked();
   await take.getByRole("radio", { name: /do nothing/i }).check();
-  await take.getByText("Guidance used").click();
   await expect(take.getByRole("checkbox")).toHaveCount(3);
   await expect(take.getByRole("button", { name: "Show all" })).toHaveCount(0);
   await expect(take).not.toContainText("Examples help.");
@@ -765,7 +771,8 @@ test("Today offers editable examples for the selected subject without replacing 
   await subject.selectOption("ann");
   await example.click();
   await button(page, "Find people and decisions").click();
-  await expect(page.getByLabel("Who or what is it about?").locator("option:checked")).toHaveText("Ann");
+  // By identifier: these people have no name, and a pass that saves their cards writes "ann".
+  await expect(page.getByLabel("Who or what is it about?")).toHaveValue("ann");
   await button(page, "Confirm and save").click();
   await expect(page.getByRole("heading", { name: /Should I send them the message now/ })).toBeVisible();
 });
@@ -912,13 +919,14 @@ test("an accepted move becomes a choice only after installing the Methods draft"
     await expect(page.getByLabel("Kind for this pack")).toHaveValue("people/person");
     await button(page, "Draft pack").click();
     const methods = page.locator('[data-panel="world.methods"]');
-    await expect(methods).toContainText("pack add");
+    await expect(button(page, "Install or update the pack")).toBeVisible();
     await expect(methods).toContainText("Note only");
     await expect(methods).toContainText("Not forecast");
     await capture(page, "method-pack");
-    const folder = await methods.getByLabel("Draft folder").inputValue();
-    cli(["pack", "add", folder]);
+    await button(page, "Install or update the pack").click();
     await expect(methods).toContainText("Choice · ");
+    // The note is a choice now, and the page still says which pack made it one.
+    await expect(methods).toContainText(/The pack “.+” is in use\./);
     await expect(methods).toContainText("Helped 0 · harmed 0");
     cli(["recommend", "Should I check with Maya?", "--about", "maya", "--wait", "0"]);
     await page.goto(new URL("/today", page.url()).href);
@@ -929,8 +937,8 @@ test("an accepted move becomes a choice only after installing the Methods draft"
     await expect(button(page, "I’m taking this")).toBeEnabled({ timeout: 120_000 });
     await expect(page.locator(".comparison-summary")).toContainText(/Recommendation held back|No recommendation/);
     await option.check();
-    await page.getByText("Guidance used", { exact: true }).click();
-    await expect(page.getByRole("checkbox", { name: /Review guide/ })).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: move, exact: true })).toBeVisible();
+    await expect(page.locator(".guide-tick")).toContainText("Guide · Review guide");
     await expect(page.locator(".cmp .ivl")).toHaveCount(3);
     await capture(page, "method-choice");
   } finally {

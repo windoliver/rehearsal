@@ -1,10 +1,11 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../app/Link";
 import { Panel } from "../../parts/Panel";
 import { AgentRequest } from "../../parts/AgentRequest";
+import { day } from "../../time";
 import type { At, LedgerRow } from "../../view";
 import { Result } from "../Outcome";
-import { Sources, type Cited } from "./Guidance";
+import { PointText, Sources, inShort, type Cited } from "./Guidance";
 import { date, key, pretty, sentence, useRemote } from "./shared";
 
 type Counts = { text: string; helped: number; harmed: number };
@@ -50,6 +51,8 @@ export type Library = {
   lessons: Lesson[];
   /** By guide. */
   left: Record<string, Left[]>;
+  /** By guide, when you added the text it has. */
+  added: Record<string, At>;
   topics: Topic[];
 };
 export type Statement = Library["statements"][number];
@@ -81,37 +84,40 @@ function methodTitle(title: string) {
 
 /** A text and a recollection of it are two sources, even under one name. */
 export const guideName = (g: Guide) => g.name + { given: "", named: " · recalled", model: " · from a model" }[g.origin];
-export const counted = (n: number, one: string, many = one) => n + " " + (n === 1 ? one : many);
+export const counted = (n: number, one: string, many = one) => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 
-/** A source says all four, zero too. A chapter says only what it has. */
-function Counted({ counts: c, all = false }: { counts: Standing; all?: boolean }) {
+/** What a source or a chapter has. What it has none of is not said. */
+function Counted({ counts: c, added }: { counts: Standing; added?: At }) {
   const words = [
-    (all || c.drafts > 0) && counted(c.drafts, "draft", "drafts"),
-    (all || c.accepted > 0) && counted(c.accepted, "accepted"),
-    (all || c.notes > 0) && counted(c.notes, "note", "notes"),
-    (all || c.rejected > 0) && counted(c.rejected, "rejected"),
+    c.drafts > 0 && counted(c.drafts, "draft", "drafts"),
+    c.accepted > 0 && counted(c.accepted, "accepted"),
+    c.notes > 0 && counted(c.notes, "note", "notes"),
+    c.rejected > 0 && counted(c.rejected, "rejected"),
     c.retired > 0 && counted(c.retired, "retired"),
+    added && "added " + day(added),
   ];
   return <small>{words.filter(Boolean).join(" · ")}</small>;
 }
 
 type Post = <R = object>(path: string, body: unknown, reload?: boolean) => Promise<R | undefined>;
 
-/** Accept every draft of a chapter, once you have read them here. */
-function AcceptChapter({ title, drafts, library, busy, post }: {
+/** Accept every draft of a chapter, or of a guide by its chapters, once you have read them
+ * here. */
+function AcceptAll({ title, chapters, library, busy, post }: {
   title: string;
-  drafts: Statement[];
+  chapters: { chapter: string | null; drafts: Statement[] }[];
   library: Library;
   busy: boolean;
   post: Post;
 }) {
   const [selection, choose] = useState("");
   const [open, show] = useState(false);
+  const drafts = chapters.flatMap((c) => c.drafts);
   if (drafts.length < 2) return null;
   const all = counted(drafts.length, "draft", "drafts");
   return (
     <details className="accept-chapter" onToggle={(e) => show(e.currentTarget.open)}>
-      <summary>Accept all {all}</summary>
+      <summary>Accept all {all}{chapters.length > 1 && " of this guide"}</summary>
       {open && (
         <form
           className="interview"
@@ -121,9 +127,16 @@ function AcceptChapter({ title, drafts, library, busy, post }: {
             void post("/methods/accept", { ids: drafts.map((s) => s.id), tie: selectedTie(selection) });
           }}
         >
-          <ul>
-            {drafts.map((s) => <li key={s.id}>{s.text}</li>)}
-          </ul>
+          <div className="accept-list">
+            {chapters.map(({ chapter, drafts }) => (
+              <Fragment key={chapter}>
+                {chapters.length > 1 && <b>{chapter ?? title}</b>}
+                <ul>
+                  {drafts.map((s) => <li key={s.id}><PointText text={s.text} /></li>)}
+                </ul>
+              </Fragment>
+            ))}
+          </div>
           <Scope library={library} value={selection} choose={choose} label="All of them apply to" />
           <p className="src">
             {!selection && "They are kept as notes, and no answer uses them. "}You can change where each one applies later.
@@ -170,36 +183,83 @@ function LeftOut({ name, left, busy, post, select }: {
   );
 }
 
-function PointList({ library, selected, select, busy, post }: {
+/** Takes a guide out, with what that means said first. */
+function RemoveGuide({ name, busy, post }: { name: string; busy: boolean; post: Post }) {
+  return (
+    <details className="remove-guide">
+      <summary>Remove this guide</summary>
+      <p className="src">
+        This takes out all its points, also those you accepted. Your decisions stay. If you add the guide again, you review it from the start.
+      </p>
+      <button type="button" className="btn btn-s" disabled={busy} onClick={() => void post("/methods/remove", { name })}>
+        Remove {name}
+      </button>
+    </details>
+  );
+}
+
+/** Few enough points to show at once. */
+const FEW = 12;
+
+/** A guide or a chapter, closed until you open it or choose a point in it. Its points are
+ * drawn only then: a shelf of guides holds more than a thousand. */
+function Part({ name, label, head, first, holds, children }: {
+  name: string;
+  label: string;
+  head: ReactNode;
+  first: boolean;
+  holds: boolean;
+  children: ReactNode;
+}) {
+  const [open, set] = useState(first || holds);
+  useEffect(() => {
+    if (holds) set(true);
+  }, [holds]);
+  return (
+    <section className={name} aria-label={label}>
+      <details open={open} onToggle={(e) => set(e.currentTarget.open)}>
+        <summary>{head}</summary>
+        {open && children}
+      </details>
+    </section>
+  );
+}
+
+function PointList({ library, selected, chosen, select, busy, post }: {
   library: Library;
   selected: string;
+  /** You chose it. The first of a few is shown unasked. */
+  chosen: boolean;
   select: (id: string) => void;
   busy: boolean;
   post: Post;
 }) {
   const byId = new Map(library.statements.map((s) => [s.id, s]));
+  const drafts = (ids: string[]) => ids.flatMap((id) => byId.get(id) ?? []).filter((s) => s.state === "draft");
+  const few = library.statements.length <= FEW;
+  const list = useRef<HTMLDivElement>(null);
+  // Beside a point the list is lower than it is alone, so bring back the one you chose.
+  useEffect(() => {
+    if (chosen) list.current?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
+  }, [chosen, selected]);
   return (
-    <div className="point-list" role="group" aria-label="Ideas by source">
+    <div className="point-list" role="group" aria-label="Ideas by source" ref={list}>
       {library.guides.map((g) => (
-        <section className="method-guide" key={g.origin + g.name} aria-label={guideName(g)}>
-          <header>
-            <h3>{guideName(g)}</h3>
-            <Counted counts={g.counts} all />
-          </header>
+        <Part name="method-guide" key={g.origin + g.name} label={guideName(g)} first={few}
+          holds={g.chapters.some((c) => c.points.includes(selected))}
+          head={<><h3>{guideName(g)}</h3><Counted counts={g.counts} added={g.origin === "given" ? library.added[g.name] : undefined} /></>}>
           {g.origin === "given" && library.left[g.name] && (
             <LeftOut name={g.name} left={library.left[g.name]!} busy={busy} post={post} select={select} />
           )}
+          {g.chapters.filter((c) => c.counts.drafts > 0).length > 1 && (
+            <AcceptAll title={guideName(g)} library={library} busy={busy} post={post}
+              chapters={g.chapters.flatMap((c) => (c.counts.drafts > 0 ? { chapter: c.chapter, drafts: drafts(c.points) } : []))} />
+          )}
           {g.chapters.map(({ chapter, counts, points: ids }) => {
             const points = ids.flatMap((id) => byId.get(id) ?? []);
-            return (
-              <div className="method-chapter" key={chapter}>
-                {chapter && (
-                  <header>
-                    <h4>{chapter}</h4>
-                    <Counted counts={counts} />
-                  </header>
-                )}
-                <AcceptChapter title={chapter ?? g.name} drafts={points.filter((s) => s.state === "draft")}
+            const inside = (
+              <>
+                <AcceptAll title={chapter ?? g.name} chapters={[{ chapter, drafts: drafts(ids) }]}
                   library={library} busy={busy} post={post} />
                 {points.map((s, i) => (
                   <Fragment key={s.id}>
@@ -213,10 +273,19 @@ function PointList({ library, selected, select, busy, post }: {
                     </button>
                   </Fragment>
                 ))}
-              </div>
+              </>
+            );
+            return chapter ? (
+              <Part name="method-chapter" key={chapter} label={chapter} first={few} holds={ids.includes(selected)}
+                head={<><h4>{chapter}</h4><Counted counts={counts} /></>}>
+                {inside}
+              </Part>
+            ) : (
+              <Fragment key="">{inside}</Fragment>
             );
           })}
-        </section>
+          {g.origin === "given" && <RemoveGuide name={g.name} busy={busy} post={post} />}
+        </Part>
       ))}
     </div>
   );
@@ -340,20 +409,26 @@ function StancePicker({ library: { topics, templates }, value, choose }: {
   );
 }
 
+/** The pack drafted from a point, and its name once it is installed. */
+type Drafted = { of: string; folder: string; installed?: string };
+
 function MethodPoint({
   s,
   library,
   busy,
   post,
+  pack,
+  setPack,
 }: {
   s: Library["statements"][number];
   library: Library;
   busy: boolean;
   post: Post;
+  pack?: Drafted;
+  setPack: (pack: Drafted) => void;
 }) {
   const [kind, change] = useState(s.kind);
   const [text, write] = useState(s.text);
-  const [pack, setPack] = useState<{ folder: string; data: string }>();
   const others = library.statements.filter((p) => p.state === "note" && p.kind !== "claim" && p.id !== s.id);
   const draft = s.state === "draft";
   const path = "/methods/" + key(s.id);
@@ -374,7 +449,7 @@ function MethodPoint({
         <span className="tag">{s.state === "in_use" || s.state === "note" ? methodTitle(s.title) : pretty(s.state)}</span>
       </div>
       {s.chapter && <p className="src">{[s.chapter, s.section].filter(Boolean).join(" › ")}</p>}
-      <p className="point">{draft ? text : s.text}</p>
+      <div className="point"><PointText text={draft ? text : s.text} /></div>
       <div className="mapping">
         <b>{sentence(current)}</b> → {mapping[current][0]}
       </div>
@@ -474,8 +549,8 @@ function MethodPoint({
             e.preventDefault();
             const fields = new FormData(e.currentTarget);
             const ids = [s.id, ...fields.getAll("include")];
-            const result = await post<{ folder: string; data: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
-            if (result) setPack(result);
+            const result = await post<{ folder: string }>("/methods/pack", { ids, kind: fields.get("kind") }, false);
+            if (result) setPack({ of: s.id, folder: result.folder });
           }}
         >
           <p>Draft YAML for this note. Review the files before installing the pack.</p>
@@ -491,7 +566,7 @@ function MethodPoint({
               {others.map((p) => (
                 <label key={p.id} className="pack-note">
                   <input type="checkbox" name="include" value={p.id} />
-                  {p.name} · {mapping[p.kind][0]} · {p.text}
+                  {p.name} · {mapping[p.kind][0]} · {inShort(p)}
                 </label>
               ))}
             </details>
@@ -506,11 +581,16 @@ function MethodPoint({
             <input readOnly value={pack.folder} onFocus={(e) => e.currentTarget.select()} />
           </label>
           <p>
-            Review the passages in <code>points.yaml</code>. Follow <code>README.md</code> to fill in effects and questions.
+            Before you install it, review the passages in <code>points.yaml</code>. Follow <code>README.md</code> to fill in effects and questions.
             Choices stay <b>Not forecast</b> until then. Triggers and questions in <code>drafts/</code> stay inactive.
           </p>
-          <p>After review, run this command to install or update the pack.</p>
-          <code>rehearsal --data {quote(pack.data)} pack add {quote(pack.folder)}</code>
+          <button type="button" className="btn btn-s" disabled={busy} onClick={async () => {
+            const done = await post<{ pack: string }>("/pack/add", { folder: pack.folder }, false);
+            if (done) setPack({ ...pack, installed: done.pack });
+          }}>
+            Install or update the pack
+          </button>
+          {pack.installed && <p>The pack “{pack.installed}” is in use.</p>}
         </div>
       )}
     </div>
@@ -520,9 +600,6 @@ function MethodPoint({
 /** The most one guide can be, in bytes, as the server takes it. */
 const LARGEST = 64 << 20;
 
-// Only server-provided paths enter this shell command.
-const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
-
 export function Methods() {
   const { vs, post, busy, notice } = useRemote<Library>("/methods");
   const [selected, select] = useState(() => new URLSearchParams(location.search).get("claim") ?? "");
@@ -530,6 +607,8 @@ export function Methods() {
   const [adding, open] = useState(false);
   const [file, attach] = useState<File>();
   const [called, call] = useState("");
+  // Installing its pack turns a note into a choice, drawn anew. What is said of the pack stays.
+  const [pack, setPack] = useState<Drafted>();
   return (
     <Panel
       id="world.methods"
@@ -540,8 +619,9 @@ export function Methods() {
       empty=""
     >
       {(v) => {
-        const current =
-          v.statements.find((s) => s.id === selected) ?? v.statements[0];
+        // Several long guides are listed first, so that each of them is in sight.
+        const shelf = v.guides.length > 1 && v.statements.length > FEW;
+        const current = v.statements.find((s) => s.id === selected) ?? (shelf ? undefined : v.statements[0]);
         // One point with no chapter needs no list.
         const listed = v.statements.length > 1 || current?.chapter || v.guides.some((g) => g.counts.rejected > 0);
         return (
@@ -552,12 +632,17 @@ export function Methods() {
               <AgentRequest task="method" />
             </details>
             <p className="src">
-              Every section is read. Up to seven points per section and 200 per guide are drafted at once, and what is left out is listed.
-              Tie a point to a kind, trigger, person or question to see it in Compare and Rehearse. Claims remain assumptions until scored.
-              Link other points to installed templates or keep them as notes to draft a pack.
+              Tie a point to a kind, trigger, person or question to see it in Compare and Rehearse, where it fits. A claim stays an
+              assumption until it is scored.
             </p>
+            <details className="src">
+              <summary>How a guide is read</summary>
+              Every section is read. Methods come first, each whole: what to do, words to use and what to avoid. Up to seven points per section
+              and 200 per guide are drafted at once, and what is left out is listed. Where many points apply, an answer gives the few that
+              fit what you are answering or writing. You can also link a point to an installed template, or keep it as a note to draft a pack.
+            </details>
             <div className={listed && current ? "point-review" : undefined}>
-              {listed && <PointList library={v} selected={current?.id ?? ""} select={select} busy={busy} post={post} />}
+              {listed && <PointList library={v} selected={current?.id ?? ""} chosen={current?.id === selected} select={select} busy={busy} post={post} />}
               {current && (
                 <MethodPoint
                   key={current.id + current.state + (current.tie ? tieValue(current.tie) : "")}
@@ -565,6 +650,8 @@ export function Methods() {
                   library={v}
                   busy={busy}
                   post={post}
+                  pack={pack?.of === current.id ? pack : undefined}
+                  setPack={setPack}
                 />
               )}
             </div>

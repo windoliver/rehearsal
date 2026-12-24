@@ -130,6 +130,8 @@ fn what_the_page_says_reaches_one_claude_session_and_its_reply_comes_back() {
     let rehearsal = &config["mcpServers"]["rehearsal"];
     assert_eq!(rehearsal["args"].as_array().unwrap().last().unwrap(), "mcp");
     assert_eq!(rehearsal["env"]["REHEARSAL_AGENT_APPROVALS"], "1");
+    // Claude has the tools before the first question, and does not guess at their fields.
+    assert_eq!(rehearsal["alwaysLoad"], true);
 
     // Claude is told which screen you had open; you see only your own words.
     let said: Vec<Value> = lines(dir.join("fake-claude.said"));

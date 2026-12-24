@@ -62,7 +62,43 @@ test("a two-way exchange becomes a reviewable contact, a relationship and a comp
     await button("Save observation").click();
     await expect(page.locator('[data-panel="entity.beliefs"]')).toContainText("Requests one section");
     await page.reload();
-    await expect(page.locator('[data-panel="entity.beliefs"]')).toContainText("Your statement");
+    const beliefs = page.locator('[data-panel="entity.beliefs"]');
+    await expect(beliefs).toContainText("Your statement");
+    // The same situation in other words shows what the card says of it before it is saved.
+    await button("Add an observation").click();
+    await page.getByLabel("When", { exact: true }).fill("I ask her to review a draft");
+    await page.getByLabel("Then", { exact: true }).fill("Reads it in one go");
+    await button("Save observation").click();
+    const says = profile.getByRole("status").filter({ hasText: "The card already says this of it:" });
+    await expect(says.getByRole("listitem")).toHaveText(/^I ask for a draft review → Requests one section\s*Your statement · \d+ \w+/);
+    await expect(button("Keep both")).toBeEnabled();
+    await expect(beliefs).not.toContainText("Reads it in one go");
+    await says.getByRole("button", { name: "Replace it" }).click();
+    await expect(beliefs).toContainText("Reads it in one go");
+    await expect(beliefs).not.toContainText("Requests one section");
+    await expect(button("Add an observation")).toBeVisible();
+    // One that got old asks whether it still holds. This folder is new, so the page is told.
+    await page.route("**/view/entity/maya*", async (route) => {
+      const response = await route.fetch();
+      const view = await response.json();
+      view.panels.beliefs.data.rows[0].old = true;
+      await route.fulfill({ response, json: view });
+    });
+    await page.reload();
+    await beliefs.getByRole("button", { name: "Still true" }).click();
+    await expect(page.locator("main")).toContainText("The card says so already. It is confirmed as of today.");
+    await page.unrouteAll({ behavior: "wait" });
+    await page.reload();
+    await expect(beliefs).toContainText("Reads it in one go");
+    await expect(button("Still true")).toHaveCount(0);
+    // The name came from the address. The card takes the right one, and what they do now.
+    await page.getByText("Manage card", { exact: true }).click();
+    await page.getByLabel("Name", { exact: true }).fill("Maya Quill");
+    await page.getByLabel("Description", { exact: true }).fill("Reviews the Cedar drafts");
+    await button("Save name and description").click();
+    await expect(page.getByRole("status")).toHaveText("Saved. What the card said before stays in its history.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Maya Quill");
+    await expect(page.locator("main")).toContainText("Reviews the Cedar drafts · Card v");
     await page.setViewportSize({ width: 360, height: 800 });
     await expect(profile).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
@@ -135,7 +171,7 @@ test("paste a transcript, review the speakers and inspect their shared context",
     await walkTo(page, "person", "Maya");
     await expect(graph).toContainText("Eli");
     await expect(graph).not.toContainText("received");
-    await expect(graph.getByRole("group", { name: "Shared evidence" })).toContainText("1 shared record");
+    await expect(graph.getByRole("button", { name: "1 shared record · Eli" })).toBeVisible();
     await graph.getByRole("link", { name: /Maya/ }).first().click();
     const overview = page.getByRole("region", { name: "Relationship overview" });
     await expect(overview).toContainText("Please send just one section");
@@ -196,7 +232,13 @@ test("three senders with one message each: both screens say why, and World lets 
     await expect(row("noor")).toContainText("2 messages", { timeout: 15_000 });
     await expect(found).not.toContainText("Wrote once");
     await page.getByRole("link", { name: "Sources", exact: true }).click();
-    await expect(page.locator("main")).toContainText("What did the import reveal?");
+    await page.getByRole("link", { name: "Review in World" }).click();
+    // Once each is added or ignored, Sources has nothing left to offer.
+    await row("noor").getByRole("button", { name: "Add", exact: true }).click();
+    await expect(found.locator(".prop > div")).toHaveCount(0);
+    await page.getByRole("link", { name: "Sources", exact: true }).click();
+    await expect(page.locator('[data-panel="sources.inbox"]')).toBeVisible();
+    await expect(page.locator("main")).not.toContainText("What did the import reveal?");
   } finally {
     await page.close();
     cli(["down"]);

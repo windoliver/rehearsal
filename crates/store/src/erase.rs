@@ -8,8 +8,8 @@
 //! their row in their kind's table, the relations at either end, the runs and jobs about
 //! them. Ids, times and numbers
 //! stay, so the ledger still adds up. Their text goes from the full-text index and their
-//! embeddings from the vector table; blobs that only their records held are deleted; and
-//! every snapshot is rewritten the same way.
+//! embeddings from the vector table; blobs that only their records held, and the files the
+//! records were read from, are deleted; and every snapshot is rewritten the same way.
 //!
 //! Deleted content is overwritten with zeros (`secure_delete`), and the full-text index is
 //! merged afterwards, so no free page or old index segment keeps the text.
@@ -21,7 +21,7 @@ use std::path::Path;
 
 use kernel::api::StoreError;
 use kernel::nouns::{EntityId, EventId};
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 use crate::logs::EVENT_TABLES;
 use crate::project::refresh_entities;
@@ -32,8 +32,8 @@ use crate::{Db, Sql, configure, copies, migrate, refuse};
 pub enum Target {
     /// "Forget this person": everything about one entity.
     Entity(EntityId),
-    /// Observed records, with every version of each: "purge this source", or what a
-    /// source's retention period has passed (package 6.3). Their content goes with the
+    /// Records of the event logs, with every version of each: "purge this source", or what
+    /// a source's retention period has passed (package 6.3). Their content goes with the
     /// copies only they held; forecasts whose question or settlement cites them lose
     /// their text; beliefs drawn from them are marked; runs whose history held them are
     /// not replayable. The people they name stay.
@@ -191,12 +191,11 @@ fn erase_rows(
         }
         Target::Records(ids) => {
             let ids: Vec<&str> = ids.iter().map(EventId::as_str).collect();
-            let found = seqs(
-                tx,
-                &format!("SELECT seq FROM observed WHERE erased = 0 AND id {IN}"),
-                &serde_json::to_string(&ids).sql()?,
-            )?;
-            events.push((EVENT_TABLES[0], found));
+            let ids = serde_json::to_string(&ids).sql()?;
+            for table in EVENT_TABLES {
+                let named = format!("SELECT seq FROM {table} WHERE erased = 0 AND id {IN}");
+                events.push((table, seqs(tx, &named, &ids)?));
+            }
         }
     }
     // Every version of an observed record goes with it.
@@ -278,18 +277,7 @@ fn erase_rows(
     }
     let of_forecasts = format!("forecast IN (SELECT id FROM forecasts WHERE seq {IN})");
 
-    // Blobs only these records held.
-    let blobs: Vec<String> = {
-        let mut q = tx
-            .prepare(&format!(
-                "SELECT DISTINCT a.blob FROM attachments a WHERE a.record {IN}
-                 AND NOT EXISTS (SELECT 1 FROM attachments b JOIN observed o ON o.seq = b.record
-                                 WHERE b.blob = a.blob AND o.erased = 0 AND o.seq NOT {IN})"
-            ))
-            .sql()?;
-        let found = q.query_map([&records], |r| r.get(0)).sql()?;
-        found.collect::<Result<_, _>>().sql()?
-    };
+    let blobs = blobs_of(tx, &records).sql()?;
 
     // Runs about them, and runs whose history held the records.
     if !w.runs_stay_replayable {
@@ -373,6 +361,22 @@ fn erase_rows(
     refresh_entities(tx, &others)?;
     let blobs = if w.copies_remain { Vec::new() } else { blobs };
     Ok((done, blobs))
+}
+
+/// The blobs that go with these observed records (their `seq`s, as a JSON array): those only
+/// they hold, and the file each was read from, which holds it whole. An import attaches its
+/// file to the first of its records and each of them names it, so the others stay without it.
+pub fn blobs_of(c: &Connection, records: &str) -> rusqlite::Result<Vec<String>> {
+    let mut q = c.prepare(&format!(
+        "SELECT a.blob FROM attachments a WHERE a.record {IN}
+           AND NOT EXISTS (SELECT 1 FROM attachments b JOIN observed o ON o.seq = b.record
+                           WHERE b.blob = a.blob AND o.erased = 0 AND o.seq NOT {IN})
+         UNION
+         SELECT b.hash FROM observed o
+           JOIN blobs b ON b.hash = substr(json_extract(o.fields, '$.raw_ref'), 8)
+           WHERE o.seq {IN} AND b.erased = 0"
+    ))?;
+    q.query_map([records], |r| r.get(0))?.collect()
 }
 
 /// The entity's own rows: the runs and jobs about them, their registration and their

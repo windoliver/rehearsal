@@ -4,17 +4,20 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
+    decision::{citation::Asked, facts, guidance},
     map::{
         Wanted,
         filter::{self, Filter},
     },
     views::{Figure, Panel, Part, Words},
 };
+use advisor::triggers;
 use anyhow::{Context, Result, ensure};
 use intake::{Intake, Profile};
 use kernel::api::StoreError;
+use kernel::engine::World;
 use kernel::ledger::Loss;
-use kernel::nouns::{BeliefState, KindId, Time};
+use kernel::nouns::{BeliefState, KindId, Span, Time};
 use kernel::schema::Target;
 use learn::{
     Learn,
@@ -23,9 +26,16 @@ use learn::{
 };
 use memory::{BeliefOrigin, Memory};
 use scoring::ledger::Ledger;
+use scoring::own::Answers;
 use serde_json::{Value, json};
+use sources::files::{by_program, quoted::own_text};
 use std::collections::{BTreeMap, BTreeSet};
 use store::rusqlite::params;
+
+/// How long what you stated stands before the card asks whether it still holds.
+const STANDS: Span = Span(90 * 86_400);
+/// How far ahead a card looks for the next meeting: as far as Sync now reads a calendar.
+const READ: Span = Span(14 * 86_400);
 
 fn resolve<'a>(i: &'a Intake, query: &str) -> Result<&'a Profile> {
     let mut found = i
@@ -184,6 +194,8 @@ pub(super) fn view(
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
     let mut overview = json!(model.entity(s, i, p.entity.id.as_str())?);
+    // What the next step is about, for the guidance that fits it.
+    let mut asked = None;
     if advisor::situations::present(s.db())? {
         let world = i.world();
         let advisor = advisor::situations::Advisor::new(s.db(), &world, vec![])?;
@@ -194,6 +206,7 @@ pub(super) fn view(
             .max_by_key(|sit| sit.raised_at)
         {
             overview["decision"] = json!({"id":existing.id,"text":existing.text,"at":existing.raised_at.to_string(),"simulated":existing.job.is_some()});
+            asked = Some(Asked::of(s.db(), existing, s.now())?);
         }
         if let Some(past) = for_entity()
             .filter(|sit| sit.taken.is_some())
@@ -204,7 +217,7 @@ pub(super) fn view(
                 .choices
                 .iter()
                 .find(|c| Some(&c.choice) == taken.choice.as_ref())
-                .map(|c| c.about.as_str())
+                .map(|c| c.words())
                 .unwrap_or("Another choice");
             overview["recorded"] =
                 json!({"id":past.id,"text":past.text,"at":taken.at.to_string(),"choice":choice});
@@ -213,10 +226,21 @@ pub(super) fn view(
     // The next step looks up the guidance you accepted, and what disagrees (issue 337).
     let world = i.world();
     if advisor::rehearse::is_person(&world, &p.entity.id) {
-        let about = crate::decision::guidance::About::Person(&p.entity.id);
-        let found = crate::decision::guidance::look(s, &world, about)?;
-        if let Some(found) = crate::decision::guidance::shown(&found) {
+        let asked = match asked {
+            Some(asked) => asked,
+            None => facts::newest_ask(s, &world, &p.entity.id)?,
+        };
+        let found = guidance::look(s, &world, guidance::About::Person(&p.entity.id))?
+            .fitting(&asked.hand(), guidance::MOST);
+        if let Some(found) = guidance::shown(&found) {
             overview["guidance"] = found;
+        }
+        let them = std::collections::BTreeSet::from([&p.entity.id]);
+        if let Some(away) = facts::absent(s, &world, &them)?.into_values().next() {
+            overview["away"] = json!(away);
+        }
+        if let Some((title, at)) = facts::meets(s, &world, &p.entity.id, READ)? {
+            overview["meets"] = json!({"title": title, "at": at});
         }
     }
     let statements = statements(&card, &stated_on(s, p)?, i, p);
@@ -242,27 +266,37 @@ pub(super) fn view(
                 .collect::<Vec<_>>()
         );
     }
-    if p.range.is_some() || !p.links.is_empty() {
-        let history: Vec<(i64, String)> = s.db().read_sql(|c| {
-            c.prepare("SELECT recorded_at,body FROM intake_versions WHERE object=? AND recorded_at<=? ORDER BY seq DESC LIMIT 51")?
-            .query_map(store::rusqlite::params![format!("entity:{}",p.entity.id),s.now().0], |r| Ok((r.get(0)?,r.get(1)?)))?.collect()
-        })?;
-        if let Some(changes) = card["panels"]["changes"]["data"]["items"].as_array_mut() {
-            for pair in history.windows(2) {
-                if let (Ok(current), Ok(old)) = (
-                    serde_json::from_str::<Profile>(&pair[0].1),
-                    serde_json::from_str::<Profile>(&pair[1].1),
-                ) && (old.range != current.range || old.links != current.links)
-                    && let Some(detail) = crate::decision::attention::difference(&old, &current)
-                {
-                    let title = if old.range != current.range {
-                        "Estimate revised"
-                    } else {
-                        "Connection revised"
-                    };
-                    changes.push(json!({"title":[{"on":Time(pair[0].0)},format!(" · {title}")],"detail":[detail]}));
-                }
-            }
+    let history: Vec<(i64, String)> = s.db().read_sql(|c| {
+        c.prepare("SELECT recorded_at,body FROM intake_versions WHERE object=? AND recorded_at<=? ORDER BY seq DESC LIMIT 51")?
+        .query_map(store::rusqlite::params![format!("entity:{}",p.entity.id),s.now().0], |r| Ok((r.get(0)?,r.get(1)?)))?.collect()
+    })?;
+    if let Some(changes) = card["panels"]["changes"]["data"]["items"].as_array_mut() {
+        for pair in history.windows(2) {
+            let (Ok(current), Ok(old)) = (
+                serde_json::from_str::<Profile>(&pair[0].1),
+                serde_json::from_str::<Profile>(&pair[1].1),
+            ) else {
+                continue;
+            };
+            let (title, detail) = if old.range != current.range || old.links != current.links {
+                let title = if old.range != current.range {
+                    "Estimate revised"
+                } else {
+                    "Connection revised"
+                };
+                let found = crate::decision::attention::difference(&old, &current);
+                let Some(detail) = found else { continue };
+                (title, detail)
+            } else if (&old.name, old.about()) != (&current.name, current.about()) {
+                let said = [old.name.as_str(), old.about()];
+                let said: Vec<&str> = said.into_iter().filter(|s| !s.is_empty()).collect();
+                ("Described again", format!("Before: {}", said.join(" · ")))
+            } else {
+                continue;
+            };
+            changes.push(
+                json!({"title":[{"on":Time(pair[0].0)},format!(" · {title}")],"detail":[detail]}),
+            );
         }
     }
     if kind_name(p.entity.kind.as_str()) != "person"
@@ -341,8 +375,8 @@ fn stated_on(s: &Shared, p: &Profile) -> Result<BTreeMap<String, Time>> {
 }
 
 /// Every statement the map counts for an entity: what memory holds about it, most
-/// confident first, then what you stated and what its kind models. A part its kind
-/// models is not from a day, so it has none.
+/// confident first, then what you stated. What its kind takes for granted is none, as
+/// nobody said it: the card has it with the rest of the model.
 fn statements(
     card: &Value,
     stated_on: &BTreeMap<String, Time>,
@@ -375,25 +409,16 @@ fn statements(
         json!({"when":r["when"],"then":r["then"],"grounding":r["grounding"],"at":r["lastSeen"],
             "basis":basis})
     });
-    let parts = list(&card["modelled"]);
-    let modelled = parts
-        .iter()
-        // What the card says when nothing is modelled.
-        .filter(|m| m["part"] != "Behaviour")
-        .map(|m| {
-            let at = m["part"].as_str().and_then(|part| stated_on.get(part));
-            let basis = match at {
-                Some(_) => "Your statement",
-                None => "From its kind",
-            };
-            json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":basis})
-        });
+    let stated = stated(p).into_iter().map(|m| {
+        let at = m["part"].as_str().and_then(|part| stated_on.get(part));
+        json!({"then":m["part"],"grounding":m["grounding"],"at":at,"basis":"Your statement"})
+    });
     let confirmed = i.confirmed_of(p.entity.id.as_str());
     let confirmed = confirmed.iter().map(|(text, at, source)| {
         json!({"then":text, "grounding":"assumed",
             "at":at, "basis":format!("Your statement · {source}")})
     });
-    held.chain(confirmed).chain(modelled).collect()
+    held.chain(confirmed).chain(stated).collect()
 }
 
 fn figure(label: impl Into<String>, value: impl Into<Words>) -> Figure {
@@ -455,8 +480,12 @@ fn base(
         if belief.state == BeliefState::Closed {
             continue;
         }
+        let last = b.last_seen.unwrap_or(belief.valid_from);
+        let old = b.origin == BeliefOrigin::Stated && last.plus(STANDS) <= now;
         let (state, tone) = if let Some(t) = b.expires {
             (json!(["Candidate · expires ", {"on": t}]), "warn")
+        } else if old {
+            (json!("Stated · check that it still holds"), "warn")
         } else if b.origin == BeliefOrigin::Stated {
             (json!("Stated · active"), "neutral")
         } else if belief.state == BeliefState::Candidate {
@@ -495,12 +524,12 @@ fn base(
         }
         let grounding = if b.support > 0 { "observed" } else { "assumed" };
         rows.push(json!({"id":belief.id,"when":b.claim.situation,"then":b.claim.behaviour,"confidence":belief.confidence,"grounding":grounding,
-            "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":b.last_seen.unwrap_or(belief.valid_from)}));
+            "state":{"text":state,"tone":tone},"evidence":evidence,"citations":citations,"lastSeen":last,"old":old}));
     }
     let goals:Vec<_>=memory.goals(id,now)?.into_iter().map(|g|json!({"title":g.goal,"quote":g.quote,"source":[{"on":g.said_at},format!(" · {}",g.record)]})).collect();
     let mut figures = vec![];
     let mut modelled = stated(p);
-    behaviours(s, i, p, &mut figures, &mut modelled)?;
+    behaviours(s, i, p, records, &mut figures, &mut modelled)?;
     if modelled.is_empty() {
         modelled.push(json!({"part":"Behaviour","grounding":"assumed"}));
     }
@@ -515,19 +544,20 @@ fn base(
     let mut count = 0;
     let mut words = 0;
     for e in records {
+        let written = |f| e.fields.get(f).and_then(kernel::nouns::Value::as_text);
         if e.kind.as_str() == "message"
             && privacy::author(e).is_some_and(|h| {
                 handles.contains(&h)
                     || h == id.as_str()
                     || p.entity.keys.values().any(|v| privacy::handle(v) == h)
             })
+            && !by_program(
+                written("subject").unwrap_or_default(),
+                written("body_text").unwrap_or_default(),
+            )
         {
             count += 1;
-            words += e
-                .fields
-                .get("body_text")
-                .and_then(kernel::nouns::Value::as_text)
-                .map_or(0, |v| v.split_whitespace().count());
+            words += written("body_text").map_or(0, |v| own_text(v).split_whitespace().count());
             hours[e.at.0.rem_euclid(86400) as usize / 3600] += 1.;
         }
     }
@@ -550,21 +580,22 @@ fn base(
         .take(2)
         .filter_map(|w| w.chars().next())
         .collect();
-    let summary = if p.description.is_empty() {
-        format!("Card v{version}")
-    } else {
-        format!("{} · Card v{version}", p.description.trim_end_matches('.'))
+    let summary = match p.about().trim_end_matches('.') {
+        "" => format!("Card v{version}"),
+        about => format!("{about} · Card v{version}"),
     };
-    Ok(
-        json!({"screen":"entity","name":p.name,"initials":initials,"kind":kind,"summary":summary,"settings":[],"modelled":modelled,"panels":{
-            "beliefs":Panel::ready(json!({"note":format!("Card v{version} · confidence and evidence"),"rows":rows,"untested":{"count":untested_count,"text":"A choice you passed over cited these rows. Nothing has settled against them since."},"footnote":"Edits are kept as your statements. Deleting closes the row and preserves its history."})),
-            "goals":Panel::ready(json!({"items":goals})),
-            "changes":Panel::ready(json!({"items":changes})),
-            "communicates":Panel::ready(json!({"figures":figures,"hours":hours})),
-            "between":Panel::ready(json!({"figures":between})),
-            "fidelity":Panel::ready(json!({"note":note,"figures":fidelity})),
-        }}),
-    )
+    let mut card = json!({"screen":"entity","name":p.name,"initials":initials,"kind":kind,"summary":summary,"settings":[],"modelled":modelled,"panels":{
+        "beliefs":Panel::ready(json!({"note":format!("Card v{version} · confidence and evidence"),"rows":rows,"untested":{"count":untested_count,"text":"A choice you passed over cited these rows. Nothing has settled against them since."},"footnote":"Edits are kept as your statements. Deleting closes the row and preserves its history."})),
+        "goals":Panel::ready(json!({"items":goals})),
+        "changes":Panel::ready(json!({"items":changes})),
+        "communicates":Panel::ready(json!({"figures":figures,"hours":hours})),
+        "between":Panel::ready(json!({"figures":between})),
+        "fidelity":Panel::ready(json!({"note":note,"figures":fidelity})),
+    }});
+    if !p.about().is_empty() {
+        card["about"] = json!(p.about());
+    }
+    Ok(card)
 }
 
 fn track(s: &Shared, p: &Profile, figures: &mut Vec<Figure>) -> Result<()> {
@@ -637,12 +668,14 @@ fn behaviours(
     s: &Shared,
     i: &Intake,
     p: &Profile,
+    records: &[kernel::nouns::Event],
     figures: &mut Vec<Figure>,
     modelled: &mut Vec<Value>,
 ) -> Result<()> {
     let learn = Learn::open(s.db())?;
     let kind = &p.entity.kind;
     let entity = &p.entity.id;
+    let answers = answered(s, i, p, records)?;
     for target in targets(i, kind) {
         let Some(id) = learn.active(&i.schema, entity, kind, target, s.now())? else {
             continue;
@@ -652,12 +685,15 @@ fn behaviours(
             Target::Variable(v) => v.clone(),
         };
         let b = &i.schema.behaviours[&id];
+        let theirs = answers.as_ref().filter(|a| a.behaviour == id);
         modelled.push(json!({
             "part":name, "grounding":b.grounding,
             "method": {
                 "id":id, "form":b.form, "about":b.about, "reads":b.reads, "on":b.on,
-                "chance":b.params.get("chance").and_then(|v|v.as_number()),
-                "unit":b.params.get("unit").and_then(|v|v.as_text()), "range":b.assumed,
+                "chance":theirs.map(|a|a.chance).or_else(||b.params.get("chance")?.as_number()),
+                "counted":theirs.map(|a|json!({"asks":a.asks,"replies":a.replies,
+                    "days":a.window.0 as f64/86_400.,"median":a.delay.as_ref().map(|d|d.best)})),
+                "unit":b.params.get("unit").and_then(|v|v.as_text()), "range":theirs.and_then(|a|a.delay.as_ref()).or(b.assumed.as_ref()),
                 "measure":b.assumed.as_ref().map(|_|forms::assumed::measure(b,p.range.as_ref()))
             }
         }));
@@ -679,6 +715,29 @@ fn behaviours(
     Ok(())
 }
 
+/// What their own answers to you show, as a comparison about them would start from.
+fn answered(
+    s: &Shared,
+    i: &Intake,
+    p: &Profile,
+    records: &[kernel::nouns::Event],
+) -> Result<Option<Answers>> {
+    let entity = &p.entity;
+    let world = World {
+        schema: i.schema.clone(),
+        entities: BTreeMap::from([(entity.id.clone(), entity.clone())]),
+        relations: Vec::new(),
+    };
+    let marks = triggers::marks(s.db())?;
+    Ok(Answers::count(
+        &world,
+        &entity.id,
+        records,
+        Some(&marks),
+        s.now(),
+    ))
+}
+
 fn fidelity(s: &Shared, p: &Profile) -> Result<(String, Vec<Figure>)> {
     if kind_name(p.entity.kind.as_str()) != "person" {
         return Ok(("For people only".into(), vec![]));
@@ -689,10 +748,11 @@ fn fidelity(s: &Shared, p: &Profile) -> Result<(String, Vec<Figure>)> {
         Verdict::Failed => "Failed",
         _ => "Not tested yet",
     };
-    let mut figures = vec![
-        figure("Test", verdict),
-        figure("Replies", gate.status.replies.to_string()),
-    ];
+    let mut figures = vec![figure("Test", verdict)];
+    // Only a check that has a model counts them. Before that, 0 would say they never replied.
+    if gate.status.messages > 0 {
+        figures.push(figure("Replies", gate.status.replies.to_string()));
+    }
     if let Some(n) = gate.status.result.as_ref().and_then(|r| r.numbers.as_ref()) {
         figures.push(figure(
             "Accuracy / baseline",

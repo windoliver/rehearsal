@@ -100,6 +100,7 @@ pub fn message(
         body: Body::Message(Message {
             thread_id: thread.into(),
             sender_id: from.into(),
+            sender_name: None,
             recipients: Recipients {
                 to: to.iter().map(|s| (*s).to_owned()).collect(),
                 cc: vec![],

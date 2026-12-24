@@ -23,7 +23,7 @@ use serde_json::Value as Json;
 use store::Db;
 
 use super::clock;
-use super::meetings::{CALENDAR, cancelled, on_calendar};
+use super::meetings::{CALENDAR, called_off, on_calendar};
 use crate::situations::Result;
 
 type Fields = BTreeMap<String, Value>;
@@ -154,7 +154,7 @@ impl<'e> Calendar<'e> {
         }
         for e in records.iter().filter(|e| repeats(e)) {
             for route in versions.routes(e.id.as_str(), &e.fields) {
-                series.insert(route, (!cancelled(e)).then_some(*e));
+                series.insert(route, (!called_off(e)).then_some(*e));
             }
         }
         let mut exceptions: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeFolder } from "./folder";
+import { moreViews, unfold } from "./walk";
 
 test("a new quoted order reaches a four-choice delivery simulation", async ({ page }) => {
   test.setTimeout(150_000);
@@ -38,6 +39,7 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     await expect.soft(leadTime).toContainText("4 days 14 hours", {timeout:1500});
     await expect.soft(leadTime).toContainText("3 days 14 hours to 10 days 12 hours", {timeout:1500});
     await expect.soft(leadTime).not.toContainText(/\d+\.\d+ days/, {timeout:900});
+    await unfold(page, "compare.trust");
     await expect(page.locator('[data-panel="compare.trust"]')).not.toContainText(/replies|personal|voice/i);
     await expect(page.locator('[data-panel="compare.trust"]')).toContainText("Box shipment");
     for (const choice of await choices.all()) {
@@ -70,7 +72,8 @@ test("a new quoted order reaches a four-choice delivery simulation", async ({ pa
     // One optional stop line and a day to ask it, kept with the choice.
     const day = new Date(Date.now() + 2 * 86_400_000);
     const iso = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-    await take.getByLabel("What would make you stop or change course?").fill("The boxes have not shipped by Friday");
+    await take.getByText("What would make you stop or change course?").click();
+    await take.getByLabel("The sign to watch for").fill("The boxes have not shipped by Friday");
     await take.getByLabel("Ask me on").fill(iso);
     await take.getByRole("button", { name: "I’m taking this" }).click();
     const taken = take.getByRole("status");
@@ -155,8 +158,15 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await page.reload();
     await expect(graph.locator(".relation-list")).toContainText("up strong");
     await expect(graph.locator(".relation-list").getByRole("link")).toHaveCount(2);
-    // The linked pair is there together on the map.
+    // Under Mill Road, which has no link, nothing is listed. Its map listed every link in World.
+    const all = page.url();
+    await page.goto(new URL("/world?focus=mill-road", all).href);
+    await expect(graph.getByRole("region", { name: "Selected context" })).toContainText("Mill Road");
+    await expect(graph.locator(".relation-list")).toHaveCount(0);
+    await page.goto(all);
+    // The linked pair is there together on the map, on one screen of the phone.
     const target = entity("Packing time");
+    await target.scrollIntoViewIfNeeded();
     for (const end of [target, entity("Cedar Mill")]) await expect(end).toBeInViewport({ ratio: 1 });
     await target.press("Enter");
     await graph.getByRole("link", { name: /Open Packing time/ }).press("Enter");
@@ -208,6 +218,16 @@ test("World shows both directions of open asks and the records behind a possible
     await page.goto(new URL("/world", page.url()).href);
     const map = page.getByRole("region", { name: "Knowledge map" });
     const answer = map.getByRole("group", { name: "Answer" });
+    await moreViews(page);
+    // Who matters most, each with why, and the whole map stays under it.
+    await map.getByRole("link", { name: "Most important" }).click({ timeout: 10_000 });
+    const ranked = answer.getByRole("listitem");
+    await expect(ranked).toHaveCount(4);
+    await expect(ranked.first()).toHaveText(/^Maya 1 of 4\. .*2 open requests/);
+    // The other three have the same score, and Tomas is on two records.
+    await expect(ranked.nth(1)).toHaveText(/^Tomas 2 of 4\. /);
+    await expect(map.getByRole("heading", { name: "You and them, most important first" })).toBeVisible();
+    await expect(map.locator(".km-index button").first()).toHaveText(/^You ↔ Maya.*open decision/);
     await map.getByRole("link", { name: "Both ways" }).click({ timeout: 10_000 });
     const table = answer.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText(["Name", "You owe", "They owe", "Last exchange"]);
@@ -262,7 +282,7 @@ test("an answer from the terminal opens on the map with its selection, filters a
     await expect(answer).toContainText(top.entities[0].why);
     await expect(answer).not.toContainText("Field Desk");
     // With no entity asked about, the map is on the first one listed.
-    await expect(page.getByRole("heading", { name: top.entities[0].name })).toBeVisible();
+    await expect(page.getByRole("heading", { name: top.entities[0].name, exact: true })).toBeVisible();
 
     const path = ask("path", "North Relay", "Field Desk");
     expect(path.paths[0]).toHaveLength(2);
@@ -270,7 +290,7 @@ test("an answer from the terminal opens on the map with its selection, filters a
     await expect(answer).toContainText("North Relay → South Relay");
     await expect(answer).toContainText("South Relay → Field Desk");
     // The map is on the entity asked about.
-    await expect(page.getByRole("heading", { name: "North Relay" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "North Relay", exact: true })).toBeVisible();
 
     await page.goto(ask("find", "relay", "--limit", "1").address);
     await expect(answer).toContainText("2 matched, 1 shown");

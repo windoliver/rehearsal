@@ -117,13 +117,16 @@ pub(super) fn weakest<V: Wire>(s: &Shared, plan: &Plan, job: &str, world: &World
     Ok(ranked.remove(0).3)
 }
 
-/// With `?ask=<item>`, the ask you owe the person that a new rehearsal answers (#270).
+/// With `?ask=<item>`, the ask you owe the person that a new rehearsal answers (#270). With
+/// `&situation=` and `&choice=`, the decision it practises. It carries what your guides and
+/// your records have for it before a word is written.
 pub(super) async fn begin<V: Wire>(
     State(s): State<Shared>,
     Path(person): Path<String>,
     uri: Uri,
 ) -> Response {
-    let ask = crate::screens::params(&uri, "ask").into_iter().next();
+    let given = |name: &str| crate::screens::params(&uri, name).into_iter().next();
+    let (ask, situation, choice) = (given("ask"), given("situation"), given("choice"));
     super::read(s, move |s| {
         let w = world(s)?;
         let person = EntityId::new(person);
@@ -137,9 +140,25 @@ pub(super) async fn begin<V: Wire>(
         if let Some(item) = &ask {
             data["ask"] = json!(r.answering(item, &person)?);
         }
+        let of = json!({"person":person,"ask":data["ask"],"situation":situation,"choice":choice});
+        help(s, &w, &of, &mut data)?;
         Ok(data)
     })
     .await
+}
+
+/// What a rehearsal is about, and what your guides and your records have for it, brought up
+/// without being asked.
+fn help(s: &Shared, w: &World, of: &Value, data: &mut Value) -> Result<()> {
+    let of = guidance::Practised::read(s, w, of)?;
+    if let Some(text) = of.decision() {
+        data["decision"] = json!(text);
+    }
+    if let Some(found) = of.guidance(s, w)? {
+        data["guidance"] = found;
+    }
+    data["facts"] = json!(facts::worth_knowing(s, w, &of)?);
+    Ok(())
 }
 
 fn rehearsal<V: Wire>(
@@ -191,15 +210,10 @@ fn rehearsal<V: Wire>(
     }
     data["settings"] = json!(settings(s));
     data["name"] = json!(situations::display_name(s.db(), &w, &parent.person)?);
-    // The rehearsal itself carries what the guidance says. A replay of its turns does not.
+    // The rehearsal itself carries what helps with it. A replay of its turns does not.
     if through.is_none() {
-        let turns = data["turns"].as_array().map_or(&[][..], Vec::as_slice);
-        let (situation, choice) = (parent.situation.as_deref(), parent.choice.as_ref());
-        if let Some(found) =
-            super::guidance::on_rehearsal(s, &w, &parent.person, situation, choice, turns)?
-        {
-            data["guidance"] = found;
-        }
+        let of = data.clone();
+        help(s, &w, &of, &mut data)?;
     }
     if let Some(ref sit) = parent.situation {
         let a = advisor(s, &w)?;
@@ -273,13 +287,16 @@ pub(crate) fn simulation<V: Wire>(
         .choices
         .iter()
         .find(|c| c.seeds_done.contains(&seed))
-        .context("This run has not completed")?;
+        .with_context(|| match shown.partial {
+            true => "This run has not completed".to_owned(),
+            false => format!("Run {seed} was not played in this comparison"),
+        })?;
     let drafted = sit.choices.iter().find(|c| c.choice == choice.choice);
     // Whom this choice asks: the choices of one ask can be for different people and teams.
     let who = drafted.map_or(&sit.subject, |c| c.subject(&sit.subject));
     let mut data = json!({"settings":settings(s),"id":id,"seed":seed,"job":job,"person":who,"choice":choice.choice,
         "canRehearse":is_person(&w,who),
-        "about":drafted.map(|c| &c.about),
+        "about":drafted.map(|c| c.words()),
         "text":sit.text,"partial":shown.partial,"failed":choice.failed,"asked":choice.asked});
     if let Some(why) = withheld::<V>(s, &w, &plan, job)? {
         data["withheld"] = json!(why);

@@ -8,8 +8,8 @@ mod support;
 use base64::Engine;
 use ingest::{NoHooks, Outcome, hand_in, sync};
 use kernel::api::Source;
-use kernel::nouns::SourceId;
-use privacy::{Book, Marks};
+use kernel::nouns::{EntityId, SourceId};
+use privacy::{Book, Marks, On, Rule};
 use support::*;
 
 fn b64(bytes: &[u8]) -> String {
@@ -34,12 +34,11 @@ fn m(native: &str, at: &str, body: &str) -> serde_json::Value {
 fn a_page_returns_the_ids_it_stored_and_sending_it_again_stores_nothing_new() {
     let db = folder("handoff-ids");
     open_source(&db, "chat");
+    let mut named = m("1", "2026-12-08T09:00:00Z", "First.");
+    named["sender_name"] = "Maya Lin".into();
     let p = page(
         "chat",
-        serde_json::json!([
-            m("1", "2026-12-08T09:00:00Z", "First."),
-            m("2", "2026-12-08T09:01:00Z", "Second."),
-        ]),
+        serde_json::json!([named, m("2", "2026-12-08T09:01:00Z", "Second.")]),
     );
     let first = hand_in(&db, &p, &NoHooks, t("2026-12-10T12:00:00Z")).unwrap();
     let ids: Vec<_> = first.stored.iter().map(|s| s.id.clone().unwrap()).collect();
@@ -47,12 +46,125 @@ fn a_page_returns_the_ids_it_stored_and_sending_it_again_stores_nothing_new() {
     let rows = observed(&db);
     assert_eq!(rows.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), ids);
     assert_eq!(text(&rows[0], "method"), "agent");
+    assert_eq!(text(&rows[0], "sender_name"), "Maya Lin");
+    assert!(!rows[1].fields.contains_key("sender_name"));
 
     let again = hand_in(&db, &p, &NoHooks, t("2026-12-10T13:00:00Z")).unwrap();
     let same: Vec<_> = again.stored.iter().map(|s| s.id.clone().unwrap()).collect();
     assert_eq!(same, ids, "the same ids, so the agent resends nothing");
     assert!(again.stored.iter().all(|s| s.outcome == Outcome::Unchanged));
     assert_eq!(observed(&db).len(), 2);
+}
+
+/// The Outlook connector hands over no headers. An out-of-office answer was read as the
+/// person's own words, and "Can it wait?" in it as something they ask of you.
+#[test]
+fn an_automatic_reply_handed_in_without_headers_is_marked_by_its_subject() {
+    let db = folder("handoff-auto-reply");
+    open_source(&db, "mail");
+    let mut away = m("1", "2026-12-08T09:00:00Z", "I am away. Can it wait?");
+    away["subject"] = "Automatic reply: Station keys".into();
+    let mut answer = m("2", "2026-12-08T09:01:00Z", "They are in the front office.");
+    answer["subject"] = "Re: Station keys".into();
+    let p = page("mail", serde_json::json!([away, answer]));
+    hand_in(&db, &p, &NoHooks, t("2026-12-10T12:00:00Z")).unwrap();
+    let rows = observed(&db);
+    assert_eq!(text(&rows[0], "automated_by"), "automatic reply");
+    assert!(!rows[1].fields.contains_key("automated"));
+    // Sources lists the machines that write to you, and Maya was only away.
+    let machines = ingest::Senders::open(&db).unwrap().list().unwrap();
+    assert_eq!(machines, []);
+}
+
+/// A chat names people by user ID and mail by address, so one person was two on the map.
+/// A page says who each ID is, and their chat is kept under the address their mail has. An
+/// ID that a rule or a card names already stays, as yours does.
+#[test]
+fn a_page_keeps_chat_people_under_the_address_their_mail_has() {
+    let db = folder("handoff-people");
+    let source = open_source(&db, "chat");
+    let now = t("2026-12-10T12:00:00Z");
+    Book::open(&db)
+        .unwrap()
+        .allow(&source, &Rule::new(On::Person, "U0DAN"))
+        .unwrap();
+    ingest::Identities::open(&db)
+        .unwrap()
+        .link("U0KIM", &EntityId::new("kim"), &["confirmed"], now)
+        .unwrap();
+    let from = |n: &str, sender: &str, to: &str, body: &str| {
+        serde_json::json!({
+            "type": "message", "native_id": n, "source_ts": format!("2026-12-08T09:0{n}:00Z"),
+            "thread_id": "D0", "channel_id": "D0", "sender_id": sender,
+            "recipients": {"to": [to], "cc": []}, "is_from_self": sender == "U0SAM",
+            "body_text": body,
+        })
+    };
+    let mut p = page(
+        "chat",
+        serde_json::json!([
+            from(
+                "1",
+                "U0MAYA",
+                "U0SAM",
+                "<@U0SAM> did <@U0DAN> or <@U0INES> ask you?"
+            ),
+            from("2", "U0SAM", "U0MAYA", "Dan did."),
+            from("3", "U0DAN", "U0SAM", "I did."),
+            from("4", "U0KIM", "U0SAM", "Not me."),
+            from("5", "U0INES", "U0SAM", "Nor me."),
+        ]),
+    );
+    p.account_id = "U0SAM".into();
+    let ids = |p: &ingest::handoff::Page| -> Vec<_> {
+        let done = hand_in(&db, p, &NoHooks, now).unwrap();
+        done.stored.into_iter().map(|s| (s.id, s.outcome)).collect()
+    };
+    let bare = p.clone();
+    p.people = serde_json::from_value(serde_json::json!({
+        "U0SAM": {"name": "Sam Rivera", "email": "sam@example.com"},
+        "U0MAYA": {"name": "Maya Lin", "email": "Maya@Example.com"},
+        "U0DAN": {"name": "Dan Ortiz", "email": "dan@example.com"},
+        "U0KIM": {"name": "Kim Park", "email": "kim@example.com"},
+        "U0INES": {"name": "Ines Vale", "email": null},
+    }))
+    .unwrap();
+    let first = ids(&p);
+    let rows = observed(&db);
+    let who: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|e| {
+            let to = text(e, "recipients");
+            (text(e, "sender_id"), text(e, "sender_name"), to)
+        })
+        .collect();
+    let to_you = r#"{"cc":[],"to":["U0SAM"]}"#;
+    assert_eq!(
+        who,
+        [
+            ("maya@example.com", "Maya Lin", to_you),
+            (
+                "U0SAM",
+                "Sam Rivera",
+                r#"{"cc":[],"to":["maya@example.com"]}"#
+            ),
+            ("U0DAN", "Dan Ortiz", to_you),
+            ("U0KIM", "Kim Park", to_you),
+            ("U0INES", "Ines Vale", to_you),
+        ]
+    );
+    // The text stays as it came, with the names of the people it mentions beside it.
+    assert_eq!(
+        sources::files::words_of(&rows[0]).unwrap(),
+        "@Sam Rivera did @Dan Ortiz or @Ines Vale ask you?"
+    );
+    assert!(text(&rows[0], "body_text").starts_with("<@U0SAM> did"));
+
+    // The same page without the names is the same five records.
+    let again = ids(&bare);
+    for ((id, _), (same, outcome)) in first.iter().zip(&again) {
+        assert_eq!((id, outcome), (same, &Outcome::Unchanged));
+    }
 }
 
 #[test]
@@ -313,10 +425,10 @@ fn native_id(e: &kernel::nouns::Event) -> String {
 #[test]
 fn the_sync_skills_example_page_stores_what_the_slack_reader_stores() {
     use sources::live::{Config, Kind, Reader};
-    let page = example_page(
-        "claude/skills/sync/SKILL.md",
-        "## A chat message as a record",
-    );
+    let heading = "## A chat message as a record";
+    let page = example_page("claude/skills/sync/SKILL.md", heading);
+    let codex = example_page("codex/skills/rehearsal-sync/SKILL.md", heading);
+    assert_eq!(page, codex);
     assert_eq!(
         page.records.len(),
         5,
@@ -357,25 +469,34 @@ fn the_sync_skills_example_page_stores_what_the_slack_reader_stores() {
 
     let stored = observed(&handed);
     assert_eq!(stored.len(), 5);
+    let cedar = stored
+        .iter()
+        .filter(|e| text(e, "channel_name") == "cedar-survey");
+    assert_eq!(cedar.count(), 3);
     for e in &stored {
         let body = text(e, "body_text");
         let r = by_reader
             .get(&e.id)
             .unwrap_or_else(|| panic!("the reader stored nothing like {body:?}"));
         assert_eq!(native_id(e), native_id(r), "{body}");
-        for field in [
-            "thread_id",
-            "channel_id",
-            "sender_id",
-            "recipients",
-            "is_from_self",
-            "body_text",
-        ] {
+        for field in ["thread_id", "channel_id", "is_from_self", "body_text"] {
             assert_eq!(
                 e.fields.get(field),
                 r.fields.get(field),
                 "{field} of {body}"
             );
+        }
+        // The page says what the channel is called. A direct message has no name.
+        let named = page.channels.get(text(e, "channel_id"));
+        assert_eq!(text(e, "channel_name"), named.map_or("", |n| n), "{body}");
+        // The page says who each user ID is, so a person is kept under their address. The
+        // reader has only the ID.
+        for field in ["sender_id", "recipients"] {
+            let mut named = text(r, field).to_owned();
+            for (id, who) in &page.people {
+                named = named.replace(id, who.email.as_deref().unwrap());
+            }
+            assert_eq!(text(e, field), named, "{field} of {body}");
         }
     }
 }
@@ -464,4 +585,121 @@ fn the_sync_skills_gmail_page_stores_what_the_gmail_reader_stores() {
             assert_eq!(e.fields.get(field), r.fields.get(field), "{field}");
         }
     }
+}
+
+/// What the calendar holds now: each event's title with its status.
+fn on_calendar(db: &store::Db) -> Vec<(String, String)> {
+    let rows = observed(db);
+    let replaced: Vec<_> = rows.iter().filter_map(|e| e.supersedes.clone()).collect();
+    rows.iter()
+        .filter(|e| !e.deleted && !replaced.contains(&e.id))
+        .map(|e| (text(e, "title").to_owned(), text(e, "status").to_owned()))
+        .collect()
+}
+
+/// An Outlook list gives times without an offset beside a zone that Microsoft names, no
+/// status for a meeting that was called off, and no attendees.
+#[test]
+fn the_sync_skills_calendar_page_stores_when_each_meeting_is_and_which_is_off() {
+    let heading = "## A calendar event as a record";
+    let page = example_page("claude/skills/sync/SKILL.md", heading);
+    let codex = example_page("codex/skills/rehearsal-sync/SKILL.md", heading);
+    assert_eq!(page, codex);
+    let db = folder("handoff-calendar-page");
+    let source = open_source(&db, &page.source);
+    hand_in(&db, &page, &NoHooks, t("2026-03-02T17:00:00Z")).unwrap();
+    let rows = observed(&db);
+    let when: Vec<_> = rows
+        .iter()
+        .map(|e| [text(e, "start"), text(e, "end"), text(e, "status")])
+        .collect();
+    assert_eq!(
+        when,
+        [
+            ["2026-03-03T18:00:00Z", "2026-03-03T18:30:00Z", ""],
+            ["2026-03-05T22:00:00Z", "2026-03-05T23:00:00Z", "cancelled"],
+            ["2026-03-06", "2026-03-07", ""],
+        ]
+    );
+    // It says nothing of how far the mail was read.
+    let cursor = ingest::Ingest::open(&db).unwrap().cursor(&source).unwrap();
+    assert!(cursor.watermark < t("2026-03-02T00:00:00Z"));
+
+    // A time that could be any zone's is not guessed.
+    let mut unclear = page.clone();
+    unclear.records[0]["time_zone"] = serde_json::Value::Null;
+    let why = hand_in(&db, &unclear, &NoHooks, t("2026-03-02T18:00:00Z")).unwrap_err();
+    let why = why.to_string();
+    assert!(
+        why.contains("record 1") && why.contains("`time_zone`"),
+        "{why}"
+    );
+}
+
+/// A list of what is on says nothing of a meeting that was deleted, moved out of its days or
+/// declined. The page that holds the whole calendar tells it apart from one not read.
+#[test]
+fn an_event_that_a_whole_calendar_leaves_out_was_taken_off_it() {
+    let db = folder("handoff-calendar-whole");
+    open_source(&db, "agenda");
+    let event = |id: &str, title: &str, start: &str| {
+        serde_json::json!({
+            "type": "event", "native_id": id, "source_ts": "2026-12-01T09:00:00Z",
+            "organiser": MAYA, "attendees": [ME], "title": title, "start": start,
+            "all_day": start.len() == 10,
+        })
+    };
+    let tide = event("1", "Tide table", "2026-12-09T10:00:00Z");
+    let rope = event("2", "Rope count", "2026-12-11T10:00:00Z");
+    let walk = event("3", "Shore walk", "2026-12-10");
+    let late = event("4", "Winter plan", "2026-12-20T10:00:00Z");
+    let whole = |records: &[&serde_json::Value], now: &str| {
+        let mut p = page("agenda", serde_json::json!(records));
+        p.calendar = Some(ingest::handoff::Whole {
+            from: "2026-12-08T00:00:00Z".into(),
+            to: "2026-12-15T00:00:00Z".into(),
+        });
+        hand_in(&db, &p, &NoHooks, t(now)).unwrap()
+    };
+    let titles = || -> Vec<String> { on_calendar(&db).into_iter().map(|(t, _)| t).collect() };
+
+    // A page of some events says nothing of the others.
+    hand_in(
+        &db,
+        &page("agenda", serde_json::json!([tide, rope, walk, late])),
+        &NoHooks,
+        t("2026-12-08T09:00:00Z"),
+    )
+    .unwrap();
+    let some = page("agenda", serde_json::json!([tide]));
+    hand_in(&db, &some, &NoHooks, t("2026-12-08T10:00:00Z")).unwrap();
+    assert_eq!(
+        titles(),
+        ["Tide table", "Rope count", "Shore walk", "Winter plan"]
+    );
+
+    // The whole of it does, for its own days.
+    let done = whole(&[&tide], "2026-12-08T11:00:00Z");
+    let gone: Vec<_> = done
+        .stored
+        .iter()
+        .map(|s| (&*s.native_id, s.outcome))
+        .collect();
+    assert_eq!(
+        gone,
+        [
+            ("1", Outcome::Unchanged),
+            ("2", Outcome::Tombstone),
+            ("3", Outcome::Tombstone)
+        ]
+    );
+    assert_eq!(titles(), ["Tide table", "Winter plan"]);
+    assert_eq!(whole(&[&tide], "2026-12-08T12:00:00Z").counts.tombstones, 0);
+
+    // Put back with the words and the source time it had, then read once more.
+    whole(&[&tide, &rope], "2026-12-08T13:00:00Z");
+    assert_eq!(titles(), ["Tide table", "Winter plan", "Rope count"]);
+    let rows = observed(&db).len();
+    whole(&[&tide, &rope], "2026-12-08T14:00:00Z");
+    assert_eq!(observed(&db).len(), rows, "nothing changed");
 }

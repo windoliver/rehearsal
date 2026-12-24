@@ -176,6 +176,23 @@ fn the_page_answers_claude_codes_permission_prompt_and_no_other_chat_gets_the_to
     // with the tool's input unchanged.
     let mut door = Door::open(root.path(), true);
     assert!(door.names().iter().any(|n| n == "approve"));
+    // It has no plugin, so the scope tells it how to hand in what a connector gives.
+    let how = |door: &mut Door| {
+        let scope = door.rpc(json!({"jsonrpc":"2.0","id":"scope","method":"tools/call",
+            "params":{"name":"get_scope","arguments":{}}}));
+        scope["result"]["structuredContent"]["how"].clone()
+    };
+    let steps = how(&mut door);
+    let steps = steps.as_str().unwrap();
+    assert!(
+        steps.trim_start().starts_with("1. Call `get_scope`."),
+        "{steps}"
+    );
+    assert!(
+        steps.contains("## An Outlook message as a record"),
+        "{steps}"
+    );
+    assert!(how(&mut other).is_null());
     let input = json!({"command": "ls ~/Documents", "description": "List the folder"});
     door.send(
         json!({"jsonrpc":"2.0","id":"yes","method":"tools/call","params":{"name":"approve",

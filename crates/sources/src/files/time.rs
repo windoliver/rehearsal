@@ -4,6 +4,8 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use kernel::nouns::Time;
 
+use crate::live::zones;
+
 /// A wall-clock time in a named zone (IANA, such as `Europe/London`). A time that falls
 /// in a gap or a fold is read the way the zone's rules read it most often: the earlier
 /// of two, or the later side of a gap.
@@ -119,6 +121,28 @@ pub fn with_format(text: &str, format: &str, zone: &str) -> Result<Time, String>
         time.minute(),
         time.second(),
         zone,
+    )
+}
+
+/// A time as a connector writes it: with a `Z` or an offset, or by the clock of `zone`, which
+/// is an IANA name or one of Microsoft's.
+pub fn written(text: &str, zone: Option<&str>) -> Result<Time, String> {
+    if let Ok(t) = text.parse::<jiff::Timestamp>() {
+        return Ok(Time(t.as_second()));
+    }
+    let t: DateTime = text
+        .parse()
+        .map_err(|_| format!("`{text}` is not a time"))?;
+    let zone = zone.ok_or_else(|| format!("`{text}` has no offset and no `time_zone`"))?;
+    let named = zones::iana(zone).ok_or_else(|| format!("`{zone}` is not a time zone"))?;
+    local(
+        t.year(),
+        t.month(),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second(),
+        named,
     )
 }
 

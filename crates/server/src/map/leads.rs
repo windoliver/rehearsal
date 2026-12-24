@@ -4,21 +4,24 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use advisor::delivery::meetings;
 use anyhow::{Context, Result};
 use intake::{Draft, Intake, Mode, things::holds};
 use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
+use kernel::schema::records::EVENT;
 use serde::{Deserialize, Serialize};
 
 use super::ask::Named;
-use super::detail::{recent, subject};
+use super::detail::{recent, subject, topic};
 use super::join::Part;
-use super::records::{Page, attached, files, is_copy};
-use super::{CAPS, Known, Model, day, quiet_before, rank, when};
+use super::records::{Page, attached, files, is_copy, newest_first};
+use super::{CAPS, Known, Model, day, quiet_before, rank, took_place, when};
 use crate::Shared;
 use crate::intake_routes::access;
 
-/// Records that make a pair, or a subject, worth a look.
+/// Records that make a pair worth a look, and the different days that a subject comes back
+/// on. A few answers to one mail are not a thing you work on.
 const TOGETHER: usize = 3;
 const RECURS: usize = 3;
 /// Links and open items that rest on an entity, and the days its last statement may be old.
@@ -109,7 +112,7 @@ pub(super) struct Found<'a> {
 
 /// The newest records behind a lead, as an answer gives them.
 pub(super) fn behind(mut records: Vec<&Event>) -> Vec<Behind> {
-    records.sort_by_key(|e| std::cmp::Reverse(e.at));
+    records.sort_by(|a, b| newest_first(a, b));
     let row = |e: &Event| Behind {
         id: e.id.to_string(),
         at: when(e),
@@ -209,7 +212,7 @@ impl<'a> Model<'a> {
     /// One page of the records behind a lead, a draft or a pending identifier, from 1.
     pub fn behind(&self, s: &Shared, i: &Intake<'_>, id: &str, page: usize) -> Result<Page> {
         let newest = |mut records: Vec<&'a Event>| {
-            records.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            records.sort_by(|a, b| newest_first(a, b));
             records
         };
         let records = if let Some(lead) = self.leads(s, i)?.into_iter().find(|l| l.id == id) {
@@ -242,14 +245,15 @@ impl<'a> Model<'a> {
         Ok(found.into_iter().next())
     }
 
-    /// Only original records count. What a machine sent shows no tie between people, and
-    /// no subject of yours.
+    /// Only original records count, and one sent again counts once. What a machine sent
+    /// shows no tie between people, and no subject of yours.
     pub(super) fn lead_records(&self, s: &Shared) -> Result<Vec<usize>> {
         let automated = commitments::records::automated(s.db())?;
         Ok((0..self.records.len())
             .filter(|n| {
                 let e = &self.records[*n];
-                self.source_of(e).is_none() && !automated.is(e)
+                let off = e.kind.as_str() == EVENT && meetings::called_off(e);
+                !self.is_reading(e) && !automated.is(e) && !self.again.contains(n) && !off
             })
             .collect())
     }
@@ -258,8 +262,7 @@ impl<'a> Model<'a> {
         let score = |id: &String| rank::score(&self.standing[id].0);
         let weight = |l: &Found| (l.ends.iter().map(score).max().unwrap_or(0), l.count);
         for lead in &mut leads {
-            lead.records
-                .sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+            lead.records.sort_by(|a, b| newest_first(a, b));
         }
         leads.sort_by(|a, b| {
             weight(b)
@@ -307,16 +310,12 @@ impl<'a> Model<'a> {
     }
 
     fn missing_links(&self, own: &[usize], drafted: &BTreeSet<(String, String)>) -> Vec<Found<'a>> {
-        let mut pairs: BTreeMap<(&str, &str), Vec<&'a Event>> = BTreeMap::new();
-        for n in own {
+        let mut pairs: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+        for n in own.iter().filter(|n| self.about.is_close(**n)) {
             let ids: Vec<&str> = self.names(*n).collect();
-            if ids.len() > CAPS.crowd {
-                continue;
-            }
             for (at, a) in ids.iter().enumerate() {
                 for b in &ids[at + 1..] {
-                    let shared = pairs.entry((a, b)).or_default();
-                    shared.push(&self.records[*n]);
+                    pairs.entry((a, b)).or_default().push(*n);
                 }
             }
         }
@@ -336,9 +335,12 @@ impl<'a> Model<'a> {
                 ends: vec![a.to_owned(), b.to_owned()],
                 name: None,
                 count: shared.len(),
-                why: format!("On {} records together, with no link.", shared.len()),
+                why: format!(
+                    "{}, with no link you confirmed.",
+                    self.about.words_in(&shared)
+                ),
                 said: None,
-                records: shared,
+                records: shared.iter().map(|n| &self.records[*n]).collect(),
                 local: false,
             })
             .collect()
@@ -409,7 +411,7 @@ impl<'a> Model<'a> {
             file: bool,
             records: Vec<&'a Event>,
         }
-        let stay = access::Stay::read(s)?;
+        let (stay, now) = (access::Stay::read(s)?, s.now());
         // A file counts on the records it was sent with, and its copy is not one more.
         let sent = attached(self.records);
         let mut terms: BTreeMap<String, Term> = BTreeMap::new();
@@ -417,7 +419,7 @@ impl<'a> Model<'a> {
             if is_copy(e, &sent) {
                 continue;
             }
-            let said = [(subject(e), false)].into_iter();
+            let said = [(topic(e), false)].into_iter();
             // A file named like the subject is the same thing on the same record.
             let mut here: BTreeMap<String, (String, bool)> = BTreeMap::new();
             for (name, file) in said.chain(files(e).map(|name| (name, true))) {
@@ -439,7 +441,13 @@ impl<'a> Model<'a> {
         for (words, term) in terms {
             let has = |name: &String| holds(&words, name) || holds(name, &words);
             let n = term.records.len();
-            if n < RECURS || known.iter().any(has) {
+            let days = term
+                .records
+                .iter()
+                .map(|e| took_place(e))
+                .filter(|t| *t <= now);
+            let days: BTreeSet<String> = days.map(day).collect();
+            if days.len() < RECURS || known.iter().any(has) {
                 continue;
             }
             let what = if term.file {
@@ -478,7 +486,7 @@ impl<'a> Model<'a> {
                 continue;
             }
             let none = if said.is_none() {
-                " It has no statement."
+                " No statement added yet."
             } else {
                 ""
             };
@@ -529,8 +537,8 @@ impl<'a> Model<'a> {
     pub(super) fn subjects(&self) -> BTreeMap<&str, BTreeSet<String>> {
         let mut out: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for (e, parties) in self.records.iter().zip(&self.parties) {
-            let title = subject(e);
-            if title.is_empty() || self.source_of(e).is_some() {
+            let title = topic(e);
+            if title.is_empty() || self.is_reading(e) {
                 continue;
             }
             for (id, part) in parties {

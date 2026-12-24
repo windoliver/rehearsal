@@ -11,10 +11,10 @@ use kernel::nouns::{Event, Time};
 use kernel::schema::records::MESSAGE;
 use serde::Serialize;
 
-use super::detail::{excerpt, subject};
+use super::detail::{excerpt, setting, topic};
 use super::join::Part;
 use super::records::images;
-use super::{CAPS, Model, day, quiet_before, rank};
+use super::{CAPS, Model, day, known_since, quiet_before, rank, took_place};
 use crate::Shared;
 
 /// How many of the things two people share a lead names.
@@ -48,6 +48,10 @@ pub(super) struct Both {
     pub records: BTreeSet<usize>,
     /// When the second of them was first on something the other was on.
     pub since: Time,
+    /// The name of the thing that most of these records hold.
+    pub on: String,
+    /// How many of them hold it.
+    most: usize,
 }
 
 impl Both {
@@ -153,25 +157,49 @@ impl<'a> Model<'a> {
         let index = Index::new(&i.schema);
         let mut held = Holders::new();
         for n in own.iter().copied().filter(|n| !self.parties[*n].is_empty()) {
+            // What went to a crowd is only its writer's.
+            let wrote = |part: &Part| matches!(part, Part::Received | Part::Spoke(_));
+            let holds = |part: &Part| self.about.is_close(n) || wrote(part);
             for thing in things(&index, &self.records[n]) {
                 let by = held.entry(thing).or_default();
-                for id in self.names(n) {
-                    by.entry(id).or_default().push(n);
+                for (id, _) in self.parties[n].iter().filter(|(_, part)| holds(part)) {
+                    by.entry(*id).or_default().push(n);
                 }
             }
         }
-        let first = |records: &Vec<usize>| records.iter().map(|n| self.records[*n].at).min();
+        let first = |records: &Vec<usize>| {
+            let since = records.iter().map(|n| known_since(&self.records[*n]));
+            since.min()
+        };
+        // What you sent to each of two people yourself says nothing of the two.
+        let from_you = |id: &str, records: &[usize]| {
+            let mut records = records.iter();
+            records.all(|n| self.parties[*n].get(id) == Some(&Part::Sent))
+        };
         let mut out: BTreeMap<_, Both> = BTreeMap::new();
         each_pair(&held, |ends, thing, records| {
+            if from_you(ends.0, &records[0]) && from_you(ends.1, &records[1]) {
+                return;
+            }
             let since = records.iter().filter_map(first).max();
             let since = since.unwrap_or(Time::LATEST);
             let both = out.entry(ends).or_insert_with(|| Both {
                 what: BTreeSet::new(),
                 records: BTreeSet::new(),
                 since,
+                on: String::new(),
+                most: 0,
             });
             both.what.insert(thing.what);
             both.since = both.since.min(since);
+            let count = records.iter().map(Vec::len).sum();
+            if count > both.most {
+                both.most = count;
+                both.on = match thing.what {
+                    What::File | What::Link => excerpt(&thing.value, 100),
+                    _ => setting(&self.records[records[0][0]]),
+                };
+            }
             both.records.extend(records.into_iter().flatten());
         });
         out
@@ -200,11 +228,12 @@ impl<'a> Model<'a> {
         let index = Index::new(&i.schema);
         let mut on: BTreeMap<&str, BTreeSet<On>> = BTreeMap::new();
         let mut held = Holders::new();
-        // A subject in the case the first of them wrote it.
+        // A subject in the case the first of them wrote it, and a chat by its name.
         let mut titles: BTreeMap<String, String> = BTreeMap::new();
+        let mut chats: BTreeMap<String, String> = BTreeMap::new();
         for n in own.iter().copied() {
             let e = &self.records[n];
-            if day(e.at) <= cutoff {
+            if day(took_place(e)) <= cutoff {
                 continue;
             }
             let mut wrote = vec![];
@@ -230,7 +259,13 @@ impl<'a> Model<'a> {
                 What::Link => is_document(&t.value),
                 what => what != What::Series,
             });
-            let title = subject(e);
+            let title = topic(e);
+            for chat in things.iter().filter(|t| t.what == What::Channel) {
+                let name = setting(e);
+                if title.is_empty() && !name.is_empty() {
+                    chats.insert(chat.value.clone(), name);
+                }
+            }
             if e.kind.as_str() == MESSAGE && !title.is_empty() {
                 let value = title.to_lowercase();
                 titles.entry(value.clone()).or_insert(title);
@@ -252,9 +287,14 @@ impl<'a> Model<'a> {
             pairs.entry(ends).or_default().push((thing, records));
         });
         pairs.retain(|(a, b), _| on[a].is_disjoint(&on[b]));
-        let name = |thing: &Thing| match titles.get(&thing.value) {
-            Some(title) if thing.what == What::Subject => format!("the subject “{title}”"),
-            _ => format!("the {} {}", thing.what.word(), excerpt(&thing.value, 100)),
+        let name = |thing: &Thing| match (thing.what, &thing.value) {
+            (What::Subject, value) if titles.contains_key(value) => {
+                format!("the subject “{}”", titles[value])
+            }
+            (What::Channel, value) if chats.contains_key(value) => {
+                format!("the chat “{}”", chats[value])
+            }
+            (what, value) => format!("the {} {}", what.word(), excerpt(value, 100)),
         };
         let pairs = pairs.into_iter().map(|(ends, mut shared)| {
             shared.sort_by_key(|(_, [a, b])| std::cmp::Reverse(a.len() + b.len()));

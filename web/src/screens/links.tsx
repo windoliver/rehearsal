@@ -4,14 +4,14 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { navigate, useLocation } from "../app/router";
 import type { Graph, GraphLink, Known } from "../view";
-import { howKnown, inRecords, sharedRecords, shortLabel } from "./Connections";
+import { howKnown, inRecords, shortLabel } from "./Connections";
 import { Records } from "./EntityDetails";
 import { sentence } from "./decision/shared";
 
 export const FILTERS = ["known", "strength", "relation", "touches"] as const;
 
 /** The filters in an address, as the server reads them. */
-function filtersOf(search: string): URLSearchParams {
+export function filtersOf(search: string): URLSearchParams {
   const all = new URLSearchParams(search);
   return new URLSearchParams(FILTERS.flatMap((name) => (all.get(name) ? [[name, all.get(name)!]] : [])));
 }
@@ -40,39 +40,49 @@ const LIMITS: Record<Known, string> = {
 
 type End = { id: string; name: string };
 
-/** One link in words. `behind` lists its records at once; otherwise they open on request. */
+/** One link in words. `behind` lists what both are on at once; otherwise it opens on request.
+ * A link only seen in records shows them first, and then what they do not say. */
 export function AboutLink({ l, from, to, behind, children }: {
-  l: Pick<GraphLink, "known" | "about" | "since" | "records" | "common"> & { relation: string };
+  l: Pick<GraphLink, "known" | "about" | "since" | "records" | "together" | "common"> & { relation: string };
   from: End;
   to: End;
   behind: boolean;
   children?: ReactNode;
 }) {
   const [open, show] = useState(behind);
-  const records = l.records + (l.common?.records ?? 0);
+  const seen = l.known === "observed";
+  const both = inRecords(l).join(" · ");
+  const known = howKnown(l);
   return (
     <div className="km-claim" data-known={l.known}>
       <h3>
         {shortLabel(from.name)} {arrow(l)} {shortLabel(to.name)}
       </h3>
-      <p>
-        <b>{sentence(l.relation)}</b>
-        {l.about && " · " + sentence(l.about).replace(/\.?$/, ".")}
-      </p>
-      {l.common && <p>{sentence(inRecords(l).join(" · "))}</p>}
-      <p>{howKnown(l)}</p>
-      <small>{LIMITS[l.known]}</small>
-      {records === 0 ? (
+      {!seen && (
+        <>
+          <p>
+            <b>{sentence(l.relation)}</b>
+            {l.about && " · " + sentence(l.about).replace(/\.?$/, ".")}
+          </p>
+          <p>{known}</p>
+          <small>{LIMITS[l.known]}</small>
+        </>
+      )}
+      {!both ? (
         <p>No record names both.</p>
       ) : open ? (
-        <Records of={"entity/" + encodeURIComponent(from.id)} other={to.id} title={l.common ? "Records behind it" : "Records that name both"} />
+        <>
+          <p>{seen ? <b>{sentence(both)}</b> : sentence(both)}</p>
+          <Records of={"entity/" + encodeURIComponent(from.id)} other={to.id} />
+        </>
       ) : (
         <p>
           <button type="button" className="btn" onClick={() => show(true)}>
-            Show {l.common ? `${records.toLocaleString("en")} records` : sharedRecords(records)}
+            Show {both}
           </button>
         </p>
       )}
+      {seen && <small>{known}. {LIMITS.observed}</small>}
       {children}
     </div>
   );
@@ -167,6 +177,7 @@ const LEGEND = [
   ["fact", "Observed"],
   ["model", "Model"],
   ["run", "Decision"],
+  ["yours", "Your messages"],
   ["scored", "Scored or exact"],
   ["unscored", "Assumed, not scored yet"],
   ["confirmed", "Confirmed link"],

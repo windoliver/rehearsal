@@ -53,7 +53,7 @@ use kernel::nouns::{ChoiceTemplateId, EntityId};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::decision::guidance;
+use crate::decision::{citation::Asked, guidance};
 use crate::simulate::{SYNC_AFTER, last_sync};
 use crate::{Route, RouteModule, Shared, settings, wire};
 
@@ -195,18 +195,9 @@ fn guided<V: Wire, T: serde::Serialize>(
 ) -> Result<serde_json::Value, Response> {
     let mut shown = rehearse::<V, T>(shared, f)?;
     let world = wire::world(shared.db()).map_err(internal)?;
-    let person = EntityId::new(shown["person"].as_str().unwrap_or_default());
-    let choice = shown["choice"].as_str().map(ChoiceTemplateId::new);
-    let turns = shown["turns"].as_array().map_or(&[][..], Vec::as_slice);
-    let found = guidance::on_rehearsal(
-        shared,
-        &world,
-        &person,
-        shown["situation"].as_str(),
-        choice.as_ref(),
-        turns,
-    )
-    .map_err(|e| internal(e.to_string()))?;
+    let found = guidance::Practised::read(shared, &world, &shown)
+        .and_then(|of| of.guidance(shared, &world))
+        .map_err(|e| internal(e.to_string()))?;
     if let Some(found) = found {
         shown["guidance"] = found;
     }
@@ -560,9 +551,6 @@ struct Drafting {
     door: Door,
 }
 
-/// The most points one draft is asked to follow. The ones that helped more come first.
-const MOST_ADVICE: usize = 12;
-
 /// A query value, percent-encoded.
 pub(crate) fn query(value: &str) -> String {
     value
@@ -606,11 +594,16 @@ async fn draft<V: Wire + 'static>(State(shared): State<Shared>, request: Request
         let situation = Advisor::new(db, &world, Vec::new())
             .and_then(|a| a.situation(&asked.situation))
             .map_err(|e| error(e.into()))?;
-        let about = guidance::About::Decision(&situation, Some(&asked.choice));
-        let found = guidance::look(shared, &world, about).map_err(|e| internal(e.to_string()))?;
+        let choice = asked.choice.clone();
+        let about = guidance::About::Decision(&situation, Some(&choice));
+        let found = guidance::look(shared, &world, about)
+            .and_then(|found| {
+                let asked = Asked::of(db, &situation, now)?;
+                Ok(found.for_choice(&situation, &choice, &asked, guidance::ROOM))
+            })
+            .map_err(|e| internal(e.to_string()))?;
         let advice: Vec<Advice> = found
             .followed()
-            .take(MOST_ADVICE)
             .map(|p| Advice {
                 id: p.quote.id.clone(),
                 text: p.quote.text.clone(),

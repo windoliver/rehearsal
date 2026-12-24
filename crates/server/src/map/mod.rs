@@ -10,11 +10,12 @@
 pub mod ask;
 mod attached;
 mod common;
-mod detail;
+pub(crate) mod detail;
 pub(crate) mod filter;
 mod join;
 mod leads;
 mod levels;
+mod pairs;
 pub mod rank;
 mod records;
 
@@ -38,15 +39,17 @@ pub use attached::{Attached, Wanted};
 use common::Both;
 pub use common::Common;
 pub use detail::{Attribute, Details, Entity, Happened, Linked, Observation, Recent, Topic};
+pub(crate) use detail::{excerpt, topic};
 use join::{Join, Part, Parties};
 pub use levels::{Subject, Subjects};
+use pairs::{About, Pair, Pairs};
 pub use records::{Page, Place, PlaceList, Places};
 
 use crate::Shared;
 use crate::intake_routes::{access, card, kind_name};
 
 /// Goes up when a name or a meaning below changes. Readers check it.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Map {
@@ -65,14 +68,14 @@ pub struct Map {
     /// Every entity, by its id.
     pub nodes: Vec<Node>,
     /// Every confirmed link, then every assumed one, then `caps.pairs` pairs seen in
-    /// records: those with the most records together, then those with the most in common.
+    /// records: those with the most topics together, then those with the most in common.
     pub links: Vec<Link>,
     /// The kinds of link there are, for a filter to name.
     pub relations: BTreeSet<String>,
     /// Links the filters in the address leave undrawn, in `links` or not.
     pub hidden: usize,
     /// The other pairs seen in records: those with fewer, and those only on records that
-    /// name more than `caps.crowd` entities. Each entity still lists its own.
+    /// went to more than `caps.crowd` people. Each entity still lists its own.
     pub unlisted: usize,
     /// Those you exchange messages with, most messages first.
     pub contacts: Vec<String>,
@@ -105,8 +108,8 @@ pub struct Caps {
     pub outside: usize,
     /// What is drawn around an expanded entity, of each type.
     pub attached: usize,
-    /// The most entities on one record, or with one thing in common, that links each pair
-    /// of them.
+    /// The most people on one record, or entities with one thing in common, that links each
+    /// pair of them.
     pub crowd: usize,
     /// Pairs seen in records in `links`. A busy world has tens of thousands, and each read
     /// of the map would carry them all.
@@ -174,11 +177,17 @@ pub struct Node {
     pub state: State,
     /// From 0 to 100, by [`rank::score`].
     pub score: u8,
+    /// Records in the last [`rank::RECENT`] days.
+    #[serde(skip)]
+    recent: usize,
     /// Its place among them all by [`most_important`], from 1.
     pub place: usize,
     pub totals: Totals,
     /// When its last record as of the app's clock happened ([`when`]). Empty if it has none yet.
     pub last: String,
+    /// When you last exchanged something with it, or others did. Left out if nobody has.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub exchanged: String,
     pub sources: BTreeSet<String>,
     /// When its quiet counts from: its last record or, with none yet, when you added it or
     /// last changed it. A quiet entity is quiet since then.
@@ -187,12 +196,10 @@ pub struct Node {
     /// that raised one.
     #[serde(skip)]
     pub open: bool,
-    /// The part of the open total you owe, and when you last exchanged something.
-    /// Both ways reads these without adding fields to every map response.
+    /// The part of the open total you owe.
+    /// Both ways reads it without adding a field to every map response.
     #[serde(skip)]
     you_owe: usize,
-    #[serde(skip)]
-    exchanged: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -250,9 +257,18 @@ pub struct Link {
     pub since: String,
     /// Records that name both ends.
     pub records: usize,
+    /// What those are about: each subject or chat once.
+    pub topics: usize,
+    /// The same in words: "3 shared topics".
+    pub together: Option<String>,
+    /// They all went to more than `caps.crowd` people, which says little about these two.
+    pub crowd: bool,
     /// What other records of the two both hold. With no record that names both, this is
     /// what links them.
     pub common: Option<Common>,
+    /// What says most of the two, by name: of what both are on, the subject or chat with
+    /// the fewest others or, with none, what the two have in common.
+    pub on: Option<String>,
     /// The filters in the address keep it. Without any, every link is drawn.
     pub drawn: bool,
     /// Which end counts toward rank. The stored arrow stays the same.
@@ -300,15 +316,6 @@ struct Tally {
     named: bool,
 }
 
-/// What the records say of two entities named together.
-#[derive(Clone, Copy)]
-struct Pair {
-    records: usize,
-    since: Time,
-    /// On a record small enough to link each pair on it.
-    listed: bool,
-}
-
 /// The model, and the index it was made from, which [`Model::entity`] reads again.
 pub struct Model<'a> {
     pub map: Map,
@@ -316,9 +323,13 @@ pub struct Model<'a> {
     pub scored: BTreeSet<String>,
     records: &'a [Event],
     parties: Vec<Parties<'a, 'a>>,
+    /// What each record is about.
+    about: About<'a>,
+    /// Mails that only repeat an earlier one.
+    again: HashSet<usize>,
     /// Where each record is in `records`.
     ids: HashMap<&'a str, usize>,
-    pairs: BTreeMap<(&'a str, &'a str), Pair>,
+    pairs: Pairs<'a>,
     /// What else the records of two entities both hold.
     common: BTreeMap<(&'a str, &'a str), Both>,
     /// The pairs seen in records that the map counts and does not list.
@@ -344,11 +355,6 @@ const SEEN_ABOUT: &str = "Both are named on the same records. Nothing more is cl
 const IN_COMMON_ABOUT: &str =
     "Records of each hold the same thing, and none names both. Nothing more is claimed.";
 
-pub(crate) fn seen_together(records: usize) -> String {
-    let s = if records == 1 { "" } else { "s" };
-    format!("{records} shared record{s}")
-}
-
 impl Link {
     /// A link known this way, with the rest to fill in.
     fn blank(known: Known) -> Link {
@@ -363,7 +369,11 @@ impl Link {
             strength: None,
             since: String::new(),
             records: 0,
+            topics: 0,
+            together: None,
+            crowd: false,
             common: None,
+            on: None,
             drawn: true,
             credit: Credit::None,
             relation_type: None,
@@ -390,19 +400,35 @@ fn day(t: Time) -> String {
     t.to_string()[..10].to_owned()
 }
 
+/// When a record happened. A calendar dates its record by the last change to it, and the
+/// meeting happens when it starts.
+fn took_place(e: &Event) -> Time {
+    let start = match e.kind.as_str() {
+        EVENT => detail::text(e, "start"),
+        _ => "",
+    };
+    let start = Time::parse(start).or_else(|_| Time::parse(&format!("{start}T00:00:00Z")));
+    start.unwrap_or(e.at)
+}
+
+/// Since when a record ties those on it. A meeting still ahead does since it is known.
+fn known_since(e: &Event) -> Time {
+    took_place(e).min(e.at)
+}
+
 /// When a record happened, for a reader to write in their own zone. One that says only its
 /// day gives that day, which no zone moves: an all-day meeting, a payment, and an event of a
 /// pack's own kind dated at midnight UTC, as a file with no time of day is read.
 fn when(e: &Event) -> String {
     match e.kind.as_str() {
-        EVENT if e.fields.get("all_day") == Some(&Value::Bool(true)) => day(e.at),
+        EVENT if e.fields.get("all_day") == Some(&Value::Bool(true)) => day(took_place(e)),
         TRANSACTION => {
             let date = detail::text(e, "date");
             let dated = Time::parse(&format!("{date}T00:00:00Z")).is_ok();
             if dated { date.to_owned() } else { day(e.at) }
         }
         _ if !is_record_type(&e.kind) && e.at.0.rem_euclid(86_400) == 0 => day(e.at),
-        _ => e.at.to_string(),
+        _ => took_place(e).to_string(),
     }
 }
 
@@ -421,11 +447,11 @@ fn is_quiet(open: bool, since: &str, cutoff: &str) -> bool {
     !open && on(since) <= cutoff
 }
 
-/// The order of every list of entities: by score, then the day of the newest record, then
-/// the id.
+/// The order of every list of entities: by score, then the records of the last days, which
+/// count in it only up to a number, then the day of the newest one, then the id.
 fn most_important(a: &Node, b: &Node) -> std::cmp::Ordering {
-    (b.score, on(&b.last))
-        .cmp(&(a.score, on(&a.last)))
+    (b.score, b.recent, on(&b.last))
+        .cmp(&(a.score, a.recent, on(&a.last)))
         .then_with(|| a.id.cmp(&b.id))
 }
 
@@ -477,12 +503,14 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         scored: scored(s)?,
         records,
         parties: records.iter().map(|e| join.parties(e)).collect(),
+        about: About::default(),
+        again: pairs::again(records),
         ids: records
             .iter()
             .enumerate()
             .map(|(n, e)| (e.id.as_str(), n))
             .collect(),
-        pairs: BTreeMap::new(),
+        pairs: Pairs::new(),
         common: BTreeMap::new(),
         unlisted: vec![],
         tuning: Tuning::read(s.root(), &i.schema)?,
@@ -490,6 +518,7 @@ pub fn read<'a>(s: &Shared, i: &'a Intake<'_>, records: &'a [Event]) -> Result<M
         standing: BTreeMap::new(),
     };
     model.fold_readings();
+    model.about = About::read(records, &model.parties);
     let mut tallies = model.tally(now);
     model.common = model.in_common(i, &model.lead_records(s)?);
     model.confirmed(s, i, &join, now)?;
@@ -537,6 +566,12 @@ impl<'a> Model<'a> {
         join::read_off(e).and_then(|id| Some(*self.ids.get_key_value(id)?.0))
     }
 
+    /// Whether the app made this event itself, off a record the log holds or off the clock.
+    /// It is no record of its own.
+    fn is_reading(&self, e: &'a Event) -> bool {
+        self.source_of(e).is_some() || join::by_the_app(e)
+    }
+
     /// A reading names whom its record is about. Give the record those names.
     fn fold_readings(&mut self) {
         let mut read: HashMap<&str, BTreeSet<&str>> = HashMap::new();
@@ -567,52 +602,42 @@ impl<'a> Model<'a> {
     fn tally(&mut self, now: Time) -> BTreeMap<&'a str, Tally> {
         let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
         let lately = now.plus(Span(-rank::RECENT * 86_400));
-        for (e, parties) in self.records.iter().zip(&self.parties) {
-            if parties.is_empty() || self.source_of(e).is_some() {
+        for (row, (e, parties)) in self.records.iter().zip(&self.parties).enumerate() {
+            if parties.is_empty() || self.is_reading(e) {
                 continue;
             }
             let (at, sources) = (when(e), intake::sources(e));
+            let then = took_place(e);
             for (id, part) in parties {
                 let t = tallies.entry(id).or_default();
                 t.totals.records += 1;
                 match part {
+                    Part::Sent | Part::Received if self.again.contains(&row) => {}
                     Part::Sent => t.totals.sent += 1,
                     Part::Received => t.totals.received += 1,
                     Part::Invited => t.totals.meetings += 1,
                     Part::Spoke(turns) => t.totals.turns += turns.len(),
                     Part::Subject | Part::Named => {}
                 }
-                t.recent += usize::from(e.at > lately && e.at <= now);
+                t.recent += usize::from(then > lately && then <= now);
                 // A future event stays on file but does not count as past activity.
-                if e.at <= now && at > t.last {
+                if then <= now && at > t.last {
                     t.last.clone_from(&at);
                 }
-                if e.at <= now && !matches!(part, Part::Subject | Part::Named) && at > t.exchanged {
+                if then <= now && !matches!(part, Part::Subject | Part::Named) && at > t.exchanged {
                     t.exchanged.clone_from(&at);
                 }
                 t.sources.extend(sources.iter().cloned());
             }
-            let listed = parties.len() <= CAPS.crowd;
-            let ids: Vec<&str> = parties.keys().copied().collect();
-            for (n, a) in ids.iter().enumerate() {
-                for b in &ids[n + 1..] {
-                    let pair = self.pairs.entry((a, b)).or_insert(Pair {
-                        records: 0,
-                        since: e.at,
-                        listed,
-                    });
-                    pair.records += 1;
-                    pair.since = pair.since.min(e.at);
-                    pair.listed |= listed;
-                }
+            if !self.again.contains(&row) {
+                pairs::count(&mut self.pairs, &self.about, row, known_since(e), parties);
             }
         }
         tallies
     }
 
-    fn together(&self, a: &str, b: &str) -> Option<Pair> {
-        let ends = if a < b { (a, b) } else { (b, a) };
-        self.pairs.get(&ends).copied()
+    fn together<'s>(&'s self, a: &'s str, b: &'s str) -> Option<&'s Pair> {
+        self.pairs.get(&if a < b { (a, b) } else { (b, a) })
     }
 
     fn both<'s>(&'s self, a: &'s str, b: &'s str) -> Option<&'s Both> {
@@ -625,6 +650,24 @@ impl<'a> Model<'a> {
         Some(self.both(a, b)?.common(together))
     }
 
+    /// What the records behind a link between two entities say of the two.
+    fn behind_link(&self, a: &str, b: &str) -> Link {
+        let pair = self.together(a, b);
+        let on = match pair {
+            Some(pair) => self.about.telling(pair),
+            None => self.both(a, b).map(|both| &*both.on),
+        };
+        Link {
+            records: pair.map_or(0, |p| p.records),
+            topics: pair.map_or(0, Pair::topics),
+            together: pair.map(|p| self.about.words(p)),
+            crowd: pair.is_some_and(|p| !p.close),
+            common: self.common(a, b),
+            on: on.filter(|name| !name.is_empty()).map(str::to_owned),
+            ..Link::blank(Known::Observed)
+        }
+    }
+
     /// A link you stated: what it says, between the entities its ends are now. A merged
     /// entity's links are those of the one it was merged into, as the simulator plays them.
     fn stated(&self, join: &Join, from: &str, to: &str, link: Link) -> Option<Link> {
@@ -632,9 +675,16 @@ impl<'a> Model<'a> {
         (from != to).then(|| Link {
             from: from.to_owned(),
             to: to.to_owned(),
-            records: self.together(from, to).map_or(0, |p| p.records),
-            common: self.common(from, to),
-            ..link
+            kind: link.kind,
+            label: link.label,
+            about: link.about,
+            known: link.known,
+            direction: link.direction,
+            strength: link.strength,
+            since: link.since,
+            credit: link.credit,
+            relation_type: link.relation_type,
+            ..self.behind_link(from, to)
         })
     }
 
@@ -709,26 +759,20 @@ impl<'a> Model<'a> {
     /// The link between two entities that the records show and you did not confirm.
     fn seen(&self, a: &str, b: &str) -> Link {
         let (kind, about) = self.shown(a, b);
-        let (together, common) = (self.together(a, b), self.common(a, b));
-        let words = common.as_ref().map(|c| c.label.clone());
-        let since = together
-            .map(|p| p.since)
-            .or(self.both(a, b).map(|b| b.since));
+        let link = self.behind_link(a, b);
+        let common = link.common.as_ref().map(|c| c.label.clone());
+        let words: Vec<String> = link.together.iter().cloned().chain(common).collect();
+        let since = self.together(a, b).map(|p| p.since);
+        let since = since.or(self.both(a, b).map(|both| both.since));
         Link {
             from: a.to_owned(),
             to: b.to_owned(),
             kind: kind.into(),
-            label: match (together, words) {
-                (Some(p), Some(words)) => format!("{} · {words}", seen_together(p.records)),
-                (Some(p), None) => seen_together(p.records),
-                (None, words) => detail::sentence(&words.unwrap_or_default()),
-            },
+            label: detail::sentence(&words.join(" · ")),
             about: about.into(),
             since: since.map(|t| t.to_string()).unwrap_or_default(),
-            records: together.map_or(0, |p| p.records),
-            common,
             drawn: self.filter.keeps([a, b], Known::Observed, kind, None),
-            ..Link::blank(Known::Observed)
+            ..link
         }
     }
 
@@ -751,8 +795,8 @@ impl<'a> Model<'a> {
             .pairs
             .iter()
             .filter(|(ends, _)| !joined.contains(*ends));
-        let (mut listed, rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.listed);
-        listed.sort_by_key(|(_, p)| std::cmp::Reverse(p.records));
+        let (mut listed, rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.close);
+        listed.sort_by_key(|(_, p)| std::cmp::Reverse((p.topics(), p.records)));
         let mut common: Vec<_> = self
             .common
             .iter()
@@ -896,6 +940,7 @@ impl<'a> Model<'a> {
                 local: kept.here([id.as_str()], &[]),
                 state,
                 score: rank::score(&signals),
+                recent: signals.records,
                 place: 0,
                 totals: t.totals,
                 last: t.last,
@@ -960,14 +1005,9 @@ fn count_statements<'a>(
             tallies.entry(id).or_default().totals.statements += 1;
         }
     }
-    let mut kinds = BTreeMap::new();
     for (id, p) in &i.profiles {
-        let kind = &p.entity.kind;
-        let parts = *kinds
-            .entry(kind)
-            .or_insert_with(|| card::targets(i, kind).len());
         tallies.entry(id).or_default().totals.statements +=
-            card::stated(p).len() + parts + i.confirmed_of(id).len();
+            card::stated(p).len() + i.confirmed_of(id).len();
     }
     Ok(())
 }

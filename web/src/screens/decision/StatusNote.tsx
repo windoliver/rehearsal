@@ -19,6 +19,24 @@ type Note = {
 const rows = (text: string) =>
   Math.min(24, Math.max(9, text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 36)), 0)));
 
+/** The records behind the numbers in the note. More than a few fold, so the draft leads. */
+export function NoteSources({ sources }: { sources: (Source | null)[] }) {
+  const list = (
+    <ul className="learn" aria-label="Note sources">
+      {sources.map((source, i) => (
+        <li key={i} className="src"><Citation source={source} number={i + 1} /></li>
+      ))}
+    </ul>
+  );
+  if (sources.length <= 3) return sources.length ? list : null;
+  return (
+    <details className="src">
+      <summary>{sources.length} sources</summary>
+      {list}
+    </details>
+  );
+}
+
 /** A draft status note of the week, for someone else: the draft to edit, a Copy button,
  * and the rule that orders its lines. Your edits stay while the draft refreshes. Nothing
  * is sent. */
@@ -30,6 +48,14 @@ export function StatusNote() {
   const note = edited ?? data;
   if (!note) return null;
   const { text } = note;
+  // Every line cites a record, so a note with no source has no line to edit or copy.
+  const [heading, ...rest] = text.trim().split("\n");
+  if (!note.sources.length && !note.left_out)
+    return (
+      <Section id="today.note" title="Status note" note="Last 7 days">
+        <p className="src">{rest.join(" ").trim() || heading}</p>
+      </Section>
+    );
   return (
     <Section id="today.note" title="Status note" note="Last 7 days">
       <div className="interview status-note">
@@ -68,13 +94,7 @@ export function StatusNote() {
             {copied || "Nothing is sent."}
           </span>
         </div>
-        {note.sources.length > 0 && (
-          <ul className="learn" aria-label="Note sources">
-            {note.sources.map((source, i) => (
-              <li key={i} className="src"><Citation source={source} number={i + 1} /></li>
-            ))}
-          </ul>
-        )}
+        <NoteSources sources={note.sources} />
         {note.left_out > 0 && (
           <p className="src">
             {note.left_out} more {note.left_out === 1 ? "line is" : "lines are"} left out, past the limit of {note.limit}.

@@ -36,6 +36,7 @@ use ingest::job::Wire;
 use kernel::nouns::SourceId;
 use tokio::io::AsyncWriteExt;
 
+use crate::settings::{self, SetError};
 use crate::views::{Panel, ledger, sources};
 use crate::{Route, RouteModule, Shared, folder, guard};
 
@@ -80,6 +81,7 @@ pub fn routes<W: Wire + 'static>() -> RouteModule {
             Route::post("/agent-watch/stop", |state| watch::view(state, true)),
             Route::get("/export/ledger.csv", move |state| ledger_csv(state, csv)),
             Route::get("/settings.toml", settings_file),
+            Route::post("/settings", set),
             Route::post("/drop", drop::<W>),
         ],
     }
@@ -291,6 +293,7 @@ async fn sources_view(State(shared): State<Shared>) -> Response {
         let Panel::Ready { data, .. } = &mut view.panels.sources;
         // Only a reason is missing if this fails. Sources must still open, to mend what did.
         data.once = crate::intake_routes::wrote_once(shared).unwrap_or_default();
+        data.people = crate::intake_routes::unconfirmed_people(shared, None).unwrap_or_default();
         Ok(Json(view).into_response())
     })
     .await
@@ -328,6 +331,30 @@ async fn settings_file(State(shared): State<Shared>) -> Response {
             private(r)
         }
         _ => refused(StatusCode::NOT_FOUND, "there is no settings.toml yet"),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setting {
+    key: String,
+    value: String,
+}
+
+/// `POST /settings`: write one setting, as `rehearsal set` does. The watch on the file then
+/// reads it and tells the pages.
+async fn set(State(shared): State<Shared>, Json(s): Json<Setting>) -> Response {
+    let write = move || settings::set(shared.root(), &s.key, &s.value);
+    match tokio::task::spawn_blocking(write).await {
+        Ok(Ok(())) => Json(serde_json::json!({ "saved": true })).into_response(),
+        Ok(Err(e @ (SetError::UnknownKey(_) | SetError::BadValue { .. }))) => {
+            refused(StatusCode::BAD_REQUEST, e.to_string())
+        }
+        Ok(Err(e)) => refused(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(_) => refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The setting was not saved.",
+        ),
     }
 }
 

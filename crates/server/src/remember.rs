@@ -41,6 +41,7 @@ use kernel::questions::Distribution;
 use memory::{Citation, Episode, Line, Memory, MemoryError};
 use schedule::{JobContext, JobModule, JobSpec, Stage, cadence};
 use scoring::observe::{Handles, is_from_self, recipients, sent_by, sources_of};
+use sources::files::words_of;
 use store::Db;
 use store::rusqlite::params;
 
@@ -167,8 +168,8 @@ pub fn thread_of(e: &Event) -> String {
     }
 }
 
-/// The words of a record, as it holds them: a message's body; an event's title, then
-/// its description.
+/// The words of a record: a message's body, an event's title, then its description. An
+/// earlier message a reply quotes is not among its author's words.
 fn words(e: &Event) -> Option<String> {
     let text = |name: &str| {
         e.fields
@@ -177,11 +178,11 @@ fn words(e: &Event) -> Option<String> {
             .map(str::trim_end)
             .filter(|t| !t.is_empty())
     };
-    match (text("title"), text("body_text")) {
+    match (text("title"), words_of(e)) {
         (Some(title), Some(body)) if e.kind.as_str() != "message" => {
             Some(format!("{title}\n{body}"))
         }
-        (_, Some(body)) => Some(body.to_owned()),
+        (_, Some(body)) => Some(body),
         (Some(title), None) => Some(title.to_owned()),
         (None, None) => None,
     }

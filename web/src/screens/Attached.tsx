@@ -21,7 +21,7 @@ const NAMES: Record<Kind, { title: string; one: string }> = {
   statements: { title: "Statements", one: "Statement" },
   links: { title: "Links", one: "Link" },
   topics: { title: "Topics", one: "Topic" },
-  decisions: { title: "Open questions", one: "Open question" },
+  decisions: { title: "Open decisions", one: "Open decision" },
   promises: { title: "Open requests and promises", one: "Open request or promise" },
   forecasts: { title: "Open forecasts", one: "Open forecast" },
 };
@@ -222,7 +222,8 @@ export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear
   useEscape(fold);
   if (groups.status === "loading") return <p className="km-ring-note" role="status">Loading what is attached…</p>;
   if (groups.status === "failed") return <p className="km-ring-note" role="alert">{groups.error}</p>;
-  const layout = place(groups.view, clear);
+  // A type with nothing in it says nothing.
+  const layout = place(groups.view.filter((g) => g.total > 0 || g.hidden), clear);
   return (
     <div className="km-ring" role="group" aria-label={"Attached to " + name} style={{ "--ring": layout.height + "px" } as CSSProperties}>
       <svg aria-hidden="true">

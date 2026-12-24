@@ -126,6 +126,9 @@ test("Compare shows the options and the question you wrote, in your words", asyn
   await ask.getByLabel("What do you want to predict?").fill("Will the test report arrive by Friday?");
   await ask.getByRole("button", { name: "Continue" }).click();
   await button(page, "Confirm and save").click();
+  // Today lists the same two options. It listed the pack's.
+  const card = page.getByRole("article").filter({ hasText: "Should I ask him for it today or wait?" });
+  await expect(card.locator(".choice-h")).toHaveText(["Ask today", "Wait", "Ask them what they think before deciding"]);
   await box(page).getByRole("status").getByRole("link", { name: "Compare choices about Dan" }).click();
 
   // 3. The header is the decision as you wrote it.
@@ -142,6 +145,43 @@ test("Compare shows the options and the question you wrote, in your words", asyn
     "No rule can answer “Will the test report arrive by Friday?” The nearest question it can answer is “Do they reply within two days?”",
   );
   await shot(page, "compare-your-words");
+  // Rehearse names the choice by the same words. It said "Send now".
+  await picker.getByRole("radio", { name: /^Ask today/ }).check();
+  await page.getByRole("link", { name: "Rehearse", exact: true }).click();
+  await expect(page.locator('[data-panel="rehearse.chat"]')).toContainText("Ask today");
+  await page.goBack();
+  // So does a run. It said "Send them the message now".
+  await picker.getByRole("radio", { name: /^Ask today/ }).check();
+  await page.getByRole("link", { name: "Open the runs" }).click({ timeout: 120_000 });
+  const tree = page.locator('[data-panel="runs.tree"]');
+  await expect(tree).toContainText("Ask today");
+  // A bar's tooltip goes when its screen does. It stayed over the next screen.
+  await tree.locator(".share").first().hover();
+  await expect(page.locator("#tip")).toContainText("reached the lead outcome");
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compare choices");
+  await expect(page.locator("#tip")).not.toContainText("reached the lead outcome");
+  // Once taken, the Ledger, Today and Dan's map call it that too, not "send them the message now".
+  const take = page.locator('[data-panel="compare.take"]');
+  await take.getByRole("radio", { name: /^Ask today/ }).check();
+  await take.getByText("What would make you stop or change course?").click();
+  await take.getByLabel("The sign to watch for").fill("He is on leave.");
+  await take.getByLabel("Ask me on").fill(new Date(Date.now() + 2 * 86_400_000).toLocaleDateString("en-CA"));
+  await take.getByRole("button", { name: "I’m taking this" }).click();
+  await expect(take.getByRole("status")).toContainText("Recorded · Ask today.");
+  // A stop line that ends its own sentence gets no second full stop.
+  await expect(take.getByRole("status")).toContainText(/: “He is on leave\.”(?!\.)/);
+  await page.getByRole("link", { name: "Ledger", exact: true }).click();
+  await expect(page.locator('[data-panel="ledger.detection"]')).toContainText("Ask today. You confirmed this choice in the app.");
+  await page.getByRole("link", { name: /^Today/ }).first().click();
+  const forYou = page.getByRole("region", { name: "For you" });
+  await forYou.getByText("What shaped this suggestion?").click();
+  await forYou.getByLabel("My priority").selectOption("review");
+  await expect(forYou).toContainText("You chose “Ask today”");
+  await page.goto(new URL("/world?focus=dan", page.url()).href);
+  const graph = page.locator('[data-panel="world.graph"]');
+  await graph.getByRole("button", { name: /Recorded choice/ }).click();
+  await expect(graph.getByRole("region", { name: "Selected context" })).toContainText("Ask today");
 });
 
 test("drafts wait in World, and confirming them later adds the decision that needed them", async ({ page, app }) => {
@@ -181,14 +221,18 @@ test("somebody already in World gets the new observation, and a refused one stay
   await expect(box(page).getByRole("status")).toContainText("Dan: sent it the same day");
   expect(app.writes).toEqual(["/intake observe"]);
 
-  // The server's own refusal is shown beside the item, and nothing is lost.
-  await words(page).fill("When I asked for the plan, Dan sent it the same day.");
+  // What the card says of it already is shown beside the item, and nothing is lost or saved.
+  await words(page).fill("When I asked for the plan, Dan sent it a week late.");
   await button(page, "Find people and decisions").click();
   await button(page, "Confirm and save").click();
-  await expect(column(page, "People").getByRole("alert")).toHaveText("This observation is already on the card.");
-  await expect(column(page, "People").getByLabel("What did they do or say?")).toHaveValue("sent it the same day");
+  await expect(column(page, "People").getByRole("alert")).toContainText("The card already says: When I asked for the plan → sent it the same day.");
+  await expect(column(page, "People").getByLabel("What did they do or say?")).toHaveValue("sent it a week late");
+  await expect(box(page).getByText("Saved", { exact: true })).toHaveCount(0);
+  await button(page, "Confirm and save").click();
+  await expect(box(page).getByRole("status")).toContainText("Dan: sent it a week late");
   await page.goto(new URL("/world/person/dan", page.url()).href);
   await expect(page.locator("main")).toContainText("sent it the same day");
+  await expect(page.locator("main")).toContainText("sent it a week late");
 });
 
 // Issue 273, sentence 2. A link between two people is asked with their names, as help or

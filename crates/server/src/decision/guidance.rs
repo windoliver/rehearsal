@@ -4,6 +4,9 @@
 //! applies.
 //!
 //! - Only a point in use can apply. A draft and a note never do.
+//! - An answer gives a few points. Where many apply it gives those that fit the words at
+//!   hand ([`intake::methods::fit`]), each with why, and counts the others. A decision
+//!   gives beside each choice the ones for what that choice does.
 //! - Two points disagree when they speak for opposite sides of one topic
 //!   ([`intake::methods::stance`]). What is known about a person is read by the same rule:
 //!   the rows of their card, and when in the day their messages came.
@@ -12,21 +15,24 @@
 //! - Nothing here changes a simulated share.
 //!
 //! Routes: `GET /guidance?person=<entity>` or `?situation=<id>` for your agent and the
-//! terminal, which count what is kept on this machine without its words (#263), and
-//! `POST /guidance/settle`.
+//! terminal, which count what is kept on this machine without its words (#263), `POST` of
+//! the same with the words at hand, and `POST /guidance/settle`.
 
+use super::citation::Asked;
 use super::*;
 use crate::intake_routes::access::Kept;
 use axum::extract::RawQuery;
+use intake::methods::fit::{self, AtHand, Candidate};
 use intake::methods::{
-    Catalog, Cited, ClaimTie, Compiled, Keep, Library, Settled, Shelf, Stance, State as Standing,
-    Statement, stance,
+    Catalog, Cited, ClaimTie, Compiled, Keep, Kind, Library, Settled, Shelf, Stance,
+    State as Standing, Statement, stance,
 };
 use jiff::tz::TimeZone;
 use kernel::ledger::digest;
 use kernel::nouns::{BeliefState, ChoiceTemplateId};
-use memory::{BeliefOrigin, BeliefView, Memory};
+use memory::{BeliefOrigin, BeliefView, Memory, after_when};
 use serde::{Deserialize, Serialize};
+use sources::files::quoted::own_text;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the guidance is looked up for.
@@ -36,6 +42,8 @@ pub(crate) enum About<'a> {
     Decision(&'a situations::Situation, Option<&'a ChoiceTemplateId>),
     /// One person, with no decision open.
     Person(&'a EntityId),
+    /// Someone who is not named: what applies to people in general.
+    Anyone,
 }
 
 /// Where a guide says it, in its own words, with the sources it gives.
@@ -79,8 +87,20 @@ pub(crate) struct Point {
     /// Whether the answer goes by it. One on the side of a conflict that is not followed
     /// is only named there.
     pub followed: bool,
+    /// Why it is one of the few given, where many apply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
     #[serde(skip)]
     pub side: Option<Stance>,
+    /// It says how things are, and not what to do.
+    #[serde(skip)]
+    claim: bool,
+    /// You tied it to this person or occasion, or linked it to a template.
+    #[serde(skip)]
+    yours: bool,
+    /// The choices it helped, less those it harmed.
+    #[serde(skip)]
+    record: i64,
 }
 
 /// Records for and against, and the days they are from.
@@ -121,6 +141,13 @@ struct Side {
     way: String,
     about: String,
     voices: Vec<Voice>,
+    /// How many other points of your guides are on this side.
+    #[serde(skip_serializing_if = "is_none")]
+    more: usize,
+}
+
+fn is_none(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Serialize)]
@@ -152,9 +179,47 @@ pub(crate) struct Conflict {
 pub(crate) struct Guidance {
     pub points: Vec<Point>,
     pub conflicts: Vec<Conflict>,
+    /// How many other points apply that the answer does not give.
+    pub more: usize,
 }
 
+/// With no more points than this an answer gives all of them, as you tied them. From more,
+/// it gives the ones that fit the words at hand.
+pub(crate) const ROOM: usize = 5;
+/// How many points a page gives where many apply.
+pub(crate) const MOST: usize = 3;
+/// The points a choice can be credited to are ticked one by one, so there can be more.
+pub(super) const MOST_TICKED: usize = 8;
+/// How many points that a draft goes against are given before those that fit it.
+const AGAINST: usize = 2;
+/// How many voices a side of a conflict is heard with. The others are counted.
+const VOICES: usize = 3;
+
 impl Conflict {
+    /// The points of guides on either side.
+    fn guides(&self) -> impl Iterator<Item = &str> {
+        let voices = self.sides.iter().flat_map(|s| &s.voices);
+        voices.filter_map(|v| match v {
+            Voice::Guide { guide } => Some(guide.id.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Each side in a few voices: what is known about the person, the points given here,
+    /// and then the others, which are counted.
+    fn in_short(mut self, given: &[Point]) -> Conflict {
+        for side in &mut self.sides {
+            side.voices.sort_by_key(|v| match v {
+                Voice::Guide { guide } if given.iter().any(|p| p.quote.id == guide.id) => 1,
+                Voice::Guide { .. } => 2,
+                _ => 0,
+            });
+            side.more = side.voices.len().saturating_sub(VOICES);
+            side.voices.truncate(VOICES);
+        }
+        self
+    }
+
     /// Whether a point is on a side that is not followed.
     fn sets_aside(&self, id: &str) -> bool {
         let both = matches!(&self.settled, Some(a) if a.keep == Keep::Both);
@@ -172,16 +237,190 @@ impl Conflict {
 }
 
 impl Guidance {
-    pub fn is_empty(&self) -> bool {
-        self.points.is_empty() && self.conflicts.is_empty()
-    }
-
     /// The points to go by: those that apply, less the side of a conflict not followed.
     pub fn followed(&self) -> impl Iterator<Item = &Point> {
         self.points.iter().filter(|p| p.followed)
     }
 
-    /// Only what bears on a question about a person.
+    /// What an answer gives: all of a few points, and of many the ones that fit the words
+    /// at hand, up to `most`, with the conflicts those are part of.
+    pub fn fitting(&self, hand: &AtHand, most: usize) -> Guidance {
+        self.given(None, hand, most, &[], &[])
+    }
+
+    /// What a decision gives beside each of its choices. A point that fits two of them for
+    /// different reasons is given twice.
+    pub fn for_each(&self, sit: &situations::Situation, asked: &Asked, most: usize) -> Guidance {
+        if self.points.len() <= ROOM {
+            return self.clone();
+        }
+        let mut out = Guidance::default();
+        for c in &sit.choices {
+            let found = self.given(Some(&c.choice), &asked.hand_for(c), most, &[], &[]);
+            for p in found.points {
+                let same = |q: &&mut Point| (&q.quote.id, &q.why) == (&p.quote.id, &p.why);
+                match out.points.iter_mut().find(same) {
+                    Some(q) => q.choices.push(c.choice.clone()),
+                    None => out.points.push(Point {
+                        choices: vec![c.choice.clone()],
+                        ..p
+                    }),
+                }
+            }
+            for c in found.conflicts {
+                if !out
+                    .conflicts
+                    .iter()
+                    .any(|d| (&d.on, &d.person) == (&c.on, &c.person))
+                {
+                    out.conflicts.push(c);
+                }
+            }
+        }
+        let given: BTreeSet<&str> = out.points.iter().map(|p| p.quote.id.as_str()).collect();
+        out.more = self.points.len() - given.len();
+        out
+    }
+
+    /// The same for one choice.
+    pub fn for_choice(
+        &self,
+        sit: &situations::Situation,
+        choice: &ChoiceTemplateId,
+        asked: &Asked,
+        most: usize,
+    ) -> Guidance {
+        let hand = sit.choices.iter().find(|c| c.choice == *choice);
+        let hand = hand.map_or_else(|| asked.hand(), |c| asked.hand_for(c));
+        self.fitting(&hand, most)
+    }
+
+    /// The same for a draft of yours. Of the points that fit, those it goes against come
+    /// first, and guides that disagree on what it does are named.
+    fn checking(&self, hand: &AtHand) -> Guidance {
+        let does: Vec<Stance> = does(hand.yours).into_iter().map(|(does, _)| does).collect();
+        let topics: Vec<&str> = does.iter().map(|does| does.on.as_str()).collect();
+        self.given(None, hand, MOST + 1, &does, &topics)
+    }
+
+    /// The points that fit, of those for one choice where it is named.
+    fn given(
+        &self,
+        choice: Option<&ChoiceTemplateId>,
+        hand: &AtHand,
+        most: usize,
+        does: &[Stance],
+        topics: &[&str],
+    ) -> Guidance {
+        if self.points.len() <= ROOM {
+            return self.clone();
+        }
+        let applies = |p: &&Point| choice.is_none_or(|c| p.choices.contains(c));
+        let all: Vec<&Point> = self.points.iter().filter(applies).collect();
+        let candidates: Vec<Candidate> = all
+            .iter()
+            .map(|p| Candidate {
+                guide: &p.quote.name,
+                chapter: p.quote.chapter.as_deref(),
+                section: p.quote.section.as_deref(),
+                text: &p.quote.text,
+                claim: p.claim,
+                yours: p.yours,
+                record: p.record,
+            })
+            .collect();
+        let mut fits = fit::fitting(&candidates, hand);
+        let against = |does: &Stance, p: &Point| {
+            let side = p.side.as_ref().filter(|side| side.on == does.on);
+            p.followed && side.is_some_and(|side| way_of(side) != way_of(does))
+        };
+        // A point under no heading is for every occasion. One under the heading of another
+        // occasion says nothing about this draft.
+        let loose = |p: &Point| p.quote.chapter.is_none() && p.quote.section.is_none();
+        let mut first: Vec<usize> = Vec::new();
+        for does in does {
+            let fit = fits.iter().map(|f| f.at);
+            let mut fit = fit.chain((0..all.len()).filter(|at| loose(all[*at])));
+            first.extend(fit.find(|at| against(does, all[*at])));
+        }
+        first.truncate(AGAINST);
+        for at in &first {
+            if !fits.iter().any(|f| f.at == *at) {
+                fits.push(fit::Fit { at: *at, why: None });
+            }
+        }
+        fits.sort_by_key(|f| first.iter().position(|at| *at == f.at).unwrap_or(AGAINST));
+        fits.truncate(most);
+        let points = fits.into_iter().map(|f| Point {
+            why: f.why,
+            ..all[f.at].clone()
+        });
+        self.with_only(points.collect(), topics)
+    }
+
+    /// These of its points, with the conflicts on these topics and those the points are
+    /// part of.
+    fn with_only(&self, points: Vec<Point>, topics: &[&str]) -> Guidance {
+        // What is known about the person disagrees with itself whatever you write.
+        let here = |c: &Conflict| {
+            let mut guides = c.guides().peekable();
+            guides.peek().is_none()
+                || topics.contains(&c.on.as_str())
+                || guides.any(|id| points.iter().any(|p| p.quote.id == id))
+        };
+        let conflicts = self.conflicts.iter().filter(|c| here(c)).cloned();
+        Guidance {
+            conflicts: conflicts.map(|c| c.in_short(&points)).collect(),
+            more: self.points.len() - points.len(),
+            points,
+        }
+    }
+
+    /// Every point of one chapter, by its title.
+    fn of_chapter(&self, title: &str) -> Result<Guidance> {
+        let title = title.trim().to_lowercase();
+        let stands = |p: &&Point| {
+            let chapter = p.quote.chapter.as_ref();
+            chapter.is_some_and(|c| c.to_lowercase() == title)
+        };
+        let points: Vec<Point> = self.points.iter().filter(stands).cloned().collect();
+        ensure!(
+            !points.is_empty(),
+            "No chapter with that title applies here. Give one of the titles under chapters"
+        );
+        Ok(self.with_only(points, &[]))
+    }
+
+    /// The titles of the chapters its points stand in, by guide.
+    fn chapters(&self) -> BTreeMap<&str, Vec<&str>> {
+        let mut seen = BTreeSet::new();
+        let mut out: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for q in self.points.iter().map(|p| &p.quote) {
+            if let Some(chapter) = q.chapter.as_deref()
+                && seen.insert((&q.name, chapter))
+            {
+                out.entry(&q.name).or_default().push(chapter);
+            }
+        }
+        out
+    }
+
+    /// The guidance as an answer carries it, with these of its points. None when nothing
+    /// applies, so that the answer stands as it does without any.
+    fn with(&self, points: Vec<Value>) -> Option<Value> {
+        if points.is_empty() && self.conflicts.is_empty() {
+            return None;
+        }
+        // A draft written for you can follow fewer points than it was given.
+        let left = self.points.len() - points.len();
+        let mut out = json!({"points": points, "conflicts": self.conflicts, "note": SHARES});
+        if self.more > 0 {
+            out["more"] = json!(self.more + left);
+        }
+        Some(out)
+    }
+
+    /// Only what bears on a question about a person, and of many points the ones that fit it.
     pub fn bearing_on(mut self, question: &str, person: &EntityId) -> Guidance {
         let bears = |text: &str| advisor::rehearse::bears_on(question, text, person);
         let topic = stance::read(question).map(|s| s.on);
@@ -192,6 +431,14 @@ impl Guidance {
                     Voice::You { says, .. } | Voice::Records { says, .. } => bears(says),
                 })
         });
+        if self.points.len() > ROOM {
+            let hand = AtHand {
+                about: question,
+                ..AtHand::default()
+            };
+            let topics: Vec<&str> = topic.iter().map(String::as_str).collect();
+            return self.given(None, &hand, MOST, &[], &topics);
+        }
         self.points.retain(|p| {
             bears(&p.quote.text)
                 || topic.is_some() && p.side.as_ref().map(|s| &s.on) == topic.as_ref()
@@ -269,6 +516,14 @@ fn fits_person(row: &Statement, w: &World, person: &EntityId) -> bool {
         }
 }
 
+/// Whether a point applies to people in general, as `is_person` tells a person's kind.
+fn fits_anyone(row: &Statement) -> bool {
+    let Some(ClaimTie::Kind(id)) = &row.tie else {
+        return false;
+    };
+    row.state == Standing::InUse && id.as_str().rsplit('/').next() == Some("person")
+}
+
 pub(super) fn catalog(s: &Shared) -> Result<Catalog> {
     Catalog::installed(s.db(), wire::packs(s.root()).map_err(anyhow::Error::msg)?)
 }
@@ -282,7 +537,11 @@ struct Known {
 
 /// What a row of the card says.
 fn row_says(b: &BeliefView) -> String {
-    format!("When {}: {}", b.claim.situation, b.claim.behaviour)
+    format!(
+        "When {}: {}",
+        after_when(&b.claim.situation),
+        b.claim.behaviour
+    )
 }
 
 fn counted(b: &BeliefView) -> Counted {
@@ -522,6 +781,7 @@ fn conflicts(
                         about: words(w, on, &way).1,
                         way,
                         voices,
+                        more: 0,
                     })
                     .collect(),
                 follows,
@@ -609,6 +869,7 @@ fn outrun(s: &Shared, b: &BeliefView, person: &EntityId, name: &str) -> Result<C
                     at: Some(b.belief.valid_from),
                     records: counted(b),
                 }],
+                more: 0,
             },
             Side {
                 way: "records".into(),
@@ -619,6 +880,7 @@ fn outrun(s: &Shared, b: &BeliefView, person: &EntityId, name: &str) -> Result<C
                     records: against,
                     row: false,
                 }],
+                more: 0,
             },
         ],
         follows: Some(if more { "records" } else { "stated" }.into()),
@@ -709,6 +971,12 @@ pub(crate) fn look(s: &Shared, w: &World, about: About) -> Result<Guidance> {
                     }
                     vec![]
                 }
+                About::Anyone => {
+                    if !fits_anyone(r) {
+                        return None;
+                    }
+                    vec![]
+                }
                 About::Decision(sit, only) => {
                     let choices: Vec<_> = sit
                         .choices
@@ -737,13 +1005,21 @@ pub(crate) fn look(s: &Shared, w: &World, about: About) -> Result<Guidance> {
                 },
                 choices,
                 followed: true,
+                why: None,
                 side: r.side(),
+                claim: r.kind == Kind::Claim,
+                yours: matches!(
+                    r.tie,
+                    Some(ClaimTie::Person(_) | ClaimTie::Trigger(_) | ClaimTie::Question(_))
+                ) || r.tie.is_none() && r.compiled.is_some() && !r.legacy_claim(),
+                record: r.helped as i64 - r.harmed as i64,
             })
         })
         .collect();
     // The people it is about. One ask can be put to several.
     let mut people: Vec<&EntityId> = Vec::new();
     match about {
+        About::Anyone => {}
         About::Person(person) => people.push(person),
         About::Decision(sit, only) => {
             for c in &sit.choices {
@@ -764,7 +1040,7 @@ pub(crate) fn look(s: &Shared, w: &World, about: About) -> Result<Guidance> {
         for person in people.into_iter().filter(|p| is_person(w, p)) {
             // Only the points that apply to a choice about this person.
             let theirs: Vec<Point> = match about {
-                About::Person(_) => points.clone(),
+                About::Person(_) | About::Anyone => points.clone(),
                 About::Decision(sit, _) => points
                     .iter()
                     .filter_map(|p| {
@@ -787,47 +1063,80 @@ pub(crate) fn look(s: &Shared, w: &World, about: About) -> Result<Guidance> {
     Ok(Guidance {
         points,
         conflicts: found,
+        more: 0,
     })
 }
 
-/// The guidance on a rehearsal: of the choice it practises, or of the person.
-pub(crate) fn for_rehearsal(
-    s: &Shared,
-    w: &World,
-    person: &EntityId,
-    situation: Option<&str>,
-    choice: Option<&ChoiceTemplateId>,
-) -> Result<Guidance> {
-    let sit = match situation {
-        Some(id) => advisor(s, w)?
-            .situations()?
-            .into_iter()
-            .find(|s| s.id == id),
-        None => None,
-    };
-    match &sit {
-        Some(sit) => look(s, w, About::Decision(sit, choice)),
-        None => look(s, w, About::Person(person)),
-    }
+/// What a rehearsal is about: who it is with, the decision and choice it practises, and the
+/// words it answers.
+pub(crate) struct Practised {
+    pub person: EntityId,
+    situation: Option<situations::Situation>,
+    choice: Option<ChoiceTemplateId>,
+    pub asked: Asked,
+    /// The ask it answers, by its item's id.
+    pub item: Option<String>,
+    /// The last draft you practised, and what they said to it.
+    pub draft: Option<String>,
+    reply: Option<String>,
 }
 
-/// What the guidance says of a rehearsal's last draft, beside the app's own notes on it.
-/// None before the first draft, and when nothing applies.
-pub(crate) fn on_rehearsal(
-    s: &Shared,
-    w: &World,
-    person: &EntityId,
-    situation: Option<&str>,
-    choice: Option<&ChoiceTemplateId>,
-    turns: &[Value],
-) -> Result<Option<Value>> {
-    let Some(draft) = turns.last().and_then(|turn| turn["draft"].as_str()) else {
-        return Ok(None);
-    };
-    let found = for_rehearsal(s, w, person, situation, choice)?;
-    Ok((!found.is_empty()).then(
-        || json!({"points": on_draft(&found, draft), "conflicts": found.conflicts, "note": SHARES}),
-    ))
+impl Practised {
+    /// Read from a rehearsal as a page gets it.
+    pub fn read(s: &Shared, w: &World, shown: &Value) -> Result<Practised> {
+        let text = |name: &str| shown[name].as_str();
+        let situation = match text("situation") {
+            Some(id) => Some(advisor(s, w)?.situation(id)?),
+            None => None,
+        };
+        let ask = &shown["ask"];
+        let asked = match (ask["record"].as_str(), ask["sentence"].as_str(), &situation) {
+            (Some(record), Some(sentence), _) => Asked::item(s.db(), record, sentence, s.now())?,
+            (_, _, Some(sit)) => Asked::of(s.db(), sit, s.now())?,
+            _ => Asked::default(),
+        };
+        let last = shown["turns"].as_array().and_then(|turns| turns.last());
+        let last = last.unwrap_or(&Value::Null);
+        let words = |of: &Value| of.as_str().map(str::to_owned);
+        Ok(Practised {
+            draft: words(&last["draft"]),
+            reply: words(&last["reply"]["predictions"]["shown"]["says"]),
+            person: EntityId::new(text("person").unwrap_or_default()),
+            choice: text("choice").map(ChoiceTemplateId::new),
+            item: ask["item"].as_str().map(str::to_owned),
+            situation,
+            asked,
+        })
+    }
+
+    /// The words of the decision it practises.
+    pub fn decision(&self) -> Option<&str> {
+        self.situation.as_ref().map(|sit| sit.text.as_str())
+    }
+
+    /// What the guidance says of it, beside the app's own notes: before the first draft,
+    /// what fits the words you answer, and then what your last draft goes against and what
+    /// fits it. None when nothing applies.
+    pub fn guidance(&self, s: &Shared, w: &World) -> Result<Option<Value>> {
+        let about = match &self.situation {
+            Some(sit) => About::Decision(sit, self.choice.as_ref()),
+            None => About::Person(&self.person),
+        };
+        let found = look(s, w, about)?;
+        let Some(draft) = &self.draft else {
+            return Ok(shown(&match (&self.situation, &self.choice) {
+                (Some(sit), Some(choice)) => found.for_choice(sit, choice, &self.asked, MOST),
+                _ => found.fitting(&self.asked.hand(), MOST),
+            }));
+        };
+        // What they said last is what you answer next: the simulated reply, or the ask.
+        let found = found.checking(&AtHand {
+            theirs: self.reply.as_ref().unwrap_or(&self.asked.theirs),
+            yours: draft,
+            ..AtHand::default()
+        });
+        Ok(found.with(on_draft(&found, draft)))
+    }
 }
 
 /// What a draft does on the topics its words can show.
@@ -909,64 +1218,124 @@ pub(crate) fn on_draft(guidance: &Guidance, draft: &str) -> Vec<Value> {
     out.into_iter().map(|(_, v)| v).collect()
 }
 
-/// The guidance of an answer. None when nothing applies, so that the answer stands as it
-/// does without any.
+/// The guidance of an answer. None when nothing applies.
 pub(crate) fn shown(found: &Guidance) -> Option<Value> {
-    (!found.is_empty()).then(|| {
-        let points: Vec<_> = found.followed().collect();
-        json!({"points": points, "conflicts": found.conflicts, "note": SHARES})
-    })
+    found.with(found.followed().map(|p| json!(p)).collect())
 }
 
 /// The same for an answer that used some of the points only: a point it did not use is
 /// not cited.
 pub(crate) fn cited(found: &Guidance, used: &[String]) -> Option<Value> {
-    let points: Vec<_> = found
-        .followed()
-        .filter(|p| used.contains(&p.quote.id))
-        .collect();
-    (!points.is_empty() || !found.conflicts.is_empty())
-        .then(|| json!({"points": points, "conflicts": found.conflicts, "note": SHARES}))
+    let used = found.followed().filter(|p| used.contains(&p.quote.id));
+    found.with(used.map(|p| json!(p)).collect())
 }
 
 /// What the answers say of a share next to a cited guide.
 const SHARES: &str = "A guide says what tends to work for people in general. It does not change \
 a simulated share.";
 
-/// `GET /guidance?person=<entity>` or `?situation=<id>`, as your agent and the terminal read it.
+/// What your agent and the terminal ask guidance for.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Wanted {
+    #[serde(default)]
+    person: Option<String>,
+    #[serde(default)]
+    situation: Option<String>,
+    /// The words you are answering.
+    #[serde(default)]
+    message: Option<String>,
+    /// The words you are about to send.
+    #[serde(default)]
+    draft: Option<String>,
+    /// The title of a chapter to read in full.
+    #[serde(default)]
+    chapter: Option<String>,
+}
+
+/// `GET /guidance?person=<entity>` or `?situation=<id>`. Words alone ask what applies to
+/// people in general.
 pub(super) async fn door(State(s): State<Shared>, RawQuery(query): RawQuery) -> Response {
     read(s, move |s| {
-        let fields = crate::map::filter::fields(query.as_deref())?;
-        let field = |name: &str| fields.iter().find(|(n, _)| n == name).map(|(_, v)| &**v);
-        let w = world(s)?;
-        let kept = Kept::stored(s, w.schema.clone())?;
-        let host = format!("http://127.0.0.1:{}", s.info().port);
-        let (found, about, address) = match (field("situation"), field("person")) {
-            (Some(id), None) => {
-                let sit = advisor(s, &w)?.situation(id)?;
-                (
-                    look(s, &w, About::Decision(&sit, None))?,
-                    json!({"situation": sit.id}),
-                    format!("{host}/s/{}", sit.id),
-                )
+        let mut wanted = Wanted::default();
+        for (name, value) in crate::map::filter::fields(query.as_deref())? {
+            match name.as_str() {
+                "person" => wanted.person = Some(value),
+                "situation" => wanted.situation = Some(value),
+                _ => {}
             }
-            (None, Some(person)) => {
-                let person = named(s, &w, person)?;
-                (
-                    look(s, &w, About::Person(&person))?,
-                    json!({"person": person}),
-                    format!("{host}/world/person/{person}"),
-                )
-            }
-            _ => anyhow::bail!("Name one person or one situation"),
-        };
-        let (found, withheld) = found.at_the_door(&kept);
-        Ok(
-            json!({"about": about, "points": found.points, "conflicts": found.conflicts,
-            "note": SHARES, "withheld": withheld, "address": address}),
-        )
+        }
+        at_the_door(s, &wanted)
     })
     .await
+}
+
+/// `POST /guidance`: the same with the words at hand, `{"person": …, "message": …,
+/// "draft": …}`, or for one chapter, `{"person": …, "chapter": …}`.
+pub(super) async fn ask(State(s): State<Shared>, Json(b): Json<Wanted>) -> Response {
+    read(s, move |s| at_the_door(s, &b)).await
+}
+
+/// Guidance as your agent and the terminal read it. Only the words they send choose among
+/// many points: those of a decision may be kept on this machine, and which points fit
+/// would tell of them.
+///
+/// The rule that chooses knows a message by the phrases it uses, and most messages use
+/// others. So the answer also names every chapter: the agent chooses by what is meant, and
+/// asks again for that chapter.
+fn at_the_door(s: &Shared, wanted: &Wanted) -> Result<Value> {
+    let w = world(s)?;
+    let kept = Kept::stored(s, w.schema.clone())?;
+    let host = format!("http://127.0.0.1:{}", s.info().port);
+    let (all, about, address) = match (&wanted.situation, &wanted.person) {
+        (Some(id), None) => {
+            let sit = advisor(s, &w)?.situation(id)?;
+            (
+                look(s, &w, About::Decision(&sit, None))?,
+                json!({"situation": sit.id}),
+                format!("{host}/s/{}", sit.id),
+            )
+        }
+        (None, Some(person)) => {
+            let person = named(s, &w, person)?;
+            (
+                look(s, &w, About::Person(&person))?,
+                json!({"person": person}),
+                format!("{host}/world/person/{person}"),
+            )
+        }
+        (None, None) => {
+            ensure!(
+                wanted.message.is_some() || wanted.draft.is_some() || wanted.chapter.is_some(),
+                "Name a person or a situation, or give the words as message or draft"
+            );
+            (
+                look(s, &w, About::Anyone)?,
+                json!("people in general"),
+                format!("{host}/world?methods=1"),
+            )
+        }
+        _ => anyhow::bail!("Name a person or a situation, not both"),
+    };
+    // Of a whole mail, its author's own words.
+    let own = |text: &Option<String>| own_text(text.as_deref().unwrap_or_default());
+    let (message, draft) = (own(&wanted.message), own(&wanted.draft));
+    let hand = AtHand {
+        theirs: &message,
+        yours: &draft,
+        ..AtHand::default()
+    };
+    let found = match &wanted.chapter {
+        Some(title) => all.of_chapter(title)?,
+        None => all.fitting(&hand, ROOM),
+    };
+    let (found, withheld) = found.at_the_door(&kept);
+    let mut out = json!({"about": about, "points": found.points, "conflicts": found.conflicts,
+        "more": found.more, "note": SHARES, "withheld": withheld, "address": address});
+    if found.more > 0 && wanted.chapter.is_none() {
+        out["chapters"] = json!(all.chapters());
+    }
+    Ok(out)
 }
 
 /// A person by their id or their name.
@@ -1045,7 +1414,8 @@ pub(super) async fn settle(State(s): State<Shared>, Json(b): Json<Settle>) -> Re
         // As it stands now. None once what is left no longer disagrees.
         let now = look(s, &w, about)?;
         let mut now = now.conflicts.into_iter();
-        Ok(json!({"conflict": now.find(|c| c.on == b.on && c.person == b.person)}))
+        let now = now.find(|c| c.on == b.on && c.person == b.person);
+        Ok(json!({"conflict": now.map(|c| c.in_short(&[]))}))
     })
     .await
 }

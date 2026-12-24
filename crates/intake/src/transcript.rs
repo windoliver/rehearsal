@@ -12,8 +12,30 @@ pub struct Speaker<'a> {
     pub turns: Vec<&'a str>,
 }
 
-/// Accept a bounded block of explicit "Name: speech" lines, with at least
-/// two participants. Unknown formats stay as documents for agent review.
+/// A line without the time it opens with: `[2026-12-21 09:30] Maya: …`, `(00:12) Maya: …`
+/// or `09:30 Maya: …`.
+fn untimed(line: &str) -> &str {
+    let time = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_digit())
+            && s.contains(':')
+            && s.chars()
+                .all(|c| c.is_ascii_digit() || " :./,-TZAPMapm".contains(c))
+    };
+    for (open, close) in [('[', ']'), ('(', ')')] {
+        if let Some((inside, rest)) = line.strip_prefix(open).and_then(|l| l.split_once(close))
+            && time(inside)
+        {
+            return rest.trim_start();
+        }
+    }
+    match line.split_once(' ') {
+        Some((first, rest)) if time(first) => rest.trim_start(),
+        _ => line,
+    }
+}
+
+/// Accept a bounded block of explicit "Name: speech" lines, each after its time or not,
+/// with at least two participants. Unknown formats stay as documents for agent review.
 pub fn speakers(e: &Event) -> Vec<Speaker<'_>> {
     if e.deleted
         || e.erased
@@ -30,7 +52,7 @@ pub fn speakers(e: &Event) -> Vec<Speaker<'_>> {
     }
     let mut labels = BTreeMap::new();
     for line in body.lines().map(str::trim).filter(|s| !s.is_empty()) {
-        let Some((name, speech)) = line.split_once(": ") else {
+        let Some((name, speech)) = untimed(line).split_once(": ") else {
             return vec![];
         };
         let name = name.trim();
@@ -117,5 +139,25 @@ mod tests {
         assert!(speakers(&doc("one", "Rae: Yes\nRae: No")).is_empty());
         assert!(speakers(&doc("one", "From: Rae\nTo: Jo\nFrom: Rae")).is_empty());
         assert!(speakers(&doc("one", &format!("{text}\nnot a turn"))).is_empty());
+    }
+
+    /// A pasted transcript with a time on every line named no one.
+    #[test]
+    fn a_time_before_the_name_is_passed_over() {
+        for text in [
+            "[2026-12-21 09:30] Rae: Yes\n[2026-12-21 09:31] Jo: No\n[2026-12-21 09:32] Rae: Why?",
+            "(00:01:12) Rae: Yes\n(00:01:15) Jo: No\n(00:01:20) Rae: Why?",
+            "9:30 Rae: Yes\n9:31 Jo: No\n9:32 Rae: Why?",
+        ] {
+            let e = doc("one", text);
+            let found = speakers(&e);
+            assert_eq!(found.len(), 1, "{text}");
+            assert_eq!(
+                (found[0].name, &*found[0].turns),
+                ("Rae", &["Yes", "Why?"][..])
+            );
+        }
+        // A bracket that holds no time is part of the name, and no name.
+        assert!(speakers(&doc("one", "[x] Rae: Yes\nJo: No\n[x] Rae: Why?")).is_empty());
     }
 }

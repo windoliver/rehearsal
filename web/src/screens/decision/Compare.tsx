@@ -3,6 +3,7 @@ import { comparisonStory } from "../../stage/story";
 import { Fragment, useCallback, useRef, useState } from "react";
 import { Link } from "../../app/Link";
 import { date, day } from "../../time";
+import { Fold } from "../../parts/Fold";
 import { SourceHint } from "../../parts/SourceHint";
 import { Reasoning } from "../../parts/Reasoning";
 import { IntervalBar } from "../../parts/IntervalBar";
@@ -24,7 +25,8 @@ import {
   leadWord,
   simulationNote,
   pathSummary,
-  fidelityReason,
+  repliesChecked,
+  gapWords,
   practise,
   Pick,
   worded,
@@ -34,17 +36,21 @@ import {
   useRemote,
 } from "./shared";
 import type { ViewState } from "../../data/source";
+import { countedIn, startsFrom, type Counted } from "../../view/estimate";
 import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
-import { Advice, GUIDE_NOTE, GuideCitation, type Conflict, type Point } from "./Guidance";
+import { AwayNote, type Away } from "./Facts";
+import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
 
 const GUIDANCE_LIMIT = 3;
-/** Today's date on this machine, as a date field reads it. */
-const today = (at = new Date()) =>
-  [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+/** The date on this machine, `days` from today, as a date field reads it. */
+const dayIn = (days: number, at = new Date()) => {
+  at.setDate(at.getDate() + days);
+  return [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+};
 
 /** The completed runs that missed the goal, and up to three steps that set them apart. */
 type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
@@ -65,8 +71,9 @@ type Result = {
   /** The question it is ranked on, and your record for it, when not the lead's: a team beside a person. */
   question?: string;
   anchor?: Anchor;
-  /** `stated`: worked out from your starting estimate, not a share of runs (#267). */
-  lead: { raw?: number; share: number; low: number; high: number; stated?: { follows: number; inside: number } };
+  /** `stated`: worked out from your starting estimate, or from their own answers to you once
+   * there are enough (`counted`), not a share of runs (issue 267). */
+  lead: { raw?: number; share: number; low: number; high: number; stated?: { follows: number; inside: number; counted?: Counted } };
   questions: Question[];
   failed: number;
   asked: number;
@@ -105,6 +112,10 @@ export type Comparison = Base & {
   predict?: { text: string; answered_by?: string; nearest?: string; why?: string } | null;
   /** The guidance you accepted that applies, less the side of a conflict not followed. */
   methods: Point[];
+  /** How many other points you accepted apply. */
+  moreMethods?: number;
+  /** Whom a choice asks, and the days they write that they are away. */
+  away?: (Away & { name: string })[];
   /** Where two points, or a point and what is known about a person, disagree (issue 337). */
   conflicts?: Conflict[];
   progress?: {
@@ -142,9 +153,10 @@ function shares(s: Shares) {
     .join(" · ");
 }
 function answers(q: Question, except?: string) {
+  const others = Object.entries(q.shares).filter(([name]) => name !== except);
   return [
-    ...Object.entries(q.shares)
-      .filter(([name]) => name !== except)
+    // Beside the share of a yes, the share of the no says nothing new.
+    ...(except && others.length === 1 ? [] : others)
       .map(([name, value]) => sentence(pretty(name)) + " " + percent(value) + "%"),
     q.not_yet > 0 && "Pending " + percent(q.not_yet) + "%",
     q.void > 0 && "Void " + percent(q.void) + "%",
@@ -173,8 +185,8 @@ export function Outcomes({ v }: { v: Comparison }) {
     ["people/person_send_now", "people/person_ask_them"].every(id => shown.choices.some(c => c.choice === id));
   const failures = shown.choices.some((c) => c.failed);
   const pending = v.progress?.state === "done" ? "No successful runs" : "Waiting";
-  // One stated chance alone decides a figure: it is your starting estimate worked out,
-  // the same for any seed. Label each cell only when the row mixes the two kinds.
+  // One stated chance alone decides a figure: it is worked out from your starting estimate,
+  // or from their own answers to you, the same for any seed. Label each cell only when the row mixes the two kinds.
   const played = shown.choices.filter((c) => c.done);
   const stated = played.length > 0 && played.every((c) => c.lead.stated);
   const mixed = !stated && played.some((c) => c.lead.stated);
@@ -182,7 +194,7 @@ export function Outcomes({ v }: { v: Comparison }) {
   const basis = shown.anchor?.scored
     ? " · adjusted for past outcomes"
     : stated
-      ? " · your starting estimate"
+      ? " · " + startsFrom(countedIn(shown.choices))
       : mixed
         ? ""
         : " · share of runs";
@@ -197,7 +209,7 @@ export function Outcomes({ v }: { v: Comparison }) {
       : "";
     return (
       <>
-        {(mixed || before) && <small>Your starting estimate{before}</small>}
+        {(mixed || before) && <small>{sentence(startsFrom(s.counted))}{before}</small>}
         {late && <small>{late}</small>}
       </>
     );
@@ -260,9 +272,8 @@ export function Outcomes({ v }: { v: Comparison }) {
               </small>
               {c.questions
                 .filter((q) => q.template === ranked(c))
-                .map((q) => (
-                  <small key={q.template}>{answers(q, shown.lead.outcome)}</small>
-                ))}
+                .map((q) => answers(q, shown.lead.outcome))
+                .map((others) => others && <small key={others}>{others}</small>)}
             </>
           ) : pending,
       )}
@@ -278,8 +289,10 @@ export function Outcomes({ v }: { v: Comparison }) {
       {other.map((id) => {
         const timing = shown.choices.some((c) => c.questions.some((q) => q.template === id && q.spread));
         const asked = shown.choices.flatMap((c) => c.questions.filter((q) => q.template === id));
-        const note = id === "people/reply_after-v1" ? "Median among replies" : timing ? "Median across answered runs"
-          : asked.every((q) => q.stated) ? "Your starting estimate" : "Share of runs";
+        const counted = countedIn(shown.choices);
+        const stated = asked.every((q) => q.stated) && sentence(startsFrom(timing && !counted?.timed ? null : counted));
+        const median = id === "people/reply_after-v1" ? "Median among replies" : "Median across answered runs";
+        const note = timing ? [median, stated].filter(Boolean).join(" · ") : stated || "Share of runs";
         return row(id, question(id), note, (c) => {
           const q = c.questions.find((q) => q.template === id);
           if (!q) return "Not forecast";
@@ -344,12 +357,16 @@ const runCount = (n: number) => n + (n === 1 ? " run" : " runs");
 
 /**
  * What the squares under "Why the runs split" are. A figure above worked out from your
- * starting estimate is not their count, so the note says why the two differ (issue 275).
+ * starting estimate, or their answers, is not their count, so the note says why the two
+ * differ (issue 275).
  */
 export function squaresNote(choices: { lead: Result["lead"] }[]): string {
   const squares = "One square per completed simulation. Blue marks the outcome before adjustment.";
   return choices.some((c) => c.lead.stated)
-    ? squares + " Where a figure above is your starting estimate, these runs draw from it, so their count differs from it by chance."
+    ? squares +
+        (countedIn(choices)
+          ? " A figure above worked out from how they wrote back is what these runs draw from, so their count differs from it by chance."
+          : " Where a figure above is your starting estimate, these runs draw from it, so their count differs from it by chance.")
     : squares;
 }
 
@@ -446,7 +463,12 @@ function ComparisonBasis({ v, played, touching, toggle, settled }: {
   const reply = REPLIES.includes(shown.lead.question) || (v.canRehearse && shown.lead.question.startsWith("people/repl"));
   const assumed = classes.includes("assumed");
   const unit = timing && (timing.delay === 1 ? timing.unit.replace(/s$/, "") : timing.unit);
-  const assumption = timing
+  const counted = countedIn(shown.choices);
+  const assumption = timing && counted
+    ? `They wrote back in time after ${counted.replies} of the ${counted.asks} messages you sent only to them` +
+      (counted.timed ? ", half of those within " : ". How long a reply takes is still your starting estimate, ") +
+      amount(timing.delay, timing.unit) + ". The next one may differ."
+    : timing
     ? (timing.chance != null ? percent(timing.chance) + "% is the starting " + (reply ? "reply " : "") + "chance. " : "") +
       v.basis?.measure +
       " · " +
@@ -463,7 +485,7 @@ function ComparisonBasis({ v, played, touching, toggle, settled }: {
           : "Each option is tested under the conditions saved with this comparison.";
   const scored = shown.anchor?.scored ?? 0;
   const check = reply
-    ? "A reply can arrive without agreement. Is a reply the outcome you want?"
+    ? "Anything they write back counts as a reply, even when it leaves your question open. Is a reply the outcome you want?"
     : timing
       ? `Would a higher estimate for “${v.basis?.measure}” change your choice?`
       : "Which missing input could change the result?";
@@ -490,11 +512,15 @@ function ComparisonBasis({ v, played, touching, toggle, settled }: {
         source={
           scored
             ? scored + " past outcomes for this question help adjust each estimate."
-            : "No scored history for this question. These results come from simulations alone."
+            : counted
+              ? "Counted from your messages with them. No forecast for this question has been scored yet."
+              : "No scored history for this question. These results come from simulations alone."
         }
         assumption={assumption}
         why={
-          assumed
+          counted
+            ? "Their own past answers say more than a general estimate. The chance leans a little towards even odds while the count is small."
+            : assumed
             ? "Starting estimates let you compare options before you have a reliable track record."
             : classes.includes("fitted")
               ? "A model learned from examples. Check how well they match today."
@@ -555,7 +581,7 @@ export function LiveCompare({ id }: { id: string }) {
   const { vs, data: v, busy, post, notice, refresh } = useRemote<Comparison>("/view/compare/" + key(id), true);
   // A polling refresh can briefly unmount the form. Keep explicit selections
   // scoped to this situation and choice, and submit only still-applicable IDs.
-  const [guidance, remember] = useState<{ for: string; open: boolean; ids: string[]; all?: boolean }>();
+  const [guidance, remember] = useState<{ for: string; ids: string[]; all?: boolean }>();
   const [exploring, explore] = useState<{ id: string; choice: string }>();
   // The optional stop line (issue 255), kept here so a refresh does not lose what you typed.
   const [stopLine, writeStop] = useState<{ for: string; line: string; on: string }>();
@@ -597,7 +623,7 @@ export function LiveCompare({ id }: { id: string }) {
   const played = v?.choices.filter((c) => c.opens.length > 0 && !c.candidate?.held_back) ?? [];
   // Held back, no pick, or nothing shown: taking a choice hard to undo says so once.
   const unbacked = !v?.guess && v?.verdict?.shown !== "recommended";
-  const stop = stopLine?.for === id ? stopLine : { for: id, line: "", on: "" };
+  const stop = stopLine?.for === id ? stopLine : { for: id, line: "", on: dayIn(7) };
   const failed = p?.state === "done" && p.runs.failed > 0 && !shown?.choices.some(c => c.done > 0);
   const pair = !failed && !p?.partial && p?.state === "done" ? shown?.order : undefined;
   const name = (id: string) => {
@@ -610,6 +636,7 @@ export function LiveCompare({ id }: { id: string }) {
     ? v.withheld ?? "No runs succeeded. Check the subject and its model in Open map, then start a new comparison."
     : v.job ? undefined : simulationNote(v.note || "There are no simulation results for these choices."));
   const explain = (text?: string) => text && worded(text, name, v?.basis?.measure);
+  const asks = (question: string) => sentence(v?.questionText?.[question] ?? pretty(question));
   const sensitivity = explain(v?.sensitivity);
   const gapLeader = v?.gaps?.[0]?.lead;
   // A situation about an account is drawn in the money view, in place of the outcomes.
@@ -627,9 +654,6 @@ export function LiveCompare({ id }: { id: string }) {
         <>
           {story && <StoryButton story={story} />}
           {v && <Link href={"/world?focus=" + key(v.subject)}>Open map</Link>}
-          <Link href="/today" className="btn">
-            Today
-          </Link>
         </>
       }
     >
@@ -670,6 +694,11 @@ export function LiveCompare({ id }: { id: string }) {
               flush
             >
               {unanswered && <p className="caveat">{unanswered}</p>}
+              {v.away?.map((a) => (
+                <div className="caveat" key={a.name}>
+                  <AwayNote away={a} name={a.name} />
+                </div>
+              ))}
               {p?.budget && <p className="caveat">Needs budget · {p.budget}</p>}
               {v.guess && <GuessFirst v={v} busy={busy} answer={(a) => void post("/situations/" + key(id) + "/guess", { answer: a })} />}
               {shown && <Outcomes v={v} />}
@@ -696,24 +725,15 @@ export function LiveCompare({ id }: { id: string }) {
                     <small>{v.guessed.words} · {percent(v.guessed.chance)}%</small>
                   </div>
                 )}
-                {shown && (
+                {!!shown?.anchor?.scored && (
                   <div>
                     <b>Your own record</b>
-                    {records.length > 1 && shown.anchor?.scored ? (
-                      records.map(([id, a]) => (
-                        <small key={id}>
-                          {sentence(v.questionText?.[id] ?? pretty(id))} · {a!.scored} scored · {shares(a!.shares)}
-                        </small>
-                      ))
-                    ) : (
-                      <small>
-                        {shown.anchor?.scored
-                          ? shown.anchor.scored + " scored · " + shares(shown.anchor.shares)
-                          : records.length > 1
-                            ? "At least one of these questions has no scored outcomes yet."
-                            : "No scored outcomes for this question yet."}
+                    {records.map(([id, a]) => (
+                      <small key={id}>
+                        {records.length > 1 && sentence(v.questionText?.[id] ?? pretty(id)) + " · "}
+                        {a!.scored} scored · {shares(a!.shares)}
                       </small>
-                    )}
+                    ))}
                   </div>
                 )}
                 {shown?.choices.some((c) => c.done) && (
@@ -765,7 +785,7 @@ export function LiveCompare({ id }: { id: string }) {
                   Nothing was sent.{" "}
                   {v.taken.checksBack ? <>Rehearsal checks back on <span className="whole">{day(v.taken.checksBack)}</span>.</> : "There is nothing to check back on."}
                   {v.taken.stop && (
-                    <> Rehearsal asks on <span className="whole">{day(v.taken.stop.on)}</span>: “{v.taken.stop.line}”.</>
+                    <> Rehearsal asks on <span className="whole">{day(v.taken.stop.on)}</span>: “{v.taken.stop.line}”{/[.!?]$/.test(v.taken.stop.line) ? "" : "."}</>
                   )}
                 </p>
                 <div className="actions">
@@ -852,41 +872,18 @@ export function LiveCompare({ id }: { id: string }) {
                     {!c.opens.length && (
                       <p>Not forecast. Add an effect and a shared outcome question to the pack, then reinstall it for new decisions.</p>
                     )}
-                    <details>
-                      <summary>Forecast details</summary>
-                      {rationale(c) && <p>{rationale(c)}</p>}
-                      {c.opens
-                        .filter((q) => !q.forecast)
-                        .map((q) => (
-                          <p key={q.template}>
-                            {pretty(q.template)} · Not forecast. {explain(q.why_not)}
-                          </p>
-                        ))}
-                      {c.not_forecast.map((q) => (
-                        <p key={q}>{pretty(q)} · Not forecast</p>
-                      ))}
-                    </details>
                     {v.open && methods.length > 0 && (
-                      <details
-                        open={guidance?.for === scope && guidance.open}
-                        onToggle={(e) => {
-                          const open = e.currentTarget.open;
-                          remember((prev) => (prev?.for === scope ? { ...prev, open } : { for: scope, open, ids: [] }));
-                        }}
-                      >
-                        <summary>Guidance used</summary>
-                        <p>
-                          Check only what informed this choice. The ledger counts help or harm when a forecast is scored.
-                          Checking a point leaves these runs unchanged. {GUIDE_NOTE}
-                        </p>
+                      <section className="guide-tick" aria-label="What your guides suggest here">
+                        <h3 className="ai-h">What your guides suggest here</h3>
                         {legacy && (
                           <p>
                             Earlier claims still appear on all decisions.{" "}
                             <Link href={"/world?methods=1&claim=" + key(legacy.id)}>Choose where this claim applies</Link>
                           </p>
                         )}
-                        {methods.slice(0, all ? undefined : GUIDANCE_LIMIT).map((m) => (
+                        {methods.slice(0, all ? undefined : GUIDANCE_LIMIT).map((m, i) => (
                           <Fragment key={m.id}>
+                            {m.why && m.why !== methods[i - 1]?.why && <p className="src">{m.why}</p>}
                             <label>
                               <input
                                 type="checkbox"
@@ -896,32 +893,60 @@ export function LiveCompare({ id }: { id: string }) {
                                 onChange={(e) =>
                                   remember({
                                     for: scope,
-                                    open: true,
                                     all,
                                     ids: e.target.checked ? [...checked, m.id] : checked.filter((id) => id !== m.id),
                                   })
                                 }
                               />
-                              {m.name} · {m.text === c.about && !c.opens.length ? m.text : m.title + " · " + m.text}
+                              <span>
+                                {m.title !== "Advice" && !(m.text === c.about && !c.opens.length) && m.title + " · "}
+                                {inShort(m)}
+                              </span>
                             </label>
-                            <GuideCitation q={m} />
+                            <GuideCitation q={m} short />
                           </Fragment>
                         ))}
                         {!all && methods.length > GUIDANCE_LIMIT && (
                           <button type="button" className="btn btn-s"
-                            onClick={() => remember({ for: scope, open: true, all: true, ids: checked })}>
-                            Show all
+                            onClick={() => remember({ for: scope, all: true, ids: checked })}>
+                            Show all {methods.length}
                           </button>
                         )}
-                      </details>
+                        <Closest given={new Set(v.methods.map((m) => m.id)).size} more={v.moreMethods} />
+                        <p className="src">
+                          Tick what you use. The Ledger counts help or harm when the forecast is scored. {GUIDE_NOTE}
+                        </p>
+                      </section>
                     )}
+                    <details>
+                      <summary>Forecast details</summary>
+                      {rationale(c) && <p>{rationale(c)}</p>}
+                      {c.opens
+                        .filter((q) => !q.forecast)
+                        .map((q) => (
+                          <p key={q.template}>
+                            {asks(q.template)} · {explain(q.why_not) ?? "Not forecast."}
+                          </p>
+                        ))}
+                      {c.not_forecast.map((q) => (
+                        <p key={q}>{asks(q)} · Not forecast.</p>
+                      ))}
+                    </details>
                     {v.open && (
-                      <div className="interview stop-line">
-                        <div className="interview-fields">
+                      <details
+                        className="stop-line"
+                        open={stopLine?.for === id}
+                        onToggle={(e) => {
+                          if (e.currentTarget.open) writeStop(stop);
+                        }}
+                      >
+                        {/* A line with no date stays in view: the form cannot be sent until it has one. */}
+                        <summary onClick={(e) => stop.line.trim() && !stop.on && e.preventDefault()}>
+                          What would make you stop or change course?
+                        </summary>
+                        <div className="interview interview-fields">
                           <label>
-                            <span>
-                              What would make you stop or change course? <small>Optional</small>
-                            </span>
+                            The sign to watch for
                             <input
                               name="stop"
                               value={stop.line}
@@ -933,14 +958,14 @@ export function LiveCompare({ id }: { id: string }) {
                             <input
                               type="date"
                               name="on"
-                              min={today()}
+                              min={dayIn(0)}
                               required={stop.line.trim() !== ""}
                               value={stop.on}
                               onChange={(e) => writeStop({ ...stop, on: e.target.value })}
                             />
                           </label>
                         </div>
-                      </div>
+                      </details>
                     )}
                     {v.open && c.undo === "hard" && unbacked && (
                       <p>This is hard to undo, and the comparison recommends no choice yet.</p>
@@ -971,66 +996,7 @@ export function LiveCompare({ id }: { id: string }) {
           <ComparisonBasis v={v} played={outcomes && !failed} touching={touching?.id === id ? touching : undefined}
             toggle={toggleTouches} settled={() => refresh()} />
           {outcomes && !failed && v.job && !v.guess && (
-            <div className="three">
-              <Section id="compare.split" title="Why the runs split">
-                {!shown && <p>{v.withheld ?? "Waiting for runs."}</p>}
-                {shown?.choices.some(c => c.paths.groups.length) && (
-                  <p className="src">{squaresNote(shown.choices)}</p>
-                )}
-                <ul className="learn">
-                  {shown?.choices.map((c) => (
-                    <li key={c.choice}>
-                      <b>{sentence(name(c.choice))}</b>
-                      <RunMatrix key={v.job} paths={c.paths} outcome={shown.lead.outcome !== "yes"
-                        ? sentence(pretty(shown.lead.outcome))
-                        : shown.lead.question === "fieldsite/arrived-v1" ? "On time"
-                        : REPLIES.includes(c.question ?? shown.lead.question) ? "Reply in time" : "Yes"}/>
-                      <span>
-                        {c.paths.why
-                          ? pathSummary(c.paths.why, v.participants)
-                          : c.done
-                            ? "No split among completed paths."
-                            : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}
-                      </span>
-                      {c.paths.missed && (
-                        <WhenItMissed
-                          m={c.paths.missed}
-                          names={v.participants}
-                          miss={shown.lead.outcome === "yes" && REPLIES.includes(c.question ?? shown.lead.question)
-                            ? "No reply in time"
-                            : "Missed the goal"}
-                        />
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </Section>
-              <Section id="compare.trust" title={v.subjectName && records.length < 2 ? "How far to trust this · " + v.subjectName : "How far to trust this"}>
-                {v.canRehearse && v.weakest && (
-                  <p>
-                    <b>Least certain model · {v.weakest.name}</b>
-                    <br />
-                    {v.weakest.replies} replies · {fidelityReason(v.weakest.why)}
-                  </p>
-                )}
-                {v.record && (
-                  <p>
-                    {v.record.scored} scored forecasts under this setup.{" "}
-                    {v.record.beats_baselines
-                      ? "More accurate than the simple estimates."
-                      : "No clear advantage over simple estimates yet."}
-                  </p>
-                )}
-                {gapLeader && <b>Gaps from “{sentence(name(gapLeader))}”</b>}
-                {v.gaps?.map((g) => (
-                  <details key={g.other} className="comparison-gap">
-                    <summary>
-                      {sentence(name(g.other))} · {percent(g.gap)} points {g.untested && <b className="tag">Untested</b>}
-                    </summary>
-                    {explain(g.why) ?? "Both choices have a settled record."}
-                  </details>
-                ))}
-              </Section>
+            <>
               <Section id="compare.ranking" title="What would change the ranking">
                 {v.missing ? (
                   <MissingList
@@ -1054,12 +1020,74 @@ export function LiveCompare({ id }: { id: string }) {
                   <p>{said(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
                 )}
               </Section>
-            </div>
+              {shown && (
+                <Fold id="compare.split" title="Why the runs split">
+                  {shown.choices.some(c => c.paths.groups.length) && (
+                    <p className="src">{squaresNote(shown.choices)}</p>
+                  )}
+                  <ul className="learn split">
+                    {shown.choices.map((c) => (
+                      <li key={c.choice}>
+                        <b>{sentence(name(c.choice))}</b>
+                        <RunMatrix key={v.job} paths={c.paths} outcome={shown.lead.outcome !== "yes"
+                          ? sentence(pretty(shown.lead.outcome))
+                          : shown.lead.question === "fieldsite/arrived-v1" ? "On time"
+                          : REPLIES.includes(c.question ?? shown.lead.question) ? "Reply in time" : "Yes"}/>
+                        <span>
+                          {c.paths.why
+                            ? pathSummary(c.paths.why, v.participants)
+                            : c.done
+                              ? "No split among completed paths."
+                              : c.failed && p?.state === "done" ? "No successful runs." : "Waiting for runs."}
+                        </span>
+                        {c.paths.missed && (
+                          <WhenItMissed
+                            m={c.paths.missed}
+                            names={v.participants}
+                            miss={shown.lead.outcome === "yes" && REPLIES.includes(c.question ?? shown.lead.question)
+                              ? "No reply in time"
+                              : "Missed the goal"}
+                          />
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </Fold>
+              )}
+              <Fold id="compare.trust" title={v.subjectName && records.length < 2 ? "How far to trust this · " + v.subjectName : "How far to trust this"}>
+                {v.canRehearse && v.weakest && (
+                  <p>
+                    <b>Least certain model · {v.weakest.name}</b>
+                    <br />
+                    {repliesChecked(v.weakest)}
+                  </p>
+                )}
+                {v.record && (
+                  <p>
+                    {v.record.scored} scored forecasts under this setup.{" "}
+                    {v.record.beats_baselines
+                      ? "More accurate than the simple estimates."
+                      : "No clear advantage over simple estimates yet."}
+                  </p>
+                )}
+                {gapLeader && <b>Gaps from “{sentence(name(gapLeader))}”</b>}
+                {v.gaps?.map((g) => (
+                  <details key={g.other} className="comparison-gap">
+                    <summary>
+                      {sentence(name(g.other))} · {gapWords(g.gap)} {g.untested && <b className="tag">Untested</b>}
+                    </summary>
+                    {explain(g.why) ?? "Both choices have a settled record."}
+                  </details>
+                ))}
+              </Fold>
+              <Fold id="compare.rounds" title="A few rounds" note="Information only" lazy>
+                <Rounds id={id} name={name} names={v.participants} questionText={v.questionText} />
+              </Fold>
+              <Fold id="compare.futures" title="Other futures" note="Played only when you ask" lazy>
+                <Futures id={id} name={name} />
+              </Fold>
+            </>
           )}
-          {outcomes && !failed && v.job && !v.guess && (
-            <Rounds id={id} name={name} names={v.participants} questionText={v.questionText} />
-          )}
-          {outcomes && !failed && v.job && !v.guess && <Futures id={id} name={name} />}
         </div>
       )}
     </Screen>

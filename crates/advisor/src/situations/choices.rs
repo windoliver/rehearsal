@@ -101,6 +101,11 @@ pub struct Drafted {
 }
 
 impl Drafted {
+    /// What a screen calls it: your words when you wrote them, or the template's.
+    pub fn words(&self) -> &str {
+        self.said.as_deref().unwrap_or(&self.about)
+    }
+
     /// The choice template it fills.
     pub fn template(&self) -> &ChoiceTemplateId {
         self.candidate
@@ -300,7 +305,9 @@ pub fn check_question(
             }
         }
         AnswerShape::Number { .. } => {
-            return Err("a number: shown as a spread of runs, not committed".into());
+            return Err(
+                "It is a number: Compare shows its range, and the Ledger scores none.".into(),
+            );
         }
     }
     if q.due <= q.opened {
@@ -311,10 +318,7 @@ pub fn check_question(
         (Some(_), _) | (None, Some(REPLY))
     );
     if !settles {
-        return Err(format!(
-            "nothing here can settle it: it names the observer {}",
-            q.observer.as_deref().unwrap_or("none")
-        ));
+        return Err("Nothing in your records shows the answer, so it could not be scored.".into());
     }
     Ok(())
 }

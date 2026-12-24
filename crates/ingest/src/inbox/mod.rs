@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 use sources::files::audio::{self, NotTranscribed, Speech};
 use sources::files::envelope::{Body, Document, Record, hex};
 use sources::files::sniff::{Sniffed, sniff};
-use sources::files::{FileSource, Format, Options};
+use sources::files::{FileSource, Format, NOT_READ, Options};
 use store::Db;
 use store::rusqlite::{self, OptionalExtension, params};
 
@@ -330,6 +330,28 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
     })
 }
 
+/// Why an export is held: what stopped the reading, without the path and the hash it is
+/// held under. A WhatsApp export never says enough by itself, so it says how to add one.
+fn unread(format: &Format, taken: &str, why: &str) -> String {
+    if matches!(format, Format::WhatsApp) {
+        return "held: a WhatsApp export does not say which name is yours or the time zone of \
+            its times, so nothing was stored. To add it, run in a terminal: rehearsal add \
+            <file> --as whatsapp --me \"<your name in the chat>\" --zone <such as Europe/Berlin>"
+            .into();
+    }
+    let found = why.split_once(NOT_READ).map_or(why, |(_, found)| found);
+    let found: Vec<&str> = found.trim().lines().map(str::trim).collect();
+    let (first, more) = found.split_at(found.len().min(3));
+    let more = match more.len() {
+        0 => String::new(),
+        n => format!("; and {n} more"),
+    };
+    format!(
+        "held: it looks like {taken}, but it could not be read, so nothing was stored. {}{more}",
+        first.join("; ")
+    )
+}
+
 /// Why the inbox refused.
 fn refused(why: impl Into<String>) -> IngestError {
     IngestError::Refused(why.into())
@@ -594,7 +616,7 @@ impl<'a> Inbox<'a> {
         }
         let add = AddFile {
             path: self.held(&item.sha256),
-            format,
+            format: format.clone(),
             options,
             source: SourceId::new(source),
         };
@@ -614,10 +636,7 @@ impl<'a> Inbox<'a> {
             }
             Err(IngestError::Invalid(why)) => {
                 item.state = State::Unclassified;
-                item.stored = format!(
-                    "held: it looked like {}, but it could not be read, so nothing was stored. {why}",
-                    item.taken
-                );
+                item.stored = unread(&format, &item.taken, &why);
                 Ok(())
             }
             Err(e) => Err(e),

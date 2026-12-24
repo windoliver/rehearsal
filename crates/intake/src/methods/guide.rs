@@ -17,8 +17,8 @@ pub(super) enum Role {
     Item,
     /// Words that point to or name guidance without giving any: a link such as a contents
     /// entry or "Next chapter", the summary of a disclosure, an entry of the list of
-    /// sources, who a quotation is from, or a short label such as "Remember" or
-    /// "Chapter 2".
+    /// sources, who a quotation is from, a cell of a table, or a short label such as
+    /// "Remember" or "Chapter 2".
     Label,
 }
 
@@ -74,6 +74,40 @@ impl Section {
                 .iter()
                 .any(|tag| lower.contains(tag))
         })
+    }
+
+    /// Whether a short heading under the chapter has one of these words. A long one tells a
+    /// situation, such as "The harbour office says the survey came too late".
+    fn headed(&self, words: &[&str]) -> bool {
+        self.path.iter().skip(1).any(|title| {
+            let lower = title.to_lowercase();
+            let mut all = lower
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty());
+            all.clone().count() <= 6 && all.any(|w| words.contains(&w))
+        })
+    }
+
+    /// Examples, evidence, practice and sources stand behind the guidance. They are drafted
+    /// once the rest is.
+    pub fn background(&self) -> bool {
+        self.headed(&[
+            "example", "examples", "evidence", "practise", "practice", "research", "reading",
+        ])
+    }
+
+    /// A list of what is wrongly believed. Its words are there to be refused.
+    pub fn refuted(&self) -> bool {
+        self.headed(&["myths", "misconceptions"])
+            || self.path.iter().skip(1).any(|title| {
+                let lower = title.to_lowercase();
+                lower.contains("often claimed") || lower.contains("not supported")
+            })
+    }
+
+    /// A move the guide calls foul. Only how to answer it is guidance.
+    pub fn foul(&self) -> bool {
+        self.path.iter().skip(1).any(|title| is_foul(title))
     }
 
     pub fn lines(&self) -> impl Iterator<Item = (Role, &str)> {
@@ -336,6 +370,9 @@ enum Part {
     Item,
     Link,
     Summary,
+    /// A table with headings. A cell says nothing without its row and its heading: "Hide a
+    /// delay" and "Foul" are two cells of one row.
+    Table,
     /// Who a quotation is from, or the foot of the page.
     Foot,
     Cite,
@@ -374,7 +411,50 @@ enum Shown<'a> {
     Close(ElementRef<'a>, Part),
 }
 
+/// Whether an element is somewhere in another of this name.
+fn within(e: ElementRef, name: &str) -> bool {
+    e.ancestors()
+        .filter_map(ElementRef::wrap)
+        .any(|a| a.value().name() == name)
+}
+
+/// Whether a heading names a move that the guide calls foul.
+pub(super) fn is_foul(title: &str) -> bool {
+    title
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("foul:"))
+}
+
+/// What a page calls a small label beside other words.
+const BADGES: &[&str] = &["badge", "chip", "label", "level", "lvl", "pill", "tag"];
+
+/// Whether an element is a label after the words of a heading, as in "I must say no
+/// <span class="tag">Peer</span>". Read on without a mark it would end the sentence.
+fn is_badge(e: ElementRef) -> bool {
+    let of = |e: ElementRef| part(e.value());
+    let heading = e.parent().and_then(ElementRef::wrap).map(of);
+    of(e) == Part::Inline
+        && e.value().classes().any(|c| BADGES.contains(&c))
+        && matches!(heading, Some(Part::Heading(_)))
+        && e.prev_siblings().any(|n| match n.value() {
+            Node::Text(t) => !t.trim().is_empty(),
+            other => other.is_element(),
+        })
+}
+
 fn shown<'a>(page: &'a Html, mut see: impl FnMut(Shown<'a>)) {
+    // A page that is nothing but a table is read cell by cell, as there is nothing else.
+    let named = |name: &'static str| {
+        page.root_element()
+            .descendent_elements()
+            .filter(move |e| e.value().name() == name)
+    };
+    let prose = named("p").chain(named("li")).any(|e| !within(e, "table"));
+    let tabled = |e: ElementRef| {
+        prose
+            && e.value().name() == "table"
+            && e.descendent_elements().any(|d| d.value().name() == "th")
+    };
     let mut hidden = None;
     for edge in page.tree.root().traverse() {
         let (node, opening) = match edge {
@@ -395,7 +475,16 @@ fn shown<'a>(page: &'a Html, mut see: impl FnMut(Shown<'a>)) {
                 };
                 match part(e) {
                     Part::Hidden => hidden = Some(node.id()),
-                    part if opening => see(Shown::Open(element, part)),
+                    Part::Block if tabled(element) && opening => {
+                        see(Shown::Open(element, Part::Table));
+                    }
+                    Part::Block if tabled(element) => see(Shown::Close(element, Part::Table)),
+                    part if opening => {
+                        if is_badge(element) {
+                            see(Shown::Words(" · "));
+                        }
+                        see(Shown::Open(element, part));
+                    }
                     part => see(Shown::Close(element, part)),
                 }
             }
@@ -560,7 +649,7 @@ fn blocks(text: &str) -> Vec<Block> {
                         }
                     }
                 }
-                Part::Summary | Part::Foot => {
+                Part::Summary | Part::Table | Part::Foot => {
                     r.flush(false);
                     r.edge = true;
                     r.links = step(r.links);
@@ -599,7 +688,8 @@ pub(super) fn kept(text: String) -> String {
         },
         Part::Item => "li",
         Part::Link => "a",
-        Part::Summary => "summary",
+        // The words of both only name guidance, and a table would need its rows.
+        Part::Summary | Part::Table => "summary",
         Part::Foot => "footer",
         Part::Cite => "cite",
         Part::Page | Part::Hidden | Part::Inline => "span",

@@ -370,9 +370,15 @@ fn print_card(card: &Value) {
     for c in card["choices"].as_array().into_iter().flatten() {
         let lead = &c["lead"];
         let share = if lead["stated"].is_object() {
-            // One stated chance alone decides it: worked out, not counted (#267).
+            // One stated chance alone decides it: worked out, not counted (#267). It is the
+            // subject's own once they have answered enough of your messages.
+            let from = match lead["stated"]["counted"]["asks"].as_u64() {
+                _ if c["role"] == "do_nothing" => "as nothing is sent".to_owned(),
+                Some(n) => format!("from the {n} messages you sent only to them"),
+                None => "your starting estimate".to_owned(),
+            };
             format!(
-                "{}, your starting estimate (80% for a share of runs: {} to {})",
+                "{}, {from} (80% for a share of runs: {} to {})",
                 percent(&lead["share"]),
                 percent(&lead["low"]),
                 percent(&lead["high"])

@@ -18,18 +18,20 @@ pub(super) fn present(db: &Db, table: &str) -> Result<bool> {
     })?)
 }
 
-pub(crate) fn detection(db: &Db, now: Time) -> Result<Option<Words>> {
+/// How your last choice was detected. `yours`: named in your words when you wrote them,
+/// for the screen. The terminal and an agent read it in the pack's.
+pub(crate) fn detection(db: &Db, now: Time, yours: bool) -> Result<Option<Words>> {
     if !situations::present(db)? {
         return Ok(None);
     }
     let last: Option<(Option<String>, String, i64)> = db.read_sql(|c| {
         c.query_row(
-            "SELECT COALESCE((SELECT json_extract(item.value,'$.about')
+            "SELECT COALESCE((SELECT COALESCE(IIF(?2,json_extract(item.value,'$.said'),NULL),json_extract(item.value,'$.about'))
                 FROM advisor_situations s, json_each(s.body,'$.choices') item
                 WHERE s.id=d.situation AND json_extract(item.value,'$.choice')=d.choice), d.choice),
                 d.by,d.at FROM advisor_decisions d
-                WHERE d.at<=? ORDER BY d.at DESC,d.rowid DESC LIMIT 1",
-            [now.0],
+                WHERE d.at<=?1 ORDER BY d.at DESC,d.rowid DESC LIMIT 1",
+            (now.0, yours),
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
@@ -189,7 +191,7 @@ fn a_detected_choice_describes_the_message_without_its_storage_key() {
         )
     })
     .unwrap();
-    let line = detection(&db, Time(20)).unwrap().unwrap();
+    let line = detection(&db, Time(20), true).unwrap().unwrap();
     let line = serde_json::to_string(&line).unwrap();
     assert!(
         line.contains("sent message") && !line.contains(&key),

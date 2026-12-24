@@ -22,6 +22,8 @@ export type Point = Quote & {
   legacy: boolean;
   /** What your draft does on this point, where its words show it. */
   draft?: { fits: boolean; says: string };
+  /** Why it is one of the few given, where many apply. */
+  why?: string;
 };
 type Counted = { for: number; against: number; first?: string | null; last?: string | null };
 type Voice =
@@ -34,18 +36,58 @@ export type Conflict = {
   topic: string;
   person?: string | null;
   name?: string | null;
-  sides: { way: string; about: string; voices: Voice[] }[];
+  /** `more`: how many other points of your guides are on that side. */
+  sides: { way: string; about: string; voices: Voice[]; more?: number }[];
   follows?: string | null;
   why: string;
   settled?: Answer | null;
   before?: Answer | null;
 };
-export type Guidance = { points: Point[]; conflicts: Conflict[]; note: string };
+export type Guidance = {
+  points: Point[];
+  conflicts: Conflict[];
+  note: string;
+  /** How many other points you accepted apply here. */
+  more?: number;
+};
 
 /** What a guide is, said where one is cited. */
 export const GUIDE_NOTE = "A guide says what tends to work for people in general. It does not change a simulated share.";
 
-const place = (q: Quote) => [q.name, q.chapter, q.section].filter(Boolean).join(" › ");
+/** Where a guide says it. `under` leaves out a heading that stands right above. */
+const place = (q: Quote, under = "") => {
+  const heading = q.section?.split(" / ").pop();
+  return [q.name, q.chapter, heading && under.endsWith(heading) ? undefined : q.section].filter(Boolean).join(" › ");
+};
+
+const DEFENCE = /^The defen[cs]e:/;
+
+/** A point where there is one line of room. A whole method goes by the situation its guide
+ * names, or by its first step. The answer to a foul move says that it is one: its heading
+ * names the move. */
+export function inShort({ text, section }: { text: string; section?: string | null }) {
+  const [first, ...rest] = text.split("\n");
+  if (!rest.length) return text;
+  const heading = section?.split(" / ").pop() ?? "";
+  if (DEFENCE.test(text)) return "The defence · " + (heading || rest[0] + " …");
+  return heading.split(" ").length > 4 ? heading : first + " …";
+}
+
+/** A point in its own lines: the steps of a method in order, then the words to use and
+ * what to avoid. */
+export function PointText({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const label = /^(You can say|Avoid|The defen[cs]e):\s*/;
+  const steps = lines.filter((l) => !label.test(l));
+  const said = (l: string) => <p key={l}><b>{l.match(label)![0]}</b>{l.replace(label, "")}</p>;
+  return (
+    <>
+      {DEFENCE.test(text) && said(lines[0]!)}
+      {steps.length > 1 ? <ol>{steps.map((l) => <li key={l}>{l}</li>)}</ol> : steps.map((l) => <p key={l}>{l}</p>)}
+      {lines.filter((l) => /^(You can say|Avoid):/.test(l)).map(said)}
+    </>
+  );
+}
 
 /** The sources a guide gives. An address is text until you open it. */
 export function Sources({ sources }: { sources: Cited[] }) {
@@ -69,13 +111,14 @@ export function Sources({ sources }: { sources: Cited[] }) {
 
 /** A guide cited: dashed, with its chapter and section, and its passage and source to
  * open. A record is cited with [Citation], solid. */
-export function GuideCitation({ q }: { q: Quote }) {
+export function GuideCitation({ q, short = false }: { q: Quote; short?: boolean }) {
   return (
     <details className="guide-cite">
       <summary>
-        <b>Guide</b> · {place(q)}
+        <b>Guide</b> · {place(q, short ? inShort(q) : "")}
       </summary>
-      {q.passage ? <p><q>{q.passage}</q></p> : <p>{q.label}</p>}
+      {/* What stands above in full is not said twice. */}
+      {!q.passage ? <p>{q.label}</p> : (short || q.passage !== q.text) && <p><q>{q.passage}</q></p>}
       <Sources sources={q.sources} />
       <Link href={"/world?methods=1&claim=" + key(q.id)}>Open in Methods</Link>
     </details>
@@ -90,18 +133,30 @@ function OnDraft({ draft }: { draft?: Point["draft"] }) {
   );
 }
 
-/** The points an answer used, each with where its guide says it. */
-export function Points({ points }: { points: Point[] }) {
-  if (!points.length) return null;
+/** The points an answer used, each with where its guide says it. Those given for one reason
+ * stand together under it. The best fit is given in full, and the whole methods after it
+ * open on a click. */
+export function Points({ points: given }: { points: Point[] }) {
+  if (!given.length) return null;
+  const reasons = [...new Set(given.map((p) => p.why))];
+  const points = reasons.flatMap((why) => given.filter((p) => p.why === why));
   return (
     <ul className="guide-points">
-      {points.map((p) => (
-        <li key={p.id}>
-          <p>{p.text}</p>
-          <OnDraft draft={p.draft} />
-          <GuideCitation q={p} />
-        </li>
-      ))}
+      {points.map((p, i) => {
+        const whole = (
+          <>
+            <PointText text={p.text} />
+            <OnDraft draft={p.draft} />
+            <GuideCitation q={p} />
+          </>
+        );
+        return (
+          <li key={p.id}>
+            {p.why && p.why !== points[i - 1]?.why && <p className="src">{p.why}</p>}
+            {i > 0 && p.text.includes("\n") ? <details><summary>{inShort(p)}</summary>{whole}</details> : whole}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -117,7 +172,7 @@ function Said({ voice: v, points }: { voice: Voice; points: Point[] }) {
   if (v.from === "guide") {
     return (
       <>
-        <p>{v.guide.text}</p>
+        <PointText text={v.guide.text} />
         <OnDraft draft={points.find((p) => p.id === v.guide.id)?.draft} />
         <GuideCitation q={v.guide} />
       </>
@@ -164,6 +219,7 @@ export function Conflicts({ conflicts, points, busy, settle, remove }: {
             <div key={s.way} data-followed={c.follows === s.way || undefined}>
               <b>{sentence(s.about)}{c.follows === s.way && <span className="tag">Followed</span>}</b>
               {s.voices.map((v) => <Said key={v.from === "guide" ? v.guide.id : v.id} voice={v} points={points} />)}
+              {!!s.more && <p className="src">{s.more} more of your points {s.more === 1 ? "says" : "say"} the same.</p>}
             </div>
           ))}
         </div>
@@ -184,7 +240,7 @@ export function Conflicts({ conflicts, points, busy, settle, remove }: {
             {voices.map((v) =>
               v.from === "guide" ? (
                 <button type="button" className="btn btn-s" key={v.guide.id} disabled={busy} onClick={() => settle(c, "retire", v.guide.id)}>
-                  Retire “{v.guide.text}”
+                  Retire “{inShort(v.guide)}”
                 </button>
               ) : c.person && (v.from === "you" || v.row) ? (
                 <button type="button" className="btn btn-s" key={v.id} disabled={busy} onClick={() => remove(c, v.id)}>
@@ -197,6 +253,16 @@ export function Conflicts({ conflicts, points, busy, settle, remove }: {
       </section>
     );
   });
+}
+
+/** Says that the points shown are a few of many. */
+export function Closest({ given, more }: { given: number; more?: number }) {
+  if (!more) return null;
+  return (
+    <p className="src">
+      The closest fits of {(given + more).toLocaleString("en")} points you accepted. <Link href="/world?methods=1">See all in Methods</Link>
+    </p>
+  );
 }
 
 const cited = (conflicts: Conflict[]) =>
@@ -244,6 +310,7 @@ export function Advice({ guidance, situation, title, done }: {
           void post(c, "/guidance/settle", { on: c.on, person: c.person, keep, side, situation: situation ?? undefined })}
         remove={(c, id) => void post(c, "/intake", { action: "delete", entity: c.person, id })}
       />
+      {guidance.points.length > 0 && <Closest given={guidance.points.length} more={guidance.more} />}
       {(guidance.points.length > 0 || torn.size > 0) && <p className="src">{GUIDE_NOTE}</p>}
       {error && <p role="alert">{error}</p>}
     </section>

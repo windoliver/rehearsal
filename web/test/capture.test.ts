@@ -292,6 +292,21 @@ describe("saving what you kept", () => {
     expect(r.left.items).toEqual([]);
   });
 
+  it("saves nothing beside what the card already says until you save it again", async () => {
+    const post: Post = async (_, body) =>
+      ((body as { both?: boolean }).both ? {} : { held: [{ when: "I asked for the plan", then: "sent it late" }] }) as never;
+    const x = sort("When I asked for the plan, Dan sent it the same day.", [DAN]);
+    const first = await save(x, true, post);
+    expect(first.done).toEqual([]);
+    expect(first.why[x.items[0].key]).toBe("The card already says: I asked for the plan → sent it late. Save again to keep both, or replace it on the card.");
+    // Other words are another observation.
+    const changed = await save(answer(first.left, "did0", "called instead", "Dan"), true, post);
+    expect(changed.done).toEqual([]);
+    const second = await save(first.left, true, post);
+    expect(second.done.map((d) => d.text)).toEqual(["Dan: sent it the same day"]);
+    expect(second.left.items).toEqual([]);
+  });
+
   it("offers only the ways to save that have something to save", () => {
     const x = sort("When I asked for the plan, Dan sent it the same day.", [DAN]);
     expect([savable(x), draftable(x)]).toEqual([true, false]);

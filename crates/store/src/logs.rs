@@ -399,6 +399,15 @@ impl Db {
         .map(|(_, e)| e)
         .collect())
     }
+
+    /// The proposed events of one type recorded by `by`, in append order, each with its
+    /// `seq`. `read` would take in every other type too: for a few drafts, each point of
+    /// each guide.
+    pub fn proposed_of(&self, kind: &str, by: Time) -> Result<Vec<(i64, Event)>, StoreError> {
+        let conn = self.lock();
+        let of = rusqlite::params![kind, by.0];
+        read_events(&conn, "proposed", "type = ?1 AND recorded_at <= ?2", of)
+    }
 }
 
 /// Events of one log matching a condition on its columns, in append order, with their

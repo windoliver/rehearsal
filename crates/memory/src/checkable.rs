@@ -10,11 +10,12 @@
 //! same thing in the same situation: a person is compared with the other people in your
 //! data, not with a fixed scale.
 
+use std::collections::BTreeSet;
+
 use kernel::nouns::{EntityId, Time};
-use store::rusqlite::params;
 
 use crate::text::{norm, words};
-use crate::{Memory, Result};
+use crate::{Claim, Memory, Result};
 
 /// Situations that are every situation.
 const EVERY: &[&str] = &[
@@ -98,31 +99,50 @@ impl Memory<'_> {
         situation: &str,
         behaviour: &str,
     ) -> Result<Option<String>> {
-        let (s, b) = (norm(situation), norm(behaviour));
-        let others: Vec<EntityId> = self.people()?.into_iter().filter(|p| p != who).collect();
-        let held: Vec<(String, String, String)> = self.db.read_sql(|c| {
-            let mut q = c.prepare(
-                "SELECT about, situation, behaviour FROM memory_claims WHERE about <> ?1",
-            )?;
-            q.query_map(params![who.as_str()], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?
-            .collect()
-        })?;
-        let mut holding: Vec<&str> = held
-            .iter()
-            .filter(|(_, hs, hb)| norm(hs) == s && norm(hb) == b)
-            .map(|(about, _, _)| about.as_str())
-            .collect();
-        holding.sort();
-        holding.dedup();
-        let n = holding.len();
-        Ok((n >= 3 && 2 * n > others.len()).then(|| {
+        let claim = Claim {
+            about: who.clone(),
+            situation: situation.to_owned(),
+            behaviour: behaviour.to_owned(),
+        };
+        Ok(self.held_of_most(&claim, &[])?.map(|(n, others)| {
             format!(
-                "it fits anyone: {n} of the {} other people in your data are held to do the same",
-                others.len()
+                "it fits anyone: {n} of the {others} other people in your data are held to do the same"
             )
         }))
+    }
+
+    /// When a claim fits anyone: how many of the other people in your data it is held of,
+    /// and how many others there are. `unsaved` are claims not stored yet, such as the
+    /// earlier rows of an import that is only checked; they count as held.
+    pub fn held_of_most(&self, claim: &Claim, unsaved: &[Claim]) -> Result<Option<(usize, usize)>> {
+        let who = claim.about.as_str();
+        let (s, b) = (norm(&claim.situation), norm(&claim.behaviour));
+        let mut others: BTreeSet<String> = self
+            .people()?
+            .into_iter()
+            .map(|p| p.as_str().to_owned())
+            .collect();
+        let mut held: Vec<(String, String, String)> = self.db.read_sql(|c| {
+            let mut q = c.prepare("SELECT about, situation, behaviour FROM memory_claims")?;
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect()
+        })?;
+        for c in unsaved {
+            others.insert(c.about.as_str().to_owned());
+            held.push((
+                c.about.as_str().to_owned(),
+                c.situation.clone(),
+                c.behaviour.clone(),
+            ));
+        }
+        others.remove(who);
+        let holding: BTreeSet<&str> = held
+            .iter()
+            .filter(|(about, hs, hb)| about != who && norm(hs) == s && norm(hb) == b)
+            .map(|(about, _, _)| about.as_str())
+            .collect();
+        let (n, others) = (holding.len(), others.len());
+        Ok((n >= 3 && 2 * n > others).then_some((n, others)))
     }
 }
 

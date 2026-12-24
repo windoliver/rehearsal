@@ -86,6 +86,11 @@ impl World {
 
     /// One message, as an import leaves it.
     fn message(&self, from: &str, to: &[&str], subject: &str, more: &[(&str, Field)]) {
+        self.message_on(20, from, to, subject, more);
+    }
+
+    /// The same, on a day of the month.
+    fn message_on(&self, day: u8, from: &str, to: &[&str], subject: &str, more: &[(&str, Field)]) {
         let to: Vec<String> = to.iter().map(|who| address(who)).collect();
         let text = |s: &str| Field::Text(s.to_owned());
         let mut fields = vec![
@@ -97,7 +102,8 @@ impl World {
             ("source", text("mail")),
         ];
         fields.extend(more.iter().cloned());
-        self.record("message", fields);
+        let at = format!("2026-11-{day}T10:{:02}:00Z", self.next.get());
+        self.record_at(&at, "message", fields);
     }
 
     /// One chat message, which names who wrote it and no one else.
@@ -217,6 +223,36 @@ fn ends(lead: &Value) -> Vec<&str> {
     ends.map(|e| e["id"].as_str().unwrap()).collect()
 }
 
+/// The same invitation five times is one thing, and a mail to a crowd is none.
+#[test]
+fn a_notice_sent_again_or_to_a_crowd_is_no_missing_link() {
+    let w = World::new("leads-notices", &["maya", "pia", "dan"]);
+    let words = "Hello all, this is our weekly look at the tide boards.";
+    let body = [("body_text", Field::Text(words.into()))];
+    for _ in 0..5 {
+        w.message("maya", &["sam", "pia"], "Tide boards", &body);
+    }
+    let crew: Vec<String> = (0..12).map(|n| format!("crew-{n}")).collect();
+    let all: Vec<&str> = ["pia"]
+        .into_iter()
+        .chain(crew.iter().map(String::as_str))
+        .collect();
+    for n in 1..=5 {
+        w.message("dan", &all, &format!("Bulletin {n}"), &[]);
+    }
+    assert_eq!(rows(&w.leads()["missing_link"]), &Vec::<Value>::new());
+    for n in 1..=2 {
+        w.message("maya", &["sam", "pia"], &format!("Note {n}"), &[]);
+    }
+    let leads = w.leads();
+    let lead = &rows(&leads["missing_link"])[0];
+    assert_eq!(
+        (ends(lead), &lead["count"]),
+        (vec!["maya", "pia"], &json!(3))
+    );
+    w.running.stop();
+}
+
 /// Point 10, and the machine's messages of point 9.
 #[test]
 fn five_shared_records_and_no_link_are_one_lead_until_you_add_the_link() {
@@ -279,12 +315,25 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
         w.record("document", fields);
     };
     // `Eli` is inside the word `Delivery`, and is not what the records are about.
-    for subject in ["Delivery dates", "Re: Delivery dates", "delivery dates"] {
-        w.message("maya", &["sam"], subject, &[]);
-        w.message("maya", &["sam"], "Eli's leave", &[]);
+    for (day, subject) in [
+        (18, "Delivery dates"),
+        (19, "Re: Delivery dates"),
+        (20, "delivery dates"),
+    ] {
+        w.message_on(day, "maya", &["sam"], subject, &[]);
+        w.message_on(day, "maya", &["sam"], "Eli's leave", &[]);
     }
-    for subject in ["Depths", "Soundings", "harbour-depths.csv", "Charts"] {
-        w.message("maya", &["sam"], subject, &file("harbour-depths.csv"));
+    for (day, subject) in [
+        (17, "Depths"),
+        (18, "Soundings"),
+        (19, "harbour-depths.csv"),
+        (20, "Charts"),
+    ] {
+        w.message_on(day, "maya", &["sam"], subject, &file("harbour-depths.csv"));
+    }
+    // Answers to one mail on the same day or the next are one exchange, and no thing of its own.
+    for day in [19, 20, 20, 20] {
+        w.message_on(day, "maya", &["sam"], "Welcome aboard", &[]);
     }
     for _ in 0..2 {
         w.message("maya", &["sam"], "Roof", &file("roof.csv"));
@@ -324,6 +373,31 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
     w.act(json!({"action":"confirm","id":draft["id"]}));
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
+
+    // Three meetings on three days, all read today. Those still ahead have not come back
+    // yet, and those that were called off never did.
+    for day in ["24", "25", "26"] {
+        for (title, month, status) in [
+            ("Rope audit", "2026-11", "confirmed"),
+            ("Boat day", "2026-12", "confirmed"),
+            ("Ferry drill", "2026-11", "cancelled"),
+        ] {
+            let text = |s: String| Field::Text(s);
+            let fields = vec![
+                ("title", text(title.into())),
+                ("sender_id", text(address("maya"))),
+                ("attendees", text(json!([address("eli")]).to_string())),
+                ("start", text(format!("{month}-{day}T10:00:00Z"))),
+                ("status", text(status.into())),
+                ("source", text("calendar".into())),
+            ];
+            w.record_at("2026-12-01T08:00:00Z", "event", fields);
+        }
+    }
+    assert_eq!(
+        names(&w.leads()["not_in_world"]),
+        ["harbour-depths.csv", "Rope audit"]
+    );
 }
 
 /// Issue 332. A sender is suggested from the second message on. When that leaves no one to
@@ -345,7 +419,8 @@ fn senders_who_each_wrote_once_are_listed_with_the_reason_until_one_writes_again
         rows.map(|r| r["identifier"].as_str().unwrap().to_owned())
             .collect()
     };
-    let said = || w.screen("sources")["sources"]["data"]["once"].clone();
+    let sources = || w.screen("sources")["sources"]["data"].clone();
+    let said = || sources()["once"].clone();
     let people = || w.view()["graph"]["data"]["nodes"].as_array().unwrap().len();
     let listed = once();
     assert_eq!(listed["why"], "Each sender wrote once");
@@ -361,12 +436,20 @@ fn senders_who_each_wrote_once_are_listed_with_the_reason_until_one_writes_again
     w.act(json!({"action":"confirm","id":maya["id"]}));
     w.act(json!({"action":"ignore","id":rows(&listed)[0]["id"]}));
     assert_eq!((people(), who(&once())), (1, vec![address("noor")]));
+    // The count of the day Maya was added would be wrong with the next message.
+    let maya = w.view()["graph"]["data"]["nodes"][0]["id"].clone();
+    let card = format!("/view/entity/{}", maya.as_str().unwrap());
+    assert_eq!(w.send("GET", &card, &Value::Null).1["summary"], "Card v0");
 
     w.message("noor", &["sam"], "Tide again", &[]);
     assert_eq!((once(), said()), (Value::Null, Value::Null));
     let found = w.view()["found"]["data"]["items"].clone();
     assert_eq!(found[0]["identifier"], address("noor"), "{found}");
     assert_eq!(found[0]["detail"], "2 messages");
+    // Sources offers the review for as long as there is someone to review.
+    assert_eq!(sources()["people"], 1);
+    w.act(json!({"action":"confirm","id":found[0]["id"]}));
+    assert_eq!((people(), &sources()["people"]), (2, &json!(0)));
 }
 
 /// Point 4.
@@ -383,7 +466,7 @@ fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
     assert_eq!(w.totals(), [0, 0, 1, 0], "{leads}");
     assert_eq!(ends(lead), ["noor"]);
     assert_eq!(lead["count"], 3);
-    assert_eq!(lead["why"], "3 links point to it. It has no statement.");
+    assert_eq!(lead["why"], "3 links point here. No statement added yet.");
     assert_eq!(w.behind(lead), (1, vec!["Lighthouse".to_owned()]));
 
     let said = json!({"action":"observe","entity":"noor","when":"asked about the lighthouse",
@@ -395,7 +478,7 @@ fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
     w.clock.set(t("2027-03-01T09:00:00Z"));
     let leads = w.leads();
     let lead = &rows(&leads["much_depends"])[0];
-    assert_eq!(lead["why"], "3 links point to it.");
+    assert_eq!(lead["why"], "3 links point here.");
     let said = lead["said"].as_str().unwrap();
     assert!(said.starts_with("2026-12-01T"), "a time, not words: {said}");
 }
@@ -404,8 +487,8 @@ fn an_entity_that_much_rests_on_and_nothing_is_said_of_is_a_lead() {
 #[test]
 fn a_lead_you_ignored_stays_ignored() {
     let w = World::new("leads-ignore", &["maya", "pia", "noor", "dan", "rowan"]);
-    let shared = || w.message("maya", &["sam", "pia"], "Regatta", &[]);
-    (0..3).for_each(|_| shared());
+    let shared = |day| w.message_on(day, "maya", &["sam", "pia"], "Regatta", &[]);
+    (18..21).for_each(shared);
     for id in ["dan", "rowan", "pia"] {
         w.link(id, "noor");
     }
@@ -422,7 +505,7 @@ fn a_lead_you_ignored_stays_ignored() {
         let left = KINDS.map(|k| u64::from(KINDS.iter().position(|x| *x == k) > Some(n)));
         assert_eq!(w.totals(), left, "ignoring one leaves the others");
     }
-    shared();
+    shared(17);
     apart();
     w.link("maya", "noor");
     assert_eq!(w.totals(), [0, 0, 0, 0]);
@@ -462,9 +545,9 @@ fn a_name_world_already_offers_or_you_ignored_is_not_a_subject_too() {
 #[test]
 fn a_draft_from_a_lead_keeps_the_sources_of_all_its_records() {
     let w = World::new("leads-sources", &["maya", "pia"]);
-    for source in ["private", "mail", "mail", "mail", "mail", "mail"] {
+    for (day, source) in (15..21).zip(["private", "mail", "mail", "mail", "mail", "mail"]) {
         let from = [("source", Field::Text(source.into()))];
-        w.message("maya", &["sam", "pia"], "Harbour plans", &from);
+        w.message_on(day, "maya", &["sam", "pia"], "Harbour plans", &from);
     }
     let leads = w.leads();
     let thing = json!({"mode":"thing","name":"Harbour plans","kind":"topic",
@@ -640,6 +723,61 @@ fn people_share_a_subject_a_channel_or_a_file_that_both_wrote_about() {
         )
     );
     assert_eq!((&both["count"], w.behind(both).0), (&json!(5), 5));
+
+    // Once a record says what the channel is called, so does the row.
+    let text = |s: &str| Field::Text(s.to_owned());
+    let named = vec![
+        ("sender_id", text(&address("eli"))),
+        ("is_from_self", Field::Bool(false)),
+        ("channel_id", text("C-tide")),
+        ("channel_name", text("tide-watch")),
+        ("thread_id", text("four")),
+        ("body_text", text("All clear.")),
+        ("source", text("chat")),
+    ];
+    w.record("message", named);
+    let leads = w.leads();
+    let talk = rows(&leads["should_talk"]).iter();
+    let both = talk.clone().find(|l| ends(l) == ["dan", "eli"]).unwrap();
+    let why = both["why"].as_str().unwrap();
+    assert!(
+        why.starts_with("They share the chat “tide-watch”, the file"),
+        "{why}"
+    );
+}
+
+/// Issue 187, point 3: a link is shared by the people who wrote it. One in your own mail
+/// that both quote under a reply, and the help link of a Teams invitation, are not theirs.
+#[test]
+fn a_link_both_only_quote_or_invite_with_is_not_shared() {
+    let w = World::new("leads-quoted", &["ann", "cal", "maya", "pia"]);
+    let body = |s: &str| [("body_text", Field::Text(s.to_owned()))];
+    let quoted = format!(
+        "Thanks.\n\nFrom: Sam Lee <{}>\nSent: Monday, November 23, 2026 9:00 AM\n\
+         Subject: Plan\n\nThe plan is at {DOC}.",
+        address("sam")
+    );
+    let invite = "Agenda to follow.\n\n________________________________\n\
+                  Microsoft Teams Need help? <https://help.example.invalid/join/teams>\n\
+                  Join the meeting now";
+    for (n, who) in ["ann", "cal", "maya", "pia"].into_iter().enumerate() {
+        let said = if n < 2 { quoted.as_str() } else { invite };
+        w.message(who, &["sam"], &format!("Note {who}"), &body(said));
+    }
+    assert_eq!(rows(&w.leads()["should_talk"]).len(), 0, "{}", w.leads());
+
+    // Written by both, it is.
+    for who in ["ann", "cal"] {
+        w.message(
+            who,
+            &["sam"],
+            &format!("Plan {who}"),
+            &body(&format!("See {DOC}.")),
+        );
+    }
+    let leads = w.leads();
+    let talk = rows(&leads["should_talk"]);
+    assert_eq!(talk.iter().map(ends).collect::<Vec<_>>(), [["ann", "cal"]]);
 }
 
 /// Issue 187, point 3: what counts as a record between two people, and for how long.
@@ -691,6 +829,24 @@ fn a_record_between_two_people_counts_for_sixty_days() {
     w.chat("ann", "C-quay", "C-quay", "An invented line.");
     w.chat("maya", "C-quay", "C-quay", "An invented line.");
     assert_eq!(pairs(), ["ann maya", "dan eli"]);
+
+    // A calendar read today has today's date on every meeting. One held in September says
+    // nothing of the last sixty days, and one still ahead brings the two together.
+    let met = |start: &str| {
+        let text = |s: &str| Field::Text(s.to_owned());
+        let fields = vec![
+            ("title", text("Tide talk")),
+            ("sender_id", text(&address("ann"))),
+            ("attendees", text(&json!([address("maya")]).to_string())),
+            ("start", text(start)),
+            ("source", text("calendar")),
+        ];
+        w.record_at("2026-12-01T08:00:00Z", "event", fields);
+    };
+    met("2026-09-20T10:00:00Z");
+    assert_eq!(pairs(), ["ann maya", "dan eli"]);
+    met("2026-12-05T10:00:00Z");
+    assert_eq!(pairs(), ["dan eli"]);
 }
 
 /// Issue 187: what everyone is on says nothing of two of them.

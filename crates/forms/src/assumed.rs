@@ -66,6 +66,13 @@ impl StatedRange {
         lower + upper
     }
 
+    /// The value a share `p` of draws around `centre` fall below: the inverse of
+    /// [`share_below`](Self::share_below).
+    pub fn value_at(&self, centre: f64, p: f64) -> f64 {
+        let z = Normal::standard().inverse_cdf(p.clamp(f64::MIN_POSITIVE, 1.0 - f64::EPSILON));
+        centre + z * if z < 0.0 { self.below } else { self.above }
+    }
+
     /// The mean of a draw around `centre` held to 0..=1: the share of triggers a chance
     /// drawn from the range lets through, since a draw under 0 lets none and one over 1
     /// lets all.
@@ -101,6 +108,9 @@ pub struct WorkedOut {
     pub follows: f64,
     /// The share of those events that land in the window.
     pub inside: f64,
+    /// The seconds from the trigger within which 10%, 50% and 90% of the events in the
+    /// window land. None when none does.
+    pub wait: Option<[f64; 3]>,
 }
 
 /// What a stated range with these parameters gives one trigger at `at`, for a question
@@ -136,6 +146,7 @@ pub fn worked_out(
         f64::from(u8::from(delay >= 0.0 && open < second && second <= close))
     };
     let held = |chance: f64| chance.clamp(0.0, 1.0);
+    let mut wait = [(delay * unit).round(); 3];
     let (follows, inside) = match assumed.param.as_str() {
         "chance" => (range.held_mean(chance), fixed(delay)),
         "value" => (held(chance), fixed(delay)),
@@ -148,11 +159,20 @@ pub fn worked_out(
                     range.share_below(delay, (second as f64 + 0.5) / unit)
                 }
             };
-            (held(chance), (until(close) - until(open)).max(0.0))
+            let (from, inside) = (until(open), (until(close) - until(open)).max(0.0));
+            wait = [0.1, 0.5, 0.9].map(|share| {
+                let landed = range.value_at(delay, from + share * inside) * unit;
+                landed.round().max(1.0)
+            });
+            (held(chance), inside)
         }
         _ => return None,
     };
-    Some(WorkedOut { follows, inside })
+    Some(WorkedOut {
+        follows,
+        inside,
+        wait: (follows * inside > 0.0).then_some(wait),
+    })
 }
 
 /// Stated range: the event it governs follows its trigger with probability `chance`

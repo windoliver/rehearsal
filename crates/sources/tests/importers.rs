@@ -38,6 +38,7 @@ fn mbox_reads_senders_recipients_times_and_decoded_bodies() {
     assert_eq!(m1.kind.as_str(), "message");
     assert_eq!(m1.at, t("2026-12-08T10:43:12Z"));
     assert_eq!(text(m1, "sender_id"), "ada@example.org");
+    assert_eq!(text(m1, "sender_name"), "Ada Quill");
     assert_eq!(
         json(m1, "recipients"),
         json!({"to": ["sam@example.com"], "cc": ["ben@example.net"]})

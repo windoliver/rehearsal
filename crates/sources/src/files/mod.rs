@@ -20,6 +20,7 @@ pub mod automated;
 pub mod decimal;
 pub mod envelope;
 pub mod notices;
+pub mod quoted;
 pub mod session;
 pub mod sniff;
 pub mod table;
@@ -31,10 +32,11 @@ mod mail;
 mod ofx;
 mod pdf;
 mod pst;
-pub(crate) mod time;
+pub mod time;
 
 use envelope::{Origin, Record, envelope, hex};
 pub use notices::Notices;
+pub use quoted::{by_program, topic_of, words_of};
 pub use table::{Mapping, pack_mappings};
 
 /// What kind of file a source reads.
@@ -126,6 +128,9 @@ impl Problem {
     }
 }
 
+/// What a failed receipt says before it lists the problems.
+pub const NOT_READ: &str = "What was not read:";
+
 /// What an import did with one file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Receipt {
@@ -154,7 +159,7 @@ impl fmt::Display for Receipt {
         if self.failed() {
             write!(
                 f,
-                "{} ({}): not read, and nothing from it was stored. What was not read:",
+                "{} ({}): not read, and nothing from it was stored. {NOT_READ}",
                 self.file, self.format
             )?;
             for p in &self.not_read {

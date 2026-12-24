@@ -171,39 +171,25 @@ fn some(n: usize, one: &str, many: &str) -> Option<String> {
 /// entity. Its links to evidence go from it, and its records are only activity.
 fn signals(s: &Signals) -> [(bool, Option<String>); 7] {
     [
-        (
-            true,
-            some(
-                s.decisions,
-                "open decision about it",
-                "open decisions about it",
-            ),
-        ),
+        (true, some(s.decisions, "open decision", "open decisions")),
         (
             true,
             some(
                 s.promises,
-                "open request or promise with it",
-                "open requests and promises with it",
+                "open request or promise",
+                "open requests and promises",
             ),
         ),
         (
             true,
-            some(s.pointing, "link points to it", "links point to it"),
+            some(s.pointing, "link points here", "links point here"),
         ),
         (false, some(s.outgoing, "outgoing link", "outgoing links")),
         (
             false,
             some(s.evidence, "link to evidence", "links to evidence"),
         ),
-        (
-            true,
-            some(
-                s.forecasts,
-                "open forecast about it",
-                "open forecasts about it",
-            ),
-        ),
+        (true, some(s.forecasts, "open forecast", "open forecasts")),
         (
             false,
             some(
@@ -451,14 +437,11 @@ mod tests {
             forecasts: 1,
             records: 4,
         };
-        assert_eq!(
-            resting(&s),
-            ["3 links point to it.", "1 open forecast about it."]
-        );
+        assert_eq!(resting(&s), ["3 links point here.", "1 open forecast."]);
         assert_eq!(
             why(&s, 1, 2),
             format!(
-                "1 of 2. 3 links point to it. 1 outgoing link. 2 links to evidence. 1 open forecast about it. 4 records in {RECENT} days."
+                "1 of 2. 3 links point here. 1 outgoing link. 2 links to evidence. 1 open forecast. 4 records in {RECENT} days."
             )
         );
     }

@@ -1,8 +1,12 @@
 // #164: the map in levels. The server gives each group and entity a place, from 0. These
 // say where on the board a place is, and which address opens what.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { bubble, edgeSeat, seat, SHAPES, spotUrl } from "../src/screens/MapLevels";
-import { room, router, type Stop } from "../src/screens/mapRoutes";
+import { around, room, router, type Stop } from "../src/screens/mapRoutes";
+import { fitted, onItsLine, RINGS, SmallMap, tiesOf } from "../src/screens/SmallMap";
+import type { Graph, GraphLink, GraphNode } from "../src/view";
 
 const key = ({ x, y }: { x: number; y: number }) => x.toFixed(3) + "/" + y;
 
@@ -28,15 +32,15 @@ describe("a place on the board", () => {
 });
 
 /** The points of a path, close together, in pixels on a board of this width. */
-function points(d: string, width: number) {
+function points(d: string, width: number, steps = 60) {
   const out: { x: number; y: number }[] = [];
   for (const [, letter, numbers] of d.matchAll(/([MLQ])([^MLQ]+)/g)) {
     const n = numbers.trim().split(/ +/).map(Number);
     const to = n.flatMap((v, i) => (i % 2 ? [] : [{ x: (v / 100) * width, y: n[i + 1] }]));
     const from = out.at(-1);
     if (letter === "M") out.push(to[0]);
-    else for (let i = 1; i <= 60; i++) {
-      const [t, via, end] = [i / 60, to.length > 1 ? to[0] : undefined, to.at(-1)!];
+    else for (let i = 1; i <= steps; i++) {
+      const [t, via, end] = [i / steps, to.length > 1 ? to[0] : undefined, to.at(-1)!];
       const mix = (k: "x" | "y") => via ? (1 - t) ** 2 * from![k] + 2 * t * (1 - t) * via[k] + t * t * end[k] : from![k] + (end[k] - from![k]) * t;
       out.push({ x: mix("x"), y: mix("y") });
     }
@@ -113,6 +117,115 @@ describe("a link stays off every item but its ends", () => {
   }
 });
 
+// The first level of a small world: you in the middle, and up to twelve around you.
+describe("the board of a small world", () => {
+  const boards = { wide: [504, 700, 1100], narrow: [260, 350, 518] };
+  type Name = keyof typeof boards;
+  const YOU = 68;
+  const items = (name: Name, size: (n: number) => number): Stop[] => [
+    { ...RINGS[name].middle, size: YOU, other: false, small: false },
+    ...RINGS[name].seats.map(([x, y], n) => ({ x, y, size: size(n), other: false, small: n % 4 === 1 })),
+  ];
+  const meet = (p: { x: number; y: number; w: number; h: number }, q: typeof p) => Math.abs(p.x - q.x) < p.w + q.w && Math.abs(p.y - q.y) < p.h + q.h;
+  /** The mark with its ring, and the label at its widest, as boxes from their middle. */
+  const boxes = (name: Name, s: Stop, width: number) => {
+    const r = room({ ...RINGS[name], least: width }, s);
+    return [{ x: r.x, y: r.y, w: r.radius + 5, h: r.radius + 5 }, { x: r.x, y: (r.top + r.bottom) / 2, w: r.half, h: (r.bottom - r.top) / 2 }];
+  };
+
+  for (const name of ["wide", "narrow"] as const) {
+    test(`${name}: the largest marks and the longest names leave each other alone, and are on the board`, () => {
+      const all = items(name, () => 72);
+      const wrong: string[] = [];
+      for (const width of boards[name]) {
+        const drawn = all.map((s) => boxes(name, s, width));
+        for (const [i, a] of drawn.entries()) {
+          for (const { x, y, w, h } of a) if (x - w < 0 || x + w > width || y - h < 0 || y + h > RINGS[name].height) wrong.push(`${width}: ${i} is cut off`);
+          for (const [j, b] of drawn.entries()) if (j > i) {
+            const [[mark, label], [mark2, label2]] = [a, b];
+            const near = Math.hypot(mark.x - mark2.x, mark.y - mark2.y) < mark.w + mark2.w;
+            if (near || meet(mark, label2) || meet(label, mark2) || meet(label, label2)) wrong.push(`${width}: ${i} covers ${j}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    for (const [what, size] of [["the smallest", () => 36], ["the largest", () => 72], ["mixed", (n: number) => 36 + ((n * 17) % 37)]] as const) {
+      test(`${name}, ${what} marks: a line touches no item but its ends, and words cover nothing`, () => {
+        const shape = RINGS[name], stops = items(name, size);
+        const pairs = stops.flatMap((from, a) => stops.slice(a + 1).map((to, n) => ({ from, to, words: n % 2 ? "Lease renewal" : "12 messages" })));
+        const wrong: string[] = [];
+        for (const width of boards[name]) {
+          for (const [i, line] of around({ ...shape, least: width }, stops, pairs).entries()) {
+            const { from, to } = pairs[i];
+            const drawn = points(line.d, width, 24);
+            const off = (p: { x: number; y: number }, s: Stop) => Math.hypot(p.x - (s.x / 100) * width, p.y - s.y) > 0.1;
+            if (off(drawn[0], from) || off(drawn.at(-1)!, to)) wrong.push(`${width}: ${stops.indexOf(from)} to ${stops.indexOf(to)} ends elsewhere`);
+            for (const s of stops) {
+              const { x, y, radius, half, top, bottom } = room({ ...shape, least: width }, s);
+              const joins = s === from || s === to;
+              if (!joins && drawn.some((p) => Math.hypot(p.x - x, p.y - y) < radius || (Math.abs(p.x - x) < half && p.y > top && p.y < bottom)))
+                wrong.push(`${width}: ${stops.indexOf(from)} to ${stops.indexOf(to)} touches ${stops.indexOf(s)}`);
+              if (!line.words) continue;
+              const said = { x: (line.words.x / 100) * width, y: line.words.y, w: line.words.wide / 2, h: 11 };
+              if (boxes(name, s, width).some((b, n) => meet(said, n ? b : { ...b, w: b.w * 0.7, h: b.h * 0.7 }))) wrong.push(`${width}: the words of ${i} cover ${stops.indexOf(s)}`);
+            }
+          }
+        }
+        expect(wrong).toEqual([]);
+      });
+    }
+  }
+
+  test("every line from you says how many messages, however many people there are, and no words cover others", () => {
+    const wrong: string[] = [];
+    // The links between them have their words where there is still room.
+    const between = [{ words: "Weekly planning notes" }, { words: "3 topics", short: "3 topics" }];
+    for (const link of between) for (const width of boards.wide) for (let n = 1; n <= 12; n++) {
+      const shape = { ...RINGS.wide, least: width }, stops = items("wide", () => 45).slice(0, n + 1);
+      const yours = stops.slice(1).map((to) => ({ from: stops[0], to, words: "12 messages", short: "12", yours: true }));
+      const others = stops.slice(2).map((to, i) => ({ from: stops[i + 1], to, ...link }));
+      const words = around(shape, stops, [...others, ...yours]).map((l) => l.words);
+      const said = words.slice(others.length).map((w) => w?.text ?? "nothing");
+      if (said.some((text) => !/^12( messages)?$/.test(text))) wrong.push(`${width}, ${n} people: ${said}`);
+      if (n < 5 && width > 504 && said.includes("12")) wrong.push(`${width}, ${n} people: cut to the number with room for all`);
+      if (words.some((w) => w && !/^(12|3 topics)$/.test(w.text) && w.wide < 80)) wrong.push(`${width}, ${n} people: words cut to nothing`);
+      const placed = words.flatMap((w) => (w ? [{ x: (w.x / 100) * width, y: w.y, w: w.wide / 2, h: 11 }] : []));
+      for (const [i, a] of placed.entries()) for (const b of placed.slice(i + 1)) if (meet(a, b)) wrong.push(`${width}, ${n} people: words cover words`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("a phone's board is as tall as the rows with someone in them, and moves no one beside another", () => {
+    const heights = Array.from({ length: 13 }, (_, n) => {
+      const ring = fitted(RINGS.narrow, n);
+      const [here, there] = [ring, RINGS.narrow].map(({ middle, seats }) => seats.slice(0, n).map(([x, y]) => [x, y - middle.y]));
+      expect(here).toEqual(there);
+      const all = [ring.middle, ...ring.seats.slice(0, n).map(([x, y]) => ({ x, y }))].map((p) => ({ ...p, size: 72, other: false, small: true }));
+      for (const s of all) for (const b of boxes("narrow", s, 260)) expect([n, b.y - b.h >= 0, b.y + b.h <= ring.height]).toEqual([n, true, true]);
+      return ring.height;
+    });
+    expect(heights).toEqual([128, 254, 254, 380, 380, 500, 620, 620, 620, 620, 620, 620, 620]);
+    expect(fitted(RINGS.wide, 1)).toBe(RINGS.wide);
+  });
+
+  test("a line that goes round you keeps clear of you, so it does not read as one of yours", () => {
+    const stops = items("wide", () => 45).slice(0, 5), you = room(RINGS.wide, stops[0]);
+    const lines = around(RINGS.wide, stops, [[1, 3], [2, 4]].map(([a, b]) => ({ from: stops[a], to: stops[b], words: "" })));
+    for (const { d } of lines) for (const p of points(d, 504, 24)) expect(Math.hypot(p.x - you.x, p.y - you.y) - you.radius).toBeGreaterThan(5 + 8);
+  });
+
+  test("two lines round the same item keep apart", () => {
+    // From the first to the second and to the third, you are in the way of both.
+    const stops = items("wide", () => 45).slice(0, 7);
+    const [one, two] = around(RINGS.wide, stops, [2, 3].map((to) => ({ from: stops[1], to: stops[to], words: "" }))).map((l) => points(l.d, 504));
+    const together = one.reduce((sum, p, i) =>
+      i && two.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 1.5) ? sum + Math.hypot(p.x - one[i - 1].x, p.y - one[i - 1].y) : sum, 0);
+    expect(together).toBeLessThan(35);
+  });
+});
+
 test("a group with more inside is larger, whatever the others hold", () => {
   const sizes = [1, 2, 3, 12, 13, 80, 500, 501, 4000].map(bubble);
   for (const [n, size] of sizes.entries()) if (n) expect(size).toBeGreaterThan(sizes[n - 1]);
@@ -127,4 +240,69 @@ test("an address keeps the level and what is chosen there", () => {
   expect(spotUrl("", { focus: "a b&c", open: true, topic: "Plan + dates" })).toBe("/world?focus=a+b%26c&open=1&topic=Plan+%2B+dates");
   // The link filters go along, and the rest of the old address does not.
   expect(spotUrl("?group=old&at=x&known=confirmed%2Cassumed&touches=eli", { focus: "maya" })).toBe("/world?focus=maya&known=confirmed%2Cassumed&touches=eli");
+});
+
+describe("the lines of a small world", () => {
+  const node = (id: string, totals: object = {}, state = "active") =>
+    ({ id, name: id, kind: "person", state, totals: { sent: 0, received: 0, meetings: 0, ...totals } }) as unknown as GraphNode;
+  const link = (from: string, to: string, more: object = {}) =>
+    ({ from, to, kind: "Seen together", label: "1 shared topic", known: "observed", records: 1, topics: 1, together: "1 shared topic", common: null, on: null, drawn: true, ...more }) as unknown as GraphLink;
+  const world = (nodes: GraphNode[], links: GraphLink[], contacts: string[] = []) => {
+    const visible = new Map(nodes.filter((n) => n.state === "active").map((n) => [n.id, n]));
+    return tiesOf({ nodes, links, contacts } as unknown as Graph, visible);
+  };
+  const said = (ties: { from?: GraphNode; to: GraphNode; words: string }[]) => ties.map((t) => `${t.from?.id ?? "you"} ${t.to.id}: ${t.words}`);
+
+  test("one from you to each you exchange messages with, and to one you only meet", () => {
+    const nodes = [node("dan", { sent: 2, received: 5 }), node("maya", { received: 1 }), node("kim", { meetings: 1 }), node("cedar"), node("old", { sent: 9 }, "quiet")];
+    // The one that matters most leads, not the one with most messages.
+    ["maya", "kim", "dan", "cedar", "old"].forEach((id, n) => { nodes.find((x) => x.id === id)!.place = n + 1; });
+    expect(said(world(nodes, [], ["old", "dan", "maya"]).yours)).toEqual(["you maya: 1 message", "you kim: 1 calendar event", "you dan: 7 messages"]);
+  });
+
+  test("two of them have one line, and it says what it stands for", () => {
+    const nodes = ["dan", "maya", "ana", "kim", "cedar"].map((id) => node(id));
+    const { others } = world(nodes, [
+      link("maya", "cedar", { kind: "reviews", known: "confirmed" }),
+      link("ana", "cedar", { kind: "reviews", known: "assumed" }),
+      link("maya", "cedar", { records: 2, on: "Cedar plan" }),
+      link("dan", "maya", { records: 9, topics: 3, together: "3 shared topics", on: "Relay upgrade" }),
+      link("dan", "ana", { topics: 2, together: "2 shared records" }),
+      link("ana", "kim", { records: 0, topics: 0, together: null, common: { label: "same channel in 3 records", records: 3 } }),
+      link("dan", "kim", { drawn: false }),
+    ]);
+    expect(said(others)).toEqual([
+      "maya cedar: Reviews",
+      "ana cedar: Reviews (draft)",
+      "dan maya: Relay upgrade",
+      "dan ana: 2 shared records",
+      "ana kim: Same channel in 3 records",
+    ]);
+    expect(others[0].links).toHaveLength(2);
+    // Nine mails about three things are three things. With no room for the name of one, the line says so.
+    expect(others.map((t) => [t.weight, t.short])).toEqual([[1, undefined], [1, undefined], [3, "3 topics"], [2, "2 records"], [3, undefined]]);
+  });
+
+  test("the words on a line are short, for a link only a crowd shares too", () => {
+    const words = (together: string | null) => onItsLine({ together });
+    expect(["5 shared topics", "1 shared record", "3 shared topics, to more than 12 people", null].map(words)).toEqual(
+      ["5 topics", "1 record", "3 topics", "in common"]);
+  });
+
+  test("between four people every line has its words", () => {
+    const nodes = ["dan", "maya", "ana", "kim"].map((id) => ({ ...node(id), score: 1 }));
+    const links = nodes.flatMap((a, n) => nodes.slice(n + 1).map((b) => link(a.id, b.id, { topics: 2, together: "2 shared topics" })));
+    const graph = { nodes, links, contacts: [], groups: [{ inside: nodes.map((n) => n.id) }], unlisted: 0, caps: { crowd: 12 } } as unknown as Graph;
+    const visible = new Map(nodes.map((n) => [n.id, n]));
+    const html = renderToStaticMarkup(createElement(SmallMap, { graph, visible, came: { current: null }, address: () => "/", onDraw: () => {} }));
+    expect(html.match(/class="km-edge"/g)).toHaveLength(6);
+  });
+
+  test("a chat that many share draws eight lines, and keeps the rest for when you look at one of them", () => {
+    const nodes = Array.from({ length: 6 }, (_, n) => node("p" + n));
+    const pairs = nodes.flatMap((a, n) => nodes.slice(n + 1).map((b) => link(a.id, b.id)));
+    const { others } = world(nodes, [link("p0", "p1", { known: "confirmed", kind: "helps" }), ...pairs]);
+    expect(others).toHaveLength(15);
+    expect(others.filter((t) => !t.more)).toHaveLength(1 + 8);
+  });
 });

@@ -27,6 +27,7 @@ const CLIENT_SUBMIT_TIME: u16 = 0x0039;
 const SENT_REPRESENTING_EMAIL: u16 = 0x0065;
 /// The internet headers of a message that came over the internet, as one text.
 const TRANSPORT_HEADERS: u16 = 0x007D;
+const SENDER_NAME: u16 = 0x0C1A;
 const SENDER_EMAIL: u16 = 0x0C1F;
 const MESSAGE_DELIVERY_TIME: u16 = 0x0E06;
 const MESSAGE_FLAGS: u16 = 0x0E07;
@@ -207,6 +208,7 @@ impl Walk<'_> {
                 is_from_self: from_me || is_me(self.cx.options, &sender),
                 channel_id: None,
                 sender_id: sender,
+                sender_name: text(SENDER_NAME),
                 recipients,
                 subject: text(SUBJECT).map(|s| strip_subject_prefix(&s)),
                 body_text: text(BODY)

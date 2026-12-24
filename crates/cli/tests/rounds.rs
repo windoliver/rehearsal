@@ -9,6 +9,7 @@
 
 #[path = "../../server/tests/support/mod.rs"]
 mod support;
+mod utc;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 use server::ServerFile;
 use store::Db;
 use support::*;
+use utc::in_utc;
 
 /// Every source stays on this machine.
 const LOCAL: &str = "[endpoints]\ndefault = \"local\"\nwork = \"local\"\n";
@@ -209,7 +211,7 @@ fn same_three(root: &Path, file: &ServerFile, id: &str) -> Value {
     );
     let printed: Value = serde_json::from_str(&ok(root, &["rounds", id, "--json"])).unwrap();
     assert_eq!(printed, door);
-    let tool = both(call(root, "get_rounds", json!({"situation": id})));
+    let tool = in_utc(&both(call(root, "get_rounds", json!({"situation": id}))));
     if door["local_only"] == true {
         assert_eq!(tool, json!({"link": door["link"]}), "{door}");
     } else {

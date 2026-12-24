@@ -103,6 +103,8 @@ export interface GraphNode {
   totals: Totals;
   /** When its last record is dated (`At`), as of the app's clock. Empty if it has none yet. */
   last: string;
+  /** When you last exchanged something with it (`At`). Left out if you have not. */
+  exchanged?: string;
   /**
    * When its quiet counts from (`At`): its last record or, with none yet, when you added it
    * or last changed it. A quiet entity is quiet since then.
@@ -147,8 +149,17 @@ export interface GraphLink {
   since: Text;
   /** Records that name both ends. */
   records: Count;
+  /** What those are about: each subject or chat once. */
+  topics: Count;
+  /** The same in words: "3 shared topics". */
+  together: Text | null;
+  /** They all went to more people than `caps.crowd`, which says little about these two. */
+  crowd: boolean;
   /** With no record that names both, this is what links them. */
   common: Common | null;
+  /** What says most of the two, by name: of what both are on, the subject or chat with the
+   * fewest others or, with none, what the two have in common. */
+  on: Text | null;
   /** The filters in the address keep it. Without any, every link is drawn. */
   drawn: boolean;
 }
@@ -168,7 +179,7 @@ export interface Importance {
 
 export interface Graph {
   /** Goes up when a name or a meaning here changes. */
-  version: 7;
+  version: 9;
   /** The groups in words, for a screen reader. */
   description: Text;
   /** Prefer active entities, then the last exchange, then the newest record. */
@@ -178,7 +189,7 @@ export interface Graph {
   /** The one that had an entity first comes first, so a new group takes the next place. */
   groups: GraphGroup[];
   nodes: GraphNode[];
-  /** Every confirmed link, then every assumed one, then the pairs with the most records together, then those with the most in common. */
+  /** Every confirmed link, then every assumed one, then the pairs with the most topics together, then those with the most in common. */
   links: GraphLink[];
   /** The kinds of link there are, for a filter to name. */
   relations: Text[];
@@ -200,9 +211,12 @@ export interface Details {
     unit: Text | null;
     value: string | null;
     known: "observed" | "stated" | "unknown";
+    /** It is counted from events that are `read`. */
+    read?: boolean;
   }[];
-  /** Most often first, then those no record shows yet. */
-  events: { kind: Text; name: Text; about: string; count: Count; last: string }[];
+  /** Most often first, then those no record shows yet. `read`: the app read each of these
+   * off a record, so `totals` has told of that record. */
+  events: { kind: Text; name: Text; about: string; count: Count; last: string; read?: boolean }[];
 }
 
 /** A link of one entity, from its side. */
@@ -229,6 +243,20 @@ export interface Places {
   links: PlaceList;
 }
 
+interface RecordExcerpt {
+  at: At;
+  direction: string;
+  /** Who wrote it, in a list that says so. A row for several has each of them once. */
+  by?: Text[];
+  /** How many records a row stands for, when that is more than one. */
+  records?: Count;
+  source: string;
+  title: string;
+  body: string;
+  /** It went to more than `caps.crowd` people, so its words are not said to you. */
+  crowd?: boolean;
+}
+
 /** One entity's part of the map. */
 export interface GraphEntity {
   node: GraphNode;
@@ -237,7 +265,9 @@ export interface GraphEntity {
   details: Details;
   /** Those waiting for you first, then those seen together, then the links you confirmed, then those with only something in common. */
   links: Linked[];
-  recent: { at: At; direction: string; source: string; title: string; body: string }[];
+  recent: RecordExcerpt[];
+  /** The newest message between you, which can be older than all of those. */
+  last_message?: RecordExcerpt;
   topics: { name: string; count: number }[];
   /** The threads, files and links its records name. */
   places: Places;
@@ -281,7 +311,7 @@ export interface FoundEntity extends Named, Pick<GraphNode, "group" | "state" | 
 }
 
 /** A link with both its ends. */
-export interface Tie extends Omit<GraphLink, "from" | "to" | "kind" | "drawn"> {
+export interface Tie extends Omit<GraphLink, "from" | "to" | "kind" | "drawn" | "on" | "topics" | "together" | "crowd"> {
   from: Named;
   to: Named;
   /** What kind of link it is. */
@@ -332,7 +362,7 @@ export interface Passage {
  */
 export interface MapAnswer {
   /** The version of the model it was read from. */
-  version: 7;
+  version: 9;
   ask: "find" | "about" | "links" | "path" | "top" | "quiet" | "leads" | "both_ways" | "passes_through";
   /** The question and its filters, in words. */
   asked: Text;

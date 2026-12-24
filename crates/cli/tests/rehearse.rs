@@ -153,7 +153,7 @@ fn done_4_dee_cal_and_ann_through_the_command_then_a_rollback_and_a_restart() {
         assert!(out.contains("Note: Give a date range"), "{out}");
         assert!(
             out.contains("Timing: ")
-                && out.contains("% of runs")
+                && out.contains("% of cases, your starting estimate")
                 && !out.contains("silence is more likely"),
             "{out}"
         );

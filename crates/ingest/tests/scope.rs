@@ -454,3 +454,39 @@ fn preserving_evidence_does_not_follow_a_link_to_an_external_file() {
     assert!(partial.is_symlink());
     fs::remove_file(outside).unwrap();
 }
+
+/// What you call a meeting with someone is as much yours as what you write to them. One that
+/// others call is theirs, whoever else is in it.
+#[test]
+fn a_meeting_is_read_when_someone_allowed_calls_it_or_you_call_it_with_them() {
+    let db = folder("scope-meetings");
+    let team = SourceId::new("team");
+    let book = Book::open(&db).unwrap();
+    book.add(&team, Default::default(), t("2026-12-01T00:00:00Z"))
+        .unwrap();
+    book.allow(&team, &Rule::new(On::Person, MAYA)).unwrap();
+    let meeting = |id: &str, organiser: &str, with: &[&str]| {
+        serde_json::json!({
+            "type": "event", "native_id": id, "source_ts": "2026-12-08T09:00:00Z",
+            "organiser": organiser, "attendees": with, "title": id,
+            "start": "2026-12-11T10:00:00Z",
+        })
+    };
+    let records = serde_json::json!([
+        meeting("hers", MAYA, &[]),
+        meeting("yours", ME, &[MAYA, BOB]),
+        meeting("yours with another", ME, &[BOB]),
+        meeting("another's", BOB, &[ME, MAYA]),
+    ]);
+    let done = hand_in(&db, &page(records), &NoHooks, t("2026-12-10T12:00:00Z")).unwrap();
+    let outcomes: Vec<Outcome> = done.stored.iter().map(|s| s.outcome).collect();
+    assert_eq!(
+        outcomes,
+        [
+            Outcome::Added,
+            Outcome::Added,
+            Outcome::OutOfScope,
+            Outcome::OutOfScope
+        ]
+    );
+}

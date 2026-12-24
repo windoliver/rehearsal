@@ -291,6 +291,14 @@ impl Names<'_> {
         })
     }
 
+    /// The decision a forecast about you is on: its words, then whom it is about.
+    fn decision(&self, db: &Db, id: &EntityId) -> Result<Option<String>, String> {
+        let found = advisor::situations::find(db, id.as_str()).map_err(|e| e.to_string())?;
+        found
+            .map(|s| Ok(format!("“{}” · {}", s.text, self.subject(db, &s.subject)?)))
+            .transpose()
+    }
+
     fn question(&self, template: &QuestionTemplateId) -> String {
         self.world
             .and_then(|w| w.schema.questions.get(template))
@@ -516,11 +524,20 @@ fn lines(
             };
             format!("{subject}: {}", names.question(&question.template))
         };
+        // Every row about you asks the same thing, so on the screen it names its decision.
+        // The export and the agent read these rows without your words.
+        let decision = if yours && paged {
+            names.decision(db, &question.subject)?
+        } else {
+            None
+        };
         // This is the forecast's calibration threshold, not a log of what
         // Compare displayed or whether the advisor recommended an action.
-        let context = (shown.get(index) == Some(&false)
-            && matches!(f.distribution, Distribution::Outcomes(_)))
-        .then(|| "No option was clearly ahead when this was saved".to_owned());
+        let context = decision.or_else(|| {
+            (shown.get(index) == Some(&false)
+                && matches!(f.distribution, Distribution::Outcomes(_)))
+            .then(|| "No outcome was clearly ahead when this was saved".to_owned())
+        });
         let (said_view, p) = said(&f.distribution, &question.answer);
         let base = |result: &'static str, version: usize| LedgerRow {
             row_key: paged.then(|| format!("{index}.{version}")),
@@ -882,9 +899,10 @@ impl Cache {
             world: world.as_ref(),
         };
         let (ledger, shown) = (&history.ledger, &history.shown);
-        let lines = lines(ledger, shown, groups, db, now, page.is_some(), &names)?;
+        let screen = page.is_some();
+        let lines = lines(ledger, shown, groups, db, now, screen, &names)?;
         let forecasts = Forecasts {
-            guidance: if page.is_some() {
+            guidance: if screen {
                 guidance::for_page(db, now, &history, groups)?
             } else {
                 None
@@ -899,7 +917,8 @@ impl Cache {
                 format::capital(&names.question(&QuestionTemplateId::new(&track.question)));
         }
         view.panels.detection = Panel::ready(Detection {
-            text: crate::decision::feedback::detection(db, now).map_err(|e| e.to_string())?,
+            text: crate::decision::feedback::detection(db, now, screen)
+                .map_err(|e| e.to_string())?,
         });
         view.panels.guesses = Panel::ready(guesses(db, ledger)?);
         Ok(view)

@@ -25,9 +25,13 @@
 
 use commitments::view::Way;
 use commitments::{Commitments, State as ItemState};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use kernel::engine::World;
 use kernel::nouns::{Change, EntityId, Event, EventId, Time, Value};
 use scoring::observe::{Handles, handle};
 use serde::{Deserialize, Serialize};
+use store::Db;
 
 use super::checkins::{CheckIn, CheckInKind, Moved};
 use super::sittings::Calendar;
@@ -100,7 +104,7 @@ impl Meeting {
 
     /// The check-in's words: the meeting, then one line for each person and one for what
     /// to raise there.
-    fn text(&self, zone: &jiff::tz::TimeZone) -> String {
+    fn text(&self, zone: &TimeZone) -> String {
         let when = jiff::Timestamp::from_second(self.start.0)
             .map(|t| {
                 t.to_zoned(zone.clone())
@@ -150,7 +154,7 @@ pub(super) struct OnCalendar {
 }
 
 /// Whether a calendar record says it is cancelled.
-pub(super) fn cancelled(e: &Event) -> bool {
+pub fn called_off(e: &Event) -> bool {
     e.fields
         .get("status")
         .and_then(Value::as_text)
@@ -161,32 +165,121 @@ pub(super) fn cancelled(e: &Event) -> bool {
 }
 
 pub(super) fn on_calendar(e: &Event) -> Option<OnCalendar> {
-    if e.kind.as_str() != CALENDAR || e.deleted || e.erased {
+    if !is_on(e) || all_day(e) {
         return None;
     }
+    let (title, addresses) = titled(e);
+    Some(OnCalendar {
+        title,
+        start: Time::parse(e.fields.get("start")?.as_text()?).ok()?,
+        addresses,
+    })
+}
+
+/// A calendar record that was neither cancelled nor taken off.
+fn is_on(e: &Event) -> bool {
+    e.kind.as_str() == CALENDAR && !e.deleted && !e.erased && !called_off(e)
+}
+
+fn all_day(e: &Event) -> bool {
+    e.fields.get("all_day") == Some(&Value::Bool(true))
+}
+
+/// What a calendar record is called, and the addresses in it, the organiser's first.
+fn titled(e: &Event) -> (String, Vec<String>) {
     let text = |k: &str| e.fields.get(k).and_then(Value::as_text);
-    if e.fields.get("all_day") == Some(&Value::Bool(true)) {
-        return None;
-    }
-    if cancelled(e) {
-        return None;
-    }
-    let start = Time::parse(text("start")?).ok()?;
     let mut addresses: Vec<String> = text("sender_id").map(str::to_owned).into_iter().collect();
     addresses.extend(
         text("attendees")
             .and_then(|t| serde_json::from_str::<Vec<String>>(t).ok())
             .unwrap_or_default(),
     );
-    Some(OnCalendar {
-        title: text("title").unwrap_or_default().to_owned(),
-        start,
+    (text("title").unwrap_or_default().to_owned(), addresses)
+}
+
+/// An event that takes whole days and does not repeat, with its first and its last day. Its
+/// record ends on the day after.
+fn whole_days(e: &Event) -> Option<(String, Vec<String>, (Date, Date))> {
+    if !is_on(e) || !all_day(e) || e.fields.contains_key("recurrence") {
+        return None;
+    }
+    let day = |k: &str| -> Option<Date> { e.fields.get(k)?.as_text()?.parse().ok() };
+    let first = day("start")?;
+    let last = day("end").and_then(|d| d.yesterday().ok());
+    let (title, addresses) = titled(e);
+    Some((
+        title,
         addresses,
-    })
+        (first, last.map_or(first, |d| d.max(first))),
+    ))
 }
 
 fn store(e: impl std::fmt::Display) -> Error {
     Error::Store(e.to_string())
+}
+
+/// What your calendar has ahead, and whom of the people you know.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ahead {
+    /// The calendar record.
+    pub event: EventId,
+    pub title: String,
+    /// When it starts. None when it takes whole days.
+    pub start: Option<Time>,
+    /// Its first and its last day.
+    pub days: (Date, Date),
+    /// The organiser first, then as invited.
+    pub people: Vec<EntityId>,
+}
+
+/// What `events`, the calendar's records, have from `now` until the end of the day `last`,
+/// soonest first: the meetings that have not started, and the whole days that are not over.
+/// Whole days that repeat are not read.
+pub fn ahead(
+    db: &Db,
+    world: &World,
+    events: &[Event],
+    zone: &TimeZone,
+    now: Time,
+    last: Date,
+) -> Result<Vec<Ahead>> {
+    let handles = Handles::of_world(world);
+    let of = |e: &Event, title: String, addresses: &[String], start, days| {
+        let mut people: Vec<EntityId> = Vec::new();
+        for person in addresses.iter().filter_map(|a| handles.owner(a)) {
+            if !people.contains(person) {
+                people.push(person.clone());
+            }
+        }
+        Ahead {
+            event: e.id.clone(),
+            title,
+            start,
+            days,
+            people,
+        }
+    };
+    let until = Time(clock::start_of_next(zone, last).0 - 1);
+    let calendar = Calendar::read(db, events, now, zone)?;
+    let meetings = calendar.between(now, until).into_iter().filter_map(|s| {
+        let m = on_calendar(s.event)?;
+        let day = clock::date(zone, s.start);
+        Some(of(
+            s.event,
+            m.title,
+            &m.addresses,
+            Some(s.start),
+            (day, day),
+        ))
+    });
+    let today = clock::date(zone, now);
+    let whole = events.iter().filter_map(|e| {
+        let (title, addresses, days) = whole_days(e)?;
+        (days.1 >= today && days.0 <= last).then(|| of(e, title, &addresses, None, days))
+    });
+    let mut found: Vec<Ahead> = meetings.chain(whole).collect();
+    found.sort_by_key(|a| (a.days.0, a.start));
+    Ok(found)
 }
 
 impl<'a> Delivery<'a> {
@@ -407,6 +500,6 @@ fn raises(
         situation: s.id.clone(),
         text: s.text.clone(),
         choice: c.choice.as_str().to_owned(),
-        about: c.about.clone(),
+        about: c.words().to_owned(),
     })
 }

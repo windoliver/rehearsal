@@ -103,7 +103,7 @@ test("an entity expands in place to everything attached to it, by type, and fold
       ["Records", String(RECORDS), 3, "Newest first"],
       ["Links", "200", 3, "Strongest first"],
       ["Topics", "6", 3, "Most records first"],
-      ["Open questions", "2", 2, "Newest first"],
+      ["Open decisions", "2", 2, "Newest first"],
     ];
     // Whole words, and whole numbers: neither is cut to fit its card.
     expect(await uncut()).toEqual([]);
@@ -113,15 +113,16 @@ test("an entity expands in place to everything attached to it, by type, and fold
       await expect(group(name)).toContainText(sorted);
       await expect(group(name).getByRole("button", { name: /^Show all/ })).toHaveCount(rows < 3 ? 0 : 1);
     }
-    await expect(ring("Maya").getByRole("region")).toHaveCount(7);
-    await expect(group("Open forecasts").locator("header span")).toHaveText("0");
+    // A type with nothing in it has no card.
+    await expect(ring("Maya").getByRole("region")).toHaveCount(5);
+    await expect(group("Open forecasts")).toHaveCount(0);
     await expect(group("Links").locator(".km-row").first()).toContainText("up strong");
     await expect(group("Records").locator(".km-row").first()).toHaveAttribute("title", SUBJECTS[0]);
 
     // The colours of the legend say how each is known.
     const colour = (of: Locator) => of.evaluate((el) => getComputedStyle(el).getPropertyValue("--tone"));
     const legend = (name: string) => colour(map.locator(".km-legend span", { hasText: name }));
-    for (const [name, tone] of [["Records", "Observed"], ["Statements", "Model"], ["Open questions", "Decision"]])
+    for (const [name, tone] of [["Records", "Observed"], ["Statements", "Model"], ["Open decisions", "Decision"]])
       expect(await colour(group(name).locator(".km-row").first()), name).toBe(await legend(tone));
 
     // Each entity still drawn is where it was, and no card covers another or an entity.

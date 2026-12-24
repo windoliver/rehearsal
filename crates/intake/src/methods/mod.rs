@@ -2,6 +2,7 @@
 //! review and usage are a separate stream, never input to memory or a source observer.
 mod draft;
 mod extract;
+pub mod fit;
 mod guide;
 mod pack;
 mod settle;
@@ -9,7 +10,7 @@ pub mod stance;
 use advisor::triggers::{self, Template};
 use anyhow::{Context, Result, ensure};
 pub use extract::Point;
-use kernel::api::{Cut, LogId, Row, Store};
+use kernel::api::{LogId, Row, Store};
 use kernel::ledger::digest;
 use kernel::nouns::{
     Belief, BeliefId, BeliefState, EntityId, Event, ForecastId, KindId, QuestionTemplateId, Time,
@@ -370,6 +371,7 @@ fn places(rows: &[Statement], name: &str) -> BTreeSet<[Option<String>; 3]> {
 struct History {
     rows: Vec<Statement>,
     editions: BTreeMap<String, (String, usize)>,
+    added: BTreeMap<String, Time>,
     requested: BTreeMap<String, (String, String)>,
     left: BTreeMap<String, Vec<Left>>,
     settled: BTreeMap<(String, Option<String>), Settled>,
@@ -409,6 +411,8 @@ pub struct Shelf {
     pub statements: Vec<Statement>,
     /// By guide, the sections a cap left points out of.
     pub left: BTreeMap<String, Vec<Left>>,
+    /// By guide, when you added the text it has.
+    pub added: BTreeMap<String, Time>,
     pub settled: Vec<Settled>,
 }
 
@@ -598,12 +602,28 @@ impl<'a> Library<'a> {
         Ok(rows)
     }
 
+    /// Take a guide out of the library with all its points. The same text can be added
+    /// again, and is then reviewed from the start.
+    pub fn remove(&self, name: &str) -> Result<()> {
+        let given = |s: &Statement| s.origin == Origin::Given && s.name == name;
+        ensure!(
+            self.statements()?.iter().any(given),
+            "This guide is not in the library"
+        );
+        // An edition of no text.
+        self.append(&[Entry::Edition {
+            name: name.to_owned(),
+            key: String::new(),
+        }])
+    }
+
     /// The library in one read: its points, what the caps left out and what you settled.
     pub fn shelf(&self) -> Result<Shelf> {
         let history = self.history()?;
         Ok(Shelf {
             statements: history.rows,
             left: history.left,
+            added: history.added,
             settled: history.settled.into_values().collect(),
         })
     }
@@ -618,20 +638,8 @@ impl<'a> Library<'a> {
         let mut indexes = BTreeMap::<String, usize>::new();
         let mut uses = BTreeMap::<String, BTreeSet<ForecastId>>::new();
         let mut decisions = BTreeMap::<String, BTreeSet<String>>::new();
-        for (index, row) in self
-            .db
-            .read(
-                LogId::Proposed,
-                &Cut {
-                    recorded_at: self.now,
-                },
-            )?
-            .rows
-            .into_iter()
-            .enumerate()
-        {
-            let Row::Event(e) = row else { continue };
-            if e.erased || e.kind.as_str() != "methods/entry" {
+        for (seq, e) in self.db.proposed_of("methods/entry", self.now)? {
+            if e.erased {
                 continue;
             }
             match serde_json::from_str(
@@ -651,7 +659,17 @@ impl<'a> Library<'a> {
                             .collect();
                     }
                     history.left.remove(&name);
-                    history.editions.insert(name, (key, index));
+                    if key.is_empty() {
+                        history.added.remove(&name);
+                    } else if history
+                        .editions
+                        .get(&name)
+                        .is_none_or(|(held, _)| *held != key)
+                    {
+                        history.added.insert(name.clone(), e.recorded_at);
+                    }
+                    // Its place in the log, which the ids of its drafts are made from.
+                    history.editions.insert(name, (key, seq as usize - 1));
                 }
                 Entry::Statement(s) => {
                     if let Some(&i) = indexes.get(&s.id) {

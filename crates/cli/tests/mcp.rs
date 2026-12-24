@@ -552,6 +552,47 @@ fn check_guidance_gives_the_points_that_apply_with_their_passages() {
             .unwrap()
             .contains("A named date")
     );
+    // Of many points, the few that fit the words it is given, each with why.
+    let drafts = library
+        .draft(intake::methods::Source {
+            origin: intake::methods::Origin::Given,
+            name: "Reply field guide".into(),
+            text: include_str!("../../intake/tests/fixtures/reply-guide.html").into(),
+        })
+        .unwrap();
+    let ids: Vec<String> = drafts.iter().map(|d| d.id.clone()).collect();
+    let everyone = serde_json::from_value(json!({"type":"kind","id":"people/person"})).unwrap();
+    library.accept_all(&ids, &catalog, Some(&everyone)).unwrap();
+    let asked = json!({"person":"maya", "message":"When will the valves be ready?"});
+    let told = both(call(&root, "check_guidance", asked));
+    let why: Vec<&Value> = told["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["why"])
+        .collect();
+    assert!(
+        why.contains(&&json!("They ask when it will be done")),
+        "{told}"
+    );
+    assert!(why.len() <= 5 && told["more"].as_u64() > Some(5), "{told}");
+    // Or a whole chapter, which it chooses by the titles that come with the few.
+    let title = told["chapters"]["Reply field guide"][0].as_str().unwrap();
+    let whole = json!({"person":"maya", "chapter":title});
+    let whole = both(call(&root, "check_guidance", whole));
+    let points = whole["points"].as_array().unwrap();
+    assert!(!points.is_empty(), "{whole}");
+    assert!(points.iter().all(|p| p["chapter"] == title), "{whole}");
+    // With nobody named, what applies to people in general.
+    let told = both(call(
+        &root,
+        "check_guidance",
+        json!({"message":"When will the valves be ready?"}),
+    ));
+    assert_eq!(
+        told["points"][0]["why"], "They ask when it will be done",
+        "{told}"
+    );
     assert_eq!(call(&root, "check_guidance", json!({}))["isError"], true);
     assert_eq!(
         call(&root, "check_guidance", json!({"person":"nobody"}))["isError"],

@@ -308,6 +308,8 @@ impl Intake<'_> {
         let (mut kinds, mut entities, mut links) = (vec![], vec![], vec![]);
         let mut names = Names::of(self);
         let mut pairs = vec![];
+        // Rows that say nothing particular: all are named at once, so one edit fixes them.
+        let mut shared = vec![];
         for input in &rows {
             input.check(&staged).with_context(|| {
                 format!(
@@ -355,6 +357,9 @@ impl Intake<'_> {
                     );
                 }
             }
+            if let Err(why) = input.particular(&staged) {
+                shared.push(why.to_string());
+            }
             let (def, profile) = staged.prepare(input.clone(), vec![])?;
             if let Some(d) = def {
                 files::validate_kind(&d)?;
@@ -382,6 +387,7 @@ impl Intake<'_> {
                 staged.profiles.insert(id, p);
             }
         }
+        ensure!(shared.is_empty(), shared.join("\n"));
         // Resolve all destinations before saving any. This also supports attaching
         // a thread to an existing entity without replacing its other statements.
         let mut touched = BTreeSet::new();

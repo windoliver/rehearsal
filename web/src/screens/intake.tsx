@@ -9,7 +9,8 @@ export function useIntake() {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  async function act(action: string, data: Record<string, unknown> = {}) {
+  /** The server's reply, or false when the change could not be saved. */
+  async function act(action: string, data: Record<string, unknown> = {}): Promise<false | Record<string, unknown>> {
     if (busy) return false;
     setBusy(true);
     setFailed(false);
@@ -40,7 +41,7 @@ export function useIntake() {
             } as Record<string, string>
           )[action],
       );
-      return true;
+      return reply;
     } catch (e) {
       setFailed(true);
       setStatus(e instanceof Error ? e.message : "The server did not answer.");

@@ -168,7 +168,7 @@ fn a_question_nothing_here_settles_gets_no_forecast_and_an_outcome_none_covers_i
             .why_not
             .as_deref()
             .unwrap()
-            .contains("nothing here can settle it"),
+            .contains("Nothing in your records shows the answer"),
         "{stance:?}"
     );
     let after = opened("people/reply_after-v1");
@@ -996,6 +996,23 @@ fn a_situation_closes_by_itself_when_its_loop_closes_without_you() {
     assert!(
         advisor.pass(later(4)).unwrap().raised.is_empty(),
         "not raised again"
+    );
+}
+
+#[test]
+fn an_ask_answered_before_the_app_read_it_raises_nothing() {
+    let db = fresh("answered-before-read");
+    let world = world();
+    let advisor = advisor(&db, &world);
+    // Tomas asked on 3 March and was answered on the 12th, days after the window closed.
+    // The first pass, on the 13th, reads both at once.
+    answered(&db, "ev-93", raised().plus(Span(-86_400)));
+    let passed = advisor.pass(raised()).unwrap();
+    assert!(passed.raised.is_empty(), "nothing to decide: {passed:?}");
+    assert!(advisor.situations().unwrap().is_empty());
+    assert!(
+        ledger(&db).forecasts().is_empty(),
+        "no forecast that you will act on what you never saw"
     );
 }
 

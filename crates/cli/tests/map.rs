@@ -3,6 +3,8 @@
 //! answers must be the same. The address of each answer is then opened as the screen
 //! opens it, and its count must be the same too.
 
+mod utc;
+
 use commitments::{Commitments, NoPeople, records::Record};
 use intake::Intake;
 use kernel::api::{LogId, Row, Store};
@@ -19,6 +21,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use store::Db;
+use utc::in_utc;
 
 const NOW: &str = "2026-12-01T09:00:00Z";
 const BODY: &str = "The words of an invented message.";
@@ -341,10 +344,8 @@ impl World {
         let (code, route) = self.http("POST", &format!("/map/{question}"), Some(&fields));
         assert_eq!(code, 200, "{route}");
         assert_eq!(said, route, "the CLI and the route differ");
-        assert_eq!(
-            tool["structuredContent"], route,
-            "the tool and the route differ"
-        );
+        let told = in_utc(&tool["structuredContent"]);
+        assert_eq!(told, route, "the tool and the route differ");
         for private in [BODY, "Lighthouse keys", "bo@example.invalid"] {
             assert!(!route.to_string().contains(private), "{private}: {route}");
         }
@@ -466,12 +467,13 @@ fn about_gives_the_state_the_reason_the_statements_and_the_links() {
     );
     assert_eq!(a["links"][3]["known"], "observed");
     assert_eq!(a["links"][3]["records"], 3);
+    assert_eq!(a["links"][3]["label"], "1 shared topic");
     let a = w.ask(&["about", "kestrel"], json!({"entity":"kestrel"}));
     assert_eq!(a["entity"]["place"], 1);
     let why = a["entity"]["why"].as_str().unwrap();
     assert_eq!(
         why,
-        "1 of 10. 3 links point to it. 1 outgoing link. 1 record in 30 days."
+        "1 of 10. 3 links point here. 1 outgoing link. 1 record in 30 days."
     );
     assert_eq!((&a["matched"], &a["withheld"]), (&json!(4), &json!(1)));
     let text = String::from_utf8(w.cli(&["map", "about", "kestrel"]).stdout).unwrap();
@@ -715,6 +717,9 @@ fn quiet_lists_what_has_nothing_open_and_no_record_in_the_days_asked() {
         json!({"kind":"supplier","days":10}),
     );
     assert_eq!(a["matched"], 4, "kestrel's last record is 16 days old");
+    // The days are part of the question, so they are not listed again as a filter.
+    let asked = a["asked"].as_str().unwrap();
+    assert_eq!(asked.matches("10").count(), 1, "{asked}");
     let a = w.ask(
         &["quiet", "--kind", "supplier", "--days", "200"],
         json!({"kind":"supplier","days":200}),
@@ -895,7 +900,15 @@ fn items_note_both_ways_and_context_hold_back_the_same_at_each_door() {
     let (out, _) = typed(&["items", "--json"]);
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), listed);
     let tool = w.tool("list_action_items", &json!({}));
-    assert_eq!(tool["structuredContent"], listed);
+    let tool = &tool["structuredContent"];
+    assert_eq!(tool["withheld"], listed["withheld"]);
+    assert!(has(tool, "check the map"), "{tool}");
+    assert!(!has(tool, "boathouse") && !has(tool, "noor"), "{tool}");
+    // How many were ever found there reads as what is open.
+    assert!(
+        listed["sources"].is_array() && tool.get("sources").is_none(),
+        "{tool}"
+    );
     assert!(has(&listed, "check the map"), "{listed}");
     assert!(
         !has(&listed, "boathouse") && !has(&listed, "noor"),
@@ -1155,7 +1168,12 @@ fn what_stays_on_this_machine_is_counted_and_not_named() {
     // A count would say what is known of it, so this says only that it was not searched.
     let (_, a) = w.http("POST", "/map/find", Some(&json!({"words":"lighthouse"})));
     assert_eq!((&a["matched"], &a["withheld"]), (&json!(0), &json!(0)));
-    assert!(a["note"].as_str().unwrap().contains("name and kind only"));
+    // Claude searched for who is away, and said that there was no record of it.
+    let note = a["note"].as_str().unwrap();
+    assert!(
+        note.contains("does not mean that there is no record"),
+        "{note}"
+    );
     assert_eq!(w.open(a["address"].as_str().unwrap())["matched"], 1);
     let dated = json!({"words":"noor","since":"2026-11-25"});
     let (_, a) = w.http("POST", "/map/find", Some(&dated));

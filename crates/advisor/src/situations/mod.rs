@@ -38,6 +38,7 @@
 //! never does it for you.
 
 pub mod asks;
+pub mod away;
 mod candidates;
 pub mod choices;
 mod confirmed;
@@ -159,7 +160,13 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Invalid(why) | Error::Refused(why) => f.write_str(why),
-            Error::NotFound(id) => write!(f, "no situation {id}"),
+            // A trigger or a check-in, named with what it is.
+            Error::NotFound(what) if what.contains(' ') => write!(f, "no {what}"),
+            Error::NotFound(id) => write!(
+                f,
+                "No decision {id} in this data folder. It may belong to another folder, or \
+                 have been erased."
+            ),
             Error::Store(why) => write!(f, "the data folder: {why}"),
         }
     }
@@ -517,9 +524,18 @@ impl<'a> Advisor<'a> {
             if !state.fires(since_trial) {
                 continue;
             }
-            for f in triggers::fire(t, self.world, &events, read_to, now) {
+            // The newest first: of several asks from one person, the decision is about the
+            // last one.
+            for f in triggers::fire(t, self.world, &events, read_to, now)
+                .into_iter()
+                .rev()
+            {
                 let all = self.situations()?;
-                if covered(&all, &f) {
+                // Answered after the window, and the app read both at once: nothing is
+                // left to decide.
+                if covered(&all, &f)
+                    || closed_since(t, &f.subject, f.raised_by.at, &events, read_to, now)
+                {
                     continue;
                 }
                 match self.raise_fired(t, &f, now) {
@@ -1192,8 +1208,15 @@ impl<'a> Advisor<'a> {
         let (Some(t), Some(from)) = (self.template(&s.trigger), s.raised_by_at) else {
             return Ok(());
         };
-        let reading = triggers::read(&t.fires_unless, &s.subject, from, now, events, read_to, now);
-        if matches!(reading, Reading::Value { .. }) && triggers::open(&reading) == Some(false) {
+        // One you dismissed stays so: that takes the ask back too.
+        let taken_back = match &s.raised_by {
+            Some(id) if s.state != State::Dismissed => {
+                asks::taken_back(id, &s.subject, from, events)
+                    && !triggers::came_after(self.db, id, now)?
+            }
+            _ => false,
+        };
+        if taken_back || closed_since(t, &s.subject, from, events, read_to, now) {
             self.end(s, How::ClosedByItself, None, now)?;
             passed.closed.push(s.id.clone());
         }
@@ -1504,6 +1527,19 @@ fn covered(all: &[Situation], f: &triggers::Fired) -> bool {
         })
 }
 
+/// Whether a trigger's loop has closed for this subject since `from`, whoever closed it.
+fn closed_since(
+    t: &Template,
+    subject: &EntityId,
+    from: Time,
+    events: &[Event],
+    read_to: Time,
+    now: Time,
+) -> bool {
+    let reading = triggers::read(&t.fires_unless, subject, from, now, events, read_to, now);
+    matches!(reading, Reading::Value { .. }) && triggers::open(&reading) == Some(false)
+}
+
 /// The one entity your words name, by its id or one of its keys.
 fn named(world: &World, words: &str) -> Result<EntityId> {
     let text = format!(" {} ", words.to_lowercase());
@@ -1575,6 +1611,14 @@ pub(crate) fn outcomes(world: &World, template: &kernel::nouns::QuestionTemplate
 /// has none, and reading it makes none.
 pub fn present(db: &Db) -> Result<bool> {
     tables::present(db)
+}
+
+/// A decision by its id, for a screen that only names it. None when it is not here.
+pub fn find(db: &Db, id: &str) -> Result<Option<Situation>> {
+    if !tables::present(db)? {
+        return Ok(None);
+    }
+    tables::one(db, id)
 }
 
 /// The beliefs a choice you passed over cited, with nothing settled against them since.

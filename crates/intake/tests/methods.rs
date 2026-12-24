@@ -490,12 +490,50 @@ fn revised_guides_keep_reviewed_wording_and_notes_but_replace_obsolete_guidance(
     assert!(lib.accept(&old[3].id, &cat, None).is_err());
 }
 
+/// A guide can get old. Taken out, it leaves with every point, and the others stay. Its text
+/// can be added again, and is reviewed from the start.
+#[test]
+fn a_guide_you_remove_takes_its_points_along_and_can_be_added_again() {
+    let db = folder("removed");
+    let (first, later) = (t("2026-12-02T08:00:00Z"), t("2026-12-20T08:00:00Z"));
+    let lib = Library::new(&db, first);
+    let text = "# Calls\nClaim: Names help.\nAsk once.";
+    let old = lib.draft(guide(text)).unwrap();
+    let cat = people_catalog();
+    let tie = Some(ClaimTie::Kind(PERSON.into()));
+    lib.accept_review(&old[0].id, &cat, None, None, None, tie)
+        .unwrap();
+    let mut other = guide("Offer a date.");
+    other.name = "Night handbook".into();
+    lib.draft(other).unwrap();
+    let now = Library::new(&db, later);
+    let added = |lib: &Library| lib.shelf().unwrap().added;
+    assert_eq!(added(&now)["Shift handbook"], first);
+
+    now.remove("Shift handbook").unwrap();
+    let names: Vec<_> = now
+        .statements()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(names, ["Night handbook"]);
+    assert!(!added(&now).contains_key("Shift handbook"));
+    assert!(now.remove("Shift handbook").is_err(), "it is out already");
+
+    let rows = now.draft(guide(text)).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.state == State::Draft));
+    assert_eq!(added(&now)["Shift handbook"], later);
+}
+
 /// #190, point 5, for a guide whose text is the same: points drafted before every chapter
 /// had its turn can be drafted again, and what you reviewed stays reviewed.
 #[test]
 fn an_unchanged_guide_is_drafted_again_only_when_that_gives_other_points() {
     let db = folder("again");
-    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let first_day = t("2026-12-02T08:00:00Z");
+    let lib = Library::new(&db, first_day);
     let text =
         "# Calls\n## First\nAsk once.\nCall at noon.\n# Notes\n## Next\nAsk twice.\nCall back.";
     // An earlier selection that stopped at the first chapter.
@@ -507,7 +545,10 @@ fn an_unchanged_guide_is_drafted_again_only_when_that_gives_other_points() {
     lib.accept(&old[0].id, &people_catalog(), None).unwrap();
     lib.reject(&old[1].id).unwrap();
 
+    let lib = Library::new(&db, t("2026-12-20T08:00:00Z"));
     let rows = lib.draft(guide(text)).unwrap();
+    // More points of a text make it no newer.
+    assert_eq!(lib.shelf().unwrap().added["Shift handbook"], first_day);
     let states: Vec<_> = rows.iter().map(|r| (r.text.as_str(), r.state)).collect();
     assert_eq!(
         states,
@@ -564,10 +605,14 @@ fn a_browser_guide_drafts_its_chapters_and_not_its_contents_quizzes_or_labels() 
     for line in [
         "Name one owner for every open task.",
         "Write tomorrow's note before you close the laptop today.",
-        "You hand over three tasks on a Friday afternoon.",
     ] {
         assert!(passages.iter().any(|p| p == line), "{line}: {passages:#?}");
     }
+    // The line under "The situation." sets the scene. It is no guidance.
+    assert!(
+        passages.iter().all(|p| !p.contains("Friday afternoon")),
+        "{passages:#?}"
+    );
     // The contents, the gallery and the research notes come before the chapters.
     for r in &rows {
         assert!(
@@ -627,14 +672,14 @@ fn a_browser_guide_drafts_its_chapters_and_not_its_contents_quizzes_or_labels() 
         .unwrap();
     assert_eq!(
         away.section.as_deref(),
-        Some("The idea / When the new owner is away Common")
+        Some("The idea / When the new owner is away · Common")
     );
     assert!(rows.iter().all(|r| r.state == State::Draft));
 }
 
 /// The same shape at the size of a real guide: more sections than the 200 drafts one
-/// guide may take. The drafts go to the chapters' guidance, so every chapter reaches its
-/// mistakes, and a section's one draft is its best point, not its opening line.
+/// guide may take. The drafts go to what every chapter says to do, then to the rest of
+/// its guidance, so every chapter reaches its mistakes. Examples, evidence and sources wait.
 #[test]
 fn a_long_browser_guide_spends_its_drafts_on_the_guidance_of_every_chapter() {
     use intake::methods::Kind;
@@ -697,19 +742,241 @@ fn a_long_browser_guide_spends_its_drafts_on_the_guidance_of_every_chapter() {
                 .filter(|r| r.section.as_deref() == Some(section))
                 .collect::<Vec<_>>()
         };
-        for section in &SECTIONS[..7] {
-            assert!(!of(section).is_empty(), "{round}, {section}");
+        for section in SECTIONS {
+            let waits = [
+                "A worked example",
+                "What the evidence says",
+                "Practise it",
+                "Sources",
+            ];
+            let drafted = !of(section).is_empty();
+            assert_eq!(drafted, !waits.contains(&section), "{round}, {section}");
         }
-        let how = of("How to do it");
+        let steps: Vec<_> = of("How to do it")
+            .into_iter()
+            .filter(|r| r.kind == Kind::Move)
+            .map(|r| r.passage.clone().unwrap())
+            .collect();
         assert_eq!(
-            (how[0].passage.as_deref(), how[0].kind),
-            (
-                Some(format!("List the open tasks of round {c}.").as_str()),
-                Kind::Move
-            ),
+            steps,
+            [
+                format!("List the open tasks of round {c}."),
+                format!("Name an owner in round {c}.")
+            ],
             "{round}"
         );
     }
+}
+
+/// A guide that tells what to do in a named situation gives that as one point: the steps,
+/// the words to use and what to avoid, in the guide's own words. What only sets the scene
+/// comes after it, and a label is never a point.
+#[test]
+fn a_situation_gives_its_method_whole_with_the_words_to_use_and_what_to_avoid() {
+    use intake::methods::Kind;
+    let db = folder("whole-methods");
+    let page = include_str!("fixtures/reply-guide.html");
+    let rows = Library::new(&db, t("2026-12-02T08:00:00Z"))
+        .draft(guide(page))
+        .unwrap();
+    let under = |heading: &str| {
+        rows.iter()
+            .find(|r| {
+                r.section.as_deref().is_some_and(|s| s.ends_with(heading)) && r.text.contains('\n')
+            })
+            .unwrap_or_else(|| panic!("no method for {heading}"))
+    };
+    let gauges = under("The mill asks when its gauges will be ready");
+    assert_eq!(
+        gauges.text,
+        "Ask what waits for the date on their side.\n\
+         Give the range, and the day you will know more.\n\
+         Write to them on that day, also when nothing has changed.\n\
+         You can say: I expect the gauges between the 10th and the 20th. I will know by \
+         Friday and write to you then.\n\
+         Avoid: Naming the hopeful day to end the conversation."
+    );
+    assert_eq!(gauges.kind, Kind::Move);
+    // Its passage is the guide's own text from the first step to the last word it uses.
+    let passage = gauges.passage.as_deref().unwrap();
+    assert!(passage.starts_with("Ask what waits for the date on their side.\nGive"));
+    assert!(passage.ends_with("The trap. Naming the hopeful day to end the conversation."));
+    // Several steps take no side of a topic: only one instruction does.
+    assert!(gauges.stance.is_none(), "{:?}", gauges.stance);
+    // With no words to use and nothing to avoid, the method is its steps. The label its
+    // heading ends with is set apart from the sentence.
+    assert_eq!(
+        under("Your lead wants a date for the relay by tonight · Your lead").text,
+        "Send the range you can defend now.\nName the one thing you still have to check."
+    );
+    // No step of a method is drafted a second time, and no label is a point.
+    let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+    for not_a_point in [
+        "Thank them for asking you.",
+        "What to do.",
+        "The situation.",
+        "The trap.",
+        "Words you can use",
+    ] {
+        assert!(!texts.contains(&not_a_point), "{not_a_point}: {texts:#?}");
+    }
+    // The one line a chapter says to remember, and words under its own steps.
+    for (text, kind) in [
+        ("Say no to the task, and yes to the person.", Kind::Move),
+        ("Offer a smaller part, or a later week.", Kind::Move),
+        (
+            "You can say: The last three took two to four weeks, so I expect this one by the end of May.",
+            Kind::Move,
+        ),
+    ] {
+        let found = rows.iter().find(|r| r.text == text);
+        assert_eq!(found.map(|r| r.kind), Some(kind), "{text}: {texts:#?}");
+    }
+}
+
+/// What a guide names to warn of it must not come out as advice: a claim it says is
+/// wrong, a move it calls foul, a cell of a table without its row, a weak example.
+#[test]
+fn what_a_guide_rejects_is_never_drafted_as_advice() {
+    let db = folder("rejected");
+    let page = include_str!("fixtures/reply-guide.html");
+    let rows = Library::new(&db, t("2026-12-02T08:00:00Z"))
+        .draft(guide(page))
+        .unwrap();
+    let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+    for rejected in [
+        "Doubling every estimate",
+        "Promise a day you know is wrong",
+        "Foul",
+        "Give the later end of your range",
+        "Somebody says all is well",
+        "It will be done soon",
+        "Between Tuesday and Thursday",
+    ] {
+        assert!(
+            texts.iter().all(|t| !t.contains(rejected)),
+            "{rejected}: {texts:#?}"
+        );
+    }
+    // How to answer a foul move is guidance, and it says that is what it is.
+    let answer = rows
+        .iter()
+        .find(|r| r.text.contains("a week before the date"))
+        .expect("the defence");
+    assert_eq!(
+        answer.text,
+        "The defence:\nAsk for the state of the work a week before the date.\n\
+         Settle who steps in if it is late."
+    );
+    // A list of what to avoid says so on every line it gives.
+    let list = "# Notes\n## What to avoid\n- A long history first.\n- Never guess a date.\n";
+    let rows = Library::new(&folder("avoid"), t("2026-12-02T08:00:00Z"))
+        .draft(guide(list))
+        .unwrap();
+    let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["Avoid: A long history first.", "Never guess a date."]
+    );
+}
+
+/// "Step 3 matters most" is about a step. Taken for the step itself, two such sentences
+/// left the steps of their section out.
+#[test]
+fn a_sentence_about_a_step_does_not_replace_the_steps() {
+    let text = "# Calls\n## How to do it\n\
+        1. Say who you are.\n2. Ask what they need.\n3. Write it down.\n\n\
+        Step 2 takes the longest on a short call.\n\n\
+        Step 3 matters most on a long day.\n";
+    let rows = Library::new(&folder("about-a-step"), t("2026-12-02T08:00:00Z"))
+        .draft(guide(text))
+        .unwrap();
+    let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Say who you are.",
+            "Ask what they need.",
+            "Write it down.",
+            "Step 2 takes the longest on a short call.",
+            "Step 3 matters most on a long day.",
+        ]
+    );
+}
+
+/// The commas between two source marks go with the marks, and an example on the page is not
+/// advice. A point under a label starts as a sentence does.
+#[test]
+fn a_drafted_point_reads_as_a_sentence() {
+    let page = "<main><h2>Dates</h2>\
+        <figure><figcaption><span>Worked example</span>A relay that came late</figcaption>\
+        <div><span>Risk</span><b>One lamp goes dark tonight</b></div></figure>\
+        <h3>How to do it</h3><ol><li>Name the day<sup><a href=\"#s1\">1</a></sup><sup>,</sup>\
+        <sup><a href=\"#s2\">2</a></sup>.</li></ol>\
+        <h3>Typical situations</h3><h4>They wait for the day</h4>\
+        <p><strong>What to do:</strong> write it in the first line.</p>\
+        <h3>Sources</h3><ol><li id=\"s1\"><a href=\"https://example.org/a\">A study</a></li>\
+        <li id=\"s2\"><a href=\"https://example.org/b\">B study</a></li></ol></main>";
+    let rows = Library::new(&folder("reads-well"), t("2026-12-02T08:00:00Z"))
+        .draft(guide(page))
+        .unwrap();
+    let drafted: Vec<(&str, usize)> = rows
+        .iter()
+        .map(|r| (r.text.as_str(), r.sources.len()))
+        .collect();
+    assert_eq!(
+        drafted,
+        [("Name the day.", 2), ("Write it in the first line.", 0)]
+    );
+}
+
+/// A page that is nothing but a table has no other words to draft, so its cells are read.
+#[test]
+fn a_guide_that_is_only_a_table_is_still_drafted() {
+    let table =
+        "| When | Say |\n|---|---|\n| Nobody has answered for a week | Ask for one line back |\n";
+    let now = t("2026-12-02T08:00:00Z");
+    let texts = |name: &str, text: &str| -> Vec<String> {
+        let db = folder(name);
+        match Library::new(&db, now).draft(guide(text)) {
+            Ok(rows) => rows.into_iter().map(|r| r.text).collect(),
+            Err(_) => Vec::new(),
+        }
+    };
+    let cells = ["Nobody has answered for a week", "Ask for one line back"];
+    assert_eq!(texts("only-table", table), cells);
+    // Beside a sentence, the cells wait for an agent that reads their row.
+    let with = format!("{table}\nWrite to one person at a time.\n");
+    assert_eq!(
+        texts("table-and-line", &with),
+        ["Write to one person at a time."]
+    );
+}
+
+/// With more to draft than one pass takes, what to do comes before what is said about it.
+#[test]
+fn what_to_do_takes_the_first_places_of_a_long_guide() {
+    let mut page = String::from("<main>");
+    for c in 1..=30 {
+        page += &format!(
+            "<h2>Round {c}</h2><h3>The idea</h3><p>Ask early in round {c}.</p>\
+             <h3>Typical situations</h3>"
+        );
+        for s in 1..=6 {
+            page += &format!(
+                "<h4>Case {c}-{s}</h4><p><strong>The situation.</strong> A note is late.</p>\
+                 <p><strong>What to do.</strong></p>\
+                 <ol><li>Call them about {c}-{s}.</li><li>Write down the answer.</li></ol>"
+            );
+        }
+    }
+    page += "</main>";
+    let db = folder("first-places");
+    let lib = Library::new(&db, t("2026-12-02T08:00:00Z"));
+    let rows = lib.draft(guide(&page)).unwrap();
+    assert_eq!(rows.len(), 200);
+    let methods = rows.iter().filter(|r| r.text.contains('\n')).count();
+    assert_eq!(methods, 30 * 6, "every method of the guide");
 }
 
 #[test]
@@ -1055,6 +1322,7 @@ fn only_the_text_of_a_page_is_kept_and_it_reads_the_same() {
         CITED,
         include_str!("fixtures/shift-guide.html"),
         include_str!("fixtures/handover-guide.html"),
+        include_str!("fixtures/reply-guide.html"),
     ] {
         let db = folder("kept");
         let lib = Library::new(&db, now);

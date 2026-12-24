@@ -289,6 +289,9 @@ fn take_and_dismiss_answer_a_situation_and_your_words_open_one() {
 
     let (code, missing) = read(&file, "/situations/sit-none");
     assert_eq!(code, 404, "{missing}");
+    // Issue 324: what is wrong and why that can be, not a word from a log.
+    let why = "No decision sit-none in this data folder. It may belong to another folder";
+    assert!(missing.to_string().contains(why), "{missing}");
     let (code, triggers) = read(&file, "/triggers");
     assert_eq!(code, 200, "{triggers}");
     let unanswered = triggers["triggers"]
@@ -511,6 +514,29 @@ fn the_forecast_that_you_will_act_closes_when_you_take_or_dismiss_the_decision()
         results
     };
     assert_eq!(yours(), ["open", "open"], "one for each decision");
+    // Two rows ask the same thing, so each names its decision. Your own words stay on the
+    // screen: the agent and the export read the same rows without them.
+    let (_, view) = read(&file, "/view/ledger");
+    let mut named: Vec<&str> = view["panels"]["forecasts"]["data"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["about"] == "you")
+        .map(|r| r["context"].as_str().unwrap())
+        .collect();
+    named.sort_unstable();
+    assert_eq!(
+        named,
+        [
+            "“A request is waiting for your reply.” · Tomas",
+            "“Maya asked me to move our Thursday call” · Maya"
+        ]
+    );
+    let (_, export) = read(&file, "/export/ledger.json");
+    assert!(
+        !export.to_string().contains("Thursday call"),
+        "your words stay on the screen: {export}"
+    );
 
     clock.advance(Span(60));
     let (code, dismissed) = post(&file, &format!("/situations/{raised}/dismiss"), &json!({}));
@@ -523,6 +549,35 @@ fn the_forecast_that_you_will_act_closes_when_you_take_or_dismiss_the_decision()
     );
     assert_eq!(code, 200, "{taken}");
     assert_eq!(yours(), ["no", "yes"], "not open after a choice is taken");
+}
+
+/// The Ledger names the choice you took in your words. Its export, which the terminal and
+/// an agent can read, keeps the pack's.
+#[test]
+fn the_choice_you_took_is_in_your_words_on_the_ledger_and_not_in_its_export() {
+    let clock = clock();
+    let root = people_folder("choice-words", clock.now());
+    synced_at(&root, clock.now());
+    let running = start(options(&root, &clock).routes(vec![
+        server::core_routes(),
+        server::situations::routes::<ingest::Unwired>(),
+        server::screens::routes::<ingest::Unwired>(),
+    ]));
+    let file = running.info().clone();
+    let words = json!({"text": "Should I ask Maya for the notes today or wait?", "wait_ms": 0});
+    let (code, reply) = post(&file, "/recommend", &words);
+    assert_eq!(code, 200, "{reply}");
+    let described = reply["described"].as_str().unwrap();
+    clock.advance(Span(60));
+    let take = format!("/situations/{described}/take");
+    let (code, taken) = post(&file, &take, &json!({"choice": "people/person_send_now"}));
+    assert_eq!(code, 200, "{taken}");
+
+    let line = |path| read(&file, path).1["panels"]["detection"]["data"]["text"].to_string();
+    let shown = line("/view/ledger");
+    assert!(shown.contains("Ask Maya for the notes today"), "{shown}");
+    let exported = line("/export/ledger.json");
+    assert!(exported.contains("send them the message now"), "{exported}");
 }
 
 /// Issue #134: one ask put to candidates, each shown with their share of runs, and

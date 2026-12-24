@@ -299,6 +299,7 @@ pub fn meeting(transcript: &Transcript, title: &str, start: Time, sha256: &str) 
             body: Body::Message(Message {
                 thread_id: thread.clone(),
                 sender_id: me.clone(),
+                sender_name: None,
                 recipients: Recipients {
                     to: labels.iter().filter(|l| **l != me).cloned().collect(),
                     cc: Vec::new(),

@@ -29,6 +29,14 @@ use crate::{Memory, MemoryError, Result, episode};
 /// What a memory belief estimates, in the belief log: a situation and a behaviour.
 pub(crate) const OF: &str = "memory/when-then";
 
+/// A situation after the word "when", which a stated one may start with itself.
+pub fn after_when(situation: &str) -> &str {
+    match situation.split_at_checked(5) {
+        Some((first, rest)) if first.eq_ignore_ascii_case("when ") => rest.trim_start(),
+        _ => situation,
+    }
+}
+
 /// A checkable claim about a person: in this situation, they do this.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claim {
@@ -195,6 +203,9 @@ impl Held {
                 .any(|v| v.evidence.iter().any(|e| e.as_str() == key))
     }
 }
+
+/// Why a belief has a version that you said again.
+const AGAIN: &str = "you stated it again";
 
 /// Which beliefs to load.
 pub(crate) enum Filter<'f> {
@@ -418,6 +429,12 @@ impl Memory<'_> {
             .collect();
         if h.origin == BeliefOrigin::Stated {
             seen.push(h.versions[0].valid_from);
+            let again = |v: &&Belief| {
+                h.changes
+                    .get(&v.version)
+                    .is_some_and(|(why, _)| why == AGAIN)
+            };
+            seen.extend(h.versions.iter().filter(again).map(|v| v.recorded_at));
         }
         let expires = (h.origin == BeliefOrigin::Inferred && b.state == BeliefState::Candidate)
             .then(|| self.expiry(h.versions[0].recorded_at));
@@ -650,6 +667,34 @@ impl Memory<'_> {
         Ok(())
     }
 
+    /// You state again what you stated before: the belief stands as it is, and was last
+    /// seen now. False when no open belief of yours has those words.
+    pub fn confirm(&self, claim: &Claim, now: Time) -> Result<bool> {
+        let w = self.lock();
+        let _g = w.hold();
+        let words = |c: &Claim| (norm(&c.situation), norm(&c.behaviour));
+        let held = self.load(Filter::About(&claim.about), now)?;
+        let mut open = held.iter().filter(|h| {
+            h.origin == BeliefOrigin::Stated && h.current().state != BeliefState::Closed
+        });
+        let Some(h) = open.find(|h| words(&h.claim) == words(claim)) else {
+            return Ok(false);
+        };
+        let cur = h.current();
+        let next = Belief {
+            version: cur.version + 1,
+            evidence: Vec::new(),
+            recorded_at: now,
+            rolls_back: None,
+            ..cur.clone()
+        };
+        self.db
+            .write_sql(|tx| put_change(tx, &cur.id, next.version, AGAIN, None, now))?;
+        self.db
+            .append(LogId::Beliefs, now, &[Row::Belief(next)], None)?;
+        Ok(true)
+    }
+
     /// You contradict a belief: it closes, whatever its score.
     pub fn contradict(&self, id: &BeliefId, now: Time) -> Result<()> {
         let w = self.lock();
@@ -715,5 +760,21 @@ impl Memory<'_> {
             let threads: BTreeSet<&str> = inside.map(|r| r.1.as_str()).collect();
             keys.len() >= self.rules.records && threads.len() >= self.rules.threads
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::after_when;
+
+    /// A person's details read "When When the draft was ready".
+    #[test]
+    fn a_situation_says_when_once() {
+        assert_eq!(
+            after_when("When the draft was ready"),
+            "the draft was ready"
+        );
+        assert_eq!(after_when("a date slips"), "a date slips");
+        assert_eq!(after_when("Whenever it rains"), "Whenever it rains");
     }
 }

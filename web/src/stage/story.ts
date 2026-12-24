@@ -3,6 +3,7 @@
 import type { Comparison } from "../screens/decision/Compare";
 import type { LedgerRow, Said } from "../view";
 import { date, plain } from "../time";
+import { countedIn, startsFrom } from "../view/estimate";
 import { isTime, missingVerdict, percent, pretty, range, sentence, verdictReason } from "../screens/decision/shared";
 
 export const names = {
@@ -105,11 +106,12 @@ export function comparisonStory(v: Comparison, explore?: string): Story | null {
   const basis = v.basis?.classes?.join(", ") || "simulation";
   const question =
     sentence(v.questionText?.[s.lead.question] || pretty(s.lead.question)) + " · " + pretty(s.lead.outcome);
-  // One stated chance alone decides every figure: your starting estimate, worked out (#267).
+  // One stated chance alone decides every figure: your starting estimate, or their own
+  // answers to you, worked out (#267).
   const worked = s.choices.every((c) => c.lead.stated);
   const measure =
     (worked
-      ? s.anchor?.scored ? "Adjusted starting estimate" : "Your starting estimate"
+      ? s.anchor?.scored ? "Adjusted starting estimate" : sentence(startsFrom(countedIn(s.choices)))
       : s.anchor?.scored ? "Adjusted share" : "Share of runs") +
     " · " + basis + " · 80% interval";
   const choice = v.taken?.choice && labels.get(v.taken.choice);

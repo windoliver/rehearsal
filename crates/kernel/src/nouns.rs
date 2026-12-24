@@ -4,8 +4,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::decimal::Amount;
 use crate::schema::Grounding;
 
 macro_rules! id {
@@ -267,13 +269,51 @@ impl<'de> Deserialize<'de> for Span {
 // Values
 
 /// A value an event field, an attribute, a parameter or an answer can hold.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Value {
     Bool(bool),
     Number(f64),
     Text(String),
-    Decimal(Box<crate::decimal::Amount>),
+    Decimal(Box<Amount>),
+}
+
+/// By hand, since each read of a log comes here for every field. Derived, it tries one
+/// variant after the other, and each that does not fit writes the whole text into its
+/// error.
+impl<'de> Deserialize<'de> for Value {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Any;
+        impl<'de> Visitor<'de> for Any {
+            type Value = Value;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("true, false, a number, text or an exact amount")
+            }
+            fn visit_bool<E>(self, b: bool) -> Result<Value, E> {
+                Ok(Value::Bool(b))
+            }
+            fn visit_i64<E>(self, n: i64) -> Result<Value, E> {
+                Ok(Value::Number(n as f64))
+            }
+            fn visit_u64<E>(self, n: u64) -> Result<Value, E> {
+                Ok(Value::Number(n as f64))
+            }
+            fn visit_f64<E>(self, n: f64) -> Result<Value, E> {
+                Ok(Value::Number(n))
+            }
+            fn visit_str<E>(self, t: &str) -> Result<Value, E> {
+                Ok(Value::Text(t.to_owned()))
+            }
+            fn visit_string<E>(self, t: String) -> Result<Value, E> {
+                Ok(Value::Text(t))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, m: A) -> Result<Value, A::Error> {
+                let amount = Amount::deserialize(MapAccessDeserializer::new(m))?;
+                Ok(Value::Decimal(Box::new(amount)))
+            }
+        }
+        d.deserialize_any(Any)
+    }
 }
 
 impl Value {

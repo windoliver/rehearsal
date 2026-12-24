@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeFolder } from "./folder";
+import { moreViews } from "./walk";
 import { shotTheme } from "./shotTheme";
 
 const ROOT = join(import.meta.dirname, "..", "..");
@@ -166,7 +167,7 @@ test("World opens on every group, and each level says how long it takes to draw"
   sizes.sort(([a], [b]) => a - b);
   for (const [n, [, width]] of sizes.entries()) if (n) expect(width).toBeGreaterThan(sizes[n - 1][1]);
   await expect(bubble(page, "person")).toContainText("30 quiet");
-  await expect(crumbs(page)).toHaveText("Map");
+  await expect(crumbs(page)).toHaveCount(0);
 
   // 9. The level in words.
   await expect(board(page, "Map")).toHaveAccessibleDescription(
@@ -222,6 +223,7 @@ test("a group shows its entities with those of other groups at its edge, and eve
   expect((await confirmed.getAttribute("d"))!.length).toBeGreaterThan(20);
   // The server says which links a filter keeps. It answers one read of World at a time, so
   // the links go once a read that is already out has ended and this one has too.
+  await moreViews(page);
   await map(page).getByRole("button", { name: "Model links" }).click();
   await expect(confirmed).toHaveCount(0, { timeout: 60_000 });
   await map(page).getByRole("button", { name: "Model links" }).click();
@@ -243,7 +245,7 @@ test("a group shows its entities with those of other groups at its edge, and eve
   await expect(page).toHaveURL(new RegExp(`/world\\?focus=${chosen}&open=1$`));
   await expect(crumbs(page)).toHaveText("Map › person › " + called);
   await expect(map(page).getByRole("group", { name: "Attached to " + called })).toBeVisible({ timeout: 30_000 });
-  await expect(map(page).getByRole("region", { name: "Selected context" }).getByRole("heading", { name: called })).toBeVisible();
+  await expect(map(page).getByRole("region", { name: "Selected context" }).getByRole("heading", { name: called, exact: true })).toBeVisible();
   // 9. This level in words too.
   await expect(map(page).getByRole("group", { name: "Evidence and connections" })).toHaveAccessibleDescription(new RegExp(`^${called}, person\\. Active\\. \\d+ connections: `));
 
@@ -283,6 +285,7 @@ test("a group shows its entities with those of other groups at its edge, and eve
   await page.goto(new URL("/world?group=yours%2Fboat&quiet=1", page.url()).href);
   await expect(inside(page, "boat")).toHaveCount(20, { timeout: 30_000 });
   const guides = map(page).getByRole("switch", { name: "Guides" });
+  await moreViews(page);
   await guides.check();
   await expect(page).toHaveURL(/\/world\?group=yours%2Fboat&quiet=1&guides$/);
   await expect(map(page)).toContainText("No accepted points yet.");
@@ -492,17 +495,19 @@ test("a link goes around the items it does not join, and showing the quiet ones 
   dock(4, "Lantern dock");
   await open(page, "/world?group=yours%2Fdock");
   await expect(inside(page, "dock")).toHaveCount(4, { timeout: 60_000 });
-  const rows = Object.values(await places(inside(page, "dock"))).map(([, y]) => y);
-  expect(new Set(rows).size).toBe(1);
+  const rows = async () => new Set(Object.values(await places(inside(page, "dock"))).map(([, y]) => y)).size;
+  await expect.poll(rows).toBe(1);
   for (const width of [1280, 800, 360]) {
     await page.setViewportSize({ width, height: 900 });
     // The board takes its new shape a moment after the window does.
     await expect.poll(() => strays(page), `at ${width}`).toEqual([]);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(rows).toBe(1);
   const before = await places(inside(page, "dock"));
   await map(page).getByRole("switch", { name: "Show quiet ones" }).check();
   expect(await places(inside(page, "dock"))).toEqual(before);
+  await moreViews(page);
   await map(page).getByRole("button", { name: "Model links" }).click();
   await expect(board(page, "dock").locator("svg path")).toHaveCount(0, { timeout: 60_000 });
   expect(await places(inside(page, "dock"))).toEqual(before);

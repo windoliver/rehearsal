@@ -4249,6 +4249,7 @@ dependencies = [
  "jiff",
  "kernel",
  "scoring",
+ "serde",
  "serde_json",
  "sources",
  "spec",

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use anyhow::{Context, Result, bail, ensure};
 use intake::Intake;
 use kernel::nouns::{BeliefState, Event, RelationTypeId, Time};
-use memory::{BeliefOrigin, BeliefView, Memory};
+use memory::{BeliefOrigin, BeliefView, Memory, after_when};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -295,7 +295,8 @@ pub struct About {
     /// What you wrote about it.
     pub summary: String,
     pub details: Details,
-    /// The key ones. `totals.statements` counts them all.
+    /// The key ones, then what its kind models. `totals.statements` counts them all, but
+    /// for the modelled ones.
     pub statements: Vec<Statement>,
 }
 
@@ -551,7 +552,8 @@ impl<'m> Asked<'m, '_> {
 
     /// An answer with no rows yet.
     fn blank(&self, what: String, one: Option<&str>, other: Option<&str>) -> Answer {
-        let subject = ["words", "entity", "to", "limit"];
+        // What the words of the question already say.
+        let subject = ["words", "entity", "to", "limit", "days"];
         let filters = self.ask.set().into_iter();
         let filters = filters.filter(|(name, _)| !subject.contains(&name.as_str()));
         let asked = filters.fold(what, |said, (name, value)| {
@@ -741,7 +743,7 @@ impl<'m> Asked<'m, '_> {
         let mut out = self.rows(matches, format!("Matches for “{}”", query.trim()));
         if shallow {
             out.note = Some(
-                "Entities kept on this machine are matched by name and kind only. The address matches the rest of what is known of them too.".into(),
+                "Entities kept on this machine are matched by name and kind only, and messages are not searched. So no match does not mean that there is no record. The address matches the rest of what is known of those entities too.".into(),
             );
         }
         Ok(out)
@@ -875,7 +877,7 @@ impl<'m> Asked<'m, '_> {
         self.ties(id, |_| true, &mut out);
         out.entity = Some(self.found(n, vec![]));
         out.about = Some(About {
-            summary: self.i.profiles[id].description.clone(),
+            summary: self.i.profiles[id].about().to_owned(),
             details: self.model.entity(self.s, self.i, id)?.details,
             statements: self.statements(id)?,
         });
@@ -897,7 +899,11 @@ impl<'m> Asked<'m, '_> {
         let mut out: Vec<Statement> = held
             .into_iter()
             .map(|b| Statement {
-                text: b.claim.text(),
+                text: format!(
+                    "When {}, then {}",
+                    after_when(&b.claim.situation),
+                    b.claim.behaviour
+                ),
                 known: match b.origin {
                     BeliefOrigin::Stated => "stated",
                     BeliefOrigin::Inferred => "inferred",
@@ -968,7 +974,7 @@ impl<'m> Asked<'m, '_> {
     }
 
     /// The links of one entity: those you confirmed, those waiting for you, then those with
-    /// the most records together, then those with the most in common.
+    /// the most topics together, then those with the most in common.
     fn ties(&self, id: &str, wanted: impl Fn(&Linked) -> bool, out: &mut Answer) {
         let mut links = self.model.links_of(self.i, id);
         links.retain(wanted);

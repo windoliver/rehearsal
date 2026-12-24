@@ -6,7 +6,8 @@
 //! next, at most a set number of lines, grouped by project. Each line cites its record:
 //!
 //! - landed: a project's `work/landed` record in the week, and a promise that ended done
-//!   in the week, citing the record it was made in;
+//!   in the week, citing the record it was made in. A question you answered in a chat is
+//!   talk and has no line, unless it named a date;
 //! - waiting: a confirmed promise owed to you that is still open, since the record it was
 //!   made in;
 //! - decided: a choice you took in the week, by you in the app or by a message you sent,
@@ -260,6 +261,12 @@ pub fn draft_with_citations(
             let Some(record) = current(db, &by_id, &i.record)? else {
                 continue;
             };
+            let in_chat = by_id
+                .get(record.as_str())
+                .is_some_and(|e| e.fields.contains_key("channel_id"));
+            if part == Part::Landed && in_chat && i.due.is_none() && asked(&i) {
+                continue;
+            }
             let parties = [&i.owner, &i.to].into_iter().filter_map(|p| match p {
                 Party::Person {
                     entity: Some(e), ..
@@ -299,7 +306,7 @@ pub fn draft_with_citations(
                 .choices
                 .iter()
                 .find(|c| c.choice.as_str() == choice)
-                .map_or_else(|| choice.to_owned(), |c| c.about.clone()),
+                .map_or_else(|| choice.to_owned(), |c| c.words().to_owned()),
             None => "something not listed".to_owned(),
         };
         let by = if d.by == "message" {
@@ -368,7 +375,11 @@ pub fn draft_with_citations(
 
 /// The version of a record the log holds now: itself, or the edit that replaced it. None
 /// when it was deleted.
-fn current(db: &Db, held: &BTreeMap<&str, &Event>, id: &EventId) -> Result<Option<EventId>> {
+pub(crate) fn current(
+    db: &Db,
+    held: &BTreeMap<&str, &Event>,
+    id: &EventId,
+) -> Result<Option<EventId>> {
     if held.contains_key(id.as_str()) {
         return Ok(Some(id.clone()));
     }
@@ -385,6 +396,11 @@ fn current(db: &Db, held: &BTreeMap<&str, &Event>, id: &EventId) -> Result<Optio
         .into_iter()
         .find(|v| held.contains_key(v.as_str()))
         .map(EventId::new))
+}
+
+/// An ask made of you: you promised nothing, so it is theirs to quote, yours to answer.
+fn asked(i: &Item) -> bool {
+    i.owner.is_you() && i.label.starts_with(ASKED_YOU)
 }
 
 /// A promise's line, if it has one this week: kept this week, still owed to you, or
@@ -409,8 +425,7 @@ fn promise_line(
     if !mine && !i.to.is_you() {
         return Ok(None);
     }
-    // An ask made of you: you promised nothing, so it is theirs to quote, yours to answer.
-    let ask = mine && i.label.starts_with(ASKED_YOU);
+    let ask = asked(i);
     let due = || match i.due {
         Some(d) if i.due_from_text => format!("due {}, read from the message", day(d)),
         Some(d) => format!("due {}", day(d)),
@@ -560,9 +575,7 @@ fn text(
     if groups.is_empty() && withheld > 0 {
         out.push_str("\nThis week's lines are kept on this machine and not shown here.\n");
     } else if groups.is_empty() {
-        out.push_str(
-            "\nNothing landed, waits, was decided or comes next in this week's records.\n",
-        );
+        out.push_str("\nNothing to report from this week's records.\n");
     }
     for g in groups {
         out.push('\n');

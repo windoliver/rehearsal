@@ -1,6 +1,6 @@
 // The map in levels (#164): every group, then the entities of one group. The last level is
 // one entity, which KnowledgeMap.tsx draws. A world of `FEW` or fewer has no group level:
-// the map draws every entity by name (#265). The server counts and ranks, and gives each
+// SmallMap.tsx draws every entity by name (#265). The server counts and ranks, and gives each
 // group and entity a place. This file says where on the board a place is, so one more
 // entity moves nothing else.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
@@ -105,22 +105,6 @@ export function edgeSeat(shape: Shape, n: number) {
 /** The most entities a world has for the map to draw them all by name, with no groups. */
 export const FEW = 12;
 
-/** Every entity of a small world as one group, group by group in their order. */
-export function everything(graph: Graph): GraphGroup {
-  const active = graph.nodes.filter((n) => n.state === "active").length;
-  return {
-    id: "",
-    name: "Map",
-    about: "",
-    kinds: graph.groups.flatMap((g) => g.kinds),
-    entities: graph.nodes.length,
-    active,
-    quiet: graph.nodes.length - active,
-    inside: graph.groups.flatMap((g) => g.inside),
-    outside: [],
-  };
-}
-
 /** The width of a group in pixels. It depends on its own count alone. */
 export const bubble = (entities: number) => 44 + 10 * Math.log2(Math.max(1, entities));
 
@@ -162,7 +146,7 @@ export type Came = RefObject<{ group?: string; entity?: string } | null>;
  * what you came from or, if that is not here, to the board. It stays on a control that is
  * still here, such as the switch for quiet entities.
  */
-function useArrival(board: RefObject<HTMLElement | null>, came: Came, marks: string[]) {
+export function useArrival(board: RefObject<HTMLElement | null>, came: Came, marks: string[]) {
   const first = useRef(marks);
   useEffect(() => {
     if (document.activeElement !== document.body) return;
@@ -174,9 +158,9 @@ function useArrival(board: RefObject<HTMLElement | null>, came: Came, marks: str
   }, [board, came]);
 }
 
-const counted = (n: number, one: string, many: string) => n.toLocaleString("en") + " " + (n === 1 ? one : many);
+export const counted = (n: number, one: string, many: string) => n.toLocaleString("en") + " " + (n === 1 ? one : many);
 /** How many people, projects and things a group holds (issue 273: never "entities"). */
-const entities = (n: number) => n.toLocaleString("en") + " inside";
+export const entities = (n: number) => n.toLocaleString("en") + " inside";
 
 /** `Map › Group › Entity`. Each part but the last goes back to its level. */
 export function Crumbs({ group, entity, quiet }: { group?: GraphGroup; entity?: GraphNode; quiet: boolean }) {
@@ -186,6 +170,8 @@ export function Crumbs({ group, entity, quiet }: { group?: GraphGroup; entity?: 
     ...(group ? [{ name: group.name, href: to({ group: group.id, quiet }) }] : []),
     ...(entity ? [{ name: shortLabel(entity.name), href: "" }] : []),
   ];
+  // On the whole map there is nowhere to go back to.
+  if (steps.length === 1) return null;
   return (
     <nav className="ml-crumbs" aria-label="Breadcrumb">
       <ol>
@@ -201,7 +187,7 @@ export function Crumbs({ group, entity, quiet }: { group?: GraphGroup; entity?: 
 }
 
 /** A board, its words for a screen reader, and a line under it. */
-function Board({ name, words, height, board, up, children, foot }: {
+export function Board({ name, words, height, board, up, children, foot }: {
   name: string;
   words: string;
   height: number;
@@ -218,13 +204,56 @@ function Board({ name, words, height, board, up, children, foot }: {
       <div className="km-plane" style={{ height }} onClick={up && ((e) => !(e.target as Element).closest("a, button") && up())}>
         {children}
       </div>
-      <div className="km-guide">{foot}</div>
+      {foot && <div className="km-guide">{foot}</div>}
     </section>
   );
 }
 
 /** Read across and down, so Tab follows what the eye sees. */
-const across = (a: { x: number; y: number }, b: { x: number; y: number }) => a.y - b.y || a.x - b.x;
+export const across = (a: { x: number; y: number }, b: { x: number; y: number }) => a.y - b.y || a.x - b.x;
+
+/** An entity on a board: its mark, as large as its score says, and its name under it. */
+export function Mark({ node: n, x, y, size, href, from, at, look }: {
+  node: GraphNode;
+  x: number;
+  y: number;
+  size: number;
+  href: string;
+  /** The name of its group, for one drawn at the edge of another. */
+  from?: string;
+  at?: boolean;
+  /** Says which one the pointer or the keyboard is on, and when it leaves. */
+  look?: (id?: string) => void;
+}) {
+  const icon = n.you ? "you" : kindIcon(n.kind);
+  const known = [quietLabel(n), !n.scored && "Assumed, not scored yet"].filter(Boolean).join(". ");
+  const [on, off] = [look && (() => look(n.id)), look && (() => look())];
+  return (
+    <Link
+      href={href}
+      className="ml-node"
+      data-node={n.id}
+      data-scored={String(n.scored)}
+      data-quiet={n.state === "quiet" || undefined}
+      data-outside={from !== undefined || undefined}
+      aria-label={from === undefined ? n.name : `${n.name}, in ${from}`}
+      aria-description={known || undefined}
+      aria-current={at || undefined}
+      title={[n.name, n.kind, known].filter(Boolean).join(" · ")}
+      style={{ left: x + "%", top: y, "--size": size + "px" } as CSSProperties}
+      onPointerEnter={on}
+      onPointerLeave={off}
+      onFocus={on}
+      onBlur={off}
+    >
+      <span className="ml-dot" aria-hidden="true">{icon ? <Pixel icon={icon} /> : "◆"}</span>
+      <span className="ml-label">
+        <b>{shortLabel(n.name)}</b>
+        {from !== undefined ? <small>{from}</small> : n.state === "quiet" && <small>{quietLabel(n)}</small>}
+      </span>
+    </Link>
+  );
+}
 
 /** The first level: every group, larger with more inside. */
 export function AllGroups({ graph, quiet, came }: { graph: Graph; quiet: boolean; came: Came }) {
@@ -263,15 +292,10 @@ export function AllGroups({ graph, quiet, came }: { graph: Graph; quiet: boolean
   );
 }
 
-/**
- * The second level: the entities of one group, and at its edge those that link into it. In
- * a small world, the first level: `everything`, with nothing above it or beside it.
- */
-export function OneGroup({ graph, group, top, visible, all, at, quiet, came, address, up, onDraw }: {
+/** The second level: the entities of one group, and at its edge those that link into it. */
+export function OneGroup({ graph, group, visible, all, at, quiet, came, address, up, onDraw }: {
   graph: Graph;
   group: GraphGroup;
-  /** It is the whole map, so it is the first level. */
-  top?: boolean;
   visible: Map<string, GraphNode>;
   all: boolean;
   at?: string;
@@ -330,37 +354,15 @@ export function OneGroup({ graph, group, top, visible, all, at, quiet, came, add
     hidden > 0 && `${hidden.toLocaleString("en")} quiet and hidden`,
     here.length < inside.length && `${here.length} of ${inside.length.toLocaleString("en")} drawn`,
     counted(links, "link drawn", "links drawn"),
-    !top && (around.length
+    around.length
       ? `${outside.length.toLocaleString("en")} from other groups link here: ` +
         around.slice(0, edge).map(({ node }) => `${node.name}, ${groupOf(node)}`).join("; ") + (outside.length > edge ? "; and more" : "")
-      : "None from another group links here"),
+      : "None from another group links here",
   ].filter(Boolean).join(". ") + ".";
-  const node = ({ node: n, x, y, size }: (typeof inside)[number], other: boolean) => {
-    const icon = n.you ? "you" : kindIcon(n.kind);
-    const known = [quietLabel(n), !n.scored && "Assumed, not scored yet"].filter(Boolean).join(". ");
-    return (
-      <Link
-        key={n.id}
-        href={other ? to({ group: n.group, at: n.id, quiet }) : address(n)}
-        className="ml-node"
-        data-node={n.id}
-        data-scored={String(n.scored)}
-        data-quiet={n.state === "quiet" || undefined}
-        data-outside={other || undefined}
-        aria-label={other ? `${n.name}, in ${groupOf(n)}` : n.name}
-        aria-description={known || undefined}
-        aria-current={at === n.id || undefined}
-        title={[n.name, n.kind, known].filter(Boolean).join(" · ")}
-        style={{ left: x + "%", top: y, "--size": size + "px" } as CSSProperties}
-      >
-        <span className="ml-dot" aria-hidden="true">{icon ? <Pixel icon={icon} /> : "◆"}</span>
-        <span className="ml-label">
-          <b>{shortLabel(n.name)}</b>
-          {other ? <small>{groupOf(n)}</small> : n.state === "quiet" && <small>{quietLabel(n)}</small>}
-        </span>
-      </Link>
-    );
-  };
+  const node = ({ node: n, x, y, size }: (typeof inside)[number], other: boolean) => (
+    <Mark key={n.id} node={n} x={x} y={y} size={size} from={other ? groupOf(n) : undefined} at={at === n.id}
+      href={other ? to({ group: n.group, at: n.id, quiet }) : address(n)} />
+  );
   const inFull = inside.some((s) => !s.first), edgeInFull = outside.some((s) => !s.first);
   return (
     <Board

@@ -9,7 +9,7 @@ mod mcp;
 mod other;
 mod sessions;
 mod transport;
-mod zones;
+pub(crate) mod zones;
 pub use transport::{Http, Request, Response, Transport};
 
 use crate::files::calendar::exclusions_in;
@@ -241,6 +241,7 @@ impl<'a> Reader<'a> {
         Message {
             thread_id: thread.into(),
             sender_id: sender.into(),
+            sender_name: None,
             body_text: body.into(),
             subject: None,
             is_from_self: sent,

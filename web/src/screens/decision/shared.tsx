@@ -60,15 +60,14 @@ export function fidelityReason(why: string) {
       .replaceAll("_", " "),
   );
 }
+/** The replies the check has counted, and why they are held back. With no model nothing has counted them. */
+export const repliesChecked = ({ replies, why }: { replies: number; why: string }) =>
+  (replies ? replies.toLocaleString("en") + (replies === 1 ? " reply · " : " replies · ") : "") + fidelityReason(why);
 export function rationale(c: Choice) {
   if (c.role === "do_nothing") return "This becomes your choice if you take no action by the deadline.";
   if (c.role === "ask_first") return "Check your assumptions before you decide.";
-  if (c.why.startsWith("a move the pack lists for ")) {
-    const trigger = c.why.slice("a move the pack lists for ".length);
-    // A choice in a situation you described needs no line to say it is a choice.
-    return trigger === "advisor/described" ? "" : "Available for " + pretty(trigger) + ".";
-  }
-  return sentence(c.why);
+  // That a pack lists a choice for this kind of decision says nothing about it.
+  return c.why.startsWith("a move the pack lists for ") ? "" : sentence(c.why);
 }
 export { date } from "../../time";
 
@@ -116,6 +115,8 @@ export function range(low: number, high: number, unit: string) {
   const shared = /^(\d+) (\w+)$/.exec(a);
   return (shared && b.endsWith(" " + shared[2]) && b.split(" ").length === 2 ? shared[1] : a) + " to " + b;
 }
+/** How far one choice leads another: "1 point", "2 points". */
+export const gapWords = (gap: number) => count(Number(percent(gap)), "point");
 export const key = encodeURIComponent;
 
 export async function request<T>(path: string, init: RequestInit): Promise<T> {
@@ -249,6 +250,9 @@ export function Screen<T extends Base>({
     </Frame>
   );
 }
+/** What a part says before its answer is in, or in place of one that could not be read. */
+export const Unread = ({ vs }: { vs: ViewState<unknown> }) => <p>{vs.status === "failed" ? vs.error : "Loading…"}</p>;
+
 export function Section({
   id,
   title,

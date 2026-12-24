@@ -42,7 +42,7 @@ test("search lists what matters most first, and the map says how importance work
     await page.goto(new URL("/world?focus=maya", page.url()).href);
     const map = page.getByRole("region", { name: "Knowledge map" });
     const detail = map.getByRole("region", { name: "Selected context" });
-    await expect(detail).toContainText("Ranks 1 of 3. 1 open decision about it.");
+    await expect(detail).toContainText("Ranks 1 of 3. 1 open decision.");
 
     // The mark of an entity is as large as its score says, selected or not.
     const width = (name: string) => map.locator(".km-pin").filter({ hasText: name }).locator(".km-dot").evaluate((el) => (el as HTMLElement).offsetWidth);

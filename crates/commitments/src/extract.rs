@@ -8,7 +8,7 @@
 
 use gateway::{Content, Gateway, Kind, Outcome, Prompt, Refusal, Request, Tier};
 use kernel::ledger::digest;
-use kernel::nouns::{EntityId, Time};
+use kernel::nouns::{EntityId, Event, Time};
 use schemars::JsonSchema;
 use scoring::observe::{Handles, handle};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use store::rusqlite::{self, Connection, OptionalExtension, params};
 
 use crate::item::{self, Mark, Party, ShowsAs, State};
 use crate::records::{Author, Record, is_speaker_label};
-use crate::{Commitments, REVIEW_AFTER, Result, SURE, UNSURE, kept, sources};
+use crate::{CHAT_REVIEW_AFTER, Commitments, REVIEW_AFTER, Result, SURE, UNSURE, kept, sources};
 
 /// The extraction prompt's name in the gateway's registry.
 pub const EXTRACT: &str = "commitments.extract";
@@ -148,7 +148,8 @@ impl Extractor for ByGateway<'_> {
                 } else {
                     record.to.join(", ")
                 },
-                record.text
+                // A message they quote is someone else's words.
+                ::sources::files::quoted::own_text(&record.text)
             ),
         ));
         for l in listed {
@@ -536,6 +537,35 @@ impl Commitments<'_> {
     }
 }
 
+/// When an ask with no date in this message ends if nothing closes it first.
+pub fn ask_ends(message: &Event) -> Time {
+    message.at.plus(match message.fields.get("channel_id") {
+        Some(_) => CHAT_REVIEW_AFTER,
+        None => REVIEW_AFTER,
+    })
+}
+
+impl Commitments<'_> {
+    /// End an ask that is none after all: a message the rule reads differently now. It
+    /// counts in no kept rate, and one you confirmed stays.
+    pub fn withdraw(&self, item: &str, now: Time) -> Result<()> {
+        Ok(self.db.write_sql(|tx| {
+            let yours: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM commitments_items
+                 WHERE id = ?1 AND state IN ('maybe', 'open') AND answered IS NULL)",
+                [item],
+                |r| r.get(0),
+            )?;
+            if yours {
+                item::end(tx, item, State::Unobserved, None, now)?;
+                let mark = Mark::new(State::Unobserved.name(), now, None, "rule");
+                item::put_mark(tx, item, &mark, now)?;
+            }
+            Ok(())
+        })?)
+    }
+}
+
 /// What decides whether a new item shows as open, beside its confidence and a named
 /// speaker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -613,7 +643,9 @@ fn stated_before(tx: &Connection, item: &str, due: Time) -> rusqlite::Result<boo
     )
 }
 
-/// Add the record as a mention of the item. False when it already was one.
+/// Add the record as a mention of the item. False when it already was one. The item's own
+/// record can come in again with another time, as when an export is corrected: the item is
+/// then as old as the log now says, so nothing written before it counts as what came after.
 fn mention(
     tx: &Connection,
     item: &str,
@@ -621,6 +653,16 @@ fn mention(
     f: &Found,
     due: Option<Time>,
 ) -> rusqlite::Result<bool> {
+    tx.execute(
+        "WITH RECURSIVE past(id) AS (
+             SELECT ?2 UNION
+             SELECT o.supersedes FROM observed o JOIN past p ON o.id = p.id
+             WHERE o.supersedes IS NOT NULL)
+         UPDATE commitments_items SET review_at = review_at + (?3 - found_at), found_at = ?3
+         WHERE id = ?1 AND state IN ('maybe', 'open') AND found_at != ?3
+           AND record IN (SELECT id FROM past)",
+        params![item, record.id().as_str(), record.at().0],
+    )?;
     Ok(tx.execute(
         "INSERT OR IGNORE INTO commitments_mentions (item, record, at, sentence, confidence, due)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -666,7 +708,10 @@ fn create(
         (true, Some(_), Gate::Source) => Some(kept::probability(tx, &owner.key(), now)?),
         _ => None,
     };
-    let review_at = due.is_none().then(|| record.at().plus(REVIEW_AFTER));
+    let review_at = due.is_none().then(|| match gate {
+        Gate::Source => record.at().plus(REVIEW_AFTER),
+        Gate::Ask => ask_ends(&record.event),
+    });
     let (ok, ov, oe) = owner.columns();
     let (tk, tv, te) = to.columns();
     tx.execute(

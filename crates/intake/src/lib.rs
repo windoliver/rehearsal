@@ -15,7 +15,7 @@ pub mod transcript;
 pub mod world_import;
 
 use anyhow::{Context, Result, ensure};
-use kernel::api::{Cut, LogId, Row, Store};
+use kernel::api::{LogId, Row, Store};
 use kernel::ledger::digest;
 use kernel::nouns::{Event, Time, Value};
 use kernel::schema::Schema;
@@ -90,19 +90,8 @@ impl Intake<'_> {
     /// Each proposal's latest entry, and when it was made.
     fn entries(&self) -> Result<BTreeMap<String, (Option<Draft>, Time)>> {
         let mut state = BTreeMap::new();
-        for row in self
-            .db
-            .read(
-                LogId::Proposed,
-                &Cut {
-                    recorded_at: Time::LATEST,
-                },
-            )?
-            .rows
-        {
-            if let Row::Event(e) = row
-                && !e.erased
-                && e.kind.as_str() == "intake/draft"
+        for (_, e) in self.db.proposed_of("intake/draft", Time::LATEST)? {
+            if !e.erased
                 && let Some(s) = e.fields.get("entry").and_then(Value::as_text)
             {
                 let entry: Entry = serde_json::from_str(s)?;
@@ -174,6 +163,7 @@ impl Intake<'_> {
                 .unwrap_or_default();
         }
         input.check(self)?;
+        input.particular(self)?;
         let id = digest(&("interview", &input, self.now, log.len()));
         sources.extend(prior.iter().flat_map(|d| d.sources.iter().cloned()));
         let d = Draft {

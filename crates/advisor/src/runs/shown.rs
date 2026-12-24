@@ -22,7 +22,8 @@
 //!   each weight doubled.
 //! - When one stated chance alone decides an outcome (#267), what is shown for it is worked
 //!   out from what you stated, the same for every seed, and labelled as your starting
-//!   estimate: the runs of 40 would show it give or take sampling noise. Its 80% interval
+//!   estimate: the runs of 40 would show it give or take sampling noise. So is the time to
+//!   its event, which the few runs that have one can put hours off. A share's 80% interval
 //!   is the range a share of the runs played falls in around it, the Wilson limit when
 //!   every run must end the same way. The ranking, the paired comparison, the stop rule
 //!   and the sensitivity runs still read the runs.
@@ -32,6 +33,7 @@ use std::collections::BTreeMap;
 use kernel::nouns::{ChoiceTemplateId, Event, QuestionTemplateId, Value};
 use kernel::questions::AnswerShape;
 use schedule::SeedState;
+use scoring::own::Answers;
 use serde::{Deserialize, Serialize};
 use stats::resample::{INTERVAL_LEVEL, RESAMPLES, counted_interval, paired_gap, share_interval};
 use stats::shrink;
@@ -100,7 +102,8 @@ pub struct QuestionShown {
     pub void: f64,
     pub failed: f64,
     pub spread: Option<Spread>,
-    /// One stated chance alone decides it: its outcomes are worked out, not counted.
+    /// One stated chance alone decides it: its outcomes, or how long it takes, are worked
+    /// out, not counted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stated: bool,
 }
@@ -125,6 +128,44 @@ pub struct FromStated {
     pub follows: f64,
     /// The share of those events inside the question's window.
     pub inside: f64,
+    /// Whose figures they are: yours or the pack's, or the subject's own answers to you.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted: Option<Counted>,
+}
+
+/// The asks you sent someone whose outcome is known, and how many of them they answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counted {
+    pub asks: usize,
+    pub replies: usize,
+    /// Enough of them were answered that how long a reply takes is theirs too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed: bool,
+}
+
+impl From<&Answers> for Counted {
+    fn from(a: &Answers) -> Counted {
+        Counted {
+            asks: a.asks,
+            replies: a.replies,
+            timed: a.delay.is_some(),
+        }
+    }
+}
+
+impl Counted {
+    pub(crate) fn of(plan: &Plan) -> Option<Counted> {
+        plan.answers.as_ref().map(Counted::from)
+    }
+}
+
+/// Where a worked-out figure starts from, in words, as `startsFrom` in
+/// web/src/view/estimate.ts writes it.
+pub(crate) fn starts_from(counted: Option<Counted>) -> String {
+    match counted {
+        Some(c) => format!("the {} messages you sent only to them", c.asks),
+        None => "your starting estimate".into(),
+    }
 }
 
 /// One group of runs that took the same path.
@@ -462,6 +503,7 @@ fn spread(unit: &str, mut xs: Vec<f64>) -> Option<Spread> {
 
 fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> QuestionShown {
     let stated = input.plan.stated(tally.choice, &q.template);
+    let time = input.plan.stated_time(tally.choice, &q.template);
     let n = tally.n().max(1) as f64;
     let answers: Vec<Option<&Answer>> = tally.answers(&q.template).collect();
     let count =
@@ -491,6 +533,9 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
                 })
                 .collect();
             spread_of = spread(unit, xs);
+            if let (Some(s), Some(t)) = (&mut spread_of, time) {
+                (s.low, s.median, s.high) = (t.low, t.median, t.high);
+            }
         }
     }
     QuestionShown {
@@ -500,8 +545,8 @@ fn question(input: &Inputs, tally: &Tally, q: &kernel::questions::Question) -> Q
         not_yet: count(&|a| matches!(a, Some(Answer::NotYet))),
         void: count(&|a| matches!(a, Some(Answer::Void(_)))),
         failed: tally.failed() as f64 / n,
+        stated: stated.is_some() || spread_of.is_some() && time.is_some(),
         spread: spread_of,
-        stated: stated.is_some(),
     }
 }
 
@@ -527,6 +572,7 @@ fn lead(input: &Inputs, tally: &Tally, seed: u64) -> LeadShown {
     let stated = stated.map(|s| FromStated {
         follows: s.follows,
         inside: s.inside,
+        counted: Counted::of(plan),
     });
     let Some((low, high)) = interval else {
         return LeadShown {
@@ -1075,12 +1121,13 @@ fn words(plan: &Plan, s: &Shown) -> Vec<String> {
     }
     for c in &s.choices {
         let asked_as = c.question.as_ref().unwrap_or(&plan.lead.question);
-        let mut line = if c.lead.stated.is_some() {
+        let mut line = if let Some(stated) = &c.lead.stated {
             format!(
-                "{}: `{}` ({asked_as}) {}, worked out from your starting estimate, not a share of runs; 80% interval for a share of {} runs {} to {}.",
+                "{}: `{}` ({asked_as}) {}, worked out from {}, not a share of runs; 80% interval for a share of {} runs {} to {}.",
                 c.choice,
                 plan.lead.outcome,
                 pct(c.lead.share),
+                starts_from(stated.counted),
                 c.done,
                 pct(c.lead.low),
                 pct(c.lead.high)

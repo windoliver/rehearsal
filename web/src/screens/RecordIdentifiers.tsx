@@ -62,7 +62,7 @@ export function DraftIdentifiers({ fields, initial }: { fields: string[]; initia
 export function SuggestIdentifier({ suggestion, targets, act, busy }: {
   suggestion: IdentifierSuggestion; targets: GraphNode[];
 } & Actions) {
-  const { field, value, count, source, account_id, id } = suggestion;
+  const { field, value, about, count, source, account_id, id } = suggestion;
   const [entity, select] = useState("");
   const label = fieldName(field);
   const { button, behind } = useLook(id, [label, value, source, account_id].filter(Boolean).join(" · "));
@@ -72,8 +72,8 @@ export function SuggestIdentifier({ suggestion, targets, act, busy }: {
       void act("tie", { id, entity });
     }}>
       <div>
-        <b>{label} · {value}</b>
-        <div className="src">{[count + " records", source, account_id].filter(Boolean).join(" · ")}</div>
+        <b>{label} · {about ?? value}</b>
+        <div className="src">{[count + " records", source, account_id, about && value].filter(Boolean).join(" · ")}</div>
       </div>
       <label>{label} belongs to
         <select required value={entity} onChange={(e) => select(e.target.value)}>
@@ -88,6 +88,27 @@ export function SuggestIdentifier({ suggestion, targets, act, busy }: {
       </div>
       {behind}
     </form>
+  );
+}
+
+/** How many are asked about at once, as many as World shows of each kind of lead. */
+const FIRST = 3;
+
+export function SuggestIdentifiers({ suggestions, targets, act, busy }: {
+  suggestions: IdentifierSuggestion[]; targets: (field: string) => GraphNode[];
+} & Actions) {
+  const [all, showAll] = useState(false);
+  return (
+    <>
+      {suggestions.slice(0, all ? undefined : FIRST).map((s) => (
+        <SuggestIdentifier key={s.id} suggestion={s} targets={targets(s.field)} act={act} busy={busy} />
+      ))}
+      {suggestions.length > FIRST && (
+        <button type="button" className="btn btn-s show-all" aria-expanded={all} onClick={() => showAll(!all)}>
+          {all ? "Show fewer" : `Show all ${suggestions.length}`}
+        </button>
+      )}
+    </>
   );
 }
 

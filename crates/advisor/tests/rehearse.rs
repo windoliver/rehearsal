@@ -20,8 +20,8 @@ use advisor::rehearse::{
 };
 use advisor::situations::{Advisor, Fc};
 use fidelity_support::{ann, cal, days, dee, e, prompts, t0};
-use kernel::api::{Cut, LogId, Store};
-use kernel::nouns::{Span, Time};
+use kernel::api::{Cursor, Cut, LogId, Row, Store};
+use kernel::nouns::{Event, EventId, SourceId, Span, Time, Value};
 use learn::fidelity::{Behavioural, Fidelity};
 use rehearse_support::*;
 use store::Db;
@@ -407,7 +407,7 @@ fn build_2_notes_come_from_the_draft_alone_in_either_mode() {
     let cal = r.start(&start("cal", DRAFTS[0]), at(0)).unwrap();
     assert_eq!(ann.mode, Mode::Simulated);
     assert_eq!(cal.mode, Mode::Practice);
-    assert_eq!(ann.turns[0].notes, notes(DRAFTS[0]));
+    assert_eq!(ann.turns[0].notes, notes(DRAFTS[0], false));
     assert_eq!(cal.turns[0].notes, ann.turns[0].notes);
     let said: Vec<&str> = ann.turns[0].notes.iter().map(|n| n.note.as_str()).collect();
     assert!(said.iter().any(|n| n.contains("soon")), "{said:?}");
@@ -677,24 +677,123 @@ fn build_8_ask_about_answers_from_the_card_and_its_records_the_same_in_either_mo
     ));
 }
 
+/// Issue 322: the answer and its basis name the person as their card does. Issue 326: when
+/// they last wrote is the date of their newest message, which is cited, and an answer that
+/// finds nothing names questions that find something.
 #[test]
-fn standalone_practice_reports_timing_without_predicting_a_reply() {
+fn ask_about_names_the_person_and_says_when_they_last_wrote() {
+    let db = folder("rehearse-ask-name");
+    let mut world = world();
+    let card = world.entities.get_mut(&e("ann")).unwrap();
+    card.stated
+        .insert("name".into(), Value::Text("Ann Field".into()));
+    let now = at(5);
+    remember_ann(&db, now);
+    let r = Rehearse::open(&db, &world, None).unwrap();
+    let ask = |question: &str| r.ask(&e("ann"), question, now).unwrap();
+    let on = |a: &advisor::rehearse::Asked| -> Vec<String> {
+        a.words.iter().map(|s| s.record.clone()).collect()
+    };
+
+    // The newest message before the question. One dated a day later is left out.
+    let last = ask("When did Ann Field last reply?");
+    let day = now.plus(Span(-11 * 86_400));
+    assert_eq!(
+        (last.last, on(&last)),
+        (Some(day), vec!["ann-4".to_owned()])
+    );
+    assert!(
+        last.answer.starts_with("Ann Field last wrote on "),
+        "{last:#?}"
+    );
+    assert!(
+        last.basis.starts_with("Ann Field's card as of "),
+        "{last:#?}"
+    );
+    // About something, it is answered from what bears on it.
+    let range = ask("When did Ann Field last write about a range?");
+    assert!(range.last.is_none() && !range.rows.is_empty(), "{range:#?}");
+    assert!(range.answer.contains("about Ann Field"), "{range:#?}");
+
+    let none = ask("Does Ann Field like long lunches?");
+    assert!(none.rows.is_empty() && none.words.is_empty(), "{none:#?}");
+    let said = &none.answer;
+    assert!(said.starts_with("Nothing on Ann Field's card"), "{said}");
+    let can: Vec<&str> = said
+        .split('“')
+        .skip(1)
+        .map(|s| s.split_once('”').unwrap().0)
+        .collect();
+    assert_eq!(can.len(), 2, "{said}");
+    for question in can {
+        let found = ask(question);
+        assert!(
+            !found.rows.is_empty() || !found.words.is_empty(),
+            "{question}: {found:#?}"
+        );
+    }
+}
+
+/// A few runs drew another figure from the same estimate for every draft: 40% here and 60%
+/// there, beside a Compare screen that said 49%.
+#[test]
+fn standalone_practice_gives_what_your_estimate_gives_and_predicts_no_reply() {
     let db = folder("practice-timing");
+    let w = world();
+    let r = Rehearse::open(&db, &w, None).unwrap();
+    for draft in DRAFTS {
+        let shown = r.start(&start("cal", draft), at(0)).unwrap();
+        practice_only(&shown);
+        let timing = &shown.turns[0].timing;
+        assert_eq!(
+            timing.summary.as_deref(),
+            Some(
+                "Reply within about 2 days in 49% of cases, your starting estimate · median \
+                 among replies 59 minutes"
+            ),
+            "{timing:?}"
+        );
+        assert!(timing.basis.starts_with("Worked out as in Compare"));
+    }
+}
+
+/// A draft to someone who has answered you starts where a comparison about them does. Cal
+/// answered three of four messages, each after 20 minutes: (3 + 3 x 50%) / (4 + 3).
+#[test]
+fn practice_with_someone_who_has_answered_you_starts_from_their_own_answers() {
+    let db = folder("practice-own-answers");
+    let seen = |kind: &str, n: i64, when: Time| {
+        let via = Value::Text(r#"[{"source":"mail","native_id":"x"}]"#.into());
+        let fields = [("seen_via".to_owned(), via)].into_iter().collect();
+        let mut event = Event::draft(kind, when, vec![e("cal")], fields);
+        event.id = EventId::new(format!("{kind}-{n}"));
+        event.recorded_at = at(0);
+        Row::Event(event)
+    };
+    let sent = |n: i64| at(0).plus(Span(-86_400 * (10 - n)));
+    let asks = (0..4).map(|n| seen("people/message", n, sent(n)));
+    let answers = (0..3).map(|n| seen("people/replied", n, sent(n).plus(Span(1_200))));
+    let read = Cursor {
+        source: SourceId::new("mail"),
+        position: "1".into(),
+        watermark: at(0),
+    };
+    let rows: Vec<Row> = asks.chain(answers).collect();
+    db.append(LogId::Observed, at(0), &rows, Some(&read))
+        .unwrap();
+
     let w = world();
     let r = Rehearse::open(&db, &w, None).unwrap();
     let shown = r.start(&start("cal", DRAFTS[0]), at(0)).unwrap();
     practice_only(&shown);
-    let timing = serde_json::to_value(&shown.turns[0].timing).unwrap();
-    let line = timing["summary"].as_str().unwrap_or_default();
-    assert!(
-        line.contains("% of runs") && line.contains("median among replies"),
-        "{timing}"
-    );
-    assert!(
-        timing["basis"]
-            .as_str()
-            .unwrap()
-            .contains("separate timing")
+    assert_eq!(
+        shown.turns[0].timing.summary.as_deref(),
+        Some(
+            "Reply within about 2 days in 64.3% of cases, from the 4 messages you sent only to \
+             them · median among replies 20 minutes"
+        ),
+        "{:?}",
+        shown.turns[0].timing
     );
 }
 

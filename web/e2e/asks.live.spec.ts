@@ -9,7 +9,11 @@ import { removeFolder } from "./folder";
 test("one pass brings a burst of handed-in asks to items and Today within five seconds", async ({ page }) => {
   const data = mkdtempSync(join(tmpdir(), "rehearsal-asks-"));
   const cli = (args: string[], input?: string) =>
-    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], { encoding: "utf8", input });
+    execFileSync(join(import.meta.dirname, "../../target/debug/rehearsal"), ["--data", data, ...args], {
+      encoding: "utf8", input,
+      // The Claude panel opens at the end. It never starts the one installed here.
+      env: { ...process.env, REHEARSAL_CLAUDE: join(import.meta.dirname, "../../crates/server/tests/fixtures/fake-claude") },
+    });
   const who = "tomas@example.org";
   const message = (id: string, body_text: string, sender_id = who) => ({
     type: "message", native_id: id, thread_id: id, sender_id, body_text,
@@ -46,14 +50,14 @@ test("one pass brings a burst of handed-in asks to items and Today within five s
     ingest(first, message("other", "Can you collect the notes?", "unknown@example.org"));
     const deadline = Date.now() + 5_000;
     await expect(main).toContainText("1 record waiting to be read");
-    await expect(main).not.toContainText("Last sync");
+    await expect(main).not.toContainText(/Last (read|sync)/);
     expect(ingest(first, second).counts.unchanged).toBe(1);
     await expect(main).toContainText("2 records waiting to be read");
     await expect(main).toContainText("next scheduled run");
     await expect(page.locator("#my-actions")).toContainText(first.body_text);
     await expect(page.locator("#my-actions")).toContainText(second.body_text);
     await expect(main).not.toContainText("waiting to be read");
-    await expect(main).toContainText("Last sync");
+    await expect(main).toContainText("Last read from chat just now.");
     const items = JSON.parse(cli(["items", "--json"])).you_owe;
     expect(items.map((i: { sentence: string }) => i.sentence).sort()).toEqual([first.body_text, second.body_text]);
     expect(Date.now()).toBeLessThanOrEqual(deadline);
@@ -62,6 +66,20 @@ test("one pass brings a burst of handed-in asks to items and Today within five s
     expect(changes).toHaveLength(1);
     expect(JSON.parse(changes[0])).toMatchObject({ records: 2, model_reads: "next_scheduled_run" });
     expect(changes[0]).not.toMatch(/Harbor|Cedar|example\.org/);
+
+    // Only an agent reads this source, so Sync now writes the request for Claude and leaves
+    // the sending to you.
+    await page.getByRole("button", { name: "Sync now" }).click();
+    const panel = page.locator("#agent");
+    await expect(panel.locator("textarea")).toHaveValue(/^Read what is new in chat with my connectors/);
+    await expect(panel).toContainText("It goes to Claude when you press Send.");
+    await expect(panel.locator('[data-who="you"]')).toHaveCount(0);
+    // Sources asks the same.
+    await panel.locator("textarea").fill("");
+    await page.getByRole("link", { name: "Sources" }).first().click();
+    await page.locator("main").getByRole("button", { name: "Sync now" }).first().click();
+    await expect(page.locator("main")).toContainText("Claude reads chat for the app. Press Send in its panel");
+    await expect(panel.locator("textarea")).toHaveValue(/^Read what is new in chat/);
   } finally {
     await page.close();
     cli(["down"]);

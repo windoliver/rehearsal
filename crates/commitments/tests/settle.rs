@@ -180,6 +180,35 @@ fn the_judge_reads_a_later_record_as_done_or_released() {
     );
 }
 
+/// A day was kept until its last second in UTC, so what was due that day was late from
+/// 16:00 in California, and in Tokyo not before 09:00 the next morning.
+#[test]
+fn a_day_ends_where_you_are_before_an_item_is_late() {
+    let folder = Folder::graduated("settle-late");
+    let c = folder.commitments();
+    says(&c, "d1", start(), MAYA, YOU, "d", &[report()]);
+    let late = |zone: &str, now: &str| {
+        let hours = WorkingHours::office(jiff::tz::TimeZone::get(zone).unwrap());
+        c.lists(&hours, t(now)).unwrap().owed_to_you[0].late
+    };
+    // Friday 9 January: the last minute of it, and the minute after, on each clock.
+    for (zone, last, next) in [
+        ("UTC", "2026-01-09T23:59:00Z", "2026-01-10T00:00:00Z"),
+        (
+            "America/Los_Angeles",
+            "2026-01-10T07:59:00Z",
+            "2026-01-10T08:00:00Z",
+        ),
+        ("Asia/Tokyo", "2026-01-09T14:59:00Z", "2026-01-09T15:00:00Z"),
+    ] {
+        assert_eq!(
+            (late(zone, last), late(zone, next)),
+            (false, true),
+            "{zone}"
+        );
+    }
+}
+
 #[test]
 fn past_date_and_grace_with_its_source_read_past_and_every_record_read_it_is_broken() {
     let folder = Folder::graduated("settle-broken");
