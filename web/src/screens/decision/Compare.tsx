@@ -58,6 +58,12 @@ const dayIn = (days: number, at = new Date()) => {
 type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
 /** One ask put to several people: who they are, and what each works on. */
 type Compared = { entity: string; name: string; doing: WorksOn[] }[];
+/** What one of them works on, in short. Work their report gives to others is only reported. */
+function worksOn(doing: WorksOn[]) {
+  const own = doing.filter((d) => !d.owner);
+  const said = (items: WorksOn[]) => items.slice(0, 2).map((d) => d.what).join("; ");
+  return own.length ? "working on " + said(own) : doing.length ? "reports on " + said(doing) : "not known what they work on";
+}
 /** Why a comparison is on the screen. */
 export type Raised = { by: "you" | "record"; at: string; quote?: string | null };
 
@@ -82,7 +88,7 @@ export function Why({ raised, compared, name, dismiss }: { raised?: Raised; comp
           <ul>
             {compared.map((c) => (
               <li key={c.entity}>
-                <b>{c.name}</b> · {c.doing.length ? "working on " + c.doing.slice(0, 2).map((d) => d.what).join("; ") : "not known what they work on"}
+                <b>{c.name}</b> · {worksOn(c.doing)}
               </li>
             ))}
           </ul>

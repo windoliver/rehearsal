@@ -898,6 +898,63 @@ fn what_somebody_says_they_work_on_is_on_their_card_and_on_today() {
     assert_eq!(card(), Value::Null);
 }
 
+/// A report on projects of several people says whose each is. Yours is not their work, and
+/// a day that has passed since is marked.
+#[test]
+fn a_report_says_whose_each_project_is_and_which_day_has_passed() {
+    let root = people("owners");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let page = reading(&file);
+    let body = "Projects\n\n1. Harbor map (PIC: Sam Lee US)\n\n1. Status: Print is on track for 12/10.\n\n1. Pilot rota (PIC: Dan Reyes)\n\n1. Status: Live on 12/20.\n\n1. Rope order (PIC: Maya)\n\n1. Status: Sent.";
+    let mail = |id: &str, from: &str, name: &str, subject: &str, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": "2026-12-02T09:00:00Z",
+               "thread_id": id, "sender_id": from, "sender_name": name, "is_from_self": from == YOU,
+               "subject": subject, "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    page(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail("mine", YOU, "Sam Lee", "Lunch", "Soup today."),
+            mail(
+                "report",
+                "maya@example.invalid",
+                "Maya",
+                "Weekly update",
+                body
+            ),
+        ]),
+    );
+    let short = |items: &Value| -> Vec<Value> {
+        let items = items.as_array().into_iter().flatten();
+        items
+            .map(|i| json!([i["what"], i["owner"], i["under"]]))
+            .collect()
+    };
+    let read_card = || read(&file, "/view/entity/maya")["overview"].clone();
+    let card = read_card();
+    let status = |what: &str| json!([{ "what": what }]);
+    let theirs = [
+        json!(["Pilot rota", "Dan Reyes", status("Status: Live on 12/20.")]),
+        json!(["Rope order", null, status("Status: Sent.")]),
+    ];
+    assert_eq!(short(&card["doing"]), theirs, "{card}");
+    let print = "Status: Print is on track for 12/10.";
+    assert_eq!(
+        short(&card["yours"]),
+        [json!(["Harbor map", "Sam Lee US", status(print)])]
+    );
+    let today = read(&file, "/view/today");
+    assert_eq!(short(&today["doing"][0]["items"]), theirs, "{today}");
+
+    clock.set(t("2026-12-12T12:00:00Z"));
+    let card = read_card();
+    let passed = json!([{"what": print, "passed": "2026-12-10"}]);
+    assert_eq!(card["yours"][0]["under"], passed);
+    assert_eq!(card["doing"][0]["under"], status("Status: Live on 12/20."));
+}
+
 /// A comparison says who asked it. One ask put to two people says why both are there.
 #[test]
 fn a_comparison_says_why_it_is_there_and_who_is_in_it() {

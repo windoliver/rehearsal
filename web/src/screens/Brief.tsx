@@ -3,12 +3,20 @@
 // record says it, this says so and points at what would.
 import type { ReactNode } from "react";
 import { Link } from "../app/Link";
-import { day } from "../time";
-import type { EntityView, WorksOn } from "../view";
+import { ago, day } from "../time";
+import type { EntityView, Told, WorksOn } from "../view";
 import { NextMeeting, shortLabel } from "./Connections";
 import { Citation } from "./decision/Citation";
 import { isAway } from "./decision/Facts";
 import { served } from "../data/source";
+
+/** A report older than this may be out of date. */
+const CURRENT = 14 * 86_400_000;
+export const isCurrent = (at: string) => Date.now() - new Date(at).getTime() <= CURRENT;
+
+const Line = ({ told }: { told: Told }) => (
+  <>{told.what}{told.passed && <> <small className="passed">{day(told.passed)} has passed</small></>}</>
+);
 
 /** What somebody works on, with the message that says it. Points of one message share its
  * source. `wrong` takes back a line that your agent handed in. */
@@ -21,8 +29,15 @@ export function WorkingOn({ items, wrong }: { items: WorksOn[]; wrong?: (id: str
   }
   return groups.map((group, n) => (
     <div className="works-on" key={n}>
+      {!isCurrent(group[0].at) && <p className="src">From {day(group[0].at)}, {ago(group[0].at)}. It may be out of date.</p>}
       <ul>
-        {group.map((item) => <li key={item.what}>{item.what}</li>)}
+        {group.map((item) => (
+          <li key={item.what}>
+            <Line told={item} />
+            {item.owner && <small> · owner {item.owner}</small>}
+            {!!item.under?.length && <ul>{item.under.map((u) => <li key={u.what}><Line told={u} /></li>)}</ul>}
+          </li>
+        ))}
       </ul>
       <small>
         {group[0].quote && <><q className="ev">{group[0].quote}</q> · </>}
@@ -38,14 +53,14 @@ export function Brief({ view, heading: H = "h4", wrong }: { view: EntityView; he
   const name = shortLabel(view.name);
   const person = view.kind === "person";
   const open = o.attached.find((g) => g.type === "promises");
-  const nothing = !open?.total && !o.decision && !o.meets && !o.away;
+  const nothing = !open?.total && !o.decision && !o.meets && !o.away && !o.yours;
   return (
     <>
       {person && (
         <section className="brief" aria-label="Working on">
           <H>Working on</H>
           {o.doing?.length ? <WorkingOn items={o.doing} wrong={wrong} /> : (
-            <p>
+            o.yours ? <p>Their newest report names only work of yours.</p> : <p>
               Not known. No message of theirs from the last 45 days says it.
               {served("sources") && <> <Link href="/sources?need=conversation">Add their latest update</Link></>}
             </p>
@@ -66,6 +81,10 @@ export function Brief({ view, heading: H = "h4", wrong }: { view: EntityView; he
           {o.away && <li>{isAway(o.away, name)}</li>}
         </ul>
         {open && open.total > open.items.length && <small>{open.items.length} of {open.total.toLocaleString("en")} open</small>}
+        {o.yours && <>
+          <p>Yours in their report</p>
+          <WorkingOn items={o.yours.map((item) => ({ ...item, owner: undefined }))} />
+        </>}
         <NextMeeting meets={o.meets} />
       </section>}
     </>

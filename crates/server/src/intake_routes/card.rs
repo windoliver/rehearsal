@@ -239,8 +239,14 @@ pub(super) fn view(
         if let Some(away) = facts::absent(s, &world, &them)?.into_values().next() {
             overview["away"] = json!(away);
         }
-        if let Some(items) = doing::of(s, &world, i, &them)?.into_values().next() {
-            overview["doing"] = json!(items);
+        if let Some(items) = doing::told(s, &world, i, &them)?.into_values().next() {
+            // What their report gives to you is yours to see to, and no work of theirs.
+            let (yours, theirs): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.yours);
+            for (key, items) in [("doing", theirs), ("yours", yours)] {
+                if !items.is_empty() {
+                    overview[key] = json!(items);
+                }
+            }
         }
         if let Some((title, at)) = facts::meets(s, &world, &p.entity.id, READ)? {
             overview["meets"] = json!({"title": title, "at": at});

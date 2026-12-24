@@ -705,6 +705,8 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .insight:empty { display: none; }
 .works-on { margin: 4px 0 8px; overflow-wrap: anywhere; }
 .works-on ul li { padding: 0; border: 0; list-style: disc; }
+.works-on ul ul { margin: 0; }
+.works-on .passed { color: var(--ink); border: 1px dashed var(--rule-2); border-radius: 3px; padding: 0 5px; white-space: nowrap; }
 .works-on small, .brief small { color: var(--ink-2); font-size: var(--t-sm); }
 .insight .brief + .brief { margin-top: 14px; }
 .review-next {

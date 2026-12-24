@@ -152,8 +152,9 @@ test("model a supplier, review a link and open the estimate from the phone graph
     await intake.getByLabel("Does Cedar Mill help or slow Packing time?").selectOption({ label: "Helps" });
     await intake.getByLabel(/how strongly/i).selectOption("strong");
     await button("Save draft").click();
-    await expect(intake).toContainText("Cedar Mill → Packing time");
-    await button("Confirm").click();
+    await expect(intake).toContainText("Does Cedar Mill help Packing time?");
+    await expect(intake).toContainText("Forecasts then count a strong helping effect.");
+    await button("Yes").click();
     await expect(graph).toContainText("Adds delay");
     await page.reload();
     await expect(graph.locator(".relation-list")).toContainText("up strong");

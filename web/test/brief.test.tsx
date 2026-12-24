@@ -26,6 +26,26 @@ test("a card opens with what they work on and what is open with you", () => {
   expect(html).not.toContain("Nothing is open");
 });
 
+test("a report shows its projects, owners, passed days and age", () => {
+  const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const work = { what: "Harbor map", owner: "Dan Reyes", at: old, source, under: [{ what: "Status: due 10/14.", passed: "2026-10-14" }] };
+  const html = words(<Brief view={view({ doing: [work] })} />);
+  expect(html).toContain("30 days ago. It may be out of date.");
+  expect(html).toContain("Harbor map · owner Dan Reyes");
+  expect(html).toMatch(/Status: due 10\/14\. 14 Oct( \d+)? has passed/);
+  // A new one says no age.
+  expect(words(<Brief view={view({ doing: [{ ...work, at: new Date().toISOString() }] })} />)).not.toContain("out of date");
+});
+
+test("what a report gives to you matters to you, and is no work of theirs", () => {
+  const work = { what: "Harbor map", owner: "Sam Lee", at, source };
+  const html = words(<Brief view={view({ yours: [work] })} />);
+  expect(html).toContain("Their newest report names only work of yours.");
+  expect(html.split("What matters to you")[1]).toContain("Yours in their report");
+  expect(html).not.toContain("Nothing is open");
+  expect(html).not.toContain("Not known");
+});
+
 test("a card says so when no record tells, and a project has no such line", () => {
   expect(words(<Brief view={view({})} />)).toContain("Not known. No message of theirs");
   expect(words(<Brief view={view({})} />)).toContain("Nothing is open between you and Maya.");

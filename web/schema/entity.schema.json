@@ -415,6 +415,13 @@
           },
           "description": "What this person says they are working on. Absent when no recent record says it."
         },
+        "yours": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorksOn"
+          },
+          "description": "What their report gives to you."
+        },
         "identifierFields": {
           "type": "array",
           "items": {
@@ -1189,6 +1196,20 @@
         "what": {
           "type": "string"
         },
+        "passed": {
+          "type": "string"
+        },
+        "under": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Told"
+          },
+          "description": "What they say of it."
+        },
+        "owner": {
+          "type": "string",
+          "description": "Whom their report names as its owner, when it is somebody else."
+        },
         "quote": {
           "type": "string",
           "description": "The sentence it is part of, when your agent handed it in."
@@ -1203,12 +1224,28 @@
         }
       },
       "required": [
-        "what",
         "at",
-        "source"
+        "source",
+        "what"
       ],
       "additionalProperties": false,
       "description": "One thing somebody works on, copied from a record."
+    },
+    "Told": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what"
+      ],
+      "additionalProperties": false,
+      "description": "Words of a report. `passed`: the day in them that was ahead then and is over now."
     },
     "Identifier": {
       "type": "object",

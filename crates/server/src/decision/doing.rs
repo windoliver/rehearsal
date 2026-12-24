@@ -9,6 +9,7 @@ use super::citation::{self, standing};
 use super::*;
 use advisor::situations::doing::{self, CHINESE_REPORT, REPORT};
 use intake::Intake;
+use jiff::tz::TimeZone;
 use kernel::nouns::{Event, Span, Value as Field};
 use scoring::observe::{Automated, Handles};
 use serde::Serialize;
@@ -17,10 +18,28 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How far back a message that tells of it is read. Older work may be over.
 const TOLD: Span = Span(45 * 86_400);
 
+/// Words of a report, with the day in them that was ahead then and has passed since.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Line {
+    pub what: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed: Option<String>,
+}
+
 /// One thing somebody works on.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Item {
-    pub what: String,
+    #[serde(flatten)]
+    pub line: Line,
+    /// What they say of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub under: Vec<Line>,
+    /// Whom their report names as its owner, when it is not them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// That owner is you, so it is no work of theirs.
+    #[serde(skip)]
+    pub yours: bool,
     /// The sentence behind it, when `what` is a part of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
@@ -31,14 +50,30 @@ pub(crate) struct Item {
     pub draft: Option<String>,
 }
 
-/// What each of `people` works on, by who said it last.
+/// What each of `people` works on. What their report gives to you is left out.
 pub(crate) fn of(
     s: &Shared,
     w: &World,
     i: &Intake,
     people: &BTreeSet<&EntityId>,
 ) -> Result<BTreeMap<EntityId, Vec<Item>>> {
+    let mut found = told(s, w, i, people)?;
+    for items in found.values_mut() {
+        items.retain(|i| !i.yours);
+    }
+    found.retain(|_, items| !items.is_empty());
+    Ok(found)
+}
+
+/// The same, with what their report gives to you.
+pub(crate) fn told(
+    s: &Shared,
+    w: &World,
+    i: &Intake,
+    people: &BTreeSet<&EntityId>,
+) -> Result<BTreeMap<EntityId, Vec<Item>>> {
     let mut found = said(s, w, people)?;
+    let zone = TimeZone::system();
     for (person, said) in i.doing()? {
         let id = EntityId::new(person);
         if !people.contains(&id) || said.said.at.0 < s.now().0 - TOLD.0 {
@@ -47,14 +82,21 @@ pub(crate) fn of(
         let items = found.entry(id).or_default();
         // The report has it already.
         let known = said.said.status.to_lowercase();
-        if items.iter().any(|i| i.what.to_lowercase().contains(&known)) {
+        let says = |l: &Line| l.what.to_lowercase().contains(&known);
+        if items
+            .iter()
+            .any(|i| says(&i.line) || i.under.iter().any(says))
+        {
             continue;
         }
         items.push(Item {
             draft: Some(said.id()),
             source: json!({"at":said.said.at,"source":said.said.source,"record":said.record}),
+            line: line(said.said.status, said.said.at, s.now(), &zone),
+            under: vec![],
+            owner: None,
+            yours: false,
             at: said.said.at,
-            what: said.said.status,
             quote: Some(said.quote),
         });
     }
@@ -64,7 +106,26 @@ pub(crate) fn of(
     Ok(found)
 }
 
-/// The same from their own messages: the newest report of each, or else the newest message
+fn line(what: String, said: Time, now: Time, zone: &TimeZone) -> Line {
+    let passed = doing::passed(&what, said, now, zone).map(|d| d.to_string());
+    Line { what, passed }
+}
+
+/// The names your own messages carry.
+fn your_names(db: &store::Db) -> Result<Vec<String>> {
+    db.read_sql(|c| {
+        c.prepare(
+            "SELECT DISTINCT json_extract(fields, '$.sender_name') FROM observed
+             WHERE type='message' AND erased=0 AND json_extract(fields, '$.is_from_self')=1
+               AND json_extract(fields, '$.sender_name') IS NOT NULL",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect()
+    })
+    .map_err(Into::into)
+}
+
+/// From their own messages: the newest report of each, or else the newest message
 /// with a sentence that says it.
 fn said(
     s: &Shared,
@@ -99,7 +160,7 @@ fn said(
     let events = standing(db, &which, json!(rows).to_string(), now)?;
     let handles = Handles::of_world(w);
     let automated = Automated::new(ingest::Senders::open(db)?.overrules()?);
-    let mut newest: BTreeMap<EntityId, (bool, Vec<String>, Event)> = BTreeMap::new();
+    let mut newest: BTreeMap<EntityId, (bool, Vec<doing::Work>, Event)> = BTreeMap::new();
     for e in events {
         let text = |name: &str| e.fields.get(name).and_then(Field::as_text);
         let sender = text("sender_id").and_then(|handle| handles.owner(handle));
@@ -120,13 +181,32 @@ fn said(
             newest.insert(person.clone(), (told.report, told.items, e));
         }
     }
+    let owned =
+        |(_, items, _): &(bool, Vec<doing::Work>, Event)| items.iter().any(|i| i.owner.is_some());
+    let you = if newest.values().any(owned) {
+        your_names(db)?
+    } else {
+        vec![]
+    };
+    let zone = TimeZone::system();
     newest
         .into_iter()
         .map(|(person, (_, items, e))| {
             let mut source = citation::observed(&e);
-            source["from"] = json!(situations::display_name(db, w, &person)?);
-            let item = |what| Item {
-                what,
+            let name = situations::display_name(db, w, &person)?;
+            source["from"] = json!(name);
+            let item = |work: doing::Work| Item {
+                line: line(work.what, e.at, now, &zone),
+                under: work
+                    .under
+                    .into_iter()
+                    .map(|l| line(l, e.at, now, &zone))
+                    .collect(),
+                yours: work
+                    .owner
+                    .as_ref()
+                    .is_some_and(|o| you.iter().any(|n| doing::is_called(o, n))),
+                owner: work.owner.filter(|o| !doing::is_called(o, &name)),
                 quote: None,
                 at: e.at,
                 source: source.clone(),

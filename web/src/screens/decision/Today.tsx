@@ -7,7 +7,7 @@ import { RecoveryPhrase } from "./Phrase";
 import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
-import { WorkingOn } from "../Brief";
+import { WorkingOn, isCurrent } from "../Brief";
 import type { WorksOn } from "../../view/entity";
 import { spotUrl } from "../MapLevels";
 import { Fragment, useRef, useState } from "react";
@@ -436,19 +436,22 @@ export function Review({ review: r }: { review: NonNullable<Check["review"]> }) 
 /** What the people you know are working on, each with where they said it. */
 function Doing({ doing, subjects }: { doing: NonNullable<TodayData["doing"]>; subjects: TodayData["starters"]["subjects"] }) {
   const [all, showAll] = useState(false);
+  // An old report is not what they work on today. It waits behind the button.
+  const current = doing.filter(({ items }) => items.some((i) => isCurrent(i.at))).slice(0, OPEN);
   return (
     <Section id="today.doing" title="What people are working on" note="In their own words">
+      {!current.length && !all && <p>No one has said it in the last two weeks.</p>}
       <ul className="learn">
-        {doing.slice(0, all ? undefined : OPEN).map(({ entity, items }) => (
+        {(all ? doing : current).map(({ entity, items }) => (
           <li key={entity}>
             <b><Link href={"/world/" + key(subjects[entity]?.kind.split("/").pop() ?? "person") + "/" + key(entity)}>{subjects[entity]?.name ?? sentence(entity)}</Link></b>
             <WorkingOn items={items} />
           </li>
         ))}
       </ul>
-      {doing.length > OPEN && (
+      {doing.length > current.length && (
         <button type="button" className="btn btn-s show-all" aria-expanded={all} onClick={() => showAll(!all)}>
-          {all ? "Show fewer" : "Show all " + doing.length}
+          {all ? "Show fewer" : doing.length > OPEN ? "Show all " + doing.length : "Show older reports · " + (doing.length - current.length)}
         </button>
       )}
     </Section>
