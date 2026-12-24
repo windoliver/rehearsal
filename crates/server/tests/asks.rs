@@ -955,6 +955,32 @@ fn a_report_says_whose_each_project_is_and_which_day_has_passed() {
     assert_eq!(card["doing"][0]["under"], status("Status: Live on 12/20."));
 }
 
+/// Some sources give no name with what you sent. Your address tells which work is yours.
+#[test]
+fn work_a_report_gives_to_you_is_known_by_your_address() {
+    let root = people("owner-address");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let mail = |id: &str, from: &str, own: bool, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": "2026-12-02T09:00:00Z",
+               "thread_id": id, "sender_id": from, "is_from_self": own, "subject": "Weekly update",
+               "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    let body = "- Harbor map (owner: Sam Lee)\n- Pilot rota (owner: Dan Reyes)";
+    reading(&file)(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail("mine", "salee@example.invalid", true, "Soup today."),
+            mail("report", "maya@example.invalid", false, body),
+        ]),
+    );
+    let card = read(&file, "/view/entity/maya")["overview"].clone();
+    assert_eq!(card["yours"][0]["what"], "Harbor map", "{card}");
+    assert_eq!(card["doing"].as_array().unwrap().len(), 1, "{card}");
+    assert_eq!(card["doing"][0]["what"], "Pilot rota");
+}
+
 /// A comparison says who asked it. One ask put to two people says why both are there.
 #[test]
 fn a_comparison_says_why_it_is_there_and_who_is_in_it() {

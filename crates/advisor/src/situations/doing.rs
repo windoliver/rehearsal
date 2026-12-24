@@ -380,22 +380,49 @@ pub fn passed(text: &str, said: Time, now: Time, zone: &TimeZone) -> Option<Date
     (last > said && last < today).then_some(last)
 }
 
+fn name_words(name: &str) -> Vec<String> {
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// The words of an owner's name, without the place after it.
+fn owner_words(owner: &str) -> Vec<String> {
+    let mut words = name_words(owner);
+    // The two letters of a place after the name.
+    let place = |w: &str| w.len() == 2 && w.chars().all(|c| c.is_ascii_uppercase());
+    if words.len() > 2 && owner.split_whitespace().next_back().is_some_and(place) {
+        words.pop();
+    }
+    words
+}
+
 /// Whether an owner a report names is the one called `name`: "Dan Reyes US" is Dan Reyes,
 /// and so is "Dan".
 pub fn is_called(owner: &str, name: &str) -> bool {
-    let words = |t: &str| -> Vec<String> {
-        t.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let (mut owner_words, name) = (words(owner), words(name));
-    // The two letters of a place after the name.
-    let place = |w: &str| w.len() == 2 && w.chars().all(|c| c.is_ascii_uppercase());
-    if owner_words.len() > 2 && owner.split_whitespace().next_back().is_some_and(place) {
-        owner_words.pop();
-    }
+    let (owner_words, name) = (owner_words(owner), name_words(name));
     !name.is_empty() && (owner_words == name || owner_words.len() == 1 && owner_words[0] == name[0])
+}
+
+/// Whether an address is made of an owner's first and last name: "dan.reyes@", "danr@",
+/// "dareyes@" or "reyesdan@" for Dan Reyes. One of them is whole. "dreyes@" may be
+/// Dora's, so one letter of the first name is not enough.
+pub fn is_address_of(owner: &str, address: &str) -> bool {
+    let words = owner_words(owner);
+    let (Some(first), Some(last), Some((local, _))) =
+        (words.first(), words.last(), address.split_once('@'))
+    else {
+        return false;
+    };
+    let local: String = local.to_lowercase().split(['.', '_', '-']).collect();
+    let starts = |name: &str, part: Option<&str>, least: usize| {
+        part.is_some_and(|p| p.chars().count() >= least && name.starts_with(p))
+    };
+    words.len() > 1
+        && (starts(last, local.strip_prefix(first.as_str()), 1)
+            || starts(first, local.strip_suffix(last.as_str()), 2)
+            || starts(first, local.strip_prefix(last.as_str()), 2))
 }
 
 /// What the author of a message says they are working on. `None` when it does not say.
@@ -498,6 +525,26 @@ mod tests {
             assert!(!is_called(owner, "Sam Lee"), "{owner}");
         }
         assert!(!is_called("Sam", ""));
+    }
+
+    #[test]
+    fn an_owner_is_known_by_an_address_made_of_both_names() {
+        for address in [
+            "dan.reyes@",
+            "danreyes@",
+            "danr@",
+            "dareyes@",
+            "reyesdan@",
+            "Dan_Reyes@",
+        ] {
+            assert!(is_address_of("Dan Reyes US", address), "{address}");
+        }
+        for address in [
+            "dreyes@", "dan@", "reyes@", "doreyes@", "danl@", "u123", "danreyes",
+        ] {
+            assert!(!is_address_of("Dan Reyes US", address), "{address}");
+        }
+        assert!(!is_address_of("Dan", "dan@"));
     }
 
     #[test]

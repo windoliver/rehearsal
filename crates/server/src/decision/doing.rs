@@ -111,18 +111,43 @@ fn line(what: String, said: Time, now: Time, zone: &TimeZone) -> Line {
     Line { what, passed }
 }
 
-/// The names your own messages carry.
-fn your_names(db: &store::Db) -> Result<Vec<String>> {
-    db.read_sql(|c| {
-        c.prepare(
-            "SELECT DISTINCT json_extract(fields, '$.sender_name') FROM observed
-             WHERE type='message' AND erased=0 AND json_extract(fields, '$.is_from_self')=1
-               AND json_extract(fields, '$.sender_name') IS NOT NULL",
-        )?
-        .query_map([], |r| r.get(0))?
-        .collect()
-    })
-    .map_err(Into::into)
+/// The names and the addresses your own messages carry.
+#[derive(Default)]
+struct You {
+    names: Vec<String>,
+    addresses: Vec<String>,
+}
+
+impl You {
+    fn read(db: &store::Db) -> Result<You> {
+        let all = |field: &str| {
+            db.read_sql(|c| {
+                c.prepare(&format!(
+                    "SELECT DISTINCT json_extract(fields, '$.{field}') FROM observed
+                     WHERE type='message' AND erased=0
+                       AND json_extract(fields, '$.is_from_self')=1
+                       AND json_extract(fields, '$.{field}') IS NOT NULL"
+                ))?
+                .query_map([], |r| r.get(0))?
+                .collect()
+            })
+        };
+        Ok(You {
+            names: all("sender_name")?,
+            addresses: all("sender_id")?,
+        })
+    }
+
+    /// Some sources give no name with what you sent. Your address stands in for it then.
+    fn is(&self, owner: &str) -> bool {
+        if self.names.is_empty() {
+            return self
+                .addresses
+                .iter()
+                .any(|a| doing::is_address_of(owner, a));
+        }
+        self.names.iter().any(|n| doing::is_called(owner, n))
+    }
 }
 
 /// From their own messages: the newest report of each, or else the newest message
@@ -184,9 +209,9 @@ fn said(
     let owned =
         |(_, items, _): &(bool, Vec<doing::Work>, Event)| items.iter().any(|i| i.owner.is_some());
     let you = if newest.values().any(owned) {
-        your_names(db)?
+        You::read(db)?
     } else {
-        vec![]
+        You::default()
     };
     let zone = TimeZone::system();
     newest
@@ -202,10 +227,7 @@ fn said(
                     .into_iter()
                     .map(|l| line(l, e.at, now, &zone))
                     .collect(),
-                yours: work
-                    .owner
-                    .as_ref()
-                    .is_some_and(|o| you.iter().any(|n| doing::is_called(o, n))),
+                yours: work.owner.as_ref().is_some_and(|o| you.is(o)),
                 owner: work.owner.filter(|o| !doing::is_called(o, &name)),
                 quote: None,
                 at: e.at,
