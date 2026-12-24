@@ -7,6 +7,8 @@ import { RecoveryPhrase } from "./Phrase";
 import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
+import { WorkingOn, isCurrent } from "../Brief";
+import type { WorksOn } from "../../view/entity";
 import { spotUrl } from "../MapLevels";
 import { Fragment, useRef, useState } from "react";
 import { Frame } from "../../app/App";
@@ -128,6 +130,8 @@ export type TodayData = Base & {
   away?: Record<string, Away>;
   /** Your message each check-in waits on, by the check-in. */
   raised?: Record<string, Raised>;
+  /** What people you know say they are working on, the newest first. */
+  doing?: { entity: string; items: WorksOn[] }[];
   /** What the next days hold, soonest first. */
   coming: Coming[];
   titles: Record<string, string>;
@@ -429,6 +433,31 @@ export function Review({ review: r }: { review: NonNullable<Check["review"]> }) 
   );
 }
 
+/** What the people you know are working on, each with where they said it. */
+function Doing({ doing, subjects }: { doing: NonNullable<TodayData["doing"]>; subjects: TodayData["starters"]["subjects"] }) {
+  const [all, showAll] = useState(false);
+  // An old report is not what they work on today. It waits behind the button.
+  const current = doing.filter(({ items }) => items.some((i) => isCurrent(i.at))).slice(0, OPEN);
+  return (
+    <Section id="today.doing" title="What people are working on" note="In their own words">
+      {!current.length && !all && <p>No one has said it in the last two weeks.</p>}
+      <ul className="learn">
+        {(all ? doing : current).map(({ entity, items }) => (
+          <li key={entity}>
+            <b><Link href={"/world/" + key(subjects[entity]?.kind.split("/").pop() ?? "person") + "/" + key(entity)}>{subjects[entity]?.name ?? sentence(entity)}</Link></b>
+            <WorkingOn items={items} />
+          </li>
+        ))}
+      </ul>
+      {doing.length > current.length && (
+        <button type="button" className="btn btn-s show-all" aria-expanded={all} onClick={() => showAll(!all)}>
+          {all ? "Show fewer" : doing.length > OPEN ? "Show all " + doing.length : "Show older reports · " + (doing.length - current.length)}
+        </button>
+      )}
+    </Section>
+  );
+}
+
 type Update = {token:string;entity:string;kind:string;name:string;reason:string;detail:string;at:string};
 function Changes({updates,busy,mark}:{updates:Update[];busy:boolean;mark:(ids:string[])=>void}) {
   const [all,showAll] = useState(false);
@@ -515,12 +544,14 @@ export function LiveToday() {
       </Frame>
     );
   }
+  // Whom something is open with. A new message alone gives you nothing to decide.
+  const opened = new Set(v ? [...v.items.you_owe.map((i) => i.to.entity), ...v.items.owed_to_you.map((i) => i.owner.entity)] : []);
   // A recent change can identify one useful subject. Without that signal,
   // offer a comparison only if the choice of subject is unambiguous.
   const candidates = v && !v.cards.length && !describe
     ? v.people.filter(id => v.starters.questions?.[v.starters.subjects[id]?.kind])
     : [];
-  const subject = v?.updates?.find(u => candidates.includes(u.entity))?.entity ??
+  const subject = v?.updates?.find(u => candidates.includes(u.entity) && (u.reason !== "New message" || opened.has(u.entity)))?.entity ??
     (candidates.length === 1 ? candidates[0] : undefined);
   const starter = subject && v?.starters.subjects[subject];
   const suggest = subject && starter && v?.starters.questions?.[starter.kind];
@@ -642,6 +673,7 @@ export function LiveToday() {
               </Section>
             )}
             <ForYou v={v} visible={[...cards, ...held]} busy={busy} save={goal=>void post("/decision/priority",goal)} />
+            {!!v.doing?.length && <Doing doing={v.doing} subjects={v.starters.subjects} />}
             {!!v.updates?.length && <Changes updates={v.updates} busy={busy} mark={ids=>void post("/decision/seen",ids)} />}
             {grouped.length + later.length + held.length + missed.length > 0 && (
               <Section id="today.more" title="More decisions" note={board.daily_limit + " a day"}>

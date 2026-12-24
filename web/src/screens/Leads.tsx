@@ -48,11 +48,6 @@ function Lead({ lead, nodes, draft, ignore, busy }: { lead: FoundLead; nodes: Gr
           ))}
         </div>
       )}
-      {lead.lead === "missing_link" && (
-        <button type="button" className="btn btn-p" onClick={draft}>
-          Draft a link
-        </button>
-      )}
     </>,
   );
   return (
@@ -69,7 +64,7 @@ function Lead({ lead, nodes, draft, ignore, busy }: { lead: FoundLead; nodes: Gr
           </button>
         )}
         <button type="button" className="btn btn-s" disabled={busy} onClick={ignore}>
-          Ignore
+          {lead.lead === "missing_link" ? "Hide" : "Ignore"}
         </button>
       </span>
       {behind}

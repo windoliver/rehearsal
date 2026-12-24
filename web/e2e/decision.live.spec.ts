@@ -384,6 +384,8 @@ test("Today to Compare, a simulation, a taken choice and its Ledger entry", asyn
 test("with the Ledger's switch on, Compare asks your guess before it shows any share", async ({ page, change }) => {
   void change;
   await page.goto(new URL("/ledger", page.url()).href);
+  // It opens by itself when a reply waits for a check, so a click could close it.
+  await page.locator("#ledger-more").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   const on = page.getByRole("switch", { name: "Score my own guesses too" });
   await expect(on).not.toBeChecked();
   await on.check();

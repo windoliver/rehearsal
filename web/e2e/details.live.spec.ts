@@ -80,7 +80,12 @@ test("an entity's details say if it is active, what is attached and where to rea
     await expect(key).toContainText("When the draft was ready → Replied that afternoon");
     await expect(key).toContainText(/assumed Your statement · .* · /);
     await expect(key).toContainText(day(0));
+    // What matters comes first. Counts and records wait behind a click.
+    await expect(detail.getByRole("region", { name: "Working on" })).toContainText("Not known.");
+    await expect(detail.getByRole("region", { name: "What matters to you" })).toContainText("Should I ask Maya to review section two today?");
     const threads = detail.getByRole("group", { name: "Threads" });
+    await expect(threads).toHaveCount(0);
+    await detail.getByText("Messages and records", { exact: true }).click();
     await expect(threads.getByRole("listitem")).toHaveCount(3);
     await expect(threads.getByRole("listitem").nth(1)).toContainText("Cedar river survey");
     await expect(threads.getByRole("listitem").nth(1)).toContainText(`demo-mail · ${day(2)} · 21 records`);

@@ -307,6 +307,7 @@ test("a small world has you in the middle, and a line or a person shows what is 
 
     // A person says what is between you first, and then who else they are linked to.
     await board.getByRole("link", { name: "Maya", exact: true }).click();
+    await context.getByText("Messages and records", { exact: true }).click();
     await expect(context.getByRole("heading", { name: "You and Maya" })).toBeVisible();
     await expect(context).toContainText("1 sent");
     await expect(context).toContainText("2 received");

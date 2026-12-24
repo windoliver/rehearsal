@@ -63,14 +63,15 @@ test("one record has the same local time on Today, the card, the map and the Led
 
     await screen("/world/person/maya");
     const card = page.getByRole("region", { name: "Relationship overview" });
-    await expect(card).toContainText(`Sent ${moment(sent)} · demo-mail`);
-    await expect(card).toContainText(`Received ${moment(evening)} · demo-mail`);
+    await expect(card).toContainText(`Sent · ${moment(sent)} · demo-mail`);
+    await expect(card).toContainText(`Received · ${moment(evening)} · demo-mail`);
     await expect(card).toContainText("Last message " + day(sent));
 
     await screen("/world?focus=maya");
     const map = page.getByRole("region", { name: "Knowledge map" });
     const detail = map.getByRole("region", { name: "Selected context" });
     await expect(detail).toContainText("Last record " + day(sent), { timeout: 60_000 });
+    await detail.getByText("Messages and records", { exact: true }).click();
     await expect(detail.getByRole("group", { name: "Threads" })).toContainText("demo-mail · " + day(evening));
     await map.getByRole("button", { name: "person · Maya" }).click();
     const group = (name: string) => map.getByRole("group", { name: "Attached to Maya" }).getByRole("region", { name, exact: true });

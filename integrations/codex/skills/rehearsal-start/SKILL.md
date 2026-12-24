@@ -42,7 +42,10 @@ in it.
    meeting that two or more of the records name, call `draft_things` with
    those records. Show the drafts, each with its source, and call
    `confirm_draft` for each one the user wants. The user answers in their own
-   prompt. Never confirm for them. Then call `sync`, which reads the open asks
+   prompt. Never confirm for them. For each person just saved, read the newest
+   record in which they say what they are working on, and hand it in with
+   `draft_things` as a status about them, with the words copied. Mark it
+   `unsure` when the record leaves room for doubt. Then call `sync`, which reads the open asks
    of the people just saved. Call `map_top` and `map_both_ways`, and say in a
    few lines who and what the app now knows, who is waiting on whom and what
    is still missing. The user can stop here and keep the setup.

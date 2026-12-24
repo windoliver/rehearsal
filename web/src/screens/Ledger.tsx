@@ -237,6 +237,9 @@ function OwnGuesses({ d }: { d: Guesses }) {
   );
 }
 
+/** Fewer scored forecasts than this say nothing about how good they are. */
+const FEW = 20;
+
 export function Ledger({ which }: { which: string }) {
   const asked = new URLSearchParams(useLocation().search);
   const [request, setRequest] = useState<{ through?: number }>(() => {
@@ -260,6 +263,13 @@ export function Ledger({ which }: { which: string }) {
   const reliability = p((v) => v.panels.reliability);
   const guesses = vs.status === "ready" && vs.view.panels.guesses ? p((v) => v.panels.guesses!) : undefined;
   const overTime = reliability.status === "ready" && reliability.data.tracks?.some((t) => t.months.length > 1);
+  const live = isLive();
+  const [checks, wait] = useState(0);
+  // Once a check opened the fold, answering the last one does not shut it on you.
+  const unfolded = useRef(false);
+  if (checks > 0) unfolded.current = true;
+  // With a handful of results a score says little. Say so before the numbers do.
+  const scored = reliability.status === "ready" ? reliability.data.bins.reduce((n, b) => n + b.n, 0) : 0;
   const chart = (
     <Panel id="ledger.reliability" title={overTime ? "Calibration over time" : "Said versus happened"}
       heading={(d) => ({ note: overTime ? "By month made · UTC" : d.bins.length ? d.note : undefined })} panel={reliability} isEmpty={(d) => d.bins.length === 0}
@@ -283,6 +293,14 @@ export function Ledger({ which }: { which: string }) {
         }
       />
       <div className="stack">
+        {live && vs.status === "ready" && (
+          <p className="now" role="status">
+            {checks > 0
+              ? <><b>{checks === 1 ? "1 reply needs" : checks + " replies need"} your check.</b> <a href="#ledger-more">Check it</a></>
+              : <><b>Nothing here needs you.</b> A forecast is scored by itself when the answer arrives or its day passes.</>}
+            {scored > 0 && scored < FEW && <> Only {scored} scored so far: too few to say how good they are.</>}
+          </p>
+        )}
         <Panel id="ledger.tiles" title="Scores at a glance" bare className="tiles" panel={p((v) => v.panels.tiles)} isEmpty={(d) => d.tiles.length === 0} empty={isLive() ? "No live forecasts to score yet." : "No forecast has been written yet."}>
           {(d) =>
             d.tiles.map((t) => (
@@ -320,6 +338,8 @@ export function Ledger({ which }: { which: string }) {
             </>
           )}
         </Panel>
+        <details className="history" id="ledger-more" open={!live || unfolded.current}>
+        <summary>How good the forecasts are, and your part in them</summary>
         <div className={overTime ? "stack" : "two"}>
           {!overTime && chart}
           <div className="stack">
@@ -331,7 +351,7 @@ export function Ledger({ which }: { which: string }) {
                 {(d) => <OwnGuesses d={d} />}
               </Panel>
             )}
-            {isLive() && served("today") ? <SpotCheck /> : <Panel id="ledger.judge" title="Review a reply" note="Check 1 in 20 automatically interpreted replies" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No replies need a review.">
+            {isLive() && served("today") ? <SpotCheck waiting={wait} /> : <Panel id="ledger.judge" title="Review a reply" note="Check 1 in 20 automatically interpreted replies" panel={p((v) => v.panels.judge)} isEmpty={(d) => !d.reading} empty="No replies need a review.">
               {(d) => (
                 <>
                   <p style={{ fontSize: "var(--t-sm)", margin: "0 0 6px" }}>{d.reading}</p>
@@ -352,6 +372,7 @@ export function Ledger({ which }: { which: string }) {
             </Panel>}
           </div>
         </div>
+        </details>
       </div>
     </Frame>
   );

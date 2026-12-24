@@ -192,7 +192,7 @@ fn is(word: &str, of: &[&str]) -> bool {
 
 /// The words of a text, in lower case, with a dash, a comma and the like as words of their
 /// own: "Mar9-Mar12" is five.
-fn plain(text: &str) -> Vec<String> {
+pub(super) fn plain(text: &str) -> Vec<String> {
     let mut text = text.to_lowercase().replace('’', "'");
     // 12月28日 is december 28.
     for (n, names) in MONTHS.iter().enumerate().rev() {
@@ -317,7 +317,7 @@ fn stretch(part: &[String], at: usize, said: Date) -> Option<(Date, Date, usize)
 }
 
 /// One day, and where the words go on.
-fn day(part: &[String], at: usize, said: Date) -> Option<(Date, usize)> {
+pub(super) fn day(part: &[String], at: usize, said: Date) -> Option<(Date, usize)> {
     let word = |at: usize| part.get(at).map(String::as_str);
     let number = |at: usize| word(at).and_then(|w| w.parse::<i16>().ok());
     // 2027-03-04

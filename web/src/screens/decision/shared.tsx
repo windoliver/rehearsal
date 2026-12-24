@@ -290,7 +290,9 @@ export function Section({
 export function simulationNote(why: string) {
   return why.includes("no question with outcomes is opened by every choice")
     ? "These choices have no shared outcome the simulator can rank. You can still review them and record your decision."
-    : why;
+    : why.includes("no candidate has a record of their own")
+      ? "Not ranked. No ask of yours to any of them has had time for a reply yet. Go by who knows more about it."
+      : why;
 }
 
 /** Whether a comparison has a lead. A wide gap can rest on too few asks to be one, so it is not called close. */

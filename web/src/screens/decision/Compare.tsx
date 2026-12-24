@@ -1,7 +1,8 @@
 import { StoryButton } from "../../stage/Stage";
 import { comparisonStory } from "../../stage/story";
-import { Fragment, useCallback, useRef, useState } from "react";
+import { Fragment, useCallback, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../app/Link";
+import { navigate } from "../../app/router";
 import { date, day } from "../../time";
 import { Fold } from "../../parts/Fold";
 import { SourceHint } from "../../parts/SourceHint";
@@ -42,6 +43,7 @@ import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
 import { AwayNote, type Away } from "./Facts";
+import type { WorksOn } from "../../view/entity";
 import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
 
@@ -54,6 +56,49 @@ const dayIn = (days: number, at = new Date()) => {
 
 /** The completed runs that missed the goal, and up to three steps that set them apart. */
 type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
+/** One ask put to several people: who they are, and what each works on. */
+type Compared = { entity: string; name: string; doing: WorksOn[] }[];
+/** What one of them works on, in short. Work their report gives to others is only reported. */
+function worksOn(doing: WorksOn[]) {
+  const own = doing.filter((d) => !d.owner);
+  const said = (items: WorksOn[]) => items.slice(0, 2).map((d) => d.what).join("; ");
+  return own.length ? "working on " + said(own) : doing.length ? "reports on " + said(doing) : "not known what they work on";
+}
+/** Why a comparison is on the screen. */
+export type Raised = { by: "you" | "record"; at: string; quote?: string | null };
+
+/** What is compared and why, before any number. It names what the numbers do not say. */
+export function Why({ raised, compared, name, dismiss }: { raised?: Raised; compared?: Compared; name?: string; dismiss?: ReactNode }) {
+  if (!raised) return null;
+  const names = compared && new Intl.ListFormat("en").format(compared.map((c) => c.name));
+  return (
+    <section className="compare-why" aria-label="Why you see this">
+      <p>
+        <b>Why you see this</b> ·{" "}
+        {raised.by === "you" ? "You or your agent asked it on " + day(raised.at) + "."
+          : (name ? "A record about " + name : "A record") + " raised it on " + day(raised.at) + "."}
+        {raised.quote && <> <q className="ev">{raised.quote}</q></>}
+      </p>
+      {compared && (
+        <>
+          <p>
+            {names} are together because the same ask could go to {compared.length === 2 ? "either" : "any"} of them. This compares only who is
+            likely to reply in time. It does not say who knows the answer.
+          </p>
+          <ul>
+            {compared.map((c) => (
+              <li key={c.entity}>
+                <b>{c.name}</b> · {worksOn(c.doing)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {dismiss}
+    </section>
+  );
+}
+
 export type Paths = { groups: { steps: string[]; runs: number; share: number; lead: number }[]; why?: string; missed?: Missed };
 type Shares = Record<string, number>;
 type Question = {
@@ -89,6 +134,8 @@ export type Comparison = Base & {
   /** The choices for a person: a team cannot be rehearsed with. */
   rehearsable?: string[];
   subjectName?: string;
+  raised?: Raised;
+  compared?: Compared;
   participants?: Record<string, string>;
   text: string;
   open: boolean;
@@ -671,6 +718,13 @@ export function LiveCompare({ id }: { id: string }) {
               <i style={{ width: Math.min(100, (100 * p.runs.done) / p.runs.asked) + "%" }} />
             </div>
           )}
+          <Why raised={v.raised} compared={v.compared} name={v.subjectName}
+            dismiss={v.open && !v.taken && (
+              <button type="button" className="btn btn-s" disabled={busy}
+                onClick={async () => { if (await post("/situations/" + key(id) + "/dismiss")) navigate("/today"); }}>
+                Not worth deciding
+              </button>
+            )} />
           {paths && !v.guess && <MoneyPaths m={paths} />}
           {(outcomes || v.guess) && (
             <Section
@@ -828,7 +882,7 @@ export function LiveCompare({ id }: { id: string }) {
                     {sentence(c.said ?? c.about)}
                     {c.said && <small> · Played as {c.about}</small>}
                     {!c.opens.length && <> <b className="tag">Not forecast</b></>}
-                    {c.candidate && <small> · {sentence(c.why)}</small>}
+                    {c.candidate && <small> · {c.candidate.held_back ? "Not ranked. No ask of yours to them has had time for a reply yet." : sentence(c.why)}</small>}
                     {c.undo === "hard" && <> <b className="tag">Hard to undo</b></>}
                   </span>
                   {v.taken?.choice === c.choice && (

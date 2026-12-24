@@ -105,9 +105,12 @@ export function World({ which }: { which: string }) {
     if (add === "hypothesis") return { mode: "thing", kind: "hypothesis" };
     if (add === "person" || add === "kind" || add === "thing" || add === "link") return { mode: add };
   });
+  // A draft you did not start now waits below the map. One you write stays where you wrote it.
+  const [writing, setWriting] = useState(!!entry);
   const [settings, showSettings] = useState(false);
   function open(s?: Start) {
     setStart(s);
+    if (s) setWriting(true);
     if (s) requestAnimationFrame(() => document.querySelector('[data-panel="world.intake"]')?.scrollIntoView({ block: "nearest" }));
   }
   function decide(item: Proposal, label: string) {
@@ -125,14 +128,14 @@ export function World({ which }: { which: string }) {
   const summary = live && graph.status === "ready"
     ? [`${graph.data.nodes.length} confirmed`,
        links > 0 && `${links} modelled ${links === 1 ? "link" : "links"}`,
-       "Shared records show who appeared together."].filter(Boolean).join(" · ")
+       links === 0 && "Shared records show who appeared together."].filter(Boolean).join(" · ")
     : vs.status === "ready" ? vs.view.summary : "";
   const intake = p((v) => v.panels.intake);
   // Reloading after "Save draft" must return to review, never create a duplicate.
   const reviewing = intake.status === "ready" && intake.data.pending?.some((d) => d.input.mode === "person");
   const start = entry?.mode === "person" && reviewing ? undefined : entry;
   const interview = (
-    <Panel id="world.intake" title={guided ? "Add a person" : "Add something"} panel={intake} isEmpty={() => false} empty="">
+    <Panel id="world.intake" title={guided ? "Add a person" : writing ? "Add something" : "Waiting for your answer"} panel={intake} isEmpty={() => false} empty="">
       {(d) => <>
         {start && notice}
         <Interview key={start?.draft?.id ?? start?.id ?? start?.lead ?? (start ? "new" : "review")} nodes={graph.status === "ready" ? graph.data.nodes : []}
@@ -147,6 +150,9 @@ export function World({ which }: { which: string }) {
       </>}
     </Panel>
   );
+  // On a map with nothing on it yet, there is nothing to stand above.
+  const below = !guided && !writing && graph.status === "ready" && graph.data.nodes.length > 0;
+  const review = live && (guided || start || intake.status !== "ready" || !!intake.data.pending?.length) && interview;
   const found = p((v) => v.panels.found);
   const hasProposals = found.status !== "ready" || foundIn(found.data) > 0;
   // Leads and one-way addresses are only worth a look, so they do not push the map down.
@@ -157,8 +163,7 @@ export function World({ which }: { which: string }) {
     nodes: graph.status === "ready" ? graph.data.nodes : [],
     busy,
     ignore: (l: FoundLead) => void act("ignore", { id: l.id }),
-    draft: ({ id, name, entities }: FoundLead) =>
-      open(name ? { mode: "thing", name, lead: id } : { mode: "link", from: entities[0].id, to: entities[1].id, lead: id }),
+    draft: ({ id, name }: FoundLead) => open({ mode: "thing", name: name ?? undefined, lead: id }),
   };
   const proposals = (
     <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
@@ -178,9 +183,10 @@ export function World({ which }: { which: string }) {
                 {things.length > 0 && <DraftedThings things={things} act={act} busy={busy} />}
                 {names}
               </Leads>
-              <Leads title="Missing link" list={d.leads.missing_link} {...leading} />
               <Leads title="Should talk" list={d.leads.should_talk} {...leading} />
               <Leads title="Much depends on it" list={d.leads.much_depends} {...leading} />
+              {/* Something to know, and nothing to do: their records say it by themselves. */}
+              <Leads title="Often together" list={d.leads.missing_link} {...leading} />
             </>}
             {d.once && <>
               {(d.items.length > 0 || leadsOf(d) + things.length > 0) && <div className="hr" />}
@@ -263,7 +269,7 @@ export function World({ which }: { which: string }) {
       <div className="stack">
         {!start && notice}
         {live && !guided && hasProposals && !mapFirst && proposals}
-        {live && (guided || start || intake.status !== "ready" || !!intake.data.pending?.length) && interview}
+        {!below && review}
         <Panel id="world.graph" title="Knowledge map"
           note={/[?&](focus|me|ask|guides)\b/.test(location.search) ? "Select a node to show details"
             : graph.status === "ready" && graph.data.nodes.length <= FEW ? "Choose a person, project or thing" : "Choose a group, then a person, project or thing"}
@@ -271,6 +277,7 @@ export function World({ which }: { which: string }) {
           empty={live && /[?&](focus|group)=/.test(location.search) ? "This card is unavailable." : once ? `${once.why}, so no one is suggested yet. Choose who to add under “Wrote once”.` : live && hasProposals ? "Your connections appear here after you add a person." : "No people, projects or things yet. Add a source or describe something to add."}>
           {(d) => <KnowledgeMap graph={d} />}
         </Panel>
+        {below && review}
         {live && !guided && hasProposals && mapFirst && proposals}
         {live && !start && !guided && intake.status === "ready" && !intake.data.pending?.length &&
           graph.status === "ready" && graph.data.nodes.length === 0 && !hasProposals && interview}

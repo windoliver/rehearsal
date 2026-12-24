@@ -335,10 +335,7 @@ impl<'a> Model<'a> {
                 ends: vec![a.to_owned(), b.to_owned()],
                 name: None,
                 count: shared.len(),
-                why: format!(
-                    "{}, with no link you confirmed.",
-                    self.about.words_in(&shared)
-                ),
+                why: format!("{}.", self.about.words_in(&shared)),
                 said: None,
                 records: shared.iter().map(|n| &self.records[*n]).collect(),
                 local: false,

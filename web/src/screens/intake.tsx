@@ -74,6 +74,12 @@ function plain(q: string, mode: InterviewMode, n: number, from?: GraphNode, to?:
   return mode === "link" && n === 0 ? helpOrSlow(from?.name ?? "", to?.name ?? "", to?.kind === "person") : (PLAIN[q] ?? q);
 }
 
+/** A link you or your agent drafted, as one question. */
+function asked(d: PendingDraft["input"], from: string, to: string, person: boolean) {
+  if (d.name.trim().toLowerCase() === "part of") return `Is ${from} part of ${to}?`;
+  return `Does ${from} ${d.answers[0] === "down" ? "slow" : "help"} ${person ? to + "’s work" : to}?`;
+}
+
 /** Your choice on two names that may be one thing, by its button. */
 export const CHOICES: Record<string, string> = { "Same thing": "same", "Part of": "part_of", Different: "different" };
 
@@ -229,18 +235,15 @@ export function Interview({
         <div key={id} className="stack">
           {n > 0 && <div className="hr" />}
           <div>
-            <b>{d.name}</b> · {d.kind || "link"} <GroundingBadge grounding="assumed" />
+            {d.mode === "link" ? <b>{asked(d, entityName(d.from), entityName(d.to), node(d.to)?.kind === "person")}</b>
+              : <><b>{d.name}</b> · {d.kind} <GroundingBadge grounding="assumed" /></>}
           </div>
           <span>{d.sentence}</span>
-          <dl className="review">
-            {d.mode === "link" && (
-              <>
-                <dt>Relation</dt>
-                <dd>
-                  {entityName(d.from)} → {entityName(d.to)}
-                </dd>
-              </>
-            )}
+          {d.mode === "link" ? (
+            <small className="src">
+              Yes draws “{d.name}” between them on the map. Forecasts then count a {d.answers[1]} {d.answers[0] === "down" ? "slowing" : "helping"} effect.
+            </small>
+          ) : <dl className="review">
             {d.identifiers?.map((key) => (
               <div key={JSON.stringify(key)}>
                 <dt>{fieldName(key.field)}</dt>
@@ -249,11 +252,11 @@ export function Interview({
             ))}
             {prompts[d.mode].map((q, k) => (
               <div key={q}>
-                <dt>{plain(q, d.mode, k, node(d.from), node(d.to))}</dt>
-                <dd>{d.mode === "link" ? (ANSWERS[d.answers[k]] ?? d.answers[k]) : d.answers[k]}</dd>
+                <dt>{plain(q, d.mode, k)}</dt>
+                <dd>{d.answers[k]}</dd>
               </div>
             ))}
-          </dl>
+          </dl>}
           {d.mode === "number" && <span className="src">Each end of the range will widen by 10% of its width.</span>}
           {alike?.map((pair) => (
             <div key={pair.id} className="stack">
@@ -273,18 +276,18 @@ export function Interview({
             {!alike && <button type="button" disabled={busy} className="btn btn-p" onClick={async () => {
               if (await act("confirm", { id })) onConfirmed(d.mode);
             }}>
-              Confirm
+              {d.mode === "link" ? "Yes" : "Confirm"}
             </button>}
             <button type="button" disabled={busy} className="btn" onClick={() => open({ draft: intake.pending![n] })}>
               Edit
             </button>
             <button type="button" disabled={busy} className="btn" onClick={() => act("ignore", { id })}>
-              Discard
+              {d.mode === "link" ? "No" : "Discard"}
             </button>
           </div>
         </div>
       ))}
-      <small className="src">{intake.footnote}</small>
+      {!intake.pending?.every((d) => d.input.mode === "link") && <small className="src">{intake.footnote}</small>}
     </div>
   );
 }

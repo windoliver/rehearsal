@@ -258,6 +258,7 @@ test("walkthrough: Maya's details say what is active and attached, and expanding
     }, { seconds: 3, focus: detail });
 
     await f.step("What is open", "23 records, 1 open decision and 1 open request. She ranks first.", async () => {
+      await detail.getByText("Messages and records", { exact: true }).click();
       await expect(detail).toContainText("23 records · 1 statement · 1 link · 1 open decision · 1 open request or promise");
       await expect(detail).toContainText(/Ranks 1 of \d+\./);
     }, { seconds: 4, focus: detail });
@@ -313,8 +314,8 @@ test("walkthrough: Maya's details say what is active and attached, and expanding
   }
 });
 
-// 19 · Leads: who should talk (#187), a missing link (#170), and how a link is known (#168).
-test("walkthrough: leads say who should talk and which link is missing, and add nothing without you", async ({ page }, info) => {
+// 19 · Leads: who should talk (#187), two often together (#170), and how a link is known (#168).
+test("walkthrough: leads say who should talk and who is often together, and add nothing without you", async ({ page }, info) => {
   test.setTimeout(300_000);
   const f = await film(page, info);
   const world = folder("walk-leads");
@@ -362,7 +363,7 @@ test("walkthrough: leads say who should talk and which link is missing, and add 
     await f.step("Leads", "World lists leads found in your records. Each is worth a look, not a fact.", async () => {
       await found.scrollIntoViewIfNeeded();
       await expect(group("Should talk").getByRole("heading", { level: 3 })).toHaveText("Should talk · 1");
-      await expect(group("Missing link").getByRole("heading", { level: 3 })).toHaveText("Missing link · 1");
+      await expect(group("Often together").getByRole("heading", { level: 3 })).toHaveText("Often together · 1");
       await expect(found.getByText("Worth a look. Not a fact.").first()).toBeVisible();
     }, { seconds: 5, focus: found });
 
@@ -388,37 +389,15 @@ test("walkthrough: leads say who should talk and which link is missing, and add 
     }, { seconds: 4 });
 
     await page.goto(new URL("/world?focus=maya", page.url()).href);
-    const pair = group("Missing link").locator(".prop > div").filter({ hasText: "Dan and Maya" });
+    const pair = group("Often together").locator(".prop > div").filter({ hasText: "Dan and Maya" });
     await expect(pair).toBeVisible({ timeout: 60_000 });
-    await f.step("Missing link", "Dan and Maya are on 5 records together, with no link between them.", async () => {
+    await f.step("Often together", "Dan and Maya are on 5 records together. World says so, and asks nothing of you.", async () => {
       await pair.scrollIntoViewIfNeeded();
-      await expect(pair).toContainText("5 shared topics, with no link you confirmed.");
+      await expect(pair).toContainText("5 shared topics.");
       await pair.getByRole("button", { name: "Look" }).click();
       await expect(pair.getByRole("region", { name: "Behind Dan and Maya" })).toContainText("Records · 5");
     }, { seconds: 4, focus: pair });
 
-    const form = page.locator("form.interview");
-    const drafts = page.locator('[data-panel="world.intake"]');
-    await f.step("Draft", "Draft a link from the lead. It stays a draft until you confirm it.", async () => {
-      await pair.getByRole("button", { name: "Draft a link" }).click();
-      await expect(form.locator("select[name=from]")).toHaveValue("dan");
-      await expect(form.locator("select[name=to]")).toHaveValue("maya");
-      await form.getByLabel("Describe it in one sentence").pressSequentially("Dan checks what Maya measures.", { delay: 25 });
-      await form.getByLabel("Name", { exact: true }).pressSequentially("checks for", { delay: 25 });
-      await form.getByRole("button", { name: "Save draft" }).click();
-      await expect(pair).toHaveCount(0);
-      await expect(drafts).toContainText("Dan → Maya");
-      await drafts.scrollIntoViewIfNeeded();
-    }, { seconds: 4, focus: drafts });
-
-    const relations = map.locator(".relation-list");
-    await f.step("Confirm", "Confirm it. Now the link is on the map, and the lead is gone.", async () => {
-      await drafts.getByRole("button", { name: "Confirm" }).click();
-      await expect(relations).toContainText("Dan → Maya · checks for");
-      await expect(relations).not.toContainText("not confirmed");
-      await expect(group("Missing link")).toHaveCount(0);
-      await map.scrollIntoViewIfNeeded();
-    }, { seconds: 4 });
     expect(problems).toEqual([]);
     f.save();
   } finally {
@@ -471,7 +450,7 @@ test("walkthrough: drafted things wait for a yes, and a second name for one proj
     await world.open(page, "/world");
     const found = page.locator('[data-panel="world.found"]');
     const fresh = found.getByRole("region", { name: "Not in World yet" });
-    const statements = found.getByRole("region", { name: "Statements to confirm" });
+    const statements = found.getByRole("region", { name: "Is this right?" });
     const row = (name: string) => fresh.locator(".prop > div").filter({ has: page.locator("b", { hasText: name }) });
     await expect(row("Harbor billing migration")).toBeVisible({ timeout: 60_000 });
 

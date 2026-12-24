@@ -206,7 +206,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         tool(
             "draft_things",
             &format!(
-                "Draft the projects, teams, meetings, documents and other kinds that stored records name, and any status a record states. Each thing cites two or more records by ID, such as those in an ingest receipt. Every name, summary and excerpt is copied from them. One wrong draft refuses the call. The user confirms each in World.{named}"
+                "Draft the projects, teams, meetings, documents and other kinds that stored records name, and any status a record states. A status about a person in World says what they are working on: read their newest update for it. Their card shows that at once with the record, unless you mark it unsure, and then the user is asked. Each thing cites two or more records by ID, such as those in an ingest receipt. Every name, summary and excerpt is copied from them. One wrong draft refuses the call. The user confirms each of the others in World.{named}"
             ),
             &["things", "statuses", "entry"],
             &[],

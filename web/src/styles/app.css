@@ -696,6 +696,19 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
   content: "→"; position: absolute; left: -32px; top: 6px; font-size: 20px; color: var(--ink-3);
 }
 .first-steps .pixel { margin-bottom: 12px; }
+/* The first line of a screen: what needs you, or that nothing does. */
+.now { margin: 0; padding: 10px 14px; background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--gold); border-radius: var(--r-panel); }
+.now p { margin: 0; }
+.compare-why { padding: 10px 14px; border-left: 3px solid var(--rule-2); overflow-wrap: anywhere; }
+.compare-why p { margin: 0 0 6px; }
+.compare-why ul, .works-on ul, .brief ul { margin: 4px 0; padding-left: 18px; }
+.insight:empty { display: none; }
+.works-on { margin: 4px 0 8px; overflow-wrap: anywhere; }
+.works-on ul li { padding: 0; border: 0; list-style: disc; }
+.works-on ul ul { margin: 0; }
+.works-on .passed { color: var(--ink); border: 1px dashed var(--rule-2); border-radius: 3px; padding: 0 5px; white-space: nowrap; }
+.works-on small, .brief small { color: var(--ink-2); font-size: var(--t-sm); }
+.insight .brief + .brief { margin-top: 14px; }
 .review-next {
   display: flex; align-items: center; gap: 18px; background: var(--accent-wash);
   padding: 20px; border-radius: var(--r-panel); border: 1px solid var(--rule); overflow-wrap: anywhere;

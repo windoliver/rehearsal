@@ -1,5 +1,6 @@
 import type { Guidance } from "../screens/decision/Guidance";
 import type { Away } from "../screens/decision/Facts";
+import type { Source } from "../screens/decision/Citation";
 import type { At, Figure, Grounding, Item, Line, Panel, Percent, ScreenBase, StateBadge, Text } from "./common";
 import type { GraphEntity, Linked } from "./map";
 import type { Identifier } from "./world";
@@ -142,7 +143,31 @@ export type Attached =
   | (Counted & { type: "promises"; items: Promised[] })
   | (Counted & { type: "forecasts"; items: Forecasted[] });
 
+/** Words of a report. `passed`: the day in them that was ahead then and is over now. */
+export interface Told {
+  what: string;
+  passed?: string;
+}
+
+/** One thing somebody works on, copied from a record. */
+export interface WorksOn extends Told {
+  /** What they say of it. */
+  under?: Told[];
+  /** Whom their report names as its owner, when it is somebody else. */
+  owner?: string;
+  /** The sentence it is part of, when your agent handed it in. */
+  quote?: string;
+  at: string;
+  source: Source;
+  /** Your agent handed it in under this ID. You can take it back. */
+  draft?: string;
+}
+
 export interface Overview extends GraphEntity {
+  /** What this person says they are working on. Absent when no recent record says it. */
+  doing?: WorksOn[];
+  /** What their report gives to you. */
+  yours?: WorksOn[];
   identifierFields?: Text[];
   identifiers?: { key: Identifier; since: At }[];
   /** What records said of it that you confirmed, the newest first (issue 184). */

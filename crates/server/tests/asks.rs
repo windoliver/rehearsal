@@ -814,6 +814,206 @@ fn a_reply_opens_with_what_your_records_hold_about_it() {
     assert!(facts.iter().all(|f| f["fact"] != "meets"), "{later}");
 }
 
+/// What somebody works on is read from their newest report, in their own words and with its
+/// message. What you write, and what a report says is in the way, is not it.
+#[test]
+fn what_somebody_says_they_work_on_is_on_their_card_and_on_today() {
+    let root = people("doing");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let page = reading(&file);
+    let maya = "maya@example.invalid";
+    let mail = |id: &str, at: &str, from: &str, subject: &str, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": at, "thread_id": id,
+               "sender_id": from, "is_from_self": from == YOU, "subject": subject,
+               "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    let card = || read(&file, "/view/entity/maya")["overview"]["doing"].clone();
+    let what = |items: &Value| -> Vec<String> {
+        let items = items.as_array().unwrap().iter();
+        items
+            .map(|i| i["what"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    page(
+        "2026-12-01T12:00:00Z",
+        json!([
+            mail(
+                "hello",
+                "2026-11-30T09:00:00Z",
+                maya,
+                "Lunch",
+                "Soup today?"
+            ),
+            mail(
+                "mine",
+                "2026-11-30T10:00:00Z",
+                YOU,
+                "Weekly update",
+                "- Boat rota\n- Rope order"
+            ),
+        ]),
+    );
+    assert_eq!(card(), Value::Null, "nothing of theirs says it");
+    page(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail(
+                "report",
+                "2026-12-02T09:00:00Z",
+                maya,
+                "Weekly update",
+                "- Harbor map: two of five sheets drawn\n- Winter pilot rota\n\nBlockers:\n- The crane"
+            ),
+            mail(
+                "chat",
+                "2026-12-03T09:00:00Z",
+                maya,
+                "Re: ropes",
+                "I'm working on the rope list. Back soon."
+            ),
+        ]),
+    );
+    let found = card();
+    assert_eq!(
+        what(&found),
+        ["Harbor map: two of five sheets drawn", "Winter pilot rota"],
+        "a report says more than one later sentence"
+    );
+    assert_eq!(found[0]["source"]["at"], "2026-12-02T09:00:00Z");
+    assert!(found[0]["source"]["record"].is_string(), "{found}");
+    let today = read(&file, "/view/today");
+    assert_eq!(
+        today["doing"],
+        json!([{"entity": "maya", "items": found}]),
+        "{today}"
+    );
+    // Your agent does not get it there.
+    let agent = read(&file, "/view/today?door=terminal");
+    assert_eq!(agent.get("doing"), None, "{agent}");
+
+    // Work told weeks ago may be over.
+    clock.set(t("2027-02-03T12:00:00Z"));
+    assert_eq!(card(), Value::Null);
+}
+
+/// A report on projects of several people says whose each is. Yours is not their work, and
+/// a day that has passed since is marked.
+#[test]
+fn a_report_says_whose_each_project_is_and_which_day_has_passed() {
+    let root = people("owners");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let page = reading(&file);
+    let body = "Projects\n\n1. Harbor map (PIC: Sam Lee US)\n\n1. Status: Print is on track for 12/10.\n\n1. Pilot rota (PIC: Dan Reyes)\n\n1. Status: Live on 12/20.\n\n1. Rope order (PIC: Maya)\n\n1. Status: Sent.";
+    let mail = |id: &str, from: &str, name: &str, subject: &str, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": "2026-12-02T09:00:00Z",
+               "thread_id": id, "sender_id": from, "sender_name": name, "is_from_self": from == YOU,
+               "subject": subject, "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    page(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail("mine", YOU, "Sam Lee", "Lunch", "Soup today."),
+            mail(
+                "report",
+                "maya@example.invalid",
+                "Maya",
+                "Weekly update",
+                body
+            ),
+        ]),
+    );
+    let short = |items: &Value| -> Vec<Value> {
+        let items = items.as_array().into_iter().flatten();
+        items
+            .map(|i| json!([i["what"], i["owner"], i["under"]]))
+            .collect()
+    };
+    let read_card = || read(&file, "/view/entity/maya")["overview"].clone();
+    let card = read_card();
+    let status = |what: &str| json!([{ "what": what }]);
+    let theirs = [
+        json!(["Pilot rota", "Dan Reyes", status("Status: Live on 12/20.")]),
+        json!(["Rope order", null, status("Status: Sent.")]),
+    ];
+    assert_eq!(short(&card["doing"]), theirs, "{card}");
+    let print = "Status: Print is on track for 12/10.";
+    assert_eq!(
+        short(&card["yours"]),
+        [json!(["Harbor map", "Sam Lee US", status(print)])]
+    );
+    let today = read(&file, "/view/today");
+    assert_eq!(short(&today["doing"][0]["items"]), theirs, "{today}");
+
+    clock.set(t("2026-12-12T12:00:00Z"));
+    let card = read_card();
+    let passed = json!([{"what": print, "passed": "2026-12-10"}]);
+    assert_eq!(card["yours"][0]["under"], passed);
+    assert_eq!(card["doing"][0]["under"], status("Status: Live on 12/20."));
+}
+
+/// Some sources give no name with what you sent. Your address tells which work is yours.
+#[test]
+fn work_a_report_gives_to_you_is_known_by_your_address() {
+    let root = people("owner-address");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let mail = |id: &str, from: &str, own: bool, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": "2026-12-02T09:00:00Z",
+               "thread_id": id, "sender_id": from, "is_from_self": own, "subject": "Weekly update",
+               "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    let body = "- Harbor map (owner: Sam Lee)\n- Pilot rota (owner: Dan Reyes)";
+    reading(&file)(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail("mine", "salee@example.invalid", true, "Soup today."),
+            mail("report", "maya@example.invalid", false, body),
+        ]),
+    );
+    let card = read(&file, "/view/entity/maya")["overview"].clone();
+    assert_eq!(card["yours"][0]["what"], "Harbor map", "{card}");
+    assert_eq!(card["doing"].as_array().unwrap().len(), 1, "{card}");
+    assert_eq!(card["doing"][0]["what"], "Pilot rota");
+}
+
+/// A comparison says who asked it. One ask put to two people says why both are there.
+#[test]
+fn a_comparison_says_why_it_is_there_and_who_is_in_it() {
+    let root = people("why-compared");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
+    let (maya, tomas) = (EntityId::new("maya"), EntityId::new("tomas"));
+    let one = advisor
+        .describe("Ask Maya for the launch dates?", Some(&maya), clock.now())
+        .unwrap();
+    let shown = read(&file, &format!("/view/compare/{}", one.id));
+    assert_eq!(
+        shown["raised"],
+        json!({"by": "you", "at": "2026-12-03T12:00:00Z", "quote": null})
+    );
+    assert_eq!(shown.get("compared"), None, "{shown}");
+    let two = advisor
+        .describe_candidates("Who can check the map?", &[maya, tomas], clock.now())
+        .unwrap();
+    let shown = read(&file, &format!("/view/compare/{}", two.id));
+    let who: Vec<_> = shown["compared"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["entity"].as_str().unwrap(), &c["doing"]))
+        .collect();
+    assert_eq!(who, [("maya", &json!([])), ("tomas", &json!([]))]);
+}
+
 /// Nobody answers while they are away. What they write of it stands first where you answer
 /// them, and on their page and a comparison beside the estimate, which knows nothing of it.
 #[test]

@@ -61,6 +61,8 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
     const name = who?.name ?? "this decision";
     const changed = v.updates?.find((n) => n.entity === next.subject);
     const away = v.away?.[next.subject];
+    const asked = owed.find((i) => i.to.entity === next.subject);
+    const answer = !away && !changed && next.canRehearse ? asked : undefined;
     return {
       label,
       step: away
@@ -72,12 +74,12 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
           : changed
             ? "Recheck the latest evidence for " + name + " before acting."
             : next.canRehearse
-              ? owed.some((i) => i.to.entity === next.subject)
-                ? "Check what " + name + " asked for before following up."
+              ? answer
+                ? "Answer " + name + " before following up: " + answer.what
                 : "Check your latest exchange with " + name + " before following up."
               : "Check the key assumption for " + name + ".",
       // The card above asks it already when it is the only one.
-      why: away ? isAway(away, name) : changed ? changed.reason + " · " + date(changed.at) : visible.length > 1 ? next.text : "",
+      why: away ? isAway(away, name) : changed ? changed.reason + " · " + date(changed.at) : answer ? due(answer) ?? "" : visible.length > 1 ? next.text : "",
       link: "Open card",
       href: who?.name
         ? "/world/" + key(who.kind.split("/").pop()!) + "/" + key(next.subject)
@@ -97,6 +99,16 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
       link: "Open Ledger",
       href: "/ledger",
     };
+  if (me.priority === "auto") {
+    const next = v.coming.find((c) => c.title && c.with.length > 0) ?? v.coming.find((c) => c.title);
+    return {
+      label: "Automatic",
+      step: "Nothing needs a reply or a decision from you now.",
+      why: next ? "Next · " + next.title + " · " + date(next.from) : "",
+      link: "Open World",
+      href: "/world",
+    };
+  }
   return {
     label,
     step: "No choices recorded in the last 28 days.",
@@ -104,6 +116,27 @@ function suggest(v: TodayData, me: Personal, visible: TodayData["cards"]) {
     link: "See forecasts",
     href: "/ledger",
   };
+}
+
+/** What else to do, after the first suggestion: your next promises, then a reply to get before
+ * somebody leaves. A decision has a card of its own. */
+function others(v: TodayData, first: string) {
+  const rank = (i: TodayData["items"]["you_owe"][number]) => (i.late ? 0 : i.at_risk ? 1 : i.due ? 2 : 3);
+  const name = (id?: string) => (id && v.starters.subjects[id]?.name) || undefined;
+  const owed = [...v.items.you_owe].sort((a, b) => rank(a) - rank(b) || (a.due ?? "").localeCompare(b.due ?? ""));
+  const promises = owed
+    .filter((i) => !first.includes(i.what))
+    .map((i) => {
+      const to = name(i.to.entity) ?? i.to.handle ?? i.to.label;
+      return { key: i.id, step: (to ? "Answer " + to : "Do this") + ": " + i.what, why: due(i) ?? "No due date", href: "#my-actions" };
+    });
+  const waits = v.items.owed_to_you
+    .filter((i) => i.late)
+    .map((i) => ({
+      key: i.id, step: "Ask " + (name(i.owner.entity) ?? i.owner.handle ?? i.owner.label ?? "them") + " about: " + i.what,
+      why: due(i) ?? "Late", href: "#my-actions",
+    }));
+  return [...promises, ...waits].slice(0, 2);
 }
 
 export function ForYou({
@@ -122,6 +155,7 @@ export function ForYou({
   const total = me.sent.reduce((n, x) => n + x, 0);
   const max = Math.max(1, ...me.sent);
   const { label, step, why, link, href } = suggest(v, me, visible);
+  const more = me.priority === "auto" ? others(v, step + " " + why) : [];
   return (
     <section aria-label="For you" className="personal card">
       <h2>
@@ -133,6 +167,16 @@ export function ForYou({
         {why && <p>{why}</p>}
         {href.startsWith("#") ? <a href={href}>{link}</a> : <Link href={href}>{link}</Link>}
       </div>
+      {more.length > 0 && (
+        <ol className="learn" aria-label="Then">
+          {more.map((m) => (
+            <li key={m.key}>
+              <b><a href={m.href}>{m.step}</a></b>
+              <span>{m.why}</span>
+            </li>
+          ))}
+        </ol>
+      )}
       <details>
         <summary>What shaped this suggestion?</summary>
         <div className="my-basis">
