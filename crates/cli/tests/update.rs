@@ -18,6 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+mod machine;
+
 const MINE: &str = env!("CARGO_PKG_VERSION");
 
 fn repo() -> PathBuf {
@@ -80,11 +82,9 @@ impl Home {
             ),
         );
         fs::copy(repo().join("LICENSE"), stage.join("LICENSE")).unwrap();
-        let target = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("macos", arch) => format!("{arch}-apple-darwin"),
-            (_, arch) => format!("{arch}-unknown-linux-gnu"),
-        };
-        let archive = format!("rehearsal-{version}-{target}.tar.gz");
+        // The archive the launcher asks for on this machine, which under Rosetta is not
+        // the target this test was built for.
+        let archive = format!("rehearsal-{version}-{}.tar.gz", machine::target());
         let path = self.at.join("site").join(&archive);
         let packed = Command::new("tar")
             .arg("-czf")

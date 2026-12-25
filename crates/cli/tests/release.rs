@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
+mod machine;
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -118,7 +120,44 @@ fn release(at: &Path) -> Release {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", text(&out));
+    named_for(&plugin.join("release.pins"), &archives, &machine::target());
     Release { plugin, archives }
+}
+
+/// `release/build` names the archive after the host of the `rustc` on PATH, which is
+/// right on a release machine, and these tests hold it to that: the name must be the one
+/// the launcher asks for on this machine. The one exception is Rosetta (issue 325,
+/// sentence 3): there cargo, this test and the binary can all be x86_64 on an Apple
+/// Silicon Mac, whose launcher rightly asks for the Apple Silicon archive. Only then is
+/// the archive renamed, with its pinned hash unchanged; the x86_64 binary in it still runs.
+fn named_for(pins: &Path, archives: &Path, target: &str) {
+    let pinned = fs::read_to_string(pins).unwrap();
+    let version = pinned
+        .lines()
+        .find_map(|l| l.strip_prefix("version "))
+        .unwrap();
+    let name = |target: &str| format!("rehearsal-{version}-{target}.tar.gz");
+    let want = name(target);
+    let built = pinned
+        .lines()
+        .find_map(|l| l.split_once("  ").map(|(_, name)| name.to_owned()))
+        .unwrap();
+    if built == want {
+        return;
+    }
+    assert!(
+        built == name("x86_64-apple-darwin") && target == "aarch64-apple-darwin",
+        "release/build named the archive {built}, and the launcher here asks for {want}"
+    );
+    fs::rename(archives.join(&built), archives.join(&want)).unwrap();
+    for file in [pins.to_path_buf(), archives.join("SHA256SUMS")] {
+        let was = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            was.replace(&format!("  {built}"), &format!("  {want}")),
+        )
+        .unwrap();
+    }
 }
 
 /// The launcher, as a fresh machine runs it: an empty home folder, the system's own
@@ -176,7 +215,13 @@ fn from_download_to_today_with_nothing_else_installed() {
         fs::read(repo().join("LICENSE")).unwrap()
     );
     let said = text(&up);
-    assert!(said.contains("fetching rehearsal-"), "{said}");
+    // The archive for this machine as it is now, not for the target this test was built for.
+    let version = pins
+        .lines()
+        .find_map(|l| l.strip_prefix("version "))
+        .unwrap();
+    let archive = format!("rehearsal-{version}-{}.tar.gz", machine::target());
+    assert!(said.contains(&format!("fetching {archive}")), "{said}");
     let link = said
         .lines()
         .find_map(|l| l.strip_prefix("Open the screens: "))
@@ -362,4 +407,176 @@ fn the_default_folder_is_never_a_checkout() {
     fs::remove_dir_all(home.join("Rehearsal/.git")).unwrap();
     fs::write(home.join("Rehearsal/.git"), "gitdir: elsewhere\n").unwrap();
     assert_eq!(down(), says(".rehearsal"), "a worktree there is left alone");
+}
+
+/// The archive the plugin's launcher asks for on a machine that `uname` and `sysctl`
+/// describe. Both are stand-ins put first on PATH; the pins name no archive, so the
+/// launcher stops before fetching and says which one it wanted.
+fn archive_for(name: &str, os: &str, arch: &str, translated: Option<&str>) -> String {
+    let at = scratch(name);
+    let fake = at.join("fake");
+    fs::create_dir_all(at.join("plugin/bin")).unwrap();
+    fs::create_dir_all(&fake).unwrap();
+    let src = repo().join("integrations/claude/bin/rehearsal");
+    fs::copy(&src, at.join("plugin/bin/rehearsal")).unwrap();
+    fs::write(at.join("plugin/release.pins"), "version 0.0.0\nbase \n").unwrap();
+    let script = |file: &str, body: String| {
+        use std::os::unix::fs::PermissionsExt;
+        let path = fake.join(file);
+        fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    script(
+        "uname",
+        format!("case $1 in -s) echo {os} ;; -m) echo {arch} ;; *) exit 1 ;; esac\n"),
+    );
+    // `None` is a machine with no such name, as an Intel Mac may have; any other name is
+    // unknown too. With `-n` only the value is printed.
+    let known = match translated {
+        Some(v) => format!(
+            "*sysctl.proc_translated*) case $1 in -n) echo {v} ;; \
+             *) echo 'sysctl.proc_translated: {v}' ;; esac ;;\n"
+        ),
+        None => String::new(),
+    };
+    script(
+        "sysctl",
+        format!(
+            "case \"$*\" in\n{known}*) echo \"sysctl: unknown oid '$*'\" >&2; exit 1 ;;\nesac\n"
+        ),
+    );
+    let home = at.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let out = Command::new(at.join("plugin/bin/rehearsal"))
+        .arg("--version")
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", format!("{}:/usr/bin:/bin", fake.display()))
+        .env("CLAUDE_PLUGIN_DATA", home.join("plugin-data"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", text(&out));
+    // One line, and nothing from `sysctl`: a machine that does not know the name hears
+    // nothing of it.
+    let said = text(&out);
+    let archive = said
+        .strip_prefix("rehearsal: no hash is pinned for ")
+        .and_then(|rest| rest.strip_suffix(", so nothing is fetched.\n"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(!archive.contains('\n'), "{said}");
+    archive.to_owned()
+}
+
+/// Issue 325, sentence 1: a shell translated by Rosetta on Apple Silicon says
+/// `x86_64`, and the launcher still asks for the Apple Silicon archive.
+#[test]
+fn a_translated_shell_on_apple_silicon_gets_the_apple_silicon_archive() {
+    assert_eq!(
+        archive_for("rosetta", "Darwin", "x86_64", Some("1")),
+        "rehearsal-0.0.0-aarch64-apple-darwin.tar.gz"
+    );
+    assert_eq!(
+        archive_for("apple-silicon", "Darwin", "arm64", Some("0")),
+        "rehearsal-0.0.0-aarch64-apple-darwin.tar.gz"
+    );
+}
+
+/// Issue 325, sentence 2: an Intel Mac, which has no such name or answers 0, still gets
+/// the Intel archive.
+#[test]
+fn an_intel_mac_still_gets_the_intel_archive() {
+    assert_eq!(
+        archive_for("intel", "Darwin", "x86_64", None),
+        "rehearsal-0.0.0-x86_64-apple-darwin.tar.gz"
+    );
+    assert_eq!(
+        archive_for("intel-untranslated", "Darwin", "x86_64", Some("0")),
+        "rehearsal-0.0.0-x86_64-apple-darwin.tar.gz"
+    );
+    assert_eq!(
+        archive_for("linux", "Linux", "x86_64", Some("1")),
+        "rehearsal-0.0.0-x86_64-unknown-linux-gnu.tar.gz"
+    );
+}
+
+/// The rename in `named_for` is for Rosetta alone (issue 325, sentence 3). Built for
+/// x86_64 on an Apple Silicon Mac, the archive takes the Apple Silicon name and keeps its
+/// hash, in the pins and in SHA256SUMS.
+#[test]
+fn under_rosetta_the_x86_64_archive_takes_the_apple_silicon_name() {
+    let at = scratch("rosetta-name");
+    let line = "00ff  rehearsal-9.9.9-x86_64-apple-darwin.tar.gz\n";
+    fs::write(at.join("pins"), format!("version 9.9.9\nbase \n{line}")).unwrap();
+    fs::write(at.join("SHA256SUMS"), line).unwrap();
+    fs::write(
+        at.join("rehearsal-9.9.9-x86_64-apple-darwin.tar.gz"),
+        "bytes",
+    )
+    .unwrap();
+
+    named_for(&at.join("pins"), &at, "aarch64-apple-darwin");
+    let renamed = "00ff  rehearsal-9.9.9-aarch64-apple-darwin.tar.gz\n";
+    assert_eq!(
+        fs::read_to_string(at.join("pins")).unwrap(),
+        format!("version 9.9.9\nbase \n{renamed}")
+    );
+    assert_eq!(fs::read_to_string(at.join("SHA256SUMS")).unwrap(), renamed);
+    assert_eq!(
+        fs::read_to_string(at.join("rehearsal-9.9.9-aarch64-apple-darwin.tar.gz")).unwrap(),
+        "bytes"
+    );
+    assert!(
+        !at.join("rehearsal-9.9.9-x86_64-apple-darwin.tar.gz")
+            .exists()
+    );
+
+    // The name the launcher asks for already: nothing changes.
+    named_for(&at.join("pins"), &at, "aarch64-apple-darwin");
+    assert_eq!(fs::read_to_string(at.join("SHA256SUMS")).unwrap(), renamed);
+}
+
+/// Any other name than the launcher's is a fault of `release/build`, and the release
+/// tests stop on it rather than rename it away. The archive is there, so a rename that
+/// should not happen would succeed rather than fail on a missing file.
+fn wrongly_named(name: &str, built: &str, target: &str) {
+    let at = scratch(name);
+    let archive = format!("rehearsal-9.9.9-{built}.tar.gz");
+    let line = format!("00ff  {archive}\n");
+    fs::write(at.join("pins"), format!("version 9.9.9\nbase \n{line}")).unwrap();
+    fs::write(at.join("SHA256SUMS"), &line).unwrap();
+    fs::write(at.join(&archive), "bytes").unwrap();
+    named_for(&at.join("pins"), &at, target);
+}
+
+#[test]
+#[should_panic(expected = "the launcher here asks for rehearsal-9.9.9-x86_64-unknown-linux-gnu")]
+fn a_wrongly_named_archive_is_not_renamed_away() {
+    wrongly_named(
+        "wrong-name",
+        "x86_64-unknown-linux-musl",
+        "x86_64-unknown-linux-gnu",
+    );
+}
+
+/// The rename goes one way only: an Apple Silicon build is never given the Intel name.
+#[test]
+#[should_panic(expected = "the launcher here asks for rehearsal-9.9.9-x86_64-apple-darwin")]
+fn an_apple_silicon_archive_is_never_given_the_intel_name() {
+    wrongly_named(
+        "reverse-name",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+    );
+}
+
+/// An Apple Silicon Mac is no reason by itself: only the Intel Mac's archive is renamed.
+#[test]
+#[should_panic(expected = "the launcher here asks for rehearsal-9.9.9-aarch64-apple-darwin")]
+fn only_the_intel_mac_archive_takes_the_apple_silicon_name() {
+    wrongly_named(
+        "linux-name",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    );
 }
