@@ -1082,6 +1082,19 @@ pub(crate) struct Practised {
 }
 
 impl Practised {
+    /// A decision with somebody, before anything is practised.
+    pub fn deciding(sit: &situations::Situation, asked: Asked) -> Practised {
+        Practised {
+            person: sit.subject.clone(),
+            situation: None,
+            choice: None,
+            asked,
+            item: None,
+            draft: None,
+            reply: None,
+        }
+    }
+
     /// Read from a rehearsal as a page gets it.
     pub fn read(s: &Shared, w: &World, shown: &Value) -> Result<Practised> {
         let text = |name: &str| shown[name].as_str();

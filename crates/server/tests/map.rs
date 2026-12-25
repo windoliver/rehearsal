@@ -3053,6 +3053,55 @@ fn a_team_holds_its_channel_and_gets_the_records_in_it() {
     w.running.stop();
 }
 
+/// A chat between two people and a meeting with one person are with that person, and a
+/// meeting that was called off is nowhere, so none of them asks for a card.
+#[test]
+fn only_a_channel_and_a_meeting_of_several_ask_for_a_card() {
+    let w = World::new(
+        "places-that-ask",
+        &["people", "work"],
+        &[],
+        &[("pier", "work/project", &[], &[])],
+    );
+    let several = r#"["sam@example.org","dan@example.org","pia@example.org"]"#;
+    for n in 0..3 {
+        for (channel, thread) in [("D0MAYA", "D0MAYA"), ("C-pier", "chat")] {
+            let thread = format!("{thread}/{n}");
+            let fields = [
+                ("channel_id", channel),
+                ("thread_id", &thread),
+                ("source", "chat"),
+            ];
+            w.saw("message", LATELY, &[], &fields);
+        }
+        for (title, who, status) in [
+            (
+                "Maya / Sam 1:1",
+                r#"["sam@example.org","maya@example.org"]"#,
+                "confirmed",
+            ),
+            ("Boat drill", several, "cancelled"),
+            ("Pier review", several, "confirmed"),
+        ] {
+            let fields = [
+                ("title", title),
+                ("attendees", who),
+                ("status", status),
+                ("source", "calendar"),
+            ];
+            w.saw("event", LATELY, &[], &fields);
+        }
+    }
+    let world = w.get("/view/world");
+    let found = world["panels"]["found"]["data"]["identifiers"]
+        .as_array()
+        .unwrap();
+    let mut found: Vec<&str> = found.iter().map(|d| d["value"].as_str().unwrap()).collect();
+    found.sort();
+    assert_eq!(found, ["C-pier", "Pier review"]);
+    w.running.stop();
+}
+
 #[test]
 fn record_identifiers_match_only_their_fields_and_only_one_owner() {
     let w = World::new("identifier-fields", &["people", "work"], &[], &[]);

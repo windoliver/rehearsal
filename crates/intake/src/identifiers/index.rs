@@ -164,8 +164,11 @@ pub fn chat(e: &Event) -> Option<&str> {
 /// it has no name of its own.
 pub fn chat_name(e: &Event) -> Option<&str> {
     let id = chat(e)?;
-    text(e, "channel_name").or(id.starts_with('D').then_some("Direct messages"))
+    text(e, "channel_name").or(id.starts_with('D').then_some(DIRECT))
 }
+
+/// What a chat between two people is called.
+pub const DIRECT: &str = "Direct messages";
 
 /// Installed pack keys predate account scopes. A card statement with no account
 /// only matches records that have no account either.

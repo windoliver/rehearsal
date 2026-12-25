@@ -2,8 +2,8 @@ use super::*;
 use crate::map::ask::SHAPES;
 use base64::Engine;
 
-/// How to read a chat, Gmail, Outlook and a calendar and hand it in. The Claude panel has no plugin, so
-/// it gets these steps of the plugin's with the scope.
+/// How to read each kind of connector and hand in what it returns. The Claude panel has no
+/// plugin, so it gets these steps of the plugin's with the scope, as any agent that asks does.
 const SYNC: &str = include_str!("../../../../integrations/claude/skills/sync/SKILL.md");
 
 pub(super) fn list(restricted: bool) -> Vec<Value> {
@@ -24,6 +24,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 }
                 "choices" | "candidates" => json!({"type":"array","items":{"type":"string"}}),
                 "cursor" | "runs" | "weights" => json!({"type":"object"}),
+                "guide" => json!({"type":"boolean"}),
                 "turn" | "seed" | "from" => json!({"type":"integer","minimum":0}),
                 "days" | "limit" => json!({"type":"integer","minimum":1}),
                 "state" => json!({"type":"string","enum":["active","quiet"]}),
@@ -49,8 +50,8 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
     };
     tool(
         "get_scope",
-        "Read source permissions, cursors and watermarks. Its times are UTC, as a hand-in needs them: tell the person theirs.",
-        &[],
+        "Read source permissions, cursors and watermarks. Its times are UTC, as a hand-in needs them: tell the person theirs. Set guide to true for how to read mail, chat, calendars, code hosts, documents, trackers and any other connector, and the record to make of what each returns.",
+        &["guide"],
         &[],
     );
     // A restricted hand-off reads no list, so it names no entry of one (#300).
@@ -221,7 +222,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         );
         tool(
             "draft_person",
-            "Draft one person from what the user said or approved: a sentence about them, one recent exchange, the situation, what they did, their address or handle, and where evidence shows up. A draft is only a proposal.",
+            "Draft one person from what the user said or approved: a sentence that says who they are to the user and what they work on, their address or handle, and where evidence shows up. Give exchange, situation and response only for one exchange that shows how they work with the user, such as what they did when asked for a decision or a review. Leave all three out for a greeting, a lunch, whether somebody is in the office or any other small talk: they stand on the person's card as what they do. A draft is only a proposal.",
             &[
                 "name",
                 "sentence",
@@ -231,15 +232,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "handle",
                 "evidence",
             ],
-            &[
-                "name",
-                "sentence",
-                "exchange",
-                "situation",
-                "response",
-                "handle",
-                "evidence",
-            ],
+            &["name", "sentence", "handle", "evidence"],
         );
         tool(
             "confirm_draft",
@@ -379,7 +372,7 @@ impl Door {
                             && self.only.as_ref().is_none_or(|id| s["source"] == *id)
                     });
                 }
-                if self.approvals {
+                if self.approvals || a["guide"] == true {
                     v["how"] = json!(SYNC.splitn(3, "---").nth(2));
                 }
                 Ok(v)
@@ -528,8 +521,14 @@ impl Door {
             }
             "allow_source" => self.allow_source(&a, ask),
             "draft_person" => {
-                let answers = ["exchange", "situation", "response", "handle", "evidence"]
-                    .map(|k| a[k].clone());
+                let answers =
+                    ["exchange", "situation", "response", "handle", "evidence"].map(|k| {
+                        if a[k].is_null() {
+                            json!("")
+                        } else {
+                            a[k].clone()
+                        }
+                    });
                 let input = json!({"mode":"person","kind":"person","name":a["name"],
                     "sentence":a["sentence"],"answers":answers});
                 post("/intake", &json!({"action":"draft","input":input}))
@@ -563,8 +562,13 @@ fn day(v: &Value) -> Result<String, String> {
     v.as_str()
         .filter(|s| {
             s.len() == 10
-                && s.char_indices()
-                    .all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
+                && s.char_indices().all(|(i, c)| {
+                    if i == 4 || i == 7 {
+                        c == '-'
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                })
         })
         .map(str::to_owned)
         .ok_or_else(|| "Give since and until as days, such as 2026-12-16.".into())
@@ -624,8 +628,8 @@ impl Door {
         }
         typed.push_str(&format!("  rehearsal scope allow {source} {on} {shown}"));
         let who = match on {
-            "person" => format!("your messages with {value}"),
-            _ => format!("the messages in channel {value}"),
+            "person" => format!("your messages with {value}, and what they made,"),
+            _ => format!("the messages in channel {value}, and what is in it,"),
         };
         let message = format!(
             "Rehearsal asks: may your agent read {who} in {source} (account {account}) from \
@@ -668,7 +672,9 @@ impl Door {
         if let Ok(mode) = serde_json::from_value::<intake::Mode>(input["mode"].clone()) {
             let answers = input["answers"].as_array().cloned().unwrap_or_default();
             for (q, a) in intake::questions(mode).iter().zip(answers) {
-                lines.push(format!("{q} {}", text(&a)));
+                if !text(&a).is_empty() {
+                    lines.push(format!("{q} {}", text(&a)));
+                }
             }
         }
         let typed = format!("  rehearsal intake confirm {id}");

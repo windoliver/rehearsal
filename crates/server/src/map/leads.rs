@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use advisor::delivery::meetings;
+use advisor::situations::doing;
 use anyhow::{Context, Result};
 use intake::{Draft, Intake, Mode, things::holds};
 use kernel::ledger::digest;
@@ -312,7 +313,9 @@ impl<'a> Model<'a> {
     fn missing_links(&self, own: &[usize], drafted: &BTreeSet<(String, String)>) -> Vec<Found<'a>> {
         let mut pairs: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
         for n in own.iter().filter(|n| self.about.is_close(**n)) {
-            let ids: Vec<&str> = self.names(*n).collect();
+            // What a report lists was not on it, and the map says who works on that.
+            let on = self.parties[*n].iter().filter(|(_, p)| **p != Part::Told);
+            let ids: Vec<&str> = on.map(|(id, _)| *id).collect();
             for (at, a) in ids.iter().enumerate() {
                 for b in &ids[at + 1..] {
                     pairs.entry((a, b)).or_default().push(*n);
@@ -444,7 +447,11 @@ impl<'a> Model<'a> {
                 .map(|e| took_place(e))
                 .filter(|t| *t <= now);
             let days: BTreeSet<String> = days.map(day).collect();
-            if days.len() < RECURS || known.iter().any(has) {
+            // A calendar's title alone says when people meet, and not what they work on. A
+            // report is about the work it lists.
+            let meetings = term.records.iter().all(|e| e.kind.as_str() == EVENT);
+            let report = !term.file && doing::is_report(&term.name);
+            if days.len() < RECURS || meetings || report || known.iter().any(has) {
                 continue;
             }
             let what = if term.file {

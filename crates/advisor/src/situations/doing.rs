@@ -157,6 +157,11 @@ fn holds(text: &str, word: &str) -> bool {
     })
 }
 
+/// Whether a subject is that of a report: "Weekly status".
+pub fn is_report(subject: &str) -> bool {
+    reports(subject)
+}
+
 fn reports(text: &str) -> bool {
     let lower = text.to_lowercase();
     REPORT.iter().any(|w| holds(&lower, w)) || CHINESE_REPORT.iter().any(|w| text.contains(w))

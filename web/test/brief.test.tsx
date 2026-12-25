@@ -2,11 +2,12 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { Brief } from "../src/screens/Brief";
+import { Brief, NoStatement } from "../src/screens/Brief";
 import { ForYou } from "../src/screens/decision/ForYou";
-import { Why } from "../src/screens/decision/Compare";
+import { Why, nothingMoves } from "../src/screens/decision/Compare";
 import type { TodayData } from "../src/screens/decision/Today";
-import type { EntityView } from "../src/view";
+import { needs } from "../src/screens/World";
+import type { EntityView, Found } from "../src/view";
 
 const words = (node: ReactNode) => renderToStaticMarkup(node).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const at = "2026-11-20T09:00:00Z";
@@ -49,8 +50,64 @@ test("what a report gives to you matters to you, and is no work of theirs", () =
 test("a card says so when no record tells, and a project has no such line", () => {
   expect(words(<Brief view={view({})} />)).toContain("Not known. No message of theirs");
   expect(words(<Brief view={view({})} />)).toContain("Nothing is open between you and Maya.");
-  // A thing with nothing open says nothing.
-  expect(words(<Brief view={view({}, "project")} />)).toBe("");
+  // A thing with nothing open says only where to look for the work on it.
+  expect(words(<Brief view={view({}, "project")} />)).toBe("Work on it Not looked at yet: code, documents and tickets about it. Look it up in my tools");
+});
+
+test("a card shows what they made, or says that only messages with them are here", () => {
+  expect(words(<Brief view={view({})} />)).toContain("Only messages and meetings with Maya are here, not their code, documents or tickets.");
+  const made = { what: "Merge request", title: "Draw the pier", state: "merged", container: "tide/map", at, source: "workshop", record: "rec-2" };
+  const work = { total: 9, items: [{ ...made, link: "https://code.example.com/12" }, { ...made, title: null, link: null, by: "Dan Reyes" }] };
+  const profile = { text: "Surveyor\nTeam: Harbor", at, source: "directory", record: "rec-3" };
+  const html = renderToStaticMarkup(<Brief view={view({ work, profile })} />);
+  expect(html).toContain('<a href="https://code.example.com/12" target="_blank" rel="noreferrer">Draw the pier</a>');
+  const said = words(<Brief view={view({ work, profile })} />);
+  expect(said).toContain("Merge request · merged · tide/map");
+  expect(said).toContain("Untitled · Merge request · merged · Dan Reyes · tide/map");
+  expect(said).toContain("Surveyor Team: Harbor");
+  expect(said).toContain("2 of 9, newest first");
+  expect(said).not.toContain("Not looked at yet");
+  // What waits for you comes before it.
+  expect(said.indexOf("What matters to you")).toBeLessThan(said.indexOf("Their work"));
+});
+
+test("a comparison opens with the message it answers, or says there is none", () => {
+  const raised = { by: "you" as const, at, quote: null };
+  const answers = { text: "Do we start in the chat, or meet?", source };
+  const meets = { title: "River week", at: "2026-11-24T09:00:00Z" };
+  const found = words(<Why raised={raised} person="Maya" subject="maya" answers={answers} meets={meets} />);
+  expect(found).toMatch(/^What you are answering Do we start in the chat, or meet\? Maya · mail · 20 Nov/);
+  expect(found).toMatch(/You meet Maya on .*24 Nov.*: River week\./);
+  expect(found.indexOf("What you are answering")).toBeLessThan(found.indexOf("Why you see this"));
+  const none = words(<Why raised={raised} person="Maya" subject="maya" />);
+  expect(none).toMatch(/^What this is about No message from Maya in your records matches this decision\. Open Maya’s card/);
+  // A choice about no person has nobody to answer.
+  expect(words(<Why raised={raised} />)).toMatch(/^Why you see this/);
+});
+
+test("nobody's card leaves out statements without saying so, and a project's has none to miss", () => {
+  const node = { id: "maya" };
+  expect(renderToStaticMarkup(<NoStatement view={view({ node })} />)).toContain('<a href="/world/person/maya">Add what you noticed</a>');
+  expect(words(<NoStatement view={view({ node })} />)).toMatch(/^Key statements None yet\./);
+  expect(words(<NoStatement view={view({ node }, "project")} />)).toBe("");
+});
+
+test("what would change the ranking stays closed only when nothing tried changes it", () => {
+  expect(nothingMoves([{ effect: "holds" }, { effect: "holds" }])).toBe(true);
+  expect(nothingMoves([{ effect: "holds" }, { effect: "flips" }])).toBe(false);
+  expect(nothingMoves([])).toBe(false);
+  expect(nothingMoves(undefined)).toBe(false);
+});
+
+test("World says what waits for you, and that a lead does not", () => {
+  const none = { total: 0, first: 3, items: [] };
+  const leads = { missing_link: { ...none, total: 4 }, not_in_world: none, much_depends: none, should_talk: none };
+  const found = { items: [], merges: [], unclassified: [], leads } as unknown as Found;
+  const ids = [{ id: "a" }, { id: "b" }];
+  expect(needs({ ...found, identifiers: ids } as unknown as Found, 0)).toBe("Nothing here needs you. The map shows who is linked to what.");
+  expect(needs({ ...found, items: ids, merges: [{ id: "c" }] } as unknown as Found, 1)).toBe(
+    "Waiting for you: 1 draft to confirm, 2 names to add or ignore, and 1 possible duplicate.",
+  );
 });
 
 test("what an agent read can be taken back, and what their own message says cannot", () => {

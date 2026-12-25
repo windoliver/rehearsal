@@ -163,7 +163,33 @@ export interface WorksOn extends Told {
   draft?: string;
 }
 
+/** A page, a change or a ticket that a source handed in with its author. */
+export interface Made {
+  what: Text;
+  title: Text;
+  /** The repository, the folder or the space it is in. */
+  container: Text;
+  state: Text;
+  link: string | null;
+  /** Who made it, on the card of a thing. */
+  by?: Text;
+  at: string;
+  source: Text;
+  record: string;
+}
+
 export interface Overview extends GraphEntity {
+  /** What a person made, or what was made about a thing: the newest few of `total`. */
+  work?: {
+    /**
+     * @minimum 0
+     * @TJS-type integer
+     */
+    total: number;
+    items: Made[];
+  };
+  /** What a directory says of this person. */
+  profile?: { text: Text; at: string; source: Text; record: string };
   /** What this person says they are working on. Absent when no recent record says it. */
   doing?: WorksOn[];
   /** What their report gives to you. */

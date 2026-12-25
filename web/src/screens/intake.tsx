@@ -63,6 +63,8 @@ export function useIntake() {
 
 /** Issue 273: the interview's questions in plain words. The terminal asks the server's. */
 const PLAIN: Record<string, string> = {
+  "Describe one recent exchange in your own words, or leave this and the next two blank.":
+    "A recent exchange that shows how they work with you, such as a decision or a review (optional)",
   "In what situation did this happen?": "What was going on when this happened?",
   "Which address or handle identifies them?": "Which email address or chat name do their messages come from?",
   "How strongly? (weak, medium or strong)": "How strongly?",
@@ -187,9 +189,9 @@ export function Interview({
             Choose a listed kind to use its model{kinds.some((k) => k.name === "work/project") && ", for example work/project"}. Type a new kind such as vendor to start with your own assumptions.
           </div>
         )}
-        <div className="src">Interview · {prompts[mode].length} questions</div>
+        <div className="src">Interview · {mode === "person" && !account.trim() ? 2 : prompts[mode].length} questions</div>
         {prompts[mode].map((q, i) =>
-          mode === "person" && i > 0 && !account.trim() ? null : (
+          mode === "person" && (i === 1 || i === 2) && !account.trim() ? null : (
             <label key={q}>
               {plain(q, mode, i, node(from), node(to))}
               {mode === "link" ? (
@@ -201,7 +203,7 @@ export function Interview({
               ) : (
                 <input
                   name={"answer" + i}
-                  required
+                  required={mode !== "person" || i > 0}
                   defaultValue={input?.mode === mode ? input.answers[i] : ""}
                   type={mode === "number" && i > 0 ? "number" : "text"}
                   step="any"
@@ -250,7 +252,7 @@ export function Interview({
                 <dd>{[key.value, key.source, key.account_id].filter(Boolean).join(" · ")}</dd>
               </div>
             ))}
-            {prompts[d.mode].map((q, k) => (
+            {prompts[d.mode].map((q, k) => d.answers[k] && (
               <div key={q}>
                 <dt>{plain(q, d.mode, k)}</dt>
                 <dd>{d.answers[k]}</dd>

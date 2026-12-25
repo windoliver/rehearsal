@@ -1,16 +1,19 @@
 //! Which entities a record is about. A pack says so in two ways, and both are data: its
 //! events name the entities they happened to, and its kinds declare the keys that
-//! identify one. A display name is never compared. Nothing here knows which pack a kind or a key came from.
+//! identify one. Whoever can be written to is known by an address, and never by a name. What
+//! has no address, such as a piece of work, is also known by its whole name in a report or in
+//! what somebody made. Nothing here knows which pack a kind or a key came from.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use advisor::delivery::meetings;
-use advisor::situations::APP_READING;
+use advisor::situations::{APP_READING, doing::doing};
 use intake::Intake;
 use intake::identifiers;
+use intake::things::holds;
 use kernel::nouns::{Event, Value};
-use kernel::schema::records::{EVENT, MESSAGE};
-use sources::files::by_program;
+use kernel::schema::records::{DOCUMENT, EVENT, MESSAGE};
+use sources::files::{by_program, words_of};
 
 /// The part an entity has in a record.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,8 +29,12 @@ pub(super) enum Part<'e> {
     /// This message is about the entity: a confirmed identifier says so, or a calendar or a
     /// mail program wrote it in their name, or to them in yours.
     Subject,
+    /// They made it: a page, a change or a ticket.
+    Made,
     /// The record names them some other way.
     Named,
+    /// Its author tells there what they work on, and names it: something nobody can write to.
+    Told,
 }
 
 impl Part<'_> {
@@ -35,6 +42,10 @@ impl Part<'_> {
     /// about the recipient. An identified thread does give evidence about its subject.
     pub(super) fn evidence(&self, e: &Event) -> bool {
         *self != Part::Named || e.kind.as_str() != MESSAGE
+    }
+
+    pub(super) fn wrote(&self) -> bool {
+        matches!(self, Part::Received | Part::Made | Part::Spoke(_))
     }
 }
 
@@ -67,6 +78,16 @@ pub(super) struct Join<'a> {
     any: Owners<'a>,
     /// Who a value belongs to when a record holds it in a field named like the key.
     named: BTreeMap<&'a str, Owners<'a>>,
+    /// What has no address, by its name as it is searched for.
+    called: BTreeMap<String, Option<&'a str>>,
+}
+
+/// A name of one word is searched for as it is written, because it may be a common word: a
+/// record on an "atlas" is not about Atlas. One this short says nothing.
+const LETTERS: usize = 4;
+
+fn is_phrase(name: &str) -> bool {
+    name.split_whitespace().nth(1).is_some()
 }
 
 impl<'a> Join<'a> {
@@ -76,6 +97,7 @@ impl<'a> Join<'a> {
             records: i.record_index(),
             any: Owners::new(),
             named: BTreeMap::new(),
+            called: BTreeMap::new(),
         };
         for (id, p) in &i.profiles {
             let root = i.merged.get(id).unwrap_or(id).as_str();
@@ -89,6 +111,18 @@ impl<'a> Join<'a> {
                 claim(&mut join.any, value, root);
                 claim(join.named.entry(key).or_default(), value, root);
             }
+            let name = p.name.trim();
+            if p.entity.keys.iter().any(|key| identifies(&key)) || name.chars().count() < LETTERS {
+                continue;
+            }
+            let name = match is_phrase(name) {
+                true => name.to_lowercase(),
+                false => name.to_owned(),
+            };
+            let owner = join.called.entry(name).or_insert(Some(root));
+            if *owner != Some(root) {
+                *owner = None;
+            }
         }
         join
     }
@@ -101,6 +135,32 @@ impl<'a> Join<'a> {
     /// The entity this identifier belongs to, if it belongs to one only.
     pub(super) fn owner(&self, handle: &str) -> Option<&'a str> {
         self.any.get(&privacy::handle(handle)).copied().flatten()
+    }
+
+    /// What somebody names where they tell what they work on: in their report, or in what they
+    /// made. A message that only says a name joins nothing. What a reply quotes is not said
+    /// again.
+    fn told(&self, e: &Event) -> Vec<&'a str> {
+        let kinds = [MESSAGE, DOCUMENT];
+        if self.called.is_empty() || !kinds.contains(&e.kind.as_str()) {
+            return Vec::new();
+        }
+        let titles = ["subject", "title"].map(|field| text(e, field).unwrap_or_default());
+        let words = words_of(e).unwrap_or_default();
+        let said = [titles[0], titles[1], words.as_ref()].join("\n");
+        let lower = said.to_lowercase();
+        let named = |name: &String| holds(if is_phrase(name) { &lower } else { &said }, name);
+        let found = self.called.iter().filter(|(name, _)| named(name));
+        let found: Vec<&str> = found.filter_map(|(_, owner)| *owner).collect();
+        let tells = match e.kind.as_str() {
+            DOCUMENT => privacy::author(e).is_some(),
+            _ => doing(titles[0], &words).is_some(),
+        };
+        if found.is_empty() || !tells {
+            Vec::new()
+        } else {
+            found
+        }
     }
 
     pub(super) fn parties<'e>(&self, e: &'e Event) -> Parties<'a, 'e> {
@@ -133,6 +193,12 @@ impl<'a> Join<'a> {
                 Part::Received
             };
             found.insert(id, part);
+        } else if e.kind.as_str() == DOCUMENT
+            && let Some(id) = privacy::author(e)
+                .filter(|_| !yours)
+                .and_then(|h| self.owner(&h))
+        {
+            found.insert(id, Part::Made);
         }
         // Whatever the record's type: the entities a pack's event names, the other ends
         // of the record, and any field named like a key of some kind.
@@ -162,6 +228,9 @@ impl<'a> Join<'a> {
         }
         for id in named {
             found.entry(id).or_insert(Part::Named);
+        }
+        for id in self.told(e) {
+            found.entry(id).or_insert(Part::Told);
         }
         found
     }

@@ -9,6 +9,7 @@ import { NextMeeting, shortLabel } from "./Connections";
 import { Citation } from "./decision/Citation";
 import { isAway } from "./decision/Facts";
 import { served } from "../data/source";
+import { Work } from "./Work";
 
 /** A report older than this may be out of date. */
 const CURRENT = 14 * 86_400_000;
@@ -87,6 +88,21 @@ export function Brief({ view, heading: H = "h4", wrong }: { view: EntityView; he
         </>}
         <NextMeeting meets={o.meets} />
       </section>}
+      <Work view={view} heading={H} />
+    </>
+  );
+}
+
+/** Somebody with no statement: what one is, and where to add it. A thing needs none. */
+export function NoStatement({ view }: { view: EntityView }) {
+  if (view.kind !== "person" || !view.overview) return null;
+  return (
+    <>
+      <h4>Key statements</h4>
+      <p>
+        None yet. A statement says what they do when something happens.{" "}
+        <Link href={"/world/person/" + encodeURIComponent(view.overview.node.id)}>Add what you noticed</Link>
+      </p>
     </>
   );
 }

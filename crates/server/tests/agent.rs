@@ -524,6 +524,9 @@ fn claude_ai_connectors_are_reconnected_before_the_first_message_and_the_page_li
             {"name": "Tide tables", "status": "connected"},
             // A second Outlook connector, not signed in: Outlook is read through the first.
             {"name": "claude.ai Office Outlook", "status": "needs-auth", "type": "claudeai-proxy", "scope": "claudeai"},
+            // What people do beyond their messages.
+            {"name": "Harbor GitLab", "status": "connected"},
+            {"name": "Harbor Confluence", "status": "needs-auth"},
         ]),
     );
     let server = start_with(&root, vec![server::agent::routes()], vec![]);
@@ -534,14 +537,21 @@ fn claude_ai_connectors_are_reconnected_before_the_first_message_and_the_page_li
     // Gmail was connected before the message reached Claude.
     let seen = answered(
         &file,
-        "Connected now: claude.ai Gmail, Work Outlook, Tide tables",
+        "Connected now: claude.ai Gmail, Work Outlook, Tide tables, Harbor GitLab",
     );
     // One row a service, what needs you first: a calendar to sign in to on claude.ai,
     // Slack, which is not added, and Teams, added in Claude Code. Outlook is connected
-    // through one of its two. Tide tables is no source of messages.
+    // through one of its two. Tide tables says nothing of what people do.
     assert_eq!(
         sources(&seen),
         rows(&[
+            [
+                "Confluence",
+                "documents",
+                "Claude Code",
+                "needs-auth",
+                "Harbor Confluence"
+            ],
             [
                 "Google Calendar",
                 "calendar",
@@ -551,6 +561,13 @@ fn claude_ai_connectors_are_reconnected_before_the_first_message_and_the_page_li
             ],
             ["Slack", "chat", "claude.ai", "missing", ""],
             ["Teams", "chat", "Claude Code", "needs-auth", "Harbor Teams"],
+            [
+                "GitLab",
+                "code",
+                "Claude Code",
+                "connected",
+                "Harbor GitLab"
+            ],
             ["Gmail", "mail", "claude.ai", "connected", "claude.ai Gmail"],
             [
                 "Outlook",

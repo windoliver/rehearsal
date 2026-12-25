@@ -437,11 +437,13 @@ pub(super) fn recent(i: &Intake<'_>, e: &Event, part: &Part<'_>, title: String) 
         Part::Received => "Received",
         Part::Invited => "Meeting",
         Part::Subject => "Message",
-        Part::Named if kind == MESSAGE => "Message",
-        Part::Named if kind == EVENT => "Meeting",
-        Part::Named if kind == DOCUMENT => "Document",
-        Part::Named if is_record_type(&e.kind) => "Transaction",
-        Part::Named => "Event",
+        Part::Made | Part::Named | Part::Told => match kind {
+            MESSAGE => "Message",
+            EVENT => "Meeting",
+            DOCUMENT => "Document",
+            _ if is_record_type(&e.kind) => "Transaction",
+            _ => "Event",
+        },
     };
     // A decision you described holds your words in a field of their own.
     let words = if kind == DESCRIBED_EVENT {

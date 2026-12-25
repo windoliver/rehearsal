@@ -17,6 +17,9 @@ pub enum Mode {
     Record,
 }
 
+/// How many of a person's questions, from the first, are about one exchange with them.
+const EXCHANGE: usize = 3;
+
 pub fn questions(mode: Mode) -> &'static [&'static str] {
     match mode {
         Mode::Kind | Mode::Thing => &[
@@ -26,7 +29,7 @@ pub fn questions(mode: Mode) -> &'static [&'static str] {
             "Where does evidence show up?",
         ],
         Mode::Person => &[
-            "Describe one recent exchange in your own words.",
+            "Describe one recent exchange in your own words, or leave this and the next two blank.",
             "In what situation did this happen?",
             "What did they do?",
             "Which address or handle identifies them?",
@@ -178,15 +181,25 @@ impl Interview {
         }
     }
 
+    /// Whether you add a person with no exchange. A person is worth adding for who they
+    /// are: asked for an exchange, people give the last one, which is often small talk, and
+    /// it then stands on the card as what the person does.
+    fn no_exchange(&self) -> bool {
+        self.mode == Mode::Person
+            && self.answers.len() == questions(self.mode).len()
+            && self.answers[..EXCHANGE].iter().all(|a| a.trim().is_empty())
+    }
+
     pub(crate) fn check(&self, i: &Intake) -> Result<()> {
         let good = |s: &str| !s.trim().is_empty() && !s.contains(['\r', '\n']) && s.len() <= 4096;
         ensure!(
             good(&self.name) && good(&self.sentence),
             "Give a name and a one-line description"
         );
+        let skipped = if self.no_exchange() { EXCHANGE } else { 0 };
         ensure!(
             self.answers.len() == questions(self.mode).len()
-                && self.answers.iter().all(|s| good(s)),
+                && self.answers[skipped..].iter().all(|s| good(s)),
             "Complete the interview first"
         );
         let a = &self.answers;
@@ -236,6 +249,7 @@ impl Interview {
             self.range()?;
         }
         if self.mode == Mode::Person
+            && !self.no_exchange()
             && let Some(why) = memory::checkable::uncheckable(&a[1], &a[2])
         {
             anyhow::bail!(why);
@@ -246,7 +260,7 @@ impl Interview {
     /// Whether a person's row says something particular about them: checked while you
     /// write it and again when you confirm it.
     pub(crate) fn particular(&self, i: &Intake) -> Result<()> {
-        if self.mode != Mode::Person {
+        if self.mode != Mode::Person || self.no_exchange() {
             return Ok(());
         }
         let row = Statement {
@@ -339,11 +353,13 @@ impl Intake<'_> {
                 range = Some(r);
             }
             Mode::Person => {
-                account = Some(a[0].clone());
-                statements.push(Statement {
-                    when: a[1].clone(),
-                    then: a[2].clone(),
-                });
+                if !input.no_exchange() {
+                    account = Some(a[0].clone());
+                    statements.push(Statement {
+                        when: a[1].clone(),
+                        then: a[2].clone(),
+                    });
+                }
                 identify(&mut entity, &a[3]);
                 sources.push(a[4].clone());
             }

@@ -24,6 +24,9 @@ pub struct Unplayed {
     /// Your words for it.
     pub said: String,
     pub why: String,
+    /// The choice it was played as, when another option of yours is the same one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as: Option<ChoiceTemplateId>,
 }
 
 /// What you wrote you want to predict, and the question that answers it.
@@ -224,6 +227,7 @@ pub fn read(world: &World, subject: &EntityId, pack: &[ChoiceTemplateId], words:
                     article(&kind)
                 ),
                 said: label,
+                same_as: None,
             }),
             Some(c) => match out.matched.iter().find(|(id, _)| *id == c.choice) {
                 Some((_, first)) => out.unplayed.push(Unplayed {
@@ -232,6 +236,7 @@ pub fn read(world: &World, subject: &EntityId, pack: &[ChoiceTemplateId], words:
                         c.about.trim()
                     ),
                     said: label,
+                    same_as: Some(c.choice.clone()),
                 }),
                 None => out.matched.push((c.choice.clone(), label)),
             },

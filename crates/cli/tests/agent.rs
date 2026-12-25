@@ -177,11 +177,12 @@ fn the_page_answers_claude_codes_permission_prompt_and_no_other_chat_gets_the_to
     let mut door = Door::open(root.path(), true);
     assert!(door.names().iter().any(|n| n == "approve"));
     // It has no plugin, so the scope tells it how to hand in what a connector gives.
-    let how = |door: &mut Door| {
+    let ask = |door: &mut Door, with: Value| {
         let scope = door.rpc(json!({"jsonrpc":"2.0","id":"scope","method":"tools/call",
-            "params":{"name":"get_scope","arguments":{}}}));
+            "params":{"name":"get_scope","arguments":with}}));
         scope["result"]["structuredContent"]["how"].clone()
     };
+    let how = |door: &mut Door| ask(door, json!({}));
     let steps = how(&mut door);
     let steps = steps.as_str().unwrap();
     assert!(
@@ -193,6 +194,12 @@ fn the_page_answers_claude_codes_permission_prompt_and_no_other_chat_gets_the_to
         "{steps}"
     );
     assert!(how(&mut other).is_null());
+    // Any other agent gets the same steps when it asks, also for a tool they do not name.
+    assert_eq!(ask(&mut other, json!({"guide": true})), steps);
+    assert!(
+        steps.contains("## A tool this guide does not name"),
+        "{steps}"
+    );
     let input = json!({"command": "ls ~/Documents", "description": "List the folder"});
     door.send(
         json!({"jsonrpc":"2.0","id":"yes","method":"tools/call","params":{"name":"approve",

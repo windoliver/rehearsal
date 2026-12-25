@@ -20,7 +20,10 @@
 //! `event` (`organiser`, `start`, `end`, `all_day`, `title`, `description`, `location`,
 //! `attendees`, `responses`, `recurrence`, `status`), `transaction` (`account`, `date`,
 //! `amount`, `currency`, `counterparty`, `memo`, `pending`) and `document` (`title`,
-//! `media_type`, `body_text`, `pages`). Every record has `native_id` and `source_ts`, and
+//! `media_type`, `body_text`, `pages`). A document that somebody made, such as a page, a
+//! merge request or a ticket, also says who: `author`, `author_name`, the `people` it
+//! involves, its `link`, the `container` it is in (a repository, a folder, a space), its
+//! `state` and, in words, `what` it is. Every record has `native_id` and `source_ts`, and
 //! may have `edited_at`; `"deleted": true` with only those is a delete at the source.
 //! An `event` sent again under its `native_id` with other details, such as another
 //! `status`, is its next version. Its `start` and `end` may be local times beside its
@@ -504,7 +507,7 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
         "document" => {
             let text = string(item, "body_text")?;
             Body::Document(Document {
-                sha256: hex(&Sha256::digest(text.as_bytes())),
+                sha256: hex(&Sha256::digest(said(item, &text)?.as_bytes())),
                 media_type: optional(item, "media_type")?.unwrap_or_else(|| "text/plain".into()),
                 title: optional(item, "title")?,
                 body_text: text,
@@ -520,6 +523,53 @@ fn body(kind: &str, item: Fields) -> Result<Body, String> {
             ));
         }
     })
+}
+
+/// What tells one document from another. A file is its bytes. Two merge requests can have
+/// the same few words, and one says something new when only its state changes.
+fn said(item: Fields, text: &str) -> Result<String, String> {
+    let Some(author) = optional(item, "author")? else {
+        return Ok(text.to_owned());
+    };
+    let mut parts = vec![string(item, "native_id")?, author, text.to_owned()];
+    for name in ["title", "container", "state"] {
+        parts.push(optional(item, name)?.unwrap_or_default());
+    }
+    Ok(serde_json::json!(parts).to_string())
+}
+
+/// Who made a document and what it is, for one that names its author. The fields have the
+/// names a message has, so scope, people and erasing read them as they do a message's.
+fn made_by(e: &mut Event, item: Fields, account: &str) -> Result<(), String> {
+    let people = list(item, "people")?;
+    let mut keep = |field: &str, value: Option<String>| {
+        if let Some(value) = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
+            e.fields.insert(field.into(), Value::Text(value));
+        }
+    };
+    keep("link", optional(item, "link")?);
+    keep("container", optional(item, "container")?);
+    keep("status", optional(item, "state")?);
+    keep("what", optional(item, "what")?);
+    let Some(author) = optional(item, "author")? else {
+        return Ok(());
+    };
+    let author = privacy::handle(&author);
+    if author.is_empty() {
+        return Err("`author` is empty".into());
+    }
+    keep("sender_name", optional(item, "author_name")?);
+    let to: Vec<String> = people
+        .iter()
+        .map(|p| privacy::handle(p))
+        .filter(|p| !p.is_empty() && *p != author)
+        .collect();
+    let to = serde_json::json!(Recipients { to, cc: vec![] }).to_string();
+    e.fields.insert("recipients".into(), Value::Text(to));
+    let mine = author == privacy::handle(account);
+    e.fields.insert("is_from_self".into(), Value::Bool(mine));
+    e.fields.insert("sender_id".into(), Value::Text(author));
+    Ok(())
 }
 
 fn stage_item(
@@ -592,6 +642,9 @@ fn stage_item(
             raw_ref: format!("blob://{}", hex(&Sha256::digest(&raw))),
         },
     );
+    if kind == "document" {
+        made_by(&mut e, fields, &page.account_id)?;
+    }
     name_people(&mut e, page, addresses);
     e.fields.insert("method".into(), Value::Text(METHOD.into()));
     let mut staged = ingest.staged(e, line.clone(), Raw::Bytes(raw), false);

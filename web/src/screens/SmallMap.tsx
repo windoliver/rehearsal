@@ -73,6 +73,8 @@ interface Tie {
   /** What the records or you say of the two. None on a line that counts your messages. */
   links: GraphLink[];
   words: string;
+  /** What is open between you and them. The line says it in place of how much you wrote. */
+  open?: string;
   /** A count alone, where the words have no room. */
   short?: string;
   /** How many messages, or things both are on, it stands for. */
@@ -95,6 +97,7 @@ export function tiesOf(graph: Graph, visible: Map<string, GraphNode>): { yours: 
     const messages = sent + received;
     return [{
       key: "you|" + id, to, links: [], weight: messages || meetings,
+      open: openCounts(to.totals)[0],
       words: messages ? counted(messages, "message", "messages") : counted(meetings, "calendar event", "calendar events"),
       short: messages ? messages.toLocaleString("en") : counted(meetings, "event", "events"),
     }];
@@ -111,16 +114,20 @@ export function tiesOf(graph: Graph, visible: Map<string, GraphNode>): { yours: 
       continue;
     }
     const observed = l.known === "observed";
-    const words = observed ? l.on ?? sentence(inRecords(l)[0]) : sentence(l.kind) + (l.known === "assumed" ? " (draft)" : "");
+    const words = observed ? isWork(l) ? WORKS_ON : l.on ?? sentence(inRecords(l)[0]) : sentence(l.kind) + (l.known === "assumed" ? " (draft)" : "");
     // One of several names cut short says less than how many there are.
-    const short = observed && l.topics > 1 ? onItsLine(l) : undefined;
+    const short = observed && !isWork(l) && l.topics > 1 ? onItsLine(l) : undefined;
     others.set(key, { key, from, to, links: [l], words, short, weight: l.topics + (l.common?.records ?? 0), more: observed && ++seen > SEEN });
   }
   return { yours, others: [...others.values()] };
 }
 
+/** How the server words a link between somebody and what their own reports or work name. */
+const WORKS_ON = "Works on";
+const isWork = (l: { label?: string }) => !!l.label?.startsWith(WORKS_ON);
+
 /** What two have together, short enough to stand on their line: "5 topics". */
-export const onItsLine = (l: Pick<GraphLink, "together">) => l.together?.replace("shared ", "").split(", ")[0] ?? "in common";
+export const onItsLine = (l: Pick<GraphLink, "together"> & { label?: string }) => isWork(l) ? WORKS_ON : l.together?.replace("shared ", "").split(", ")[0] ?? "in common";
 
 export function SmallMap({ graph, visible, came, address, onDraw }: {
   graph: Graph;
@@ -156,7 +163,7 @@ export function SmallMap({ graph, visible, came, address, onDraw }: {
     const at = new Map<string, Stop>([...spots.map((s) => [s.node.id, s] as const), [you, middle]]);
     let seen = 0;
     const named = (t: Tie) => !t.links.length || t.links[0].known !== "observed" || ++seen <= NAMED;
-    const routes = around(ring, [middle, ...spots], ties.map((t) => ({ from: at.get(t.from?.id ?? you)!, to: at.get(t.to.id)!, words: named(t) ? t.words : "", short: t.short, yours: !t.from })));
+    const routes = around(ring, [middle, ...spots], ties.map((t) => ({ from: at.get(t.from?.id ?? you)!, to: at.get(t.to.id)!, words: named(t) ? t.open ?? t.words : "", short: t.open ?? t.short, yours: !t.from })));
     return new Map(ties.map((t, n) => [t.key, routes[n]]));
   }, [ring, drawn]);
   const chosen = ties.find((t) => t.key === picked);

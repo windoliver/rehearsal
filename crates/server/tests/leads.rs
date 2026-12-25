@@ -374,8 +374,8 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
     w.act(json!({"action":"confirm","id":draft["id"]}));
     assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
 
-    // Three meetings on three days, all read today. Those still ahead have not come back
-    // yet, and those that were called off never did.
+    // Three meetings on three days, all read today. When people meet is no work of its own,
+    // whether it is over, ahead or called off.
     for day in ["24", "25", "26"] {
         for (title, month, status) in [
             ("Rope audit", "2026-11", "confirmed"),
@@ -394,10 +394,7 @@ fn a_subject_or_a_file_that_recurs_and_has_no_entity_is_a_lead() {
             w.record_at("2026-12-01T08:00:00Z", "event", fields);
         }
     }
-    assert_eq!(
-        names(&w.leads()["not_in_world"]),
-        ["harbour-depths.csv", "Rope audit"]
-    );
+    assert_eq!(names(&w.leads()["not_in_world"]), ["harbour-depths.csv"]);
 }
 
 /// Issue 332. A sender is suggested from the second message on. When that leaves no one to
@@ -861,4 +858,221 @@ fn a_channel_with_a_crowd_in_it_makes_no_pair() {
     assert_eq!(w.totals()[3], 66);
     w.chat(ids[12], "C-all", "last", "An invented line.");
     assert_eq!(w.totals()[3], 0);
+}
+
+/// Adds something nobody can write to, by its name.
+fn add_thing(w: &World, name: &str) -> String {
+    let input = json!({"mode":"thing","name":name,"kind":"topic","sentence":"Something we do.",
+        "answers":["a","b","c","d"]});
+    let draft = w.act(json!({"action":"draft","input":input}));
+    let done = w.act(json!({"action":"confirm","id":draft["id"]}));
+    done["entity"].as_str().unwrap().to_owned()
+}
+
+/// The lines of the map, each as "from kind to · how many records".
+fn lines(w: &World) -> Vec<String> {
+    let view = w.view();
+    let links = view["graph"]["data"]["links"].as_array().unwrap().clone();
+    let text = |l: &Value, of: &str| l[of].as_str().unwrap().to_owned();
+    let line = |l: &Value| {
+        let (from, kind, to) = (text(l, "from"), text(l, "kind"), text(l, "to"));
+        format!("{from} {kind} {to} · {}", l["records"])
+    };
+    let mut lines: Vec<String> = links.iter().map(line).collect();
+    lines.sort();
+    lines
+}
+
+/// A report is its author's account of their work. It says nothing of who reads it, however
+/// many those are, or of two things it lists.
+#[test]
+fn a_report_that_names_a_thing_links_its_author_to_it_and_no_reader() {
+    let w = World::new("leads-works", &["maya", "pia", "dan"]);
+    let (map, gauge) = (add_thing(&w, "Harbor Map"), add_thing(&w, "Atlas"));
+    assert_eq!(lines(&w), Vec::<String>::new());
+    let crew: Vec<String> = (0..12).map(|n| format!("crew-{n}")).collect();
+    let mut to: Vec<&str> = crew.iter().map(String::as_str).collect();
+    to.extend(["sam", "pia"]);
+    let said = |text: &str| [("body_text", Field::Text(text.into()))];
+    let report = "• harbor map: the north pier is drawn\n• Atlas: two of five pages are done";
+    w.message("maya", &to, "Weekly update", &said(report));
+    // "atlas" in a sentence is a common word, and a map of a harbor is not Harbor Map.
+    w.message(
+        "dan",
+        &["sam"],
+        "Shelf",
+        &said("I'm working on an atlas and a harbor mapping."),
+    );
+    let mut works = vec![
+        format!("maya Works on {gauge} · 1"),
+        format!("maya Works on {map} · 1"),
+    ];
+    works.sort();
+    assert_eq!(lines(&w), works);
+
+    // A message that only says a name joins nothing.
+    w.message("dan", &["sam"], "Pier", &said("Is Harbor Map open today?"));
+    assert_eq!(lines(&w), works);
+
+    // The report is on its card, and counts for its importance.
+    let view = w.view();
+    let nodes = view["graph"]["data"]["nodes"].as_array().unwrap().clone();
+    let node = nodes.iter().find(|n| n["id"] == map.as_str()).unwrap();
+    assert_eq!(node["totals"]["records"], 1, "{node}");
+    assert!(node["score"].as_u64().unwrap() > 0, "{node}");
+
+    // Every chat between two people has the same words for a name, so it is no topic.
+    w.chat(
+        "pia",
+        "D0PIA",
+        "D0PIA",
+        "I'm working on Harbor Map and the pier.",
+    );
+    works.push(format!("pia Works on {map} · 1"));
+    works.sort();
+    assert_eq!(lines(&w), works);
+    let links = w.view()["graph"]["data"]["links"].clone();
+    let mut links = links.as_array().unwrap().iter();
+    let hers = links.find(|l| l["from"] == "pia").unwrap();
+    assert_eq!(hers["on"], Value::Null, "{hers}");
+
+    // What reports list is no pair to look into, however often she writes one: the map says
+    // who works on it, and nothing ties two things on one list, or a reader to either.
+    for day in [17, 18, 19] {
+        let report = format!("• harbor map: pier {day} is drawn\n• Atlas: page {day} is done");
+        w.message_on(
+            day,
+            "maya",
+            &["sam", "pia"],
+            "Weekly update",
+            &said(&report),
+        );
+    }
+    let leads = w.leads();
+    let pair = |row: &Value| [0, 1].map(|n| row["entities"][n]["id"].as_str().unwrap().to_owned());
+    let pairs: Vec<[String; 2]> = rows(&leads["missing_link"]).iter().map(pair).collect();
+    assert_eq!(
+        pairs,
+        [["maya", "pia"]],
+        "only the two the mails went between"
+    );
+}
+
+/// What somebody made comes with its author. It is on their card and on that of what it
+/// names, with its own address, and a directory's entry says who they are.
+#[test]
+fn what_somebody_made_is_on_their_card_and_on_the_thing_it_names() {
+    let w = World::new("leads-made", &["maya", "dan"]);
+    let map = add_thing(&w, "Harbor Map");
+    let made = |who: &str, what: &str, title: &str, body: &str, link: &str| {
+        let text = |s: &str| Field::Text(s.to_owned());
+        let to = json!({"to":[address("maya")],"cc":[]}).to_string();
+        w.record(
+            "document",
+            vec![
+                ("title", text(title)),
+                ("body_text", text(body)),
+                ("what", text(what)),
+                ("status", text("merged")),
+                ("container", text("tide/harbor-map")),
+                ("link", text(link)),
+                ("sender_id", text(&address(who))),
+                ("sender_name", text("Pia Holm")),
+                ("recipients", text(&to)),
+                ("is_from_self", Field::Bool(false)),
+                ("source", text("workshop")),
+            ],
+        );
+    };
+    let link = "https://code.example.invalid/12";
+    made(
+        "dan",
+        "merge request",
+        "Draw the pier",
+        "For the Harbor Map.",
+        link,
+    );
+    made(
+        "pia",
+        "page",
+        "Harbor Map plan",
+        "The pier first.",
+        "javascript:alert(1)",
+    );
+    made(
+        "dan",
+        "profile",
+        "Dan Ortiz",
+        "Surveyor\nManager: Ann Reed",
+        "",
+    );
+    let card = |id: &str| {
+        let (code, v) = w.send("GET", &format!("/view/entity/{id}"), &Value::Null);
+        assert_eq!(code, 200, "{v}");
+        v["overview"].clone()
+    };
+    let titles = |work: &Value| -> Vec<String> {
+        let items = work["items"].as_array().unwrap().iter();
+        items
+            .map(|m| m["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let dan = card("dan");
+    assert_eq!(titles(&dan["work"]), ["Draw the pier"], "{}", dan["work"]);
+    let item = &dan["work"]["items"][0];
+    assert_eq!(
+        (
+            &item["what"],
+            &item["state"],
+            &item["container"],
+            &item["link"]
+        ),
+        (
+            &json!("Merge request"),
+            &json!("merged"),
+            &json!("tide/harbor-map"),
+            &json!(link)
+        )
+    );
+    assert_eq!(dan["profile"]["text"], "Surveyor\nManager: Ann Reed");
+
+    // Maya was asked to look at both, and made neither.
+    let maya = card("maya");
+    assert_eq!(
+        (&maya["work"], &maya["profile"]),
+        (&Value::Null, &Value::Null)
+    );
+
+    let map = card(&map);
+    assert_eq!(titles(&map["work"]), ["Harbor Map plan", "Draw the pier"]);
+    assert_eq!(map["work"]["items"][0]["by"], "Pia Holm");
+    assert_eq!(
+        map["work"]["items"][0]["link"],
+        Value::Null,
+        "no script opens"
+    );
+    assert_eq!(map["work"]["items"][1]["by"], "dan");
+}
+
+/// A meeting's title says when people meet, and a report is about what it lists.
+#[test]
+fn a_meetings_title_and_a_reports_subject_are_nothing_to_add() {
+    let w = World::new("leads-noise", &["maya"]);
+    add_thing(&w, "Harbor Map");
+    let text = |s: &str| Field::Text(s.to_owned());
+    for day in [17, 18, 19] {
+        w.message_on(day, "maya", &["sam"], "Weekly update", &[]);
+        w.message_on(day, "maya", &["sam"], "Rope order", &[]);
+        let start = format!("2026-11-{day}T09:00:00Z");
+        let fields = vec![
+            ("title", text("Maya / Sam 1:1")),
+            ("sender_id", text(&address("maya"))),
+            ("attendees", text(&json!([address("sam")]).to_string())),
+            ("start", text(&start)),
+            ("source", text("calendar")),
+        ];
+        w.record_at(&start, "event", fields);
+    }
+    let found = w.view()["found"]["data"].clone();
+    assert_eq!(names(&found["leads"]["not_in_world"]), ["Rope order"]);
 }

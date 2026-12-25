@@ -208,10 +208,12 @@ pub fn others(e: &Event) -> Vec<String> {
     out
 }
 
-/// The record's channel: its thread, chat or channel, or a transaction's account.
+/// The record's channel: its thread, chat or channel, a transaction's account, or the
+/// repository, folder or space that a document is in.
 pub fn channel(e: &Event) -> Option<String> {
     text(e, "thread_id")
         .or_else(|| text(e, "account"))
+        .or_else(|| text(e, "container"))
         .map(handle)
 }
 

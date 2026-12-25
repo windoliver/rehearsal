@@ -43,6 +43,7 @@ import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
 import { AwayNote, type Away } from "./Facts";
+import { Citation, type Source } from "./Citation";
 import type { WorksOn } from "../../view/entity";
 import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
@@ -67,17 +68,44 @@ function worksOn(doing: WorksOn[]) {
 /** Why a comparison is on the screen. */
 export type Raised = { by: "you" | "record"; at: string; quote?: string | null };
 
+/** The message a decision answers, in their words. */
+type Answered = { text: string; source: Source };
+
+/** Whether nothing that was tried moves the lead, so that there is nothing to look for. */
+export const nothingMoves = (tried?: { effect: string }[]) => !!tried?.length && tried.every((e) => e.effect === "holds");
+
 /** What is compared and why, before any number. It names what the numbers do not say. */
-export function Why({ raised, compared, name, dismiss }: { raised?: Raised; compared?: Compared; name?: string; dismiss?: ReactNode }) {
+export function Why({ raised, compared, name, answers, person, subject, meets, dismiss }: {
+  raised?: Raised; compared?: Compared; name?: string; dismiss?: ReactNode;
+  /** The person it is about, the message of theirs it answers and when you meet. */
+  person?: string; subject?: string; answers?: Answered | null; meets?: { title: string; at: string };
+}) {
   if (!raised) return null;
   const names = compared && new Intl.ListFormat("en").format(compared.map((c) => c.name));
   return (
     <section className="compare-why" aria-label="Why you see this">
+      {person && !compared && (
+        <div className="answering">
+          <h2>{answers ? "What you are answering" : "What this is about"}</h2>
+          {answers ? (
+            <>
+              <blockquote>{answers.text}</blockquote>
+              <p className="src"><Citation source={answers.source} /></p>
+            </>
+          ) : (
+            <p>
+              No message from {person} in your records matches this decision.
+              {subject && <> <Link href={"/world/person/" + key(subject)}>Open {person}’s card</Link></>}
+            </p>
+          )}
+          {meets && <p>You meet {person} on {date(meets.at)}: {meets.title}.</p>}
+        </div>
+      )}
       <p>
         <b>Why you see this</b> ·{" "}
         {raised.by === "you" ? "You or your agent asked it on " + day(raised.at) + "."
           : (name ? "A record about " + name : "A record") + " raised it on " + day(raised.at) + "."}
-        {raised.quote && <> <q className="ev">{raised.quote}</q></>}
+        {raised.quote && !answers && <> <q className="ev">{raised.quote}</q></>}
       </p>
       {compared && (
         <>
@@ -135,6 +163,10 @@ export type Comparison = Base & {
   rehearsable?: string[];
   subjectName?: string;
   raised?: Raised;
+  /** The person it is about, the message of theirs it answers and when you meet next. */
+  person?: string;
+  answers?: Answered | null;
+  meets?: { title: string; at: string };
   compared?: Compared;
   participants?: Record<string, string>;
   text: string;
@@ -154,7 +186,7 @@ export type Comparison = Base & {
   withheld?: string;
   note?: string;
   /** Options your words named that are not among the choices, each with why (issue 266). */
-  unplayed?: { said: string; why: string }[];
+  unplayed?: { said: string; why: string; same_as?: string }[];
   /** What you wrote you want to predict: the question that answers it, or why none can. */
   predict?: { text: string; answered_by?: string; nearest?: string; why?: string } | null;
   /** The guidance you accepted that applies, less the side of a conflict not followed. */
@@ -677,6 +709,8 @@ export function LiveCompare({ id }: { id: string }) {
     const c = v?.choices.find((c) => c.choice === id);
     return c?.said ?? c?.about ?? pretty(id);
   };
+  // Options of yours that are one step for the simulation stand together, in your words.
+  const also = (id: string) => v?.unplayed?.filter((u) => u.same_as === id).map((u) => u.said) ?? [];
   // Said first when no rule can answer what you want to predict.
   const unanswered = v?.predict?.why;
   const nothingRan = v && (failed
@@ -685,7 +719,13 @@ export function LiveCompare({ id }: { id: string }) {
   const explain = (text?: string) => text && worded(text, name, v?.basis?.measure);
   const asks = (question: string) => sentence(v?.questionText?.[question] ?? pretty(question));
   const sensitivity = explain(v?.sensitivity);
+  const settled = nothingMoves(v?.missing?.entries);
+  const Ranking = settled ? Fold : Section;
   const gapLeader = v?.gaps?.[0]?.lead;
+  // What the numbers are about, before any of them.
+  const estimates = v?.person && shown && !v.withheld && !v.compared && REPLIES.includes(shown.lead.question)
+    ? `The runs only estimate whether ${v.person} replies in time. They do not judge which answer is better for you or what to write.`
+    : undefined;
   // A situation about an account is drawn in the money view, in place of the outcomes.
   const money = useRemote<Money>("/view/compare/" + key(id) + "/money");
   const paths = money.data?.decision === "paths" ? money.data : undefined;
@@ -719,6 +759,7 @@ export function LiveCompare({ id }: { id: string }) {
             </div>
           )}
           <Why raised={v.raised} compared={v.compared} name={v.subjectName}
+            person={v.person} subject={v.subject} answers={v.answers} meets={v.meets}
             dismiss={v.open && !v.taken && (
               <button type="button" className="btn btn-s" disabled={busy}
                 onClick={async () => { if (await post("/situations/" + key(id) + "/dismiss")) navigate("/today"); }}>
@@ -755,6 +796,7 @@ export function LiveCompare({ id }: { id: string }) {
               ))}
               {p?.budget && <p className="caveat">Needs budget · {p.budget}</p>}
               {v.guess && <GuessFirst v={v} busy={busy} answer={(a) => void post("/situations/" + key(id) + "/guess", { answer: a })} />}
+              {estimates && <p className="panel-b">{estimates}</p>}
               {shown && <Outcomes v={v} />}
               {!v.guess && <div className="panel-b comparison-summary">
                 <div>
@@ -865,7 +907,7 @@ export function LiveCompare({ id }: { id: string }) {
                 Undone. The choice and its forecasts are removed, as if it had not been taken.
               </p>
             )}
-            {v.unplayed?.map((u) => (
+            {v.unplayed?.filter((u) => !u.same_as).map((u) => (
               <p key={u.said}>{u.why}</p>
             ))}
             <div className="choice-picker" role="radiogroup" aria-label="Explore a choice">
@@ -880,7 +922,8 @@ export function LiveCompare({ id }: { id: string }) {
                   {played.includes(c) && <Swatch series={series(played.indexOf(c))} />}
                   <span>
                     {sentence(c.said ?? c.about)}
-                    {c.said && <small> · Played as {c.about}</small>}
+                    {also(c.choice).map((said) => <Fragment key={said}> <i>or</i> {sentence(said)}</Fragment>)}
+                    {c.said && <small> · {also(c.choice).length > 0 ? "The simulation cannot tell these apart. Both are played as " : "Played as "}{c.about}</small>}
                     {!c.opens.length && <> <b className="tag">Not forecast</b></>}
                     {c.candidate && <small> · {c.candidate.held_back ? "Not ranked. No ask of yours to them has had time for a reply yet." : sentence(c.why)}</small>}
                     {c.undo === "hard" && <> <b className="tag">Hard to undo</b></>}
@@ -1051,7 +1094,7 @@ export function LiveCompare({ id }: { id: string }) {
             toggle={toggleTouches} settled={() => refresh()} />
           {outcomes && !failed && v.job && !v.guess && (
             <>
-              <Section id="compare.ranking" title="What would change the ranking">
+              <Ranking id="compare.ranking" title="What would change the ranking" note={settled ? "Nothing to look for" : undefined}>
                 {v.missing ? (
                   <MissingList
                     list={v.missing}
@@ -1073,7 +1116,7 @@ export function LiveCompare({ id }: { id: string }) {
                 ) : (
                   <p>{said(sensitivity ?? v.withheld ?? "Waiting for the sensitivity runs.")}</p>
                 )}
-              </Section>
+              </Ranking>
               {shown && (
                 <Fold id="compare.split" title="Why the runs split">
                   {shown.choices.some(c => c.paths.groups.length) && (

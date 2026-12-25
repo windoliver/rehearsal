@@ -67,6 +67,8 @@ pub(super) const AHEAD: Span = Span(7 * 86_400);
 const SAME: f64 = 1.0;
 /// Of the many words of a long text, how many a message must share at most.
 const WORDS: usize = 4;
+/// How many words an open ask shares with a decision that answers it.
+const ALIKE: usize = 2;
 /// How many messages are read to find those.
 const READ: usize = 200;
 /// How far back a message that tells of days away is read.
@@ -401,6 +403,58 @@ fn open(s: &Shared, handles: &Handles, of: &Practised) -> Result<Vec<Fact>> {
             item: i.id,
         })
         .collect())
+}
+
+/// The message that a decision about somebody answers, in their words: the one that raised
+/// it or, for a decision you put in your own words, an ask of theirs that is still open or a
+/// message of theirs on the same thing. None when no record of theirs shares its words.
+pub(super) fn answers(s: &Shared, w: &World, sit: &situations::Situation) -> Result<Option<Value>> {
+    let asked = Asked::of(s.db(), sit, s.now())?;
+    let handles = Handles::of_world(w);
+    let theirs = |record: &str, text: Option<&str>| -> Result<Option<Value>> {
+        let e = standing(s.db(), "o.at<=?1 AND o.id=?2", record, s.now())?.pop();
+        let Some(e) = e.filter(|e| !scoring::observe::is_from_self(e)) else {
+            return Ok(None);
+        };
+        let words = sources::files::words_of(&e).unwrap_or_default();
+        let mut source = citation::observed(&e);
+        source["from"] = json!(name(s, w, &handles, &e)?);
+        let text = text.map_or_else(|| citation::quoted(words), str::to_owned);
+        Ok((!text.is_empty()).then(|| json!({"text": text, "source": source})))
+    };
+    if let Some(record) = &asked.record {
+        return theirs(record.as_str(), None);
+    }
+    let about = telling(&asked.yours);
+    let names = telling(&situations::display_name(s.db(), w, &sit.subject)?);
+    let shared = |i: &Item| {
+        let words = telling(&i.sentence);
+        let same = about
+            .intersection(&words)
+            .filter(|start| !names.contains(*start));
+        same.count()
+    };
+    let open = between(s, &handles, &sit.subject)?;
+    let asks = open.iter().filter(|(way, _)| *way == Way::YouOwe);
+    let asks = asks
+        .map(|(_, i)| (shared(i), i))
+        .filter(|(n, _)| *n >= ALIKE);
+    if let Some((_, i)) = asks.max_by_key(|(n, i)| (*n, i.found_at))
+        && let Some(found) = theirs(i.record.as_str(), None)?
+    {
+        return Ok(Some(found));
+    }
+    let of = Practised::deciding(sit, asked);
+    let who = situations::display_name(s.db(), w, &sit.subject)?;
+    for fact in said(s, w, &handles, &of, &of.asked.yours)? {
+        if let Fact::Said { text, source, .. } = &fact
+            && source["from"] == json!(who)
+            && let Some(record) = source["record"].as_str()
+        {
+            return theirs(record, Some(text));
+        }
+    }
+    Ok(None)
 }
 
 /// The next meeting with a person in the time ahead, and when it starts.

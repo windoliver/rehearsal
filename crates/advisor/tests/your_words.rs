@@ -14,7 +14,7 @@ use advisor::situations::{Advisor, Predict, Situation, Stop, UNDO_FOR, Unplayed}
 use advisor::status_note;
 use commitments::Commitments;
 use jiff::tz::TimeZone;
-use kernel::nouns::Span;
+use kernel::nouns::{ChoiceTemplateId, Span};
 use scoring::calendar::WorkingHours;
 use situation_support::*;
 use store::Db;
@@ -76,6 +76,7 @@ fn sentence_1_an_option_no_choice_does_is_not_played_and_one_sentence_says_why()
             said: "Cancel the launch".into(),
             why: "“Cancel the launch” could not be played: no choice for a person does that."
                 .into(),
+            same_as: None,
         }]
     );
 }
@@ -95,6 +96,7 @@ fn sentence_1_two_options_that_are_one_choice_play_it_once_and_say_so() {
             why: "“Call tomorrow” could not be played: it is the same choice as “Email tonight”, \
                   send them the message now."
                 .into(),
+            same_as: Some(ChoiceTemplateId::new(SEND_NOW)),
         }]
     );
 }
