@@ -392,6 +392,14 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         let raised = citation::Asked::of(s.db(), sit, now)?;
         data["raised"] = json!({"by":if sit.trigger==triggers::DESCRIBED {"you"} else {"record"},
             "at":sit.raised_at,"quote":Some(raised.theirs).filter(|words| !words.is_empty())});
+        // What you are answering, in their words, and when you meet.
+        if is_person(&w, &sit.subject) {
+            data["person"] = json!(situations::display_name(s.db(), &w, &sit.subject)?);
+            data["answers"] = json!(facts::answers(s, &w, sit)?);
+            if let Some((title, at)) = facts::meets(s, &w, &sit.subject, facts::AHEAD)? {
+                data["meets"] = json!({"title": title, "at": at});
+            }
+        }
         // One ask put to several: who they are, and what each works on.
         let put_to: std::collections::BTreeSet<_> = sit.choices.iter()
             .filter_map(|c| c.candidate.as_ref()).map(|c| &c.subject).collect();

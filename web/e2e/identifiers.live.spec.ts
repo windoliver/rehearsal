@@ -33,7 +33,7 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
         })),
         ...Array.from({ length: 3 }, (_, n) => ({
           type: "event", native_id: "meeting-" + n, source_ts: at(24 * (n + 1)), start: at(24 * (n + 1)),
-          organiser: sender, title: title + " sync", attendees: ["sam@example.org"],
+          organiser: sender, title: "Harbor crew sync", attendees: ["sam@example.org", "dan@example.org", "lee@example.org"],
         })),
       ],
     }));
@@ -50,7 +50,7 @@ test("Harbor gets its messages, meetings and note lines only after review", asyn
     expect(map("quiet")).toBe(0);
     expect(note()[0]).toMatchObject({ name: "Other", lines: [{ part: "next" }] });
     const found = page.locator('[data-panel="world.found"] .identifier-review');
-    for (const [label, count] of [["Chat channel · C-harbor", 5], ["Meeting series · " + title + " sync", 3]] as const) {
+    for (const [label, count] of [["Chat channel · C-harbor", 5], ["Meeting series · Harbor crew sync", 3]] as const) {
       const row = found.filter({ hasText: label });
       await expect(row).toContainText(count + " records");
       await row.getByRole("button", { name: "Look" }).click({ timeout: 15_000 });

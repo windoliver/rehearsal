@@ -6,13 +6,13 @@ mod index;
 use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
 use anyhow::{Context, Result, ensure};
 pub use index::{
-    Index, What, addresses, chat, chat_name, chat_thread, files, links, routes, supported,
+    DIRECT, Index, What, addresses, chat, chat_name, chat_thread, files, links, routes, supported,
 };
 use ingest::Senders;
 use kernel::{
     ledger::digest,
-    nouns::{Event, Time},
-    schema::KindDef,
+    nouns::{Event, Time, Value},
+    schema::{KindDef, records::EVENT},
 };
 use scoring::observe::Automated;
 use serde::Serialize;
@@ -30,6 +30,9 @@ impl RecordIdentifier {
         ConfirmedIdentifier { key: self, since }
     }
 }
+
+/// Those invited to a meeting, the owner too, from which it is about more than a person.
+const CROWD: usize = 3;
 
 fn valid(text: &str) -> bool {
     !text.is_empty()
@@ -157,11 +160,17 @@ impl Intake<'_> {
             }
             let mut seen = BTreeSet::new();
             let via = routes(e);
+            // A chat between two people is with that person, and its thread is that chat.
+            let direct = chat(e).filter(|_| chat_name(e) == Some(DIRECT));
+            // So is a meeting with one person, and one that was called off is nowhere.
+            let off = e.fields.get("status") == Some(&Value::Text("cancelled".into()));
+            let met =
+                e.kind.as_str() == EVENT && (off || (1..CROWD).contains(&privacy::others(e).len()));
             index.visit(
                 e,
                 |field| targets.contains_key(field),
                 |field, value| {
-                    if !valid(value) {
+                    if !valid(value) || direct.is_some_and(|chat| value.starts_with(chat)) || met {
                         return;
                     }
                     for (source, account_id) in &via {

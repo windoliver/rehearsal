@@ -96,6 +96,19 @@ function byKind(items: Proposal[]) {
 const leadsOf = (d: Found) => Object.values(d.leads).reduce((n, list) => n + list.total, 0);
 const foundIn = (d: Found) => d.items.length + (d.once?.items.length ?? 0) + (d.held?.length ?? 0) + d.merges.length + d.unclassified.length + (d.identifiers?.length ?? 0) + (d.things?.length ?? 0) + (d.statuses?.length ?? 0) + leadsOf(d);
 
+/** What waits for you here, in one sentence, or that nothing does. */
+export function needs(d: Found | undefined, drafts: number): string {
+  const n = (count: number, one: string, many: string) => count > 0 && count.toLocaleString("en") + " " + (count === 1 ? one : many);
+  const wait = [
+    n(drafts, "draft to confirm", "drafts to confirm"),
+    d && n(d.items.length, "name to add or ignore", "names to add or ignore"),
+    d && n((d.things?.length ?? 0) + (d.statuses?.length ?? 0), "suggestion to check", "suggestions to check"),
+    d && n(d.merges.length, "possible duplicate", "possible duplicates"),
+    d && n(d.unclassified.length, "record that fits no kind", "records that fit no kind"),
+  ].filter((words): words is string => !!words);
+  return wait.length ? "Waiting for you: " + new Intl.ListFormat("en").format(wait) + "." : "Nothing here needs you. The map shows who is linked to what.";
+}
+
 export function World({ which }: { which: string }) {
   const live = isLive();
   const add = live && served("today") ? new URLSearchParams(location.search).get("add") : null;
@@ -155,9 +168,10 @@ export function World({ which }: { which: string }) {
   const review = live && (guided || start || intake.status !== "ready" || !!intake.data.pending?.length) && interview;
   const found = p((v) => v.panels.found);
   const hasProposals = found.status !== "ready" || foundIn(found.data) > 0;
-  // Leads and one-way addresses are only worth a look, so they do not push the map down.
+  // Leads, one-way addresses and chats nobody placed are only worth a look, so they do not
+  // push the map down.
   const mapFirst = found.status === "ready" && graph.status === "ready" && graph.data.nodes.length > 0 &&
-    foundIn(found.data) === leadsOf(found.data) + (found.data.held?.length ?? 0);
+    foundIn(found.data) === leadsOf(found.data) + (found.data.held?.length ?? 0) + (found.data.identifiers?.length ?? 0);
   const once = found.status === "ready" && !guided ? found.data.once : undefined;
   const leading = {
     nodes: graph.status === "ready" ? graph.data.nodes : [],
@@ -166,7 +180,7 @@ export function World({ which }: { which: string }) {
     draft: ({ id, name }: FoundLead) => open({ mode: "thing", name: name ?? undefined, lead: id }),
   };
   const proposals = (
-    <Panel id="world.found" title="Found in your records" note={live ? "Review before adding" : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
+    <Panel id="world.found" title="Found in your records" note={live ? (mapFirst ? "Worth a look. Nothing to answer." : "Review before adding") : "counted, not guessed"} panel={found} isEmpty={(d) => foundIn(d) === 0} empty="Nothing new found in your records.">
       {(d) => {
         const names = live ? byKind(d.items).map(([kind, items]) => (
           // An incoming record that changes the list closes the old review.
@@ -198,10 +212,11 @@ export function World({ which }: { which: string }) {
               <h3 className="ai-h">Held back</h3>
               <Proposals decide={decide} items={d.held} look />
             </>}
-            {!!d.identifiers?.length && (
+            {!!d.identifiers?.length && <>
+              {foundIn(d) > d.identifiers.length && <div className="hr" />}
               <SuggestIdentifiers suggestions={d.identifiers} act={act} busy={busy}
                 targets={(field) => leading.nodes.filter((n) => d.targets?.[field]?.includes(n.id))} />
-            )}
+            </>}
             {d.merges.length > 0 && (
               <>
                 <div className="hr" />
@@ -268,6 +283,9 @@ export function World({ which }: { which: string }) {
       />
       <div className="stack">
         {!start && notice}
+        {live && !guided && found.status === "ready" && graph.status === "ready" && graph.data.nodes.length > 0 && (
+          <p className="now" role="status">{needs(found.data, intake.status === "ready" ? intake.data.pending?.length ?? 0 : 0)}</p>
+        )}
         {live && !guided && hasProposals && !mapFirst && proposals}
         {!below && review}
         <Panel id="world.graph" title="Knowledge map"

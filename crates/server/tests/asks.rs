@@ -1714,3 +1714,69 @@ fn a_handed_off_team_channel_gives_the_team_its_own_record_beside_a_person() {
     }
     running.stop();
 }
+
+/// A decision in your own words shows the message it answers, the day you next meet and
+/// both things you may say, so nobody has to look for what the choice is about.
+#[test]
+fn a_decision_you_wrote_shows_the_message_it_answers() {
+    let root = people("what-it-answers");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let from = |id: &str, at: &str, who: &str, own: bool, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": at, "thread_id": id,
+               "sender_id": who, "is_from_self": own,
+               "recipients": {"to": [if own { "maya@example.invalid" } else { YOU }], "cc": []},
+               "body_text": body})
+    };
+    let question = "Should the harbor crew begin in the group chat, or do we meet on 7 December?";
+    let maya = "maya@example.invalid";
+    reading(&file)(
+        "2026-12-03T10:00:00Z",
+        json!([
+            from(
+                "old",
+                "2026-12-01T09:00:00Z",
+                maya,
+                false,
+                "The harbor survey is printed."
+            ),
+            from("ask", "2026-12-02T09:00:00Z", maya, false, question),
+            from(
+                "mine",
+                "2026-12-02T10:00:00Z",
+                YOU,
+                true,
+                "The harbor crew begin when they like."
+            ),
+            from(
+                "late",
+                "2026-12-03T09:00:00Z",
+                maya,
+                false,
+                "Just arrived at the hut."
+            ),
+            {"type": "event", "native_id": "walk", "source_ts": "2026-11-20T09:00:00Z",
+             "organiser": maya, "title": "Harbour walk", "start": "2026-12-05T18:00:00Z",
+             "attendees": [YOU]},
+        ]),
+    );
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
+    let shown = |text: &str| {
+        let made = advisor.describe(text, Some(&EntityId::new("maya")), clock.now());
+        read(&file, &format!("/view/compare/{}", made.unwrap().id))
+    };
+    let view = shown(
+        "Should I tell Maya to let the harbor crew begin in the group chat, or ask to meet on 7 December?",
+    );
+    assert_eq!(view["person"], "maya", "{view}");
+    assert_eq!(view["answers"]["text"], question, "{view}");
+    assert_eq!(view["answers"]["source"]["at"], "2026-12-02T09:00:00Z");
+    let walk = json!({"title": "Harbour walk", "at": "2026-12-05T18:00:00Z"});
+    assert_eq!(view["meets"], walk, "{view}");
+    // Nothing they wrote is about this, and the page says so instead of guessing.
+    let view = shown("Should I ask Maya for the lantern budget?");
+    assert_eq!(view["answers"], Value::Null, "{view}");
+}

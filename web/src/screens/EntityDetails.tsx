@@ -9,7 +9,7 @@ import { GroundingBadge, StateBadge } from "../parts/Badge";
 import { Rich } from "../parts/Rich";
 import type { Details, EntityView, GraphNode, Linked, MapCaps, Places, RecordPage, Statement, Totals } from "../view";
 import { answersYou, Exchange, howKnown, linkLabel, NextMeeting, shortLabel, tieWords, wroteIt } from "./Connections";
-import { Brief } from "./Brief";
+import { Brief, NoStatement } from "./Brief";
 import { useMapUrl } from "./MapLevels";
 import { sentence } from "./decision/shared";
 
@@ -277,6 +277,7 @@ export function EntityDetails({ view, caps, children }: { view: EntityView; caps
           <Statements rows={key} />
         </>
       )}
+      {key.length === 0 && <NoStatement view={view} />}
       <details>
         <summary>Messages and records</summary>
         {counts(t).length > 0 && <p><Tally totals={t} /></p>}

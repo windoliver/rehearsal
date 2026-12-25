@@ -6,14 +6,14 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use intake::identifiers::chat;
+use intake::identifiers::{DIRECT, chat};
 use kernel::nouns::{Event, Time};
 use kernel::schema::records::MESSAGE;
 use sources::files::words_of;
 
 use super::CAPS;
 use super::detail::{setting, topic};
-use super::join::Parties;
+use super::join::{Part, Parties};
 
 /// The words that tell a mail sent again from a short one, such as "Thanks, all good",
 /// which people do write twice.
@@ -98,9 +98,11 @@ impl<'a> About<'a> {
                 });
                 about.all.len() - 1
             });
-            about.all[place].on.extend(parties.keys());
+            // What its words name was not on it.
+            let on = parties.iter().filter(|(_, part)| **part != Part::Told);
+            about.all[place].on.extend(on.clone().map(|(id, _)| id));
             about.of.push(place);
-            let people = parties.len().max(privacy::others(e).len());
+            let people = on.count().max(privacy::others(e).len());
             about.close.push(people <= CAPS.crowd);
         }
         about
@@ -118,10 +120,12 @@ impl<'a> About<'a> {
     /// The subject that says most of these two: the one with the fewest others on it, then
     /// the one in most of their records, then the newest.
     pub fn telling(&self, pair: &Pair) -> Option<&str> {
+        // Every chat between two people has the same words for a name, and they tell nothing.
+        let tells = |name: &str| !name.is_empty() && name != DIRECT;
         let named = pair
             .about
             .iter()
-            .filter(|(s, _)| !self.all[**s].name.is_empty());
+            .filter(|(s, _)| tells(&self.all[**s].name));
         let (subject, _) = named.min_by_key(|(s, (records, newest))| {
             (self.all[**s].on.len(), Reverse(*records), Reverse(*newest))
         })?;
@@ -172,6 +176,10 @@ pub(super) struct Pair {
     pub since: Time,
     /// How many of them are about each subject, and when the newest of those happened.
     about: BTreeMap<usize, (usize, Time)>,
+    /// How many are one's own account of their work, which names the other.
+    pub work: usize,
+    /// Whether the first of the two gave it.
+    pub first_works: bool,
 }
 
 impl Pair {
@@ -183,7 +191,8 @@ impl Pair {
 /// The records of each two entities.
 pub(super) type Pairs<'a> = BTreeMap<(&'a str, &'a str), Pair>;
 
-/// Count record `n` for each two entities on it.
+/// Count record `n` for each two entities on it. What a report or a page names goes only with
+/// whoever wrote it: one on three things says nothing of who reads it, or of two of the three.
 pub(super) fn count<'a>(
     pairs: &mut Pairs<'a>,
     about: &About<'a>,
@@ -191,16 +200,25 @@ pub(super) fn count<'a>(
     at: Time,
     parties: &Parties<'a, '_>,
 ) {
-    let (close, subject) = (about.close[n], about.of[n]);
-    let new = || Pair {
-        close,
-        records: 0,
-        since: at,
-        about: BTreeMap::new(),
-    };
-    let ids: Vec<&str> = parties.keys().copied().collect();
-    for (first, a) in ids.iter().enumerate() {
-        for b in &ids[first + 1..] {
+    let subject = about.of[n];
+    let on: Vec<(&str, &Part)> = parties.iter().map(|(id, part)| (*id, part)).collect();
+    for (first, (a, is)) in on.iter().enumerate() {
+        for (b, was) in &on[first + 1..] {
+            let told = [is, was].map(|part| **part == Part::Told);
+            let works = told[1] && is.wrote() || told[0] && was.wrote();
+            if (told[0] || told[1]) && !works {
+                continue;
+            }
+            // Its author says it, however many it went to.
+            let close = about.close[n] || works;
+            let new = || Pair {
+                close,
+                records: 0,
+                since: at,
+                about: BTreeMap::new(),
+                work: 0,
+                first_works: false,
+            };
             let pair = pairs.entry((a, b)).or_insert_with(new);
             if close && !pair.close {
                 *pair = new();
@@ -213,6 +231,10 @@ pub(super) fn count<'a>(
             let (records, newest) = pair.about.entry(subject).or_insert((0, at));
             *records += 1;
             *newest = (*newest).max(at);
+            if works {
+                pair.work += 1;
+                pair.first_works = told[1];
+            }
         }
     }
 }

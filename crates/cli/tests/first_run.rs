@@ -293,6 +293,30 @@ fn a_person_is_saved_only_on_the_persons_own_yes_and_then_a_decision_compares() 
     assert_eq!(said, ["Follow up with Maya today", "Wait until Friday"]);
 }
 
+/// Small talk shows nothing of how somebody works, so an agent leaves the exchange out, and
+/// the person is asked about nothing that is not there.
+#[test]
+fn a_person_is_saved_without_an_exchange() {
+    let root = folder("person-no-exchange");
+    let mut client = Client::open(&root, true);
+    let mut about = maya();
+    for part in ["exchange", "situation", "response"] {
+        about.as_object_mut().unwrap().remove(part).expect(part);
+    }
+    let (draft, _) = client.ok("draft_person", about, &[]);
+    let id = draft["id"].as_str().expect("a draft id").to_owned();
+    let (out, asked) = client.ok("confirm_draft", json!({"draft": id}), &[Answer::Yes]);
+    assert_eq!(out["confirmed"], true, "{out}");
+    assert!(asked[0].contains("maya@example.com"), "{}", asked[0]);
+    for gone in ["exchange", "situation"] {
+        assert!(
+            !asked[0].to_lowercase().contains(gone),
+            "{gone}: {}",
+            asked[0]
+        );
+    }
+}
+
 #[test]
 fn a_client_that_cannot_ask_cannot_save_a_person() {
     let root = folder("person-no-ask");

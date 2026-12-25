@@ -232,7 +232,8 @@ fn mail_chat_and_meetings_draft_each_project_and_team_they_name_and_wait_for_you
         let rows = rows(&found["leads"]["not_in_world"]["items"]).iter();
         rows.map(|l| l["name"].clone()).collect::<Vec<_>>()
     };
-    assert_eq!(leads(&w.found()), ["Harbor billing migration sync"]);
+    // A meeting's title is no lead. What it names is drafted below, once a model reads it.
+    assert_eq!(leads(&w.found()), Vec::<Value>::new());
     assert_eq!(
         w.found()["things"],
         json!([]),

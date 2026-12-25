@@ -158,7 +158,7 @@ A link records your interpretation. Simulation also needs compatible behaviours,
 
 ### Where your data lives
 
-The [launcher](../start) runs as `./start` for personal use and `./start demo` for Maya’s example. To add someone yourself, choose **Today → Add a person**, describe one exchange, **Save draft**, review and **Confirm**.
+The [launcher](../start) runs as `./start` for personal use and `./start demo` for Maya’s example. To add someone yourself, choose **Today → Add a person**, say who they are and where they write from, **Save draft**, review and **Confirm**.
 
 - **Data stays separate.** Each demo uses a new temporary directory. Normal startup uses `REHEARSAL_HOME` or `~/Rehearsal`. If that default is a Git checkout, the launcher uses `~/.rehearsal` instead. For direct CLI commands, pass `--data` with the printed folder. Closing a tab leaves the server running. Ask the agent to stop the demo or use the printed `down` command. Stopping preserves the folder.
 - **Stay current.** `./start` brings your checkout up to `main` before it builds, when the checkout is on `main` and has nothing of your own. On another branch, or with changes of your own, it builds what you have and says when `main` is ahead. `./start update` brings `main` in without starting, and `./start check` only says how far it has moved. `./start` replaces a server that an older copy started. If the new build changes how the data is kept, it first copies the database to `snapshots/` in your data folder.

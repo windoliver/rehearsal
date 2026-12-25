@@ -83,7 +83,7 @@ export function SuggestIdentifier({ suggestion, targets, act, busy }: {
       </label>
       <div className="actions">
         {button}
-        <button className="btn btn-p" disabled={busy || !entity}>Confirm {label.toLowerCase()}</button>
+        <button className={entity ? "btn btn-p" : "btn btn-s"} disabled={busy || !entity}>Confirm {label.toLowerCase()}</button>
         <button type="button" className="btn btn-s" disabled={busy} onClick={() => act("dismiss", { id })}>Ignore</button>
       </div>
       {behind}
@@ -100,6 +100,8 @@ export function SuggestIdentifiers({ suggestions, targets, act, busy }: {
   const [all, showAll] = useState(false);
   return (
     <>
+      <h3 className="ai-h">Chats and meetings on no card</h3>
+      <p className="src">You can leave these. Choose a card if everything in one is about it.</p>
       {suggestions.slice(0, all ? undefined : FIRST).map((s) => (
         <SuggestIdentifier key={s.id} suggestion={s} targets={targets(s.field)} act={act} busy={busy} />
       ))}

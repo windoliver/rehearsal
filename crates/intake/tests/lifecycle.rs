@@ -64,6 +64,45 @@ fn only_confirmation_publishes_a_wider_assumption() {
     assert!(open(&db).drafts().unwrap().is_empty());
 }
 
+/// Small talk says nothing of how somebody works with you, so a person needs no exchange.
+#[test]
+fn a_person_needs_no_exchange_and_one_begun_is_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::create(dir.path()).unwrap();
+    let person = |exchange: [&str; 3]| -> Interview {
+        let [said, when, then] = exchange;
+        serde_json::from_value(json!({"mode":"person","name":"Tomas Berg","kind":"person",
+            "sentence":"Tomas looks after the lock.",
+            "answers":[said, when, then, "tomas@example.org", "chat"]}))
+        .unwrap()
+    };
+    let i = open(&db);
+    let begun = i.propose(person(["We spoke about the lock", "", ""]));
+    assert!(
+        begun.is_err(),
+        "an exchange needs when it was and what they did"
+    );
+    let whole = i.propose(person(["I asked for a date", "When I asked", "Gave one"]));
+    assert!(whole.is_ok(), "a real one still counts: {whole:?}");
+    let draft = i.propose(person(["", "", ""])).unwrap();
+    let mut i = open(&db);
+    i.confirm(&draft.id).unwrap();
+    assert_eq!(i.profiles["tomas-berg"].name, "Tomas Berg");
+    let beliefs = db
+        .read(
+            LogId::Beliefs,
+            &Cut {
+                recorded_at: Time(200),
+            },
+        )
+        .unwrap();
+    assert!(
+        beliefs.rows.is_empty(),
+        "no statement is made of nothing: {:?}",
+        beliefs.rows
+    );
+}
+
 #[test]
 fn new_file_versions_preserve_the_world_of_a_recorded_run_even_in_one_second() {
     let dir = tempfile::tempdir().unwrap();

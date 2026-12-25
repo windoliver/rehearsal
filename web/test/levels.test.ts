@@ -260,6 +260,19 @@ describe("the lines of a small world", () => {
     expect(said(world(nodes, [], ["old", "dan", "maya"]).yours)).toEqual(["you maya: 1 message", "you kim: 1 calendar event", "you dan: 7 messages"]);
   });
 
+  test("a line from you says what is open, and how much you wrote only when nothing is", () => {
+    const { yours } = world([node("maya", { received: 4, decisions: 1, promises: 2 }), node("dan", { sent: 2 })], [], ["maya", "dan"]);
+    expect(yours.map((t) => t.open ?? t.words).sort()).toEqual(["1 open decision", "2 messages"]);
+  });
+
+  test("who works on what says so, not the name of the mail it was read in", () => {
+    const nodes = ["dan", "cedar"].map((id) => node(id));
+    const works = link("dan", "cedar", { kind: "Works on", label: "Works on · 2 records on it", on: "Weekly update", topics: 2, together: "2 records on it" });
+    const [line] = world(nodes, [works]).others;
+    expect([line.words, line.short]).toEqual(["Works on", undefined]);
+    expect(onItsLine(works)).toBe("Works on");
+  });
+
   test("two of them have one line, and it says what it stands for", () => {
     const nodes = ["dan", "maya", "ana", "kim", "cedar"].map((id) => node(id));
     const { others } = world(nodes, [

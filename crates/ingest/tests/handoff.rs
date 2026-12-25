@@ -587,6 +587,92 @@ fn the_sync_skills_gmail_page_stores_what_the_gmail_reader_stores() {
     }
 }
 
+/// A page, a change and a directory entry keep who made them, in the fields a message has.
+#[test]
+fn the_sync_skills_page_of_work_keeps_who_made_each_and_what_it_is() {
+    let heading = "## Something somebody made, as a record";
+    let mut page = example_page("claude/skills/sync/SKILL.md", heading);
+    let codex = example_page("codex/skills/rehearsal-sync/SKILL.md", heading);
+    assert_eq!(page, codex);
+    let now = t("2026-03-02T12:00:00Z");
+    let db = folder("handoff-made");
+    open_source(&db, &page.source);
+    hand_in(&db, &page, &NoHooks, now).unwrap();
+    let stored = observed(&db);
+    assert_eq!(stored.len(), 3);
+    let change = stored
+        .iter()
+        .find(|e| native_id(e) == "tide/harbor-map!12")
+        .unwrap();
+    let fields = [
+        "what",
+        "status",
+        "container",
+        "link",
+        "sender_id",
+        "sender_name",
+    ];
+    assert_eq!(
+        fields.map(|f| text(change, f)),
+        [
+            "merge request",
+            "merged",
+            "tide/harbor-map",
+            "https://code.example.com/tide/harbor-map/12",
+            "dan@example.com",
+            "Dan Ortiz"
+        ]
+    );
+    assert_eq!(privacy::others(change), ["maya@example.com"]);
+    assert_eq!(privacy::channel(change).as_deref(), Some("tide/harbor-map"));
+
+    // Another change with the same few words is another record. The same one, closed since,
+    // is its next version.
+    let mut other = page.records[0].clone();
+    other["native_id"] = "tide/harbor-map!13".into();
+    let mut closed = page.records[0].clone();
+    closed["state"] = "closed".into();
+    closed["source_ts"] = "2026-03-02T11:00:00Z".into();
+    page.records = vec![other, closed];
+    hand_in(&db, &page, &NoHooks, now).unwrap();
+    let rows = observed(&db);
+    let replaced: Vec<_> = rows.iter().filter_map(|e| e.supersedes.clone()).collect();
+    let standing = rows.iter().filter(|e| !replaced.contains(&e.id));
+    let mut changes: Vec<_> = standing
+        .filter(|e| text(e, "what") == "merge request")
+        .map(|e| (native_id(e), text(e, "status").to_owned()))
+        .collect();
+    changes.sort();
+    let of = |id: &str, state: &str| (format!("tide/harbor-map!{id}"), state.to_owned());
+    assert_eq!(changes, [of("12", "closed"), of("13", "merged")]);
+}
+
+/// Work is in scope by who made it, or by the repository it is in.
+#[test]
+fn work_by_somebody_you_did_not_allow_stays_out() {
+    let heading = "## Something somebody made, as a record";
+    let page = example_page("claude/skills/sync/SKILL.md", heading);
+    let now = t("2026-03-02T12:00:00Z");
+    for (rule, kept) in [
+        (
+            privacy::Rule::new(privacy::On::Person, "maya@example.com"),
+            1,
+        ),
+        (
+            privacy::Rule::new(privacy::On::Channel, "tide/harbor-map"),
+            1,
+        ),
+    ] {
+        let db = folder(&format!("handoff-made-scope-{:?}", rule.on).to_lowercase());
+        let source = SourceId::new(page.source.clone());
+        let book = privacy::Book::open(&db).unwrap();
+        book.add(&source, privacy::Marks::default(), now).unwrap();
+        book.allow(&source, &rule).unwrap();
+        hand_in(&db, &page, &NoHooks, now).unwrap();
+        assert_eq!(observed(&db).len(), kept, "{:?}", rule.on);
+    }
+}
+
 /// What the calendar holds now: each event's title with its status.
 fn on_calendar(db: &store::Db) -> Vec<(String, String)> {
     let rows = observed(db);

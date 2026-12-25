@@ -701,6 +701,10 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .now p { margin: 0; }
 .compare-why { padding: 10px 14px; border-left: 3px solid var(--rule-2); overflow-wrap: anywhere; }
 .compare-why p { margin: 0 0 6px; }
+.compare-why h2 { margin: 0 0 6px; font-size: var(--t-md, 1rem); }
+.compare-why blockquote { margin: 0 0 6px; padding: 0; font-size: var(--t-md, 1rem); white-space: pre-line; }
+.compare-why .answering + p { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: var(--t-sm); }
+.brief .profile { white-space: pre-line; }
 .compare-why ul, .works-on ul, .brief ul { margin: 4px 0; padding-left: 18px; }
 .insight:empty { display: none; }
 .works-on { margin: 4px 0 8px; overflow-wrap: anywhere; }

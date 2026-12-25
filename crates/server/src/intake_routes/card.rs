@@ -194,6 +194,14 @@ pub(super) fn view(
     let mut model = crate::map::read(s, i, &records)?;
     model.draw(i, filter);
     let mut overview = json!(model.entity(s, i, p.entity.id.as_str())?);
+    let person = kind_name(p.entity.kind.as_str()) == "person";
+    let work = model.work(s, p.entity.id.as_str(), person);
+    if work.total > 0 {
+        overview["work"] = json!(work);
+    }
+    if person && let Some(profile) = model.profile(s, p.entity.id.as_str()) {
+        overview["profile"] = json!(profile);
+    }
     // What the next step is about, for the guidance that fits it.
     let mut asked = None;
     if advisor::situations::present(s.db())? {

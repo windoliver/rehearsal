@@ -34,13 +34,16 @@ in it.
    itself first, and opens the app with it. If it says it updated, say which
    version runs now. If it prints a command that updates the plugin, give it to
    the user and go on with this copy.
-2. Look at the read tools this chat already has, and call `get_scope`. Say in
-   one list which mail, chat and calendar sources are connected, which need a
-   sign-in and which common ones are missing: Gmail, Outlook, Slack, WhatsApp,
-   a calendar. Ask which to set up. A missing one is connected in the agent's
-   own settings. A WhatsApp chat comes in as a file the user exports. Setup
-   happens once: if a source already allows someone, say who and do not ask
-   for it again. With no source, go on from the user's words.
+2. Look at the read tools this chat already has, and call `get_scope` with
+   `guide` true. Say in one list which mail, chat and calendar sources are
+   connected, which need a sign-in and which common ones are missing: Gmail,
+   Outlook, Slack, WhatsApp, a calendar. Name the code hosts, document and
+   company search, trackers and directories that are connected too: they say what
+   people do beyond their messages. Ask which to set up. A missing one is
+   connected in the agent's own settings, and a company search may cover it
+   already. A WhatsApp chat comes in as a file the user exports. Setup happens
+   once: if a source already allows someone, say who and do not ask for it
+   again. With no source, go on from the user's words.
 3. For each source the user picks, ask which people or channels, up to five to
    start, and which dates: the last 30 days unless they say. Call
    `allow_source` once for each person or channel not allowed yet. Name a
@@ -54,15 +57,18 @@ in it.
    an exported chat to `ingest_file`.
 5. Build what the app knows. Call `list_drafts`. For a person it does not
    hold, call `draft_person` with what the user said or approved: a sentence
-   about them, one recent exchange, the situation, what they did, their
-   address or handle, and where evidence shows up. For a project, team or
+   about them, their address or handle, and where evidence shows up. Add an
+   exchange, its situation and what they did only when one shows how they work
+   with the user, such as a decision or a review. Never use a greeting, lunch or
+   other small talk. For a project, team or
    meeting that two or more of the records name, call `draft_things` with
    those records. Show the drafts, each with its source, and call
    `confirm_draft` for each one the user wants. The user answers in their own
    prompt. Never confirm for them. For each person just saved, read the newest
    record in which they say what they are working on, and hand it in with
    `draft_things` as a status about them, with the words copied. Mark it
-   `unsure` when the record leaves room for doubt. Then call `sync`, which reads the open asks
+   `unsure` when the record leaves room for doubt. Offer to find out what they
+   do in the other tools the guide names. Then call `sync`, which reads the open asks
    of the people just saved. Call `map_top` and `map_both_ways`, and say in a
    few lines who and what the app now knows, who is waiting on whom and what
    is still missing. The user can stop here and keep the setup.

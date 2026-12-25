@@ -408,6 +408,52 @@
           "additionalProperties": false,
           "description": "A reply in the same thread as a message you sent at `sent`."
         },
+        "work": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "number",
+              "minimum": 0
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Made"
+              }
+            }
+          },
+          "required": [
+            "total",
+            "items"
+          ],
+          "additionalProperties": false,
+          "description": "What a person made, or what was made about a thing: the newest few of `total`."
+        },
+        "profile": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "$ref": "#/definitions/Text"
+            },
+            "at": {
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/definitions/Text"
+            },
+            "record": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "at",
+            "source",
+            "record"
+          ],
+          "additionalProperties": false,
+          "description": "What a directory says of this person."
+        },
         "doing": {
           "type": "array",
           "items": {
@@ -1189,6 +1235,55 @@
       ],
       "additionalProperties": false,
       "description": "The newest few, and how many there are. Text from a record: the app opens none."
+    },
+    "Made": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "$ref": "#/definitions/Text"
+        },
+        "title": {
+          "$ref": "#/definitions/Text"
+        },
+        "container": {
+          "$ref": "#/definitions/Text",
+          "description": "The repository, the folder or the space it is in."
+        },
+        "state": {
+          "$ref": "#/definitions/Text"
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "$ref": "#/definitions/Text",
+          "description": "Who made it, on the card of a thing."
+        },
+        "at": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/definitions/Text"
+        },
+        "record": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "title",
+        "container",
+        "state",
+        "link",
+        "at",
+        "source",
+        "record"
+      ],
+      "additionalProperties": false,
+      "description": "A page, a change or a ticket that a source handed in with its author."
     },
     "WorksOn": {
       "type": "object",

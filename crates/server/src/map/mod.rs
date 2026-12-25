@@ -15,6 +15,7 @@ pub(crate) mod filter;
 mod join;
 mod leads;
 mod levels;
+mod made;
 mod pairs;
 pub mod rank;
 mod records;
@@ -351,7 +352,10 @@ pub(crate) fn waiting(s: &Situation, now: Time) -> bool {
 /// records of each hold the same thing.
 const SEEN: &str = "Seen together";
 const IN_COMMON: &str = "In common";
+const WORKS_ON: &str = "Works on";
 const SEEN_ABOUT: &str = "Both are named on the same records. Nothing more is claimed.";
+const WORKS_ON_ABOUT: &str =
+    "A report of theirs, or something they made, names it. Nothing more is claimed.";
 const IN_COMMON_ABOUT: &str =
     "Records of each hold the same thing, and none names both. Nothing more is claimed.";
 
@@ -617,14 +621,18 @@ impl<'a> Model<'a> {
                     Part::Received => t.totals.received += 1,
                     Part::Invited => t.totals.meetings += 1,
                     Part::Spoke(turns) => t.totals.turns += turns.len(),
-                    Part::Subject | Part::Named => {}
+                    Part::Subject | Part::Made | Part::Named | Part::Told => {}
                 }
                 t.recent += usize::from(then > lately && then <= now);
                 // A future event stays on file but does not count as past activity.
                 if then <= now && at > t.last {
                     t.last.clone_from(&at);
                 }
-                if then <= now && !matches!(part, Part::Subject | Part::Named) && at > t.exchanged {
+                let met = matches!(
+                    part,
+                    Part::Sent | Part::Received | Part::Invited | Part::Spoke(_)
+                );
+                if then <= now && met && at > t.exchanged {
                     t.exchanged.clone_from(&at);
                 }
                 t.sources.extend(sources.iter().cloned());
@@ -751,6 +759,7 @@ impl<'a> Model<'a> {
     /// What kind of link the records show between two entities, and what it means.
     fn shown(&self, a: &str, b: &str) -> (&'static str, &'static str) {
         match self.together(a, b) {
+            Some(pair) if pair.work > 0 => (WORKS_ON, WORKS_ON_ABOUT),
             Some(_) => (SEEN, SEEN_ABOUT),
             None => (IN_COMMON, IN_COMMON_ABOUT),
         }
@@ -759,11 +768,28 @@ impl<'a> Model<'a> {
     /// The link between two entities that the records show and you did not confirm.
     fn seen(&self, a: &str, b: &str) -> Link {
         let (kind, about) = self.shown(a, b);
-        let link = self.behind_link(a, b);
-        let common = link.common.as_ref().map(|c| c.label.clone());
-        let words: Vec<String> = link.together.iter().cloned().chain(common).collect();
+        let mut link = self.behind_link(a, b);
         let since = self.together(a, b).map(|p| p.since);
         let since = since.or(self.both(a, b).map(|both| both.since));
+        // Whoever works on it comes first.
+        let work = self.together(a, b).filter(|pair| pair.work > 0);
+        let works = work.is_some().then(|| WORKS_ON.to_owned());
+        let turned = work.is_some_and(|pair| pair.first_works != (a < b));
+        let (a, b) = if turned { (b, a) } else { (a, b) };
+        if let Some(pair) = work {
+            let records = if pair.records == 1 {
+                "record"
+            } else {
+                "records"
+            };
+            link.together = Some(format!("{} {records} on it", pair.records));
+        }
+        let common = link.common.as_ref().map(|c| c.label.clone());
+        let words: Vec<String> = works
+            .into_iter()
+            .chain(link.together.clone())
+            .chain(common)
+            .collect();
         Link {
             from: a.to_owned(),
             to: b.to_owned(),
@@ -796,7 +822,7 @@ impl<'a> Model<'a> {
             .iter()
             .filter(|(ends, _)| !joined.contains(*ends));
         let (mut listed, rest): (Vec<_>, Vec<_>) = alone.partition(|(_, p)| p.close);
-        listed.sort_by_key(|(_, p)| std::cmp::Reverse((p.topics(), p.records)));
+        listed.sort_by_key(|(_, p)| std::cmp::Reverse((p.work > 0, p.topics(), p.records)));
         let mut common: Vec<_> = self
             .common
             .iter()

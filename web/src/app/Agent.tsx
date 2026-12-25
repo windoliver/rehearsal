@@ -23,7 +23,7 @@ export type AgentView = {
   approvals: { id: number; tool: string; preview: string; questions?: Asked[]; until_reply_ends?: { tool: string; source: string } }[];
   /** Questions a tool asks you through Claude, such as whether Rehearsal may read a source. */
   questions: { id: number; from: string; text: string }[];
-  /** Claude Code's mail, chat and calendar connectors, and the common ones it lacks. */
+  /** Claude Code's connectors that say what people do, and the common ones it lacks. */
   sources: Source[];
   /** Your message waits while the server asks Claude Code about its connectors. */
   connecting: boolean;
@@ -208,6 +208,16 @@ export const askToRead = (sources: string[]) =>
   fillAgent(
     "Read what is new in " + new Intl.ListFormat("en").format(sources) + " with my connectors, and hand it in to Rehearsal. " +
       "get_scope says how. Then tell me in a line for each what came in.",
+  );
+
+/** Ask Claude to find what a person does, or what is done on a thing, in every tool it can read. */
+export const askToLookUp = (name: string, person: boolean) =>
+  fillAgent(
+    `Find out what ${person ? name + " works on" : "is being done on " + name}, beyond messages with me. Look in each tool you can read: ` +
+      (person ? "the directory for their role and manager, " : "") +
+      "code hosts for changes, document and company search for pages, trackers for tickets, and shared channels in chat. " +
+      "Start with the last 60 days. get_scope says how to hand each one in. Show me what you found and ask before you hand it in. " +
+      "If a tool is missing or needs a sign-in, say which.",
   );
 
 /** The panel's switch, under the screens in the sidebar. */

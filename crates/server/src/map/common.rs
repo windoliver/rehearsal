@@ -158,8 +158,9 @@ impl<'a> Model<'a> {
         let mut held = Holders::new();
         for n in own.iter().copied().filter(|n| !self.parties[*n].is_empty()) {
             // What went to a crowd is only its writer's.
-            let wrote = |part: &Part| matches!(part, Part::Received | Part::Spoke(_));
-            let holds = |part: &Part| self.about.is_close(n) || wrote(part);
+            // What its words name does not hold what else is in it.
+            let holds =
+                |part: &Part| *part != Part::Told && (self.about.is_close(n) || part.wrote());
             for thing in things(&index, &self.records[n]) {
                 let by = held.entry(thing).or_default();
                 for (id, _) in self.parties[n].iter().filter(|(_, part)| holds(part)) {
@@ -243,7 +244,7 @@ impl<'a> Model<'a> {
             {
                 let on = on.entry(id).or_default();
                 on.insert(On::Record(n));
-                if matches!(part, Part::Received | Part::Spoke(_)) {
+                if part.wrote() {
                     wrote.push(*id);
                     if let Some(thread) = chat_thread(e) {
                         let accounts = routes(e).into_iter();
