@@ -15,13 +15,22 @@ say() { printf 'rehearsal: %s\n' "$*" >&2; }
 
 version=$(sed -n 's/^version //p' "$pins")
 base=${REHEARSAL_RELEASE_URL:-$(sed -n 's/^base //p' "$pins")}
-case "$(uname -s)/$(uname -m)" in
+os=$(uname -s)
+arch=$(uname -m)
+# Under Rosetta, `uname -m` says x86_64 on an Apple Silicon Mac; the kernel says it is
+# translating. An Intel Mac has no such name, or answers 0, and keeps x86_64. sysctl is
+# in /usr/sbin.
+if [ "$os/$arch" = Darwin/x86_64 ] &&
+  [ "$(PATH="$PATH:/usr/sbin" sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+  arch=arm64
+fi
+case "$os/$arch" in
   Darwin/arm64) target=aarch64-apple-darwin ;;
   Darwin/x86_64) target=x86_64-apple-darwin ;;
   Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
   Linux/aarch64 | Linux/arm64) target=aarch64-unknown-linux-gnu ;;
   *)
-    say "there is no release for $(uname -s) $(uname -m)."
+    say "there is no release for $os $arch."
     exit 1
     ;;
 esac
