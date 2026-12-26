@@ -12,7 +12,7 @@ import { isLive, pick, served, useView, type ViewState } from "../data/source";
 import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import { Rich } from "../parts/Rich";
 import type { EntityView, Graph, GraphLink, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
-import { allId, attachment, itemId, Ring, visibleGroup, type Expanded, type Shown } from "./Attached";
+import { allId, attachment, covers, itemId, Ring, rows, visibleGroup, type Expanded, type Shown } from "./Attached";
 import { linkLabel, recordName, shortLabel, since } from "./Connections";
 import { startsFrom } from "../view/estimate";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
@@ -455,6 +455,11 @@ type Pin = {
   score?: number;
   quiet?: string;
 };
+/** One thing the panel can show, on the map or not. */
+type Step = Pick<Pin, "id" | "tone" | "title" | "body">;
+/** Where the links of an entity stand around it, in percent of the stage: the first on the
+ * right, over its decision, then below it, then on the left. */
+const SLOTS = [[82, 18], [48, 83], [17, 20], [17, 76], [17, 48]] as const;
 
 // "You" is a view of your exchanges, never a synthetic contact or a
 // causal relationship. Prefix contact IDs so they cannot collide with map pins.
@@ -592,7 +597,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   const visibleConnections = o.links.filter((l) => visible.has(l.id));
   const name = shortLabel(focus.name);
   const links = visibleConnections.filter((l) => l.drawn);
-  // Keep the first landmark fixed. A selection outside the two slots takes the second one.
+  // Keep the first landmarks fixed. A selection outside the slots takes the last one.
   const visibleLinks = links.filter((l) => !l.crowd).slice(0, caps.links);
   const picked = links.find(l => linkKey(l) === selection);
   if (picked && !visibleLinks.includes(picked)) visibleLinks[Math.min(visibleLinks.length, caps.links - 1)] = picked;
@@ -615,71 +620,38 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   const pins: Pin[] = [];
   const recordTitle = (r: Overview["recent"][number]) =>
     ["Received", "Sent"].includes(r.direction) ? r.direction + " message" : recordName(r);
-  const pinsForRecords = records.slice(-2);
-  for (const [i, r] of pinsForRecords.entries()) {
-    const label = recordTitle(r);
-    pins.push({
-      id: "record" + i,
-      tone: "fact",
-      title: r.direction === "Event" ? "Event" : label,
-      compact: r.direction === "Transcript" ? "Turn " + (i + 1) : recordName(r),
-      label: r.direction === "Transcript" ? "Turn " + (i + 1) : label,
-      x: 17,
-      y: pinsForRecords.length === 1 ? 48 : i ? 76 : 20,
-      symbol: r.direction === "Sent" ? "↗" : "↙",
-      relation: r.direction === "Sent" ? "to" : r.direction === "Received" ? "from" : r.direction === "Transcript" ? "speaker" : "record",
-      body: (
-        <>
-          <h3>{r.title || label}</h3>
-          <small>
-            {r.direction === "Transcript" && "Imported "}
-            {date(r.at)}
-          </small>
-          <blockquote>{r.body || "No text in this record."}</blockquote>
-          <p>
-            {r.source} · {label}
-          </p>
-          {records.length > 2 && (
-            <details>
-              <summary>Earlier excerpts</summary>
-              {records.slice(0, -2).map((row, n) => (
-                <p key={n}>
-                  {date(row.at)} · {row.source}
-                  <br />
-                  {row.body || row.title}
-                </p>
-              ))}
-            </details>
-          )}
-        </>
-      ),
-    });
-  }
-  if (pinsForRecords.length === 2 && pinsForRecords[0].source && pinsForRecords[0].source === pinsForRecords[1].source) {
-    pins.push({
-      id: "source",
-      tone: "fact",
-      title: "Source",
-      compact: "Source",
-      label: pinsForRecords[0].source,
-      x: 12,
-      y: 48,
-      symbol: "≡",
-      parent: "record0",
-      body: (
-        <>
-          <h3>{pinsForRecords[0].source}</h3>
-          <p>Two recent excerpts for {name} came from this source.</p>
-          {pinsForRecords.map((r, i) => (
-            <p key={i}>
-              {date(r.at)} · {recordTitle(r)}
-            </p>
-          ))}
-          <Link href="/sources">Open source scope</Link>
-        </>
-      ),
-    });
-  }
+  // The walkthrough starts with the newest records. The picture leaves them out: one message
+  // says nothing of how things are linked. They are in the panel, and around the entity.
+  const newest = records.slice(-2).map((r, i): Step => ({
+    id: "record" + i,
+    tone: "fact",
+    title: r.direction === "Transcript" ? "Turn " + (i + 1) : recordTitle(r),
+    body: (
+      <>
+        <h3>{r.title || recordTitle(r)}</h3>
+        <small>
+          {r.direction === "Transcript" && "Imported "}
+          {date(r.at)}
+        </small>
+        <blockquote>{r.body || "No text in this record."}</blockquote>
+        <p>
+          {r.source} · {recordTitle(r)}
+        </p>
+        {records.length > 2 && (
+          <details>
+            <summary>Earlier excerpts</summary>
+            {records.slice(0, -2).map((row, n) => (
+              <p key={n}>
+                {date(row.at)} · {row.source}
+                <br />
+                {row.body || row.title}
+              </p>
+            ))}
+          </details>
+        )}
+      </>
+    ),
+  }));
   pins.push({
     id: "focus",
     tone: "entity",
@@ -773,6 +745,8 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   // Keep a stable overview even when many people attend one meeting. Every
   // neighbour remains reachable from the selected link's list.
   visibleLinks.forEach((l, i) => {
+    const [x, y] = SLOTS[i];
+    const quiet = quietLabel(visible.get(l.id)!);
     pins.push({
       id: linkKey(l),
       known: l.known,
@@ -782,11 +756,13 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       tone: l.known === "observed" ? "fact" : "model",
       title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,
       label: shortLabel(l.name),
-      quiet: quietLabel(visible.get(l.id)!),
-      x: i ? 48 : 82,
-      y: i ? (visible.get(l.id)?.state === "quiet" ? 75 : 83) : 18,
+      quiet,
+      x,
+      // "Quiet since" is one more line under a name.
+      y: quiet ? Math.min(y, 75) : y,
       relation: l.known === "observed" ? onItsLine(l) : l.known === "assumed" ? l.relation + " (draft)" : l.relation,
-      symbol: l.known === "observed" ? "↔" : l.incoming ? "←" : "→",
+      symbol: l.known === "observed" ? "◆" : l.incoming ? "←" : "→",
+      icon: l.known === "observed" ? kindIcon(l.kind) : undefined,
       entity: l.id,
       score: visible.get(l.id)!.score,
       body: (
@@ -880,8 +856,9 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   const around = open && (pins.find((p) => p.id === open.pin && p.entity === open.id) ?? pins.find((p) => p.entity === open.id));
   const its: Overview | undefined =
     around?.entity === focus.id ? o : linked.status === "ready" && linked.view.overview?.node.id === open?.id ? linked.view.overview : undefined;
-  const selected = pins.find((p) => p.id === selection) ?? around ?? pins.find((p) => p.id === "focus")!;
-  const index = pins.indexOf(selected);
+  const steps: Step[] = [...newest, ...pins];
+  const selected = steps.find((p) => p.id === selection) ?? around ?? pins.find((p) => p.id === "focus")!;
+  const index = steps.indexOf(selected);
   const bodies: Expanded["bodies"] = {
     showQuiet,
     link: (l) => linkBody(l, false, its?.node),
@@ -921,12 +898,12 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
         <div className="km-board" ref={board}>
           <MapDiagram
             pins={pins}
-            active={shown === selected ? selected : undefined}
+            active={pins.find((p) => p === shown)}
             focusPin={focusPin}
             choose={choose}
             chooseEntity={chooseEntity}
             onDraw={onDraw}
-            expanded={around ? { name: around.label, x: around.x, y: around.y, groups, bodies, selected: selection, choose, fold: leave } : undefined}
+            expanded={around ? { pin: around.id, name: around.label, x: around.x, y: around.y, groups, bodies, selected: selection, choose, fold: leave } : undefined}
             up={up}
             words={[
               `${name}, ${focus.kind}. ${quietLabel(focus) ?? "Active"}`,
@@ -937,14 +914,14 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
           <div className="km-guide">
             {walking ? (
               <>
-                <button className="btn" disabled={index === 0} onClick={() => select(pins[index - 1].id)}>
+                <button className="btn" disabled={index === 0} onClick={() => select(steps[index - 1].id)}>
                   Previous
                 </button>
                 <span>
-                  {index + 1} / {pins.length}
+                  {index + 1} / {steps.length}
                 </span>
-                {index + 1 < pins.length ? (
-                  <button className="btn" onClick={() => select(pins[index + 1].id)}>
+                {index + 1 < steps.length ? (
+                  <button className="btn" onClick={() => select(steps[index + 1].id)}>
                     Next step →
                   </button>
                 ) : (
@@ -968,13 +945,13 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
                   {links.length > caps.links && " · " + visibleLinks.length + " of " + links.length + " connections"}
                   {visibleConnections.length > links.length && " · " + (visibleConnections.length - links.length) + " hidden"}
                 </span>
-                {pins.length > 1 && (
+                {steps.length > 1 && (
                   <button
                     className="btn"
                     onClick={() => {
                       expand(null);
                       walk(true);
-                      select(pins[0].id);
+                      select(steps[0].id);
                     }}
                   >
                     Walk through →
@@ -1031,7 +1008,7 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
           ))}
         </>
       )}
-      {v?.progress && (
+      {v?.progress && !v.cannotChoose && (
         <p>
           {v.progress.runs.done.toLocaleString("en")} runs · {v.progress.state}
         </p>
@@ -1054,7 +1031,7 @@ function Decision({ decision, results = false }: { decision: NonNullable<Overvie
 
 function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, up, words, focusPin = false }: {
   pins: Pin[];
-  /** None while the panel shows something attached to the expanded entity. */
+  /** None while the panel shows a record, or something attached to the expanded entity. */
   active?: Pin;
   choose: (id: string) => void;
   chooseEntity?: (pin: Pin) => void;
@@ -1067,21 +1044,23 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, up, 
   words?: string;
   focusPin?: boolean;
 }) {
-  useLegend(onDraw, pins.flatMap((p) => [p.tone === "entity" ? [] : p.tone, p.known ?? []].flat()));
   const plane = useRef<HTMLDivElement>(null);
-  // What is attached takes the place of the few items drawn here. The entities stay put.
-  const drawn = expanded ? pins.filter((p) => p.entity) : pins;
+  // What is attached takes the place of the few items drawn here, and of the links on the
+  // left. The other entities stay put.
+  const at = expanded && pins.find((p) => p.id === expanded.pin);
+  const drawn = expanded ? pins.filter((p) => p === at || (p.entity && p.x > 34)) : pins;
+  const attached = expanded?.groups.status === "ready" ? expanded.groups.view.flatMap((g) => rows(g, expanded.bodies)) : [];
+  useLegend(onDraw, [...pins, ...attached].flatMap((p) => [p.tone === "entity" ? [] : p.tone, "known" in p ? p.known ?? [] : []].flat()));
   const edges = drawn
     .filter((p) => p.id !== "focus")
     .map((child) => ({ child, parent: pins.find((p) => p.id === (child.parent ?? "focus"))! }));
-  const source = drawn.find((p) => p.id === "source");
-  const reply = drawn.find((p) => p.id === "record1");
-  if (source && reply) edges.push({ child: reply, parent: source });
   // A line straight down has room for words only while no "quiet since" stands on it.
   const upright = (p: Pin) => Math.abs(p.x - 48) <= 12;
   const roomBelow = (p: Pin) => p.entity && !p.quiet && !pins.find((q) => q.id === "focus")?.quiet;
-  const at = drawn.find((p) => p.x === expanded?.x && p.y === expanded.y);
-  const right = drawn.find((p) => p.x > 60);
+  const taken = (inColumn: (x: number) => boolean) => {
+    const pin = drawn.find((p) => inColumn(p.x));
+    return pin && covers(pin.y, markSize(pin.score ?? 0), !!pin.quiet);
+  };
   function fold() {
     // Its cards are about to go, and the focus with them.
     plane.current?.querySelector<HTMLElement>(".km-pin[aria-expanded=true]")?.focus({ preventScroll: true });
@@ -1162,8 +1141,8 @@ function MapDiagram({ pins, active, choose, chooseEntity, onDraw, expanded, up, 
           </button>
         ))}
       </div>
-      {/* The right column starts under a linked entity drawn there, and under its "quiet since". */}
-      {expanded && <Ring {...expanded} fold={fold} clear={right && (right.quiet ? 158 : 142) + Math.max(0, (markSize(right.score ?? 0) - 46) / 2)} />}
+      {/* The cards leave room for an entity drawn in their column, and for its "quiet since". */}
+      {expanded && <Ring {...expanded} fold={fold} taken={{ left: taken((x) => x < 34), right: taken((x) => x > 66) }} />}
     </div>
   );
 }

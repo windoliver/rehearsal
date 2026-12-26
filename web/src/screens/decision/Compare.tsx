@@ -42,9 +42,9 @@ import { MoneyPaths, type Money } from "./Money";
 import { Futures } from "./Futures";
 import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
-import { AwayNote, type Away } from "./Facts";
+import { AwayNote, butAway, type Away } from "./Facts";
 import { Citation, type Source } from "./Citation";
-import type { WorksOn } from "../../view/entity";
+import type { Meets, WorksOn } from "../../view/entity";
 import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
 
@@ -78,7 +78,7 @@ export const nothingMoves = (tried?: { effect: string }[]) => !!tried?.length &&
 export function Why({ raised, compared, name, answers, person, subject, meets, dismiss }: {
   raised?: Raised; compared?: Compared; name?: string; dismiss?: ReactNode;
   /** The person it is about, the message of theirs it answers and when you meet. */
-  person?: string; subject?: string; answers?: Answered | null; meets?: { title: string; at: string };
+  person?: string; subject?: string; answers?: Answered | null; meets?: Meets;
 }) {
   if (!raised) return null;
   const names = compared && new Intl.ListFormat("en").format(compared.map((c) => c.name));
@@ -98,7 +98,7 @@ export function Why({ raised, compared, name, answers, person, subject, meets, d
               {subject && <> <Link href={"/world/person/" + key(subject)}>Open {person}’s card</Link></>}
             </p>
           )}
-          {meets && <p>You meet {person} on {date(meets.at)}: {meets.title}.</p>}
+          {meets && <p>You meet {person} on {date(meets.at)}: {meets.title}{butAway(meets, person + " is")}.</p>}
         </div>
       )}
       <p>
@@ -166,7 +166,7 @@ export type Comparison = Base & {
   /** The person it is about, the message of theirs it answers and when you meet next. */
   person?: string;
   answers?: Answered | null;
-  meets?: { title: string; at: string };
+  meets?: Meets;
   compared?: Compared;
   participants?: Record<string, string>;
   text: string;
@@ -184,6 +184,8 @@ export type Comparison = Base & {
   choices: Choice[];
   verdict?: Verdict;
   withheld?: string;
+  /** It is withheld because the simulation cannot choose between your options. */
+  cannotChoose?: boolean;
   note?: string;
   /** Options your words named that are not among the choices, each with why (issue 266). */
   unplayed?: { said: string; why: string; same_as?: string }[];
@@ -244,12 +246,16 @@ function answers(q: Question, except?: string) {
     .join(" · ");
 }
 
+/** Options of yours that are one step for the simulation, in your words. */
+const sameAs = (v: Pick<Comparison, "unplayed">, id: string) =>
+  v.unplayed?.filter((u) => u.same_as === id).map((u) => u.said) ?? [];
+
 export function Outcomes({ v }: { v: Comparison }) {
   const [expanded, show] = useState(false);
   const shown = v.shown!;
   const name = (id: string) => {
     const c = v.choices.find((c) => c.choice === id);
-    return sentence(c?.said ?? c?.about ?? pretty(id));
+    return [c?.said ?? c?.about ?? pretty(id), ...sameAs(v, id)].map(sentence).join(" or ");
   };
   const question = (id: string) => sentence(v.questionText?.[id] ?? pretty(id));
   // Your own question first, when a rule answers it.
@@ -709,8 +715,7 @@ export function LiveCompare({ id }: { id: string }) {
     const c = v?.choices.find((c) => c.choice === id);
     return c?.said ?? c?.about ?? pretty(id);
   };
-  // Options of yours that are one step for the simulation stand together, in your words.
-  const also = (id: string) => v?.unplayed?.filter((u) => u.same_as === id).map((u) => u.said) ?? [];
+  const also = (id: string) => (v ? sameAs(v, id) : []);
   // Said first when no rule can answer what you want to predict.
   const unanswered = v?.predict?.why;
   const nothingRan = v && (failed
@@ -770,10 +775,10 @@ export function LiveCompare({ id }: { id: string }) {
           {(outcomes || v.guess) && (
             <Section
               id="compare.outcomes"
-              title={v.guess ? "Your guess first" : v.job ? "Outcomes across runs" : "No simulation"}
+              title={v.guess ? "Your guess first" : v.cannotChoose ? "No number for these options" : v.job ? "Outcomes across runs" : "No simulation"}
               empty={nothingRan && [unanswered, nothingRan].filter(Boolean).join(" ")}
               note={
-                p && (
+                p && !(v.cannotChoose && p.state === "done") && (
                   <span role="status">
                     {p.partial && p.state !== "done" ? "Partial · " : ""}
                     {sentence(pretty(p.state))} · {number.format(p.runs.done)}
@@ -788,17 +793,18 @@ export function LiveCompare({ id }: { id: string }) {
               }
               flush
             >
+              {v.cannotChoose && <p className="caveat">{v.withheld}</p>}
               {unanswered && <p className="caveat">{unanswered}</p>}
               {v.away?.map((a) => (
-                <div className="caveat" key={a.name}>
-                  <AwayNote away={a} name={a.name} />
+                <div className="caveat" key={a.name + a.from}>
+                  <AwayNote away={a} name={a.name} estimates={!v.cannotChoose} />
                 </div>
               ))}
               {p?.budget && <p className="caveat">Needs budget · {p.budget}</p>}
               {v.guess && <GuessFirst v={v} busy={busy} answer={(a) => void post("/situations/" + key(id) + "/guess", { answer: a })} />}
               {estimates && <p className="panel-b">{estimates}</p>}
               {shown && <Outcomes v={v} />}
-              {!v.guess && <div className="panel-b comparison-summary">
+              {!v.guess && !v.cannotChoose && <div className="panel-b comparison-summary">
                 <div>
                   {v.withheld ?? <Pick verdict={v.verdict} choices={v.choices} complete={p?.state === "done"} scored={v.record?.scored} />}
                   {v.note && <p>{v.note}</p>}
@@ -923,7 +929,7 @@ export function LiveCompare({ id }: { id: string }) {
                   <span>
                     {sentence(c.said ?? c.about)}
                     {also(c.choice).map((said) => <Fragment key={said}> <i>or</i> {sentence(said)}</Fragment>)}
-                    {c.said && <small> · {also(c.choice).length > 0 ? "The simulation cannot tell these apart. Both are played as " : "Played as "}{c.about}</small>}
+                    {c.said && <small> · {also(c.choice).length > 0 ? (v.cannotChoose ? "" : "The simulation cannot tell these apart. ") + "Both are played as " : "Played as "}{c.about}</small>}
                     {!c.opens.length && <> <b className="tag">Not forecast</b></>}
                     {c.candidate && <small> · {c.candidate.held_back ? "Not ranked. No ask of yours to them has had time for a reply yet." : sentence(c.why)}</small>}
                     {c.undo === "hard" && <> <b className="tag">Hard to undo</b></>}
@@ -1092,7 +1098,7 @@ export function LiveCompare({ id }: { id: string }) {
           </Section>
           <ComparisonBasis v={v} played={outcomes && !failed} touching={touching?.id === id ? touching : undefined}
             toggle={toggleTouches} settled={() => refresh()} />
-          {outcomes && !failed && v.job && !v.guess && (
+          {outcomes && !failed && v.job && !v.guess && !v.cannotChoose && (
             <>
               <Ranking id="compare.ranking" title="What would change the ranking" note={settled ? "Nothing to look for" : undefined}>
                 {v.missing ? (

@@ -14,6 +14,7 @@ use advisor::situations::asks::rule::sentences;
 use advisor::situations::away::{self, away};
 use commitments::{Commitments, Item, view::Way};
 use intake::methods::fit::{PART, rarity, telling, written};
+use jiff::civil::Date;
 use kernel::nouns::{Event, Span, Value as Field};
 use scoring::observe::Handles;
 use serde::Serialize;
@@ -45,7 +46,45 @@ pub(crate) enum Fact {
         item: String,
     },
     /// The next meeting that they are in too.
-    Meets { title: String, at: Time },
+    Meets(Meets),
+}
+
+/// The next meeting with somebody.
+#[derive(Serialize)]
+pub(crate) struct Meets {
+    title: String,
+    at: Time,
+    /// The days they write that they are away, when it falls in them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    away: Option<Days>,
+}
+
+/// Days in a row, both included.
+#[derive(Clone, Serialize)]
+pub(crate) struct Days {
+    from: String,
+    until: String,
+}
+
+impl From<&away::Away> for Days {
+    fn from(a: &away::Away) -> Days {
+        Days {
+            from: a.from.to_string(),
+            until: a.until.to_string(),
+        }
+    }
+}
+
+/// An option of yours whose days fall while the person it is about is away.
+#[derive(Serialize)]
+struct Clash {
+    /// In your words. None when your decision names the days and no options.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    said: Option<String>,
+    #[serde(flatten)]
+    days: Days,
+    /// Whether every day that it names does.
+    whole: bool,
 }
 
 impl Fact {
@@ -87,28 +126,134 @@ pub(super) fn worth_knowing(s: &Shared, w: &World, of: &Practised) -> Result<Vec
         }
         same.truncate(SAID + 1);
     }
-    let mut facts = Vec::from_iter(absent(s, w, &BTreeSet::from([&of.person]))?.into_values());
+    let told = told(s, w, &BTreeSet::from([&of.person]))?;
+    let mut facts = Vec::from_iter(told.near().into_values());
     facts.extend(same);
     facts.extend(open(s, &handles, of)?);
-    let next = meets(s, w, &of.person, AHEAD)?;
-    facts.extend(next.map(|(title, at)| Fact::Meets { title, at }));
+    facts.extend(meets(s, w, &of.person, AHEAD, &told)?.map(Fact::Meets));
     Ok(facts)
 }
 
-/// Which of `people` are away, now or within the week, each in the words of the newest
-/// message of theirs that says so.
-pub(crate) fn absent(
-    s: &Shared,
-    w: &World,
-    people: &BTreeSet<&EntityId>,
-) -> Result<BTreeMap<EntityId, Fact>> {
+/// The days that people write they are away.
+pub(crate) struct Told {
+    /// Each stretch with the message that tells of it, the newest message first.
+    days: BTreeMap<EntityId, Vec<(away::Away, Event)>>,
+    today: Date,
+    /// The last day that counts as soon.
+    soon: Date,
+}
+
+impl Told {
+    /// Who is away now or within the week, each in the words of the newest message of
+    /// theirs that says so.
+    pub(crate) fn near(&self) -> BTreeMap<EntityId, Fact> {
+        let next = |(person, told): (&EntityId, &Vec<(away::Away, Event)>)| {
+            let near = told
+                .iter()
+                .filter(|(days, _)| days.until >= self.today && days.from <= self.soon);
+            Some((
+                person.clone(),
+                fact(near.min_by_key(|(days, _)| days.from)?),
+            ))
+        };
+        self.days.iter().filter_map(next).collect()
+    }
+
+    /// The days away of `person` that have one of those from `from` to `until`.
+    fn over(&self, person: &EntityId, from: Date, until: Date) -> Option<&away::Away> {
+        let told = self.days.get(person)?.iter().map(|(days, _)| days);
+        told.filter(|days| days.from <= until && from <= days.until)
+            .min_by_key(|days| days.from)
+    }
+
+    /// The days away that a decision has to do with: of each of `asked` those now or soon,
+    /// and any that an option of yours names. Each says which options do.
+    pub(super) fn beside(
+        &self,
+        w: &World,
+        s: &Shared,
+        sit: &situations::Situation,
+        asked: &BTreeSet<&EntityId>,
+    ) -> Result<Vec<Value>> {
+        let zone = crate::delivery::config(&s.settings()).zone;
+        let options = sit.choices.iter().filter_map(|c| c.said.as_deref());
+        let mut named: Vec<(Option<&str>, &str)> = options
+            .chain(sit.unplayed.iter().map(|u| u.said.as_str()))
+            .map(|said| (Some(said), said))
+            .collect();
+        // With no options in your words, the days are the decision's own.
+        if named.is_empty() && sit.trigger == triggers::DESCRIBED {
+            named.push((None, &sit.text));
+        }
+        let named: Vec<_> = named
+            .into_iter()
+            .map(|(said, words)| (said, away::named(words, sit.raised_at, &zone)))
+            .collect();
+        let mut found = Vec::new();
+        for person in asked {
+            let near = self.near().remove(*person).map(|f| json!(f));
+            for one @ (away, _) in self.days.get(*person).into_iter().flatten() {
+                if away.until < self.today {
+                    continue;
+                }
+                let inside =
+                    |(from, until): &(Date, Date)| away.from <= *from && *until <= away.until;
+                let clashes: Vec<Clash> = named
+                    .iter()
+                    .filter_map(|(said, days)| {
+                        let (from, until) = days
+                            .iter()
+                            .find(|(from, until)| *from <= away.until && away.from <= *until)?;
+                        Some(Clash {
+                            said: said.map(str::to_owned),
+                            days: Days {
+                                from: from.to_string(),
+                                until: until.to_string(),
+                            },
+                            whole: days.iter().all(inside),
+                        })
+                    })
+                    .collect();
+                let mut one = json!(fact(one));
+                if clashes.is_empty() && near.as_ref() != Some(&one) {
+                    continue;
+                }
+                one["name"] = json!(situations::display_name(s.db(), w, person)?);
+                if !clashes.is_empty() {
+                    one["clashes"] = json!(clashes);
+                }
+                found.push((away.from, one));
+            }
+        }
+        found.sort_by_key(|(from, _)| *from);
+        Ok(found.into_iter().map(|(_, one)| one).collect())
+    }
+}
+
+fn fact((days, e): &(away::Away, Event)) -> Fact {
+    Fact::Away {
+        from: days.from.to_string(),
+        until: days.until.to_string(),
+        text: crate::map::excerpt(&days.said, citation::QUOTED),
+        source: citation::observed(e),
+    }
+}
+
+/// When `people` are away, in their own words.
+pub(crate) fn told(s: &Shared, w: &World, people: &BTreeSet<&EntityId>) -> Result<Told> {
     let (db, now) = (s.db(), s.now());
     let mut names = BTreeMap::new();
     for person in people {
         names.insert(*person, situations::display_name(db, w, person)?);
     }
+    let zone = crate::delivery::config(&s.settings()).zone;
+    let mut all = Told {
+        days: BTreeMap::new(),
+        today: clock::date(&zone, now),
+        soon: clock::date(&zone, now.plus(AHEAD)),
+    };
     if names.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(all);
     }
     let english: Vec<String> = away::AWAY.iter().map(|w| format!("\"{w}\"")).collect();
     // The index does not split Chinese into words.
@@ -132,44 +277,36 @@ pub(crate) fn absent(
     let mut events = standing(db, &which, json!(rows).to_string(), now)?;
     events.sort_by_key(|e| std::cmp::Reverse(e.at));
     let handles = Handles::of_world(w);
-    let zone = crate::delivery::config(&s.settings()).zone;
-    let mut found: BTreeMap<EntityId, Vec<(away::Away, Event)>> = BTreeMap::new();
     for e in events {
         let text = |name: &str| e.fields.get(name).and_then(Field::as_text);
         let sender = text("sender_id").and_then(|handle| handles.owner(handle));
         let Some((person, name)) = sender.and_then(|id| names.get_key_value(id)) else {
             continue;
         };
-        let told = found.entry((*person).clone()).or_default();
+        let told = all.days.entry((*person).clone()).or_default();
         let words = sources::files::words_of(&e).unwrap_or_default();
         let words = format!("{}\n{words}", text("subject").unwrap_or_default());
         // Of days told twice, the newer words count, also once those days are over.
         let newer = told.len();
-        for when in [now, e.at] {
-            if let Some(days) = away(&words, name, e.at, when, &zone)
-                && !told[..newer]
-                    .iter()
-                    .any(|(t, _)| t.from <= days.until && days.from <= t.until)
+        let read = |when| away(&words, name, e.at, when, &zone);
+        let mut days: Vec<_> = [now, e.at].into_iter().filter_map(read).collect();
+        days.dedup();
+        // The message may name others after the next.
+        while let Some(last) = days.iter().map(|d| d.until).max()
+            && let Some(later) = read(clock::start_of_next(&zone, last)).filter(|d| d.from > last)
+        {
+            days.push(later);
+        }
+        for days in days {
+            if !told[..newer]
+                .iter()
+                .any(|(t, _)| t.from <= days.until && days.from <= t.until)
             {
                 told.push((days, e.clone()));
             }
         }
     }
-    let (today, soon) = (clock::date(&zone, now), clock::date(&zone, now.plus(AHEAD)));
-    let next = |(person, told): (EntityId, Vec<(away::Away, Event)>)| {
-        let near = told
-            .into_iter()
-            .filter(|(days, _)| days.until >= today && days.from <= soon);
-        let (days, e) = near.min_by_key(|(days, _)| days.from)?;
-        let fact = Fact::Away {
-            from: days.from.to_string(),
-            until: days.until.to_string(),
-            text: crate::map::excerpt(&days.said, citation::QUOTED),
-            source: citation::observed(&e),
-        };
-        Some((person, fact))
-    };
-    Ok(found.into_iter().filter_map(next).collect())
+    Ok(all)
 }
 
 /// Messages with a sentence that shares enough of the words that tell what `ask` is about,
@@ -457,18 +594,28 @@ pub(super) fn answers(s: &Shared, w: &World, sit: &situations::Situation) -> Res
     Ok(None)
 }
 
-/// The next meeting with a person in the time ahead, and when it starts.
+/// The next meeting with a person in the time ahead, and whether they are away then.
 pub(crate) fn meets(
     s: &Shared,
     w: &World,
     person: &EntityId,
     ahead: Span,
-) -> Result<Option<(String, Time)>> {
+    told: &Told,
+) -> Result<Option<Meets>> {
     let now = s.now();
     let events = standing(s.db(), "o.type=?2", meetings::CALENDAR, now)?;
     let zone = crate::delivery::config(&s.settings()).zone;
     let last = clock::date(&zone, now.plus(ahead));
     let found = meetings::ahead(s.db(), w, &events, &zone, now, last)?;
     let mut with = found.into_iter().filter(|m| m.people.contains(person));
-    Ok(with.find_map(|m| Some((m.title, m.start?))))
+    Ok(with.find_map(|m| {
+        let at = m.start?;
+        let (from, until) = m.days;
+        let away = told.over(person, from, until).map(Days::from);
+        Some(Meets {
+            title: m.title,
+            at,
+            away,
+        })
+    }))
 }

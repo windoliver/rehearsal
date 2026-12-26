@@ -294,7 +294,7 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
         }
         // Who is away in the next days, and what else comes in them.
         let people: std::collections::BTreeSet<_> = w.entities.keys().filter(|id| is_person(&w, id)).collect();
-        let mut away = facts::absent(s, &w, &people)?;
+        let mut away = facts::told(s, &w, &people)?.near();
         let mut coming = coming::list(s, &w, &away, board.review_at)?;
         if let Some(held) = held {
             let (fired, listed) = (board.check_ins.len(), coming.len());
@@ -392,12 +392,17 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         let raised = citation::Asked::of(s.db(), sit, now)?;
         data["raised"] = json!({"by":if sit.trigger==triggers::DESCRIBED {"you"} else {"record"},
             "at":sit.raised_at,"quote":Some(raised.theirs).filter(|words| !words.is_empty())});
+        // The days that those whom it asks, or whom it is about, are away.
+        let asked: std::collections::BTreeSet<_> = sit.choices.iter()
+            .map(|c| c.subject(&sit.subject)).filter(|id| is_person(&w, id)).collect();
+        let about = is_person(&w, &sit.subject).then_some(&sit.subject);
+        let told = facts::told(s, &w, &asked.iter().copied().chain(about).collect())?;
         // What you are answering, in their words, and when you meet.
         if is_person(&w, &sit.subject) {
             data["person"] = json!(situations::display_name(s.db(), &w, &sit.subject)?);
             data["answers"] = json!(facts::answers(s, &w, sit)?);
-            if let Some((title, at)) = facts::meets(s, &w, &sit.subject, facts::AHEAD)? {
-                data["meets"] = json!({"title": title, "at": at});
+            if let Some(meets) = facts::meets(s, &w, &sit.subject, facts::AHEAD, &told)? {
+                data["meets"] = json!(meets);
             }
         }
         // One ask put to several: who they are, and what each works on.
@@ -415,9 +420,9 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             data["compared"] = json!(compared);
         }
         // The guidance you accepted that applies, and where it disagrees (issue 337).
-        let asked = citation::Asked::of(s.db(), sit, now)?;
+        let words = citation::Asked::of(s.db(), sit, now)?;
         let guidance = guidance::look(s, &w, guidance::About::Decision(sit, None))?
-            .for_each(sit, &asked, guidance::MOST_TICKED);
+            .for_each(sit, &words, guidance::MOST_TICKED);
         data["methods"] = json!(guidance.followed().collect::<Vec<_>>());
         if !guidance.conflicts.is_empty() {
             data["conflicts"] = json!(guidance.conflicts);
@@ -425,15 +430,9 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
         if guidance.more > 0 {
             data["moreMethods"] = json!(guidance.more);
         }
-        // Whom a choice asks may be away. No estimate allows for that.
-        let asked = sit.choices.iter().map(|c| c.subject(&sit.subject));
-        let asked = asked.filter(|id| is_person(&w, id)).collect();
-        let mut away = Vec::new();
-        for (person, found) in facts::absent(s, &w, &asked)? {
-            let mut found = json!(found);
-            found["name"] = json!(situations::display_name(s.db(), &w, &person)?);
-            away.push(found);
-        }
+        // Whom a choice asks may be away, also on a day that your words name for it. No
+        // estimate allows for that.
+        let away = told.beside(&w, s, sit, &asked)?;
         if !away.is_empty() {
             data["away"] = json!(away);
         }
@@ -456,7 +455,10 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             } else {
                 None
             };
-            if let Some(found) = runs::closed::<V>(s, &plan, job)?.or(card.closed) {
+            if let Some(why) = sit.cannot_choose() {
+                data["withheld"] = json!(why);
+                data["cannotChoose"] = json!(true);
+            } else if let Some(found) = runs::closed::<V>(s, &plan, job)?.or(card.closed) {
                 data["withheld"] = json!(runs::by_name(s, &w, found)?);
             } else if let Some(ask) = ask {
                 data["guess"] = ask;

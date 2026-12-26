@@ -137,6 +137,26 @@ test("Compare writes a shared unit once, and leaves a number that is not a time 
   expect(answer("toy/level-v1", { unit: "litres", low: 1.25, median: 2.5, high: 4 })).toMatch(/2\.5 litres\s+80% interval · 1\.25–4/);
 });
 
+// Two options of yours that are one step for the simulation have one figure, under both names.
+test("a figure that stands for two of your options is labelled with both", () => {
+  const question = "people/replies_within-v1";
+  const v = {
+    choices: [{ choice: "fx/send", about: "send it", said: "Email tonight" }, { choice: "fx/wait", about: "do nothing", said: "Wait" }],
+    unplayed: [{ said: "Call tomorrow", why: "", same_as: "fx/send" }, { said: "Cancel the launch", why: "" }],
+    shown: {
+      choices: ["fx/send", "fx/wait"].map((choice) => ({
+        choice, lead: { share: 0.5, low: 0.4, high: 0.6 }, failed: 0, asked: 40, done: 40, seeds_done: [1], paths: { groups: [] },
+        questions: [{ template: question, shares: { yes: 0.5, no: 0.5 }, not_yet: 0, void: 0 }],
+      })),
+      lead: { question, outcome: "yes" },
+      unread: [],
+    },
+  } as unknown as Comparison;
+  const head = renderToStaticMarkup(<Outcomes v={v} />).split("</thead>")[0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  expect(head).toContain("Email tonight or Call tomorrow Wait");
+  expect(head).not.toContain("Cancel the launch");
+});
+
 // #267. One assumed 50% read 45% in one folder and 55% in another: shares of 40 runs.
 function lead(stated: (number | null)[], counted?: Counted) {
   const question = "people/replies_within-v1";

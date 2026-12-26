@@ -120,7 +120,7 @@ pub struct Caps {
 pub const CAPS: Caps = Caps {
     results: 25,
     contacts: 8,
-    links: 2,
+    links: 5,
     shared: 6,
     statements: 5,
     places: 5,

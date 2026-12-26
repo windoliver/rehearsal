@@ -213,7 +213,7 @@ pub(super) fn view(
             .filter(|sit| crate::map::waiting(sit, s.now()))
             .max_by_key(|sit| sit.raised_at)
         {
-            overview["decision"] = json!({"id":existing.id,"text":existing.text,"at":existing.raised_at.to_string(),"simulated":existing.job.is_some()});
+            overview["decision"] = json!({"id":existing.id,"text":existing.text,"at":existing.raised_at.to_string(),"simulated":existing.job.is_some() && existing.cannot_choose().is_none()});
             asked = Some(Asked::of(s.db(), existing, s.now())?);
         }
         if let Some(past) = for_entity()
@@ -244,7 +244,8 @@ pub(super) fn view(
             overview["guidance"] = found;
         }
         let them = std::collections::BTreeSet::from([&p.entity.id]);
-        if let Some(away) = facts::absent(s, &world, &them)?.into_values().next() {
+        let told = facts::told(s, &world, &them)?;
+        if let Some(away) = told.near().into_values().next() {
             overview["away"] = json!(away);
         }
         if let Some(items) = doing::told(s, &world, i, &them)?.into_values().next() {
@@ -256,8 +257,8 @@ pub(super) fn view(
                 }
             }
         }
-        if let Some((title, at)) = facts::meets(s, &world, &p.entity.id, READ)? {
-            overview["meets"] = json!({"title": title, "at": at});
+        if let Some(meets) = facts::meets(s, &world, &p.entity.id, READ, &told)? {
+            overview["meets"] = json!(meets);
         }
     }
     let statements = statements(&card, &stated_on(s, p)?, i, p);

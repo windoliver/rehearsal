@@ -364,6 +364,49 @@ impl Situation {
     fn do_nothing(&self) -> Option<usize> {
         self.choices.iter().position(|c| c.role == Role::DoNothing)
     }
+
+    /// Why its simulation cannot choose between the options your words name, when it plays
+    /// fewer than two of them as choices of their own. A share would then read as the
+    /// answer to a question that no run asked, so nothing shows one.
+    pub fn cannot_choose(&self) -> Option<String> {
+        let played: Vec<&Drafted> = self.choices.iter().filter(|c| c.said.is_some()).collect();
+        if self.unplayed.is_empty() || played.len() > 1 {
+            return None;
+        }
+        let said = |alike: bool| {
+            let options = self
+                .unplayed
+                .iter()
+                .filter(move |u| u.same_as.is_some() == alike);
+            options.map(|u| u.said.as_str()).collect::<Vec<_>>()
+        };
+        let (alike, other) = (said(true), said(false));
+        let list = |said: &[&str]| {
+            let quoted: Vec<String> = said.iter().map(|s| format!("“{s}”")).collect();
+            match quoted.split_last() {
+                Some((last, [])) => last.clone(),
+                Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                None => String::new(),
+            }
+        };
+        let mut why = Vec::new();
+        if let [one] = played.as_slice()
+            && !alike.is_empty()
+        {
+            let same = list(&[&[one.words()], alike.as_slice()].concat());
+            let about = one.about.trim().trim_end_matches('.');
+            why.push(format!(
+                "The simulation plays {same} as one choice: {about}."
+            ));
+        }
+        if !other.is_empty() {
+            why.push(format!("The simulation cannot play {}.", list(&other)));
+        }
+        why.push(
+            "It cannot say which of your options is better, so no percentage is shown.".into(),
+        );
+        Some(why.join(" "))
+    }
 }
 
 /// What one pass did.
@@ -1081,7 +1124,10 @@ impl<'a> Advisor<'a> {
         if shown.state != "done" {
             return Ok(());
         }
-        let verdict = self.verdict(&runner, &job, &shown, ledger, now)?;
+        let verdict = match s.cannot_choose() {
+            Some(why) => Verdict::NoPick { why },
+            None => self.verdict(&runner, &job, &shown, ledger, now)?,
+        };
         let was_held = matches!(s.verdict, Some(Verdict::HeldBack { .. }));
         let held = matches!(verdict, Verdict::HeldBack { .. });
         if s.state == State::Raised {

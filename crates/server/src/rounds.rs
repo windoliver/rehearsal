@@ -56,6 +56,9 @@ fn shown<V: Wire>(s: &Shared, id: &str, door: bool) -> Result<serde_json::Value>
         let link = format!("http://127.0.0.1:{}/s/{}", s.info().port, sit.id);
         return Ok(json!({"local_only": true, "link": link}));
     }
+    if let Some(why) = sit.cannot_choose() {
+        return Ok(json!({"withheld": why}));
+    }
     if crate::guesses::waits(s, &sit)? {
         return Ok(json!({
             "withheld": "Compare asks for your own guess first. The rounds wait until then."

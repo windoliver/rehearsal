@@ -147,7 +147,7 @@ impl<'a> Model<'a> {
                     let mut open = of(id, decisions(s, i, &join, now)?);
                     open.sort_by_key(|d| Reverse(d.raised_at));
                     window.of(&open, |d| {
-                        json!({"id":d.id,"text":d.text,"at":d.raised_at.to_string(),"simulated":d.job.is_some()})
+                        json!({"id":d.id,"text":d.text,"at":d.raised_at.to_string(),"simulated":d.job.is_some() && d.cannot_choose().is_none()})
                     })
                 }
                 "promises" => {

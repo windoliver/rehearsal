@@ -183,8 +183,8 @@ fn allowed(w: &World, templates: &[Template], kind: &KindId) -> Allowed {
     Allowed { set, inject, signs }
 }
 
-/// Why what the runs under a decision's futures found may not be shown, if so: Compare
-/// waits for your own guess (issue 257), or a run set has a person speak whom the
+/// Why what the runs under a decision's futures found may not be shown, if so: the
+/// simulation cannot choose between your options, Compare waits for your own guess (issue 257), or a run set has a person speak whom the
 /// fidelity gate does not let the app predict.
 fn withheld<V: Wire>(
     s: &Shared,
@@ -192,6 +192,9 @@ fn withheld<V: Wire>(
     w: &World,
     sit: &Situation,
 ) -> Result<Option<String>> {
+    if let Some(why) = sit.cannot_choose() {
+        return Ok(Some(why));
+    }
     if crate::guesses::waits(s, sit)? {
         return Ok(Some(
             "Compare asks for your own guess first. What a future shows waits until then.".into(),

@@ -29,9 +29,9 @@ Ask **“Open the Rehearsal knowledge map with sample data”** or run `./start 
 
 **World** opens on the whole map, with one circle for each kind of thing you track. A circle with more inside is larger. Choose one to see the people, projects or things inside. Those faded at the edge belong to other groups and link into this one. Choose one of them to see everything attached to it, by type, with the total of each. **Show all** lists the rest. Press Escape or click the background to go up one level, or use the path above the map, such as **Map › person › Maya**. In a world of twelve things or fewer, the map draws each one by name, with no circles, and the path is **Map › Maya**. The search finds people, projects, groups and topics.
 
-[![Maya’s knowledge map with two messages, a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
+[![Maya’s knowledge map with a stated observation, the Cedar project and a comparison.](../web/shots/live/knowledge-map-light.png)](tour.html#review/8)
 
-Blue nodes show records and topics. Orange nodes and links come from the model. A link you confirmed is solid, and a draft is dashed until you confirm it. Green nodes show the decision and results. Choose a link to see what it means, how it is known and the records behind it. Under **More views**, **Filter links** sets which links are drawn and **Model links** hides or shows yours with one press. Neither changes a simulation. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
+Blue nodes come from your records: who works on what, and who shares a topic. Around one person, what they work on is drawn first. Orange nodes and links come from the model. A link you confirmed is solid, and a draft is dashed until you confirm it. Green nodes show the decision and results. Choose a link to see what it means, how it is known and the records behind it. Under **More views**, **Filter links** sets which links are drawn and **Model links** hides or shows yours with one press. Neither changes a simulation. Select **Cedar** to see the two messages in its approved survey thread. [Connect a project to a thread](import-and-extend.md#attach-a-thread-to-a-project).
 
 **Keep a decision with its project.** Tell your agent “Compare how to ask Maya about section two and file the decision under Cedar.” For a project and person already in your folder, the command is `rehearsal recommend "Should I ask Maya to review section two?" --about maya --project cedar`. Maya is the person in the comparison. Cedar is the heading in your weekly status note after you choose. Rehearsal sends nothing.
 
@@ -117,6 +117,8 @@ Ask **“Start the calibration demo”** or run `./start calibration`. This open
 [Walk through the three months offline](tour.html#calibration) · [How the scores are calculated](../web/README.md#calibration-over-time)
 
 ### When Rehearsal needs better evidence
+
+When your words name options that the simulation plays as one choice, or cannot play, **Compare** says so first and shows no number: it has nothing to tell them apart. It also names an option, or your next meeting, that falls on days the person wrote they are away. It judges neither option.
 
 On Compare, **What would change the ranking** lists what the comparison rests on that is not yet observed: the estimate, whom it is about, what would settle it and the dates that count. An input that could change the lead comes first. **Next step** in **Behind this comparison** asks for what the first one needs. An input that cannot change the lead is listed apart and never suggested. On an entity's card, **What to check → Next step** suggests one useful input when its starting assumptions are weak.
 
