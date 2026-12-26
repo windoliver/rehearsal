@@ -746,3 +746,54 @@ fn the_first_run_stays_in_the_chat() {
     }
     assert!(!start.contains("Show **World** for review"), "{start}");
 }
+
+/// A folder that was set up before is brought up to date, not set up again. The person is
+/// asked nothing about sources, people or dates, once whether to save what is new, and
+/// nothing at all when nothing is new. The date moves either way, or the next visit reads
+/// and asks about the same days again.
+#[test]
+fn a_return_visit_does_not_ask_the_setup_questions_again() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for path in ["claude/skills/start/SKILL.md", "skills/rehearsal/SKILL.md"] {
+        let (_, body) = skill(&integrations().join(path)).unwrap();
+        let (_, from) = body.split_once("\n2. ").expect("a second step");
+        let step = flat(from.split_once("\n3. ").expect("a third step").0);
+        let turn = step
+            .find("go to [A return visit](#a-return-visit)")
+            .unwrap_or_else(|| panic!("{path}: step 2 starts setup over: {step}"));
+        let asks = step.find("Ask which to set up").expect("the setup question");
+        assert!(turn < asks, "{path}: it asks before it looks: {step}");
+        let opening = body.split_once("\n2. ").unwrap().0;
+        assert!(
+            !opening.contains("recovery"),
+            "{path}: it tells of the phrase before it looks: {opening}"
+        );
+
+        let visit = flat(section(&body, "## A return visit"));
+        let mut rest = visit.as_str();
+        for words in [
+            "Do not ask again about sources, people or dates",
+            "ask nothing before reading",
+            "ask once whether to save it",
+            "If nothing is new, ask nothing",
+            "with no records when there are none",
+            "due next",
+            "do not ask about it",
+            "at most one question",
+        ] {
+            let Some((_, after)) = rest.split_once(words) else {
+                panic!("{path}: `{words}` is missing, or out of order, in: {visit}");
+            };
+            rest = after;
+        }
+    }
+    let guide = fs::read_to_string(repo().join("docs/install.md")).unwrap();
+    let agents = section(&guide, "## For agents");
+    let (Some(turn), Some(setup)) = (
+        agents.find("start/SKILL.md#a-return-visit"),
+        agents.find("sources first, then people and projects"),
+    ) else {
+        panic!("the install steps send a return visit into setup:\n{agents}");
+    };
+    assert!(turn < setup, "{agents}");
+}
