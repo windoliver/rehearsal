@@ -117,9 +117,9 @@ test("a link says what it is and how it is known, and the filters in the address
     await expect(chosen).not.toContainText("Confirmed by you");
     expect(await dashes("observed")).toBe("none");
     await expect(legend).toHaveText(/Seen in records.*Assumed link/);
-    await expect(legend).not.toContainText("Confirmed link");
+    await expect(legend).toContainText("Confirmed link");
 
-    // Hide what was only seen. The confirmed link takes its place, solid.
+    // Hide what was only seen. The confirmed link stays, solid.
     await moreViews(page);
     await expect(filters).not.toContainText("hidden");
     await filters.getByText("Filter links").click();

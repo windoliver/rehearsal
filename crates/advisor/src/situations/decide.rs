@@ -163,9 +163,10 @@ pub struct Card {
     pub sensitivity: Option<String>,
     pub gaps: Vec<Gap>,
     pub record: Option<Record>,
-    /// Why predictions about a person in it are not shown, when they are not.
+    /// Why its shares are not shown, when they are not: its simulation cannot choose
+    /// between your options, or predictions about a person in it may not be shown.
     pub withheld: Option<String>,
-    /// The same, with the person apart, for a screen to name.
+    /// Of the second, the person apart, for a screen to name.
     #[serde(skip)]
     pub closed: Option<(EntityId, String)>,
     /// Beliefs a choice you passed over cited, with nothing settled against them since.
@@ -946,7 +947,9 @@ impl Advisor<'_> {
         let ledger = Ledger::read(self.db, now)?;
         card.record = Some(Record::under(&plan, &ledger));
         card.closed = self.closed(&plan, now)?;
-        card.withheld = card.closed.clone().map(super::by_identifier);
+        card.withheld = s
+            .cannot_choose()
+            .or_else(|| card.closed.clone().map(super::by_identifier));
         if card.withheld.is_none() {
             for c in &mut card.choices {
                 let Some(cs) = shown.choices.iter().find(|x| x.choice == c.choice) else {

@@ -57,7 +57,7 @@ export const itemId = (kind: Kind, ...key: unknown[]) => ["item", kind, ...key].
 export const allId = (kind: Kind) => "all|" + kind;
 
 /** Each item in one line for its card, and in full for the panel beside the map. */
-function rows(g: Attached, bodies: Bodies): Row[] {
+export function rows(g: Attached, bodies: Bodies): Row[] {
   switch (g.type) {
     case "records":
       return g.items.map((r) => ({
@@ -193,20 +193,32 @@ const EDGE = 10;
 /** A card grows by a line when it says how many links lead to quiet neighbours. */
 const height = (g: Shown) => (g.items.length ? 60 + 27 * g.items.length : 34) + (g.hidden ? 24 : 0);
 
-/** Cards in two columns either side of the entities, which stand between them. `clear`
- * is where the right column can start, under a linked entity drawn there. */
-function place(groups: Shown[], clear: number) {
-  const next = { left: EDGE, right: clear };
+/** What an entity drawn in a column covers there, from top to bottom. */
+export type Taken = Partial<Record<"left" | "right", [number, number]>>;
+
+/** `y` is in percent of the stage, `size` that of its mark. Its name is under the mark, and
+ * "quiet since" under the name. */
+export const covers = (y: number, size: number, quiet: boolean): [number, number] =>
+  [(y * STAGE) / 100 - size / 2, Math.round((y * STAGE) / 100 + 44.5 + size / 2) + (quiet ? 16 : 0)];
+
+/** Cards in two columns either side of the entities, which stand between them. A card that
+ * would cover an entity drawn in its column goes under it. */
+function place(groups: Shown[], taken: Taken) {
+  const next = { left: EDGE, right: EDGE };
   const cards = groups.map((group) => {
     const side = LEFT.includes(group.type) ? ("left" as const) : ("right" as const);
-    const top = next[side];
-    next[side] += height(group) + EDGE;
+    const [from, to] = taken[side] ?? [0, 0];
+    const over = next[side] < to && next[side] + height(group) + EDGE > from;
+    const top = over ? to : next[side];
+    next[side] = top + height(group) + EDGE;
     return { group, side, top, height: height(group) };
   });
   return { cards, height: Math.max(next.left, next.right) };
 }
 
 export interface Expanded {
+  /** Its mark on the map. */
+  pin: string;
   name: string;
   /** Where the entity stands, in percent of the stage. */
   x: number;
@@ -218,12 +230,12 @@ export interface Expanded {
   fold: () => void;
 }
 
-export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear = EDGE }: Expanded & { clear?: number }) {
+export function Ring({ name, x, y, groups, bodies, selected, choose, fold, taken = {} }: Omit<Expanded, "pin"> & { taken?: Taken }) {
   useEscape(fold);
   if (groups.status === "loading") return <p className="km-ring-note" role="status">Loading what is attached…</p>;
   if (groups.status === "failed") return <p className="km-ring-note" role="alert">{groups.error}</p>;
   // A type with nothing in it says nothing.
-  const layout = place(groups.view.filter((g) => g.total > 0 || g.hidden), clear);
+  const layout = place(groups.view.filter((g) => g.total > 0 || g.hidden), taken);
   return (
     <div className="km-ring" role="group" aria-label={"Attached to " + name} style={{ "--ring": layout.height + "px" } as CSSProperties}>
       <svg aria-hidden="true">
@@ -232,7 +244,7 @@ export function Ring({ name, x, y, groups, bodies, selected, choose, fold, clear
             key={group.type}
             x1={x + "%"}
             y1={(y * STAGE) / 100}
-            x2={side === "left" ? "34%" : x > 60 ? x + "%" : "66%"}
+            x2={side === "left" ? (x < 34 ? x + "%" : "34%") : x > 66 ? x + "%" : "66%"}
             y2={top + 17}
           />
         ))}

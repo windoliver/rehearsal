@@ -109,6 +109,38 @@ fn sentence_1_words_with_no_options_keep_the_packs_choices() {
     assert!(s.unplayed.is_empty());
 }
 
+// A simulation that plays fewer than two of your options cannot choose between them. It says
+// so in your words, and with two of them played apart it says nothing.
+
+#[test]
+fn options_that_are_not_two_choices_cannot_be_chosen_between() {
+    let end = "It cannot say which of your options is better, so no percentage is shown.";
+    let one = "The simulation plays “Email tonight” and “Call tomorrow” as one choice: send them \
+               the message now.";
+    for (name, words, why) in [
+        ("same", "Should I email him tonight or call him tomorrow?", Some(one.to_owned())),
+        (
+            "same-or-none",
+            "Should I email him tonight, call him tomorrow or cancel the launch?",
+            Some(format!("{one} The simulation cannot play “Cancel the launch”.")),
+        ),
+        (
+            "one-or-none",
+            "Should I ask him for it today or cancel the launch?",
+            Some("The simulation cannot play “Cancel the launch”.".to_owned()),
+        ),
+        ("two", LINE, None),
+        ("two-and-same", "Should I email him tonight, call him tomorrow or wait?", None),
+        ("no-options", "Should I ask Tomas to look at section two today?", None),
+    ] {
+        let (_, s) = described(&format!("cannot-choose-{name}"), words, None);
+        assert_eq!(s.cannot_choose(), why.map(|w| format!("{w} {end}")), "{words}");
+    }
+    let s = about_atlas("cannot-choose-none", "Should we cut scope on Atlas or move its milestone?");
+    let none = "The simulation cannot play “Cut scope on Atlas” and “Move its milestone”.";
+    assert_eq!(s.cannot_choose(), Some(format!("{none} {end}")));
+}
+
 // The choice taken keeps those words in what comes after it. The action item, the check-ins
 // and the status note said "send them the message now", a choice Compare had not shown.
 

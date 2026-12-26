@@ -1780,3 +1780,85 @@ fn a_decision_you_wrote_shows_the_message_it_answers() {
     let view = shown("Should I ask Maya for the lantern budget?");
     assert_eq!(view["answers"], Value::Null, "{view}");
 }
+
+/// What you plan for days on which they are away is said beside those days: the options
+/// that name them, a day in the decision itself, and your next meeting. An option for
+/// another day, or for the time before, is left alone.
+#[test]
+fn what_you_plan_while_they_are_away_is_said_with_the_days() {
+    let root = people("away-clash");
+    let clock = Arc::new(ManualClock::new(t("2026-12-03T12:00:00Z")));
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let maya = "maya@example.invalid";
+    let mail = |id: &str, body: &str| {
+        json!({"type": "message", "native_id": id, "source_ts": "2026-12-02T09:00:00Z",
+               "thread_id": id, "sender_id": maya, "is_from_self": false,
+               "recipients": {"to": [YOU], "cc": []}, "body_text": body})
+    };
+    reading(&file)(
+        "2026-12-03T10:00:00Z",
+        json!([
+            mail("ooo", "I am out of office 7-10 December and on 21 December."),
+            {"type": "event", "native_id": "walk", "source_ts": "2026-11-20T09:00:00Z",
+             "organiser": maya, "title": "Harbour walk", "start": "2026-12-08T18:00:00Z",
+             "attendees": [YOU]},
+        ]),
+    );
+    let db = Db::open(&root).unwrap();
+    let world = wire::world(&db).unwrap();
+    let advisor = advisor::situations::Advisor::new(&db, &world, Vec::new()).unwrap();
+    let shown = |text: &str| {
+        let made = advisor.describe(text, Some(&EntityId::new("maya")), clock.now());
+        read(&file, &format!("/view/compare/{}", made.unwrap().id))
+    };
+    // Each stretch of days away on the page, with what falls in it.
+    let clashes = |view: &Value| -> Value {
+        let away = view["away"].as_array().unwrap().iter();
+        away.map(|a| json!([a["from"], a["until"], a["clashes"]]))
+            .collect()
+    };
+    let near = |clashes: Value| json!([["2026-12-07", "2026-12-10", clashes]]);
+
+    let view = shown("Should I email Maya the ferry plan, or call Maya on 8-9 December?");
+    let call = json!({"said": "Call Maya on 8-9 December", "from": "2026-12-08",
+                      "until": "2026-12-09", "whole": true});
+    assert_eq!(clashes(&view), near(json!([call])), "{view}");
+    assert_eq!(view["away"][0]["name"], "maya", "{view}");
+    let walk = json!({"title": "Harbour walk", "at": "2026-12-08T18:00:00Z",
+                      "away": {"from": "2026-12-07", "until": "2026-12-10"}});
+    assert_eq!(view["meets"], walk, "{view}");
+    // Some of its days are free.
+    let view = shown("Should I wait or meet Maya on 10-14 December?");
+    assert_eq!(view["away"][0]["clashes"][0]["whole"], false, "{view}");
+    // A day further ahead than the page looks by itself.
+    let view = shown("Should I wait or meet Maya on 21 December?");
+    let day = json!({"said": "Meet Maya on 21 December", "from": "2026-12-21",
+                     "until": "2026-12-21", "whole": true});
+    let both = json!([
+        ["2026-12-07", "2026-12-10", null],
+        ["2026-12-21", "2026-12-21", [day]]
+    ]);
+    assert_eq!(clashes(&view), both, "{view}");
+    // With no options in it, the decision's own words.
+    let view = shown("Should I ask Maya to come on 9 December?");
+    let own = json!({"from": "2026-12-09", "until": "2026-12-09", "whole": true});
+    assert_eq!(clashes(&view), near(json!([own])), "{view}");
+    for words in [
+        "Should I ask Maya today or meet on 14 December?",
+        "Should I ask Maya before 8 December or wait until 9 December?",
+        "Should I ask Maya for the lantern budget?",
+    ] {
+        assert_eq!(clashes(&shown(words)), near(Value::Null), "{words}");
+    }
+
+    // The card and a reply say the same of the meeting. One she can come to has no days.
+    assert_eq!(read(&file, "/view/entity/maya")["overview"]["meets"], walk);
+    let facts = read(&file, "/view/rehearse/maya")["facts"].clone();
+    let meets = facts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["fact"] == "meets");
+    assert_eq!(meets.unwrap()["away"], walk["away"], "{facts}");
+}

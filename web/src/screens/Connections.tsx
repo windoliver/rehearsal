@@ -8,6 +8,7 @@ import { served } from "../data/source";
 import { amount, range } from "./decision/shared";
 import { post } from "./erase";
 import type { useIntake } from "./intake";
+import { butAway } from "./decision/Facts";
 
 // Keep the original address visible. A short label is only a display aid.
 export function shortLabel(name: string) {
@@ -212,7 +213,7 @@ function LinkEditor({ data: a, intake }: { data: Overview; intake: ReturnType<ty
 
 /** The next meeting that they are in too. */
 export const NextMeeting = ({ meets }: Pick<Overview, "meets">) =>
-  meets ? <p>You meet next on {date(meets.at)} · {meets.title}</p> : null;
+  meets ? <p>You meet next on {date(meets.at)} · {meets.title}{butAway(meets, "they are")}</p> : null;
 
 /** What you stated before of the same situation. */
 type Held = { id: string; when: string; then: string; at: At };

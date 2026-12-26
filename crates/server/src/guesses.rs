@@ -55,9 +55,11 @@ pub(crate) const FIRST: &str =
 
 /// Whether your own guess on this situation is still owed: your guesses on, the decision
 /// open, no guess saved and no share of it shown yet. Its goal must also be a yes or no
-/// question, which [`asked`] reads from the runs' result.
+/// question, which [`asked`] reads from the runs' result. None is owed where no share will
+/// be shown.
 pub(crate) fn waits(s: &Shared, sit: &Situation) -> Result<bool, Error> {
     Ok(on(s)
+        && sit.cannot_choose().is_none()
         && sit.state.pending()
         && s.now() <= sit.deadline
         && guess::of(s.db(), &sit.id)?.is_none()
@@ -115,7 +117,8 @@ pub(crate) fn cards(s: &Shared, cards: Vec<Card>) -> Result<Vec<Value>, Error> {
 
 /// A runs' result as the job routes send it. While your own guess is owed on the
 /// situation the job plays, only its progress and why (`Some`). Otherwise `None`, to send
-/// it as it is, and a result with a share marks that situation's shares shown.
+/// it as it is, and a result with a share marks that situation's shares shown. Its shares
+/// are held back too where the simulation cannot choose between your options.
 pub(crate) fn result(s: &Shared, shown: &Shown) -> Result<Option<Value>, Error> {
     let db = s.db();
     if !shown.choices.iter().any(|c| c.done > 0) || !situations::present(db)? {
@@ -132,18 +135,19 @@ pub(crate) fn result(s: &Shared, shown: &Shown) -> Result<Option<Value>, Error> 
     else {
         return Ok(None);
     };
+    let held = |why: &str| {
+        json!({"job": job, "state": shown.state, "partial": shown.partial, "runs": shown.runs,
+            "withheld": why, "words": [why]})
+    };
+    if let Some(why) = sit.cannot_choose() {
+        return Ok(Some(held(&why)));
+    }
     if waits(s, &sit)?
         && let Some(ask) = asked(&w, shown)
     {
-        return Ok(Some(json!({
-            "job": job,
-            "state": shown.state,
-            "partial": shown.partial,
-            "runs": shown.runs,
-            "withheld": FIRST,
-            "words": [FIRST],
-            "guess": ask,
-        })));
+        let mut held = held(FIRST);
+        held["guess"] = ask;
+        return Ok(Some(held));
     }
     guess::mark_shown(db, &sit.id, s.now())?;
     Ok(None)

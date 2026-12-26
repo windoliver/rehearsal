@@ -98,6 +98,9 @@ fn serve(root: &Path, clock: &Arc<ManualClock>) -> server::Running {
         server::simulate::routes::<ingest::Unwired>(),
         server::mcp::routes::<advisor::rehearse::Unwired>(),
         server::guesses::routes(),
+        server::rounds::routes::<advisor::rehearse::Unwired>(),
+        server::futures::routes::<advisor::rehearse::Unwired>(),
+        server::intake_routes::routes(server::context_items::ContextItems::Absent),
     ]))
 }
 
@@ -108,6 +111,17 @@ fn post(file: &ServerFile, path: &str, body: &Value) -> (u16, Value) {
 fn read(file: &ServerFile, path: &str) -> (u16, Value) {
     let (code, body) = get(file, path);
     (code, serde_json::from_str(&body).unwrap_or(Value::Null))
+}
+
+/// A decision about Maya that is open, on her card and in what is attached to her, each with
+/// whether it has simulated results to show.
+fn pinned(file: &ServerFile) -> [(String, bool); 2] {
+    let (_, card) = read(file, "/view/entity/maya");
+    let (_, all) = read(file, "/view/entity/maya/attached/decisions");
+    [&card["overview"]["decision"], &all["items"][0]].map(|d| {
+        let id = d["id"].as_str().unwrap_or_else(|| panic!("{card} {all}"));
+        (id.to_owned(), d["simulated"].as_bool().unwrap())
+    })
 }
 
 /// A situation from your own words about `about`.
@@ -419,5 +433,106 @@ fn shares_sent_by_another_door_close_the_question() {
         let (code, late) = guess(&file, id, "likely");
         assert_eq!(code, 409, "{id}: {late}");
         assert!(late["error"].as_str().unwrap().contains("shown"), "{late}");
+    }
+}
+
+/// Options that the simulation plays as one choice, or not at all, cannot be told apart by
+/// it. A share would read as the answer, so no route sends one, and no guess is asked about
+/// it. With two of your options played apart, the shares are there as before.
+#[test]
+fn a_comparison_that_cannot_choose_between_your_options_sends_no_share_at_any_door() {
+    let clock = clock();
+    let root = people_folder("cannot-choose", clock.now());
+    let running = serve(&root, &clock);
+    let file = running.info().clone();
+    let (code, on) = post(&file, "/ledger/guesses", &json!({"on": true}));
+    assert_eq!(code, 200, "{on}");
+    let one = "The simulation plays “Email Maya tonight” and “Call tomorrow” as one choice: send \
+               them the message now. It cannot say which of your options is better, so no \
+               percentage is shown.";
+    let none = "The simulation cannot play “Cancel the launch”. It cannot say which of your options \
+                is better, so no percentage is shown.";
+    for (words, why) in [
+        ("Should I email Maya tonight or call her tomorrow?", one),
+        ("Should I email Maya tonight or cancel the launch?", none),
+    ] {
+        let id = describe(&file, words, "maya");
+        played(&file, &id);
+        let view = compare(&file, &id);
+        assert_eq!(view["withheld"], why, "{view}");
+        assert_eq!(view["cannotChoose"], true, "{view}");
+        for left_out in [
+            "shown",
+            "guess",
+            "gaps",
+            "sensitivity",
+            "missing",
+            "basis",
+            "verdict",
+        ] {
+            assert!(view.get(left_out).is_none(), "{left_out}: {view}");
+        }
+        // The terminal and the agent read the card, the runs, the rounds and the futures.
+        let (_, card) = read(&file, &format!("/situations/{id}"));
+        assert_eq!(card["withheld"], why, "{card}");
+        assert_eq!(
+            card["situation"]["verdict"],
+            json!({"shown": "no_pick", "why": why})
+        );
+        for c in card["choices"].as_array().unwrap() {
+            assert_eq!(
+                (&c["lead"], &c["questions"]),
+                (&Value::Null, &json!({})),
+                "{card}"
+            );
+        }
+        let job = view["job"].as_str().unwrap();
+        for path in [
+            format!("/mcp/jobs/{job}"),
+            format!("/simulate/{job}"),
+            format!("/view/compare/{id}/rounds"),
+            format!("/situations/{id}/rounds"),
+            format!("/view/compare/{id}/futures"),
+        ] {
+            let (code, sent) = read(&file, &path);
+            assert_eq!(
+                (code, &sent["withheld"]),
+                (200, &json!(why)),
+                "{path}: {sent}"
+            );
+            assert!(
+                sent.get("choices").is_none() && sent.get("rounds").is_none(),
+                "{path}: {sent}"
+            );
+        }
+        // Her card and what is attached to her have no result to open.
+        assert_eq!(pinned(&file), [(id.clone(), false), (id.clone(), false)]);
+        // You can still take it, and its forecasts are kept for the Ledger.
+        let take = json!({"choice": "people/person_send_now"});
+        let (code, taken) = post(&file, &format!("/situations/{id}/take"), &take);
+        assert_eq!(code, 200, "{taken}");
+        assert!(
+            !taken["situation"]["committed"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{taken}"
+        );
+    }
+    let (code, off) = post(&file, "/ledger/guesses", &json!({"on": false}));
+    assert_eq!(code, 200, "{off}");
+    for words in [
+        "Should I email Maya tonight or wait?",
+        "Should I email Maya tonight, call her tomorrow or wait?",
+        "Should I ask Maya for the notes?",
+    ] {
+        let id = describe(&file, words, "maya");
+        played(&file, &id);
+        let view = compare(&file, &id);
+        assert!(
+            shows_shares(&view) && view.get("withheld").is_none(),
+            "{words}: {view}"
+        );
+        assert_eq!(pinned(&file).map(|(_, simulated)| simulated), [true, true]);
     }
 }
