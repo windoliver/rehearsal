@@ -28,7 +28,7 @@ This enables title or topic recall in **World → Methods → Add a method**. Ch
 
 An invalid configuration leaves record processing and voice evaluation offline. Correct the file before asking for title recall.
 
-The adapter connects to `http://127.0.0.1:<port>/v1/chat/completions`. The client disables redirects and environment proxies for local calls. Verify the service itself keeps requests on your machine. The model must return valid structured replies. No model key belongs in this file. Removing it disables the adapter on subsequent requests. Stop the server first if work may already be running.
+The adapter connects to `http://127.0.0.1:<port>/v1/chat/completions`. The client disables redirects and environment proxies for local calls. Verify the service itself keeps requests on your machine. Each request carries the JSON schema of the reply as `response_format`, which Ollama, LM Studio and llama.cpp use to hold the model to it. Another server must accept or ignore that field. The app still checks every reply and drops one that does not fit, and small models can fail more often. No model key belongs in this file. Removing it disables the adapter on subsequent requests. Stop the server first if work may already be running.
 
 ## What the check measures
 

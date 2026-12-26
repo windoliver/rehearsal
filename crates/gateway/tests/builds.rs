@@ -8,6 +8,8 @@ use gateway::{
     Content, Dialect, Gateway, Kind, Money, Outcome, Refusal, Registry, RegistryError, Request,
     Rule, Tier,
 };
+use schemars::JsonSchema;
+use serde::Deserialize;
 use support::*;
 
 // ---------------------------------------------------------------------------
@@ -50,6 +52,7 @@ fn the_hosted_endpoint_speaks_the_messages_api() {
         "seed",
         "tools",
         "tool_choice",
+        "response_format",
     ] {
         assert!(body.get(absent).is_none(), "{absent} was sent: {body}");
     }
@@ -77,6 +80,15 @@ fn the_local_endpoint_speaks_chat_completions() {
     let body = hit.json();
     assert_eq!(body["model"], "small-model");
     assert_eq!(body["seed"], 9, "a local server takes the seed");
+    // Ollama, LM Studio and llama.cpp hold the model to a schema sent in this shape.
+    let schema = serde_json::to_value(schemars::schema_for!(Said)).unwrap();
+    assert_eq!(
+        body["response_format"],
+        serde_json::json!({
+            "type": "json_schema",
+            "json_schema": {"name": "reply", "schema": schema}
+        })
+    );
     let roles: Vec<_> = body["messages"]
         .as_array()
         .unwrap()
@@ -85,6 +97,56 @@ fn the_local_endpoint_speaks_chat_completions() {
         .collect();
     assert_eq!(roles, ["system", "user"]);
     assert!(body.get("tools").is_none());
+}
+
+/// Declared out of alphabetical order, with a field the model may leave out.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[allow(dead_code)]
+struct Sorted {
+    name: String,
+    group: String,
+    also: Option<String>,
+    parts: Vec<Part>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[allow(dead_code)]
+struct Part {
+    sentence: String,
+    confidence: f64,
+}
+
+/// A local server makes the model write the fields in the order of the schema it is sent.
+#[test]
+fn a_local_server_is_sent_the_fields_in_the_order_they_are_declared() {
+    let stub = Stub::start(|_, _| local_reply("{}", "stop"));
+    let mut settings = one_endpoint(&stub.url);
+    settings.endpoints.get_mut("main").unwrap().dialect = Dialect::Local;
+    let gateway = open(&fresh("declared"), settings);
+    let _ = gateway.call::<Sorted>(&Request::new("extract", 1).with(Content::own("Hello.")));
+
+    let hit = &stub.hits()[0];
+    // The prompt holds the schema too, with its quotes escaped, so only the sent one is found.
+    let order = |fields: &[&str]| {
+        let at = |f: &&str| {
+            hit.body
+                .find(&format!("\"{f}\":{{"))
+                .expect("the field is sent")
+        };
+        assert!(
+            fields.iter().map(at).is_sorted(),
+            "not {fields:?}: {}",
+            hit.body
+        );
+    };
+    order(&["name", "group", "parts", "also"]);
+    order(&["sentence", "confidence"]);
+    // Nothing else about the schema changes.
+    let schema = serde_json::to_value(schemars::schema_for!(Sorted)).unwrap();
+    assert_eq!(
+        hit.json()["response_format"]["json_schema"]["schema"],
+        schema
+    );
 }
 
 // ---------------------------------------------------------------------------
