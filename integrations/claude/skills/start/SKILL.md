@@ -29,21 +29,22 @@ opens with a decision, keep their words for step 6 and start with the people
 in it.
 
 1. Run `rehearsal up --open`. It opens the app in the browser and does not
-   print the sign-in link. Tell the user that the page shows their recovery
-   phrase once, and to write it down there. It installs a newer release by
-   itself first, and opens the app with it. If it says it updated, say which
-   version runs now. If it prints a command that updates the plugin, give it to
-   the user and go on with this copy.
-2. Look at the read tools this chat already has, and call `get_scope` with
-   `guide` true. Say in one list which mail, chat and calendar sources are
-   connected, which need a sign-in and which common ones are missing: Gmail,
-   Outlook, Slack, WhatsApp, a calendar. Name the code hosts, document and
-   company search, trackers and directories that are connected too: they say what
-   people do beyond their messages. Ask which to set up. A missing one is
-   connected in the agent's own settings, and a company search may cover it
-   already. A WhatsApp chat comes in as a file the user exports. Setup happens
-   once: if a source already allows someone, say who and do not ask for it
-   again. With no source, go on from the user's words.
+   print the sign-in link. It installs a newer release by itself first, and
+   opens the app with it. If it says it updated, say which version runs now. If
+   it prints a command that updates the plugin, give it to the user and go on
+   with this copy.
+2. Call `get_scope` with `guide` true. When a source already allows someone,
+   setup was done before, even if the user pasted the install request again: go
+   to [A return visit](#a-return-visit) and leave the steps below. Otherwise
+   tell the user that the page shows their recovery phrase once, and to write
+   it down there. Look at the read tools this chat already has. Say in one list
+   which mail, chat and calendar sources are connected, which need a sign-in
+   and which common ones are missing: Gmail, Outlook, Slack, WhatsApp, a
+   calendar. Name the code hosts, document and company search, trackers and
+   directories that are connected too: they say what people do beyond their
+   messages. Ask which to set up. A missing one is connected in the agent's own
+   settings, and a company search may cover it already. A WhatsApp chat comes
+   in as a file the user exports. With no source, go on from the user's words.
 3. For each source the user picks, ask which people or channels, up to five to
    start, and which dates: the last 30 days unless they say. Call
    `allow_source` once for each person or channel not allowed yet. Name a
@@ -88,6 +89,38 @@ in it.
    `rehearsal` id it returned. Print what it returned. If it returned only a
    link, print the link and nothing else. Never send a message or take a
    choice for the user.
+
+## A return visit
+
+Setup happens once. `get_scope` says who each source allows and, as
+`watermark`, how far it was read. Do not ask again about sources, people or
+dates, and leave out the recovery phrase.
+
+1. For each source, read what came since its `watermark` for the people it
+   allows, as the guide says. They are allowed already, so ask nothing before
+   reading, unless the user's own words name reading. "Ask before importing"
+   means the save in step 2. With no `watermark`, read the last 30 days. When a
+   source cannot be reached, say which one and what brings it back, and go on
+   with the others.
+2. When something is new, show it in one list for all sources, each with its
+   date, sender and a short excerpt, and ask once whether to save it. If
+   nothing is new, ask nothing. Hand in the `cursor` of each source whose whole
+   range you read: with the records once the user says yes, or with no records
+   when there are none. Without it the next visit reads and asks about the same
+   days again. On a no, leave the `cursor` out.
+3. Call `sync`, `list_situations` and `list_drafts`. Say in a few lines what
+   changed. Lead with the decision due next, its date and what its last
+   comparison said, and compare it again only when something new bears on it.
+   Of those kept on this machine, give only the count and the `address`. Name
+   the drafts still waiting in one line. If `map_top` holds nobody yet, setup
+   stopped halfway: go on from step 5 above.
+4. Stop there. Say which decision or draft is open, with a link to its page,
+   and do not ask about it: the user takes it on the page or tells you. End
+   with at most one question, and only when you cannot go on without the
+   answer. When nothing waits for them, say so. When they name a new source or
+   person, do steps 3 to 5 above for that one alone.
+
+## Left to the user
 
 Erasing, packs, code permission and other settings are typed by the user in
 a terminal. Never run them, and never suggest a command that does.
