@@ -415,14 +415,16 @@ impl<'a> Model<'a> {
         // room.
         let unlisted = self.unlisted.iter().filter(|(a, b)| *a == id || *b == id);
         out.extend(unlisted.map(|(a, b)| linked(&self.seen(a, b))));
-        // Links you stated keep the order you made them in. Of those only seen, the ones to
-        // what matters most lead, because the screen draws the first few.
+        // Links you stated keep the order you made them in. Of those only seen, who works on
+        // what leads, then the ones to what matters most, because the screen draws the first
+        // few.
         out.sort_by_key(|l| match (l.known, l.records) {
             (Known::Assumed, _) => (0, 0),
-            (Known::Confirmed, _) => (2, 0),
-            (Known::Observed, 0) => (3, self.standing[&l.id].1),
-            (Known::Observed, _) if l.crowd => (4, self.standing[&l.id].1),
-            (Known::Observed, _) => (1, self.standing[&l.id].1),
+            (Known::Observed, _) if l.relation == super::WORKS_ON => (1, self.standing[&l.id].1),
+            (Known::Confirmed, _) => (3, 0),
+            (Known::Observed, 0) => (4, self.standing[&l.id].1),
+            (Known::Observed, _) if l.crowd => (5, self.standing[&l.id].1),
+            (Known::Observed, _) => (2, self.standing[&l.id].1),
         });
         out
     }

@@ -222,8 +222,13 @@ export interface Overview extends GraphEntity {
   /** The days this person writes that they are away, now or soon. */
   away?: Away;
   /** The next meeting with this person, as far ahead as your calendar was read. */
-  meets?: { title: string; at: string };
+  meets?: Meets;
 }
+
+/** Days in a row, both included. */
+export type Days = { from: string; until: string };
+/** The next meeting that they are in too, with the days they are away when it falls in them. */
+export type Meets = { title: string; at: string; away?: Days };
 
 export interface EntityView extends ScreenBase {
   screen: "entity";

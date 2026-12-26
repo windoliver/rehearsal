@@ -170,6 +170,13 @@ impl World {
         v["panels"].clone()
     }
 
+    /// What the map shows around one entity.
+    fn screen_of(&self, id: &str) -> Value {
+        let (code, v) = self.send("GET", &format!("/view/entity/{id}"), &Value::Null);
+        assert_eq!(code, 200, "{v}");
+        v
+    }
+
     fn leads(&self) -> Value {
         self.view()["found"]["data"]["leads"].clone()
     }
@@ -881,6 +888,34 @@ fn lines(w: &World) -> Vec<String> {
     let mut lines: Vec<String> = links.iter().map(line).collect();
     lines.sort();
     lines
+}
+
+/// The screen draws the first few of somebody's links. What they work on comes before the
+/// people they write with, however much more those matter.
+#[test]
+fn a_persons_links_start_with_what_they_work_on() {
+    let w = World::new("leads-work-first", &["maya", "pia", "dan"]);
+    let map = add_thing(&w, "Harbor Map");
+    let report = "• Harbor Map: the north pier is drawn\n• Boats: two of five are dry";
+    let said = [("body_text", Field::Text(report.into()))];
+    w.message("maya", &["sam"], "Weekly update", &said);
+    for subject in ["Boats", "Oars", "Nets"] {
+        w.message("maya", &["sam", "pia", "dan"], subject, &[]);
+        w.message("pia", &["sam"], subject, &[]);
+    }
+    let links = |id: &str| {
+        let view = w.screen_of(id);
+        let links = view["overview"]["links"].as_array().unwrap().clone();
+        let id = |l: &Value| l["id"].as_str().unwrap().to_owned();
+        links.iter().map(id).collect::<Vec<_>>()
+    };
+    let nodes = w.view()["graph"]["data"]["nodes"].clone();
+    let place = |id: &str| {
+        let mut nodes = nodes.as_array().unwrap().iter();
+        nodes.find(|n| n["id"] == id).unwrap()["place"].as_u64()
+    };
+    assert!(place("dan") < place(&map), "{nodes}");
+    assert_eq!(links("maya"), [map.as_str(), "pia", "dan"]);
 }
 
 /// A report is its author's account of their work. It says nothing of who reads it, however

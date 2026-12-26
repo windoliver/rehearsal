@@ -364,7 +364,9 @@ fn print_card(card: &Value) {
         }
         _ => println!("  Its choices are being played."),
     }
-    if let Some(withheld) = card["withheld"].as_str() {
+    if let Some(withheld) = card["withheld"].as_str()
+        && withheld != text(verdict, "why")
+    {
         println!("  Not shown: {withheld}");
     }
     for c in card["choices"].as_array().into_iter().flatten() {

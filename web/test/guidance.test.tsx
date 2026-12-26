@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
-import { Facts, factWords, type Fact } from "../src/screens/decision/Facts";
+import { NextMeeting } from "../src/screens/Connections";
+import { AwayNote, Facts, factWords, type Away, type Fact } from "../src/screens/decision/Facts";
 import { ForYou } from "../src/screens/decision/ForYou";
 import type { TodayData } from "../src/screens/decision/Today";
 import { Closest, Points, inShort, type Point } from "../src/screens/decision/Guidance";
@@ -87,6 +88,28 @@ test("days away are said with their words and what no estimate knows, on the sam
   const [said] = drawn(<Facts facts={[away]} person="maya" name="Maya" />).split("<li>").slice(1).map(words);
   expect(said).toMatch(/^Maya is away 14 Dec to 10 Jan.* Reply estimates do not allow for that\. OOO Dec 14 - Jan 10 outlook · /);
   expect(factWords({ ...away, until: away.from }, "Maya")).toMatch(/^Maya is away 14 Dec( 2026)?\.$/);
+});
+
+test("what you plan while they are away is said beside those days, and a meeting then says so", () => {
+  const source = { record: "rec/2", at: "2026-12-03T09:00:00Z", source: "outlook" };
+  const days = { from: "2026-12-07", until: "2026-12-10" };
+  const call = { said: "Call Maya on 8-9 December", from: "2026-12-08", until: "2026-12-09", whole: true };
+  const note = (clashes: Away["clashes"], estimates?: boolean) =>
+    words(drawn(<AwayNote away={{ ...days, text: "Out until 10 December", source, clashes }} name="Maya" estimates={estimates} />));
+  expect(note([call], false)).toMatch(
+    /^Maya is away 7 Dec.* to 10 Dec.*\. “Call Maya on 8-9 December” falls in those days\. Out until 10 December outlook/,
+  );
+  expect(note([{ ...call, whole: false }])).toContain("falls partly in those days. Reply estimates do not allow for that.");
+  // The decision itself named the day.
+  expect(note([{ from: "2026-12-09", until: "2026-12-09", whole: true }])).toMatch(/9 Dec( 2026)?, which you name, falls in those days\./);
+  expect(note(undefined)).not.toContain("falls");
+
+  const meets = { title: "Harbour walk", at: "2026-12-09T10:00:00Z", away: days };
+  const [fact] = drawn(<Facts facts={[{ fact: "meets", ...meets }]} person="maya" name="Maya" />).split("<li>").slice(1).map(words);
+  expect(fact).toMatch(/^You meet Maya on .*9 Dec.*, but Maya is away 7 Dec.* to 10 Dec.*\. Calendar · Harbour walk$/);
+  expect(factWords({ fact: "meets", ...meets }, "Maya")).toMatch(/: Harbour walk, but Maya is away 7 Dec/);
+  expect(words(drawn(<NextMeeting meets={meets} />))).toMatch(/^You meet next on .* · Harbour walk, but they are away 7 Dec.* to 10 Dec/);
+  expect(words(drawn(<NextMeeting meets={{ ...meets, away: undefined }} />))).toMatch(/Harbour walk$/);
 });
 
 test("For you brings up that they are away, before or during it", () => {

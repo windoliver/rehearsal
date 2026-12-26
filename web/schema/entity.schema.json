@@ -708,20 +708,7 @@
           "description": "The days this person writes that they are away, now or soon."
         },
         "meets": {
-          "type": "object",
-          "properties": {
-            "title": {
-              "type": "string"
-            },
-            "at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "title",
-            "at"
-          ],
-          "additionalProperties": false,
+          "$ref": "#/definitions/Meets",
           "description": "The next meeting with this person, as far ahead as your calendar was read."
         }
       },
@@ -1952,6 +1939,43 @@
       "description": "A share in percent.",
       "minimum": 0,
       "maximum": 100
+    },
+    "Meets": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "away": {
+          "$ref": "#/definitions/Days"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "The next meeting that they are in too, with the days they are away when it falls in them."
+    },
+    "Days": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "until"
+      ],
+      "additionalProperties": false,
+      "description": "Days in a row, both included."
     },
     "Panel<Beliefs>": {
       "anyOf": [

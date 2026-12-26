@@ -119,6 +119,12 @@ const NOT: &[&str] = &["not", "never", "cancelled", "canceled", "won't", "isn't"
 const TO: &[&str] = &["-", "to", "until", "till", "through", "thru"];
 /// And with these, only the last day is named.
 const UNTIL: &[&str] = &["until", "till", "through", "thru"];
+/// A day after one of these only bounds what is done: "before 23 November".
+const BOUNDS: &[&str] = &[
+    "before", "by", "until", "till", "after", "since", "past", "due",
+];
+/// And these may stand between the two: "by the end of next week".
+const BETWEEN: &[&str] = &["on", "the", "of", "end", "start", "early", "late"];
 /// The first day that they are there again follows these.
 const BACK: &[&str] = &["back", "return", "returning", "returns"];
 
@@ -184,6 +190,26 @@ pub fn away(words: &str, names: &str, said: Time, now: Time, zone: &TimeZone) ->
     }
     let first = |days: Vec<Away>| days.into_iter().min_by_key(|days| days.from);
     first(named).or_else(|| first(till))
+}
+
+/// The days on which `words` say something is done, each stretch with its last day: "hold
+/// the fair on 23-26 November". A day that only bounds it is none: "before 23
+/// November" and "wait until Friday" name the days before.
+pub fn named(words: &str, said: Time, zone: &TimeZone) -> Vec<(Date, Date)> {
+    let (words, said) = (plain(words), clock::date(zone, said));
+    let (mut found, mut at) = (Vec::new(), 0);
+    while at < words.len() {
+        let Some((from, until, next)) = stretch(&words, at, said) else {
+            at += 1;
+            continue;
+        };
+        let before = words[..at].iter().rev().find(|w| !is(w, BETWEEN));
+        if until >= from && !before.is_some_and(|w| is(w, BOUNDS)) {
+            found.push((from, until));
+        }
+        at = next;
+    }
+    found
 }
 
 fn is(word: &str, of: &[&str]) -> bool {
@@ -302,6 +328,16 @@ fn stretch(part: &[String], at: usize, said: Date) -> Option<(Date, Date, usize)
             _ => Some((said, day(6 - monday)?, at + 2)),
         };
     }
+    // "23-26 November"
+    if let Some(first) = word(at).and_then(day_of_month)
+        && word(at + 1).is_some_and(|w| is(w, TO))
+        && word(at + 2).and_then(day_of_month).is_some()
+        && word(at + 3).and_then(month).is_some()
+    {
+        let (until, end) = day(part, at + 2, said)?;
+        let from = Date::new(until.year(), until.month(), first).ok()?;
+        return Some((from, until, end));
+    }
     let (from, next) = day(part, at, said)?;
     if word(next).is_some_and(|w| is(w, TO)) {
         if let Some((until, end)) = day(part, next + 1, said) {
@@ -376,6 +412,8 @@ mod tests {
             "Dec 14 - 17: on leave",
             "12月14日到17日休假",
             "Automatic reply: Out of office Dec 14 - 17",
+            "I am out of office 14-17 December",
+            "OOO 14 to 17 Dec 2026",
         ] {
             assert_eq!(read(words), days("2026-12-14", "2026-12-17"), "{words}");
         }
@@ -417,6 +455,41 @@ mod tests {
         assert_eq!(read(single), days("2026-12-16", "2026-12-16"));
         assert_eq!(read("OOO today"), None);
         assert_eq!(read("OOO Nov 30 - Dec 4"), None);
+    }
+
+    #[test]
+    fn the_days_an_option_names_are_read_and_a_day_that_bounds_it_is_not() {
+        let said = Time::parse("2026-11-20T18:00:00Z").unwrap();
+        let read = |words: &str| -> Vec<(String, String)> {
+            let named = named(words, said, &TimeZone::UTC).into_iter();
+            named.map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        };
+        let days = |a: &str, b: &str| vec![(a.to_owned(), b.to_owned())];
+        for words in [
+            "Hold the fair on 23-26 November",
+            "Hold the fair on 23 to 26 November",
+            "Meet Nov 23 – Nov 26",
+            "Meet Nov 23-26",
+        ] {
+            assert_eq!(read(words), days("2026-11-23", "2026-11-26"), "{words}");
+        }
+        assert_eq!(
+            read("Meet on 25 November"),
+            days("2026-11-25", "2026-11-25")
+        );
+        assert_eq!(read("Call tomorrow"), days("2026-11-21", "2026-11-21"));
+        assert_eq!(read("Meet next week"), days("2026-11-23", "2026-11-29"));
+        assert_eq!(read("Meet on 9 February"), days("2027-02-09", "2027-02-09"));
+        for words in [
+            "Settle it before 23 November",
+            "Wait until Tuesday",
+            "Ask for it by the end of next week",
+            "Meet after the 3rd February",
+            "Tell the ferry crew",
+            "Send 23 crates",
+        ] {
+            assert_eq!(read(words), Vec::new(), "{words}");
+        }
     }
 
     #[test]

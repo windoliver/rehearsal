@@ -297,7 +297,7 @@ test("a reply opens with the method that fits it and with what your records hold
       /^Maya is away \d+ \w+.* to \d+ \w+.*\. Reply estimates do not allow for that\. I'm on leave .*demo-mail · /,
       /^The gauge survey starts a week late\.Tomas@?.*demo-mail · \d+ \w+ · also about gauge, survey$/i,
       /^You owe Maya: Could you send me the river map\?No date · Rehearse a reply$/,
-      /^You meet Maya on \w+ \d+ \w+ \d\d:\d\d\.Calendar · Harbour walk$/,
+      /^You meet Maya on \w+ \d+ \w+ \d\d:\d\d, but Maya is away \d+ \w+.* to \d+ \w+.*\.Calendar · Harbour walk$/,
     ]);
     await shoot(page, "reply");
     await still(page, 375);

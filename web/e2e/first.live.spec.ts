@@ -848,7 +848,10 @@ test("the knowledge map walks from a dated message to a statement, model link an
     const detail = map.getByRole("region",{name:"Selected context"});
     const select = (name:RegExp) => map.getByRole("button",{name}).first().click({timeout:5000});
     await expect(map).toBeVisible();
-    await select(/Received message/);
+    // Her messages are steps of the walkthrough. The picture has only what is linked to her.
+    await expect(map.locator(".km-plane")).not.toContainText(/message/i);
+    await select(/Walk through/);
+    await select(/Next step/);
     await expect(detail).toContainText("one section at a time");
     await expect(detail).toContainText("demo-mail");
     const received = new Date(JSON.parse(recent("cedar-review.json")).records[1].source_ts);
@@ -2020,7 +2023,7 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     await expect(detail).toContainText("Last record", {timeout:15000});
     const last = new Date(JSON.parse(recent("cedar-review.json")).records[1].source_ts);
     await expect(detail.locator(".km-state")).toContainText("Last record " + last.getDate() + " " + last.toLocaleDateString("en", {month:"short"}));
-    await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
+    await expect(map.locator(".km-guide")).toContainText("5 of 9 connections");
     await expect(map.getByRole("button",{name:/Reviews.*Cedar/}).last()).toHaveAccessibleDescription(/assumption/i);
     await detail.getByText("4 model parts").click();
     await expect(detail.getByText(/Field rule 3/)).toBeVisible();
@@ -2036,11 +2039,11 @@ test("a crowded map explains its limits and opens hidden links without leaving t
     await filter.click();
     await expect(filter).toHaveAttribute("aria-pressed","false");
     await expect(page).toHaveURL(/known=observed/);
-    await expect(map.locator(".km-guide")).toContainText("2 of 8 connections");
+    await expect(map.locator(".km-guide")).toContainText("5 of 8 connections");
     await expect(map.locator(".km-pin").filter({hasText:"Cedar"})).toHaveCount(0);
     await filter.click();
     await expect(page).not.toHaveURL(/known=/);
-    await expect(map.locator(".km-guide")).toContainText("2 of 9 connections");
+    await expect(map.locator(".km-guide")).toContainText("5 of 9 connections");
     await page.setViewportSize({width:320,height:740});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });

@@ -79,6 +79,10 @@ test("a comparison opens with the message it answers, or says there is none", ()
   expect(found).toMatch(/^What you are answering Do we start in the chat, or meet\? Maya · mail · 20 Nov/);
   expect(found).toMatch(/You meet Maya on .*24 Nov.*: River week\./);
   expect(found.indexOf("What you are answering")).toBeLessThan(found.indexOf("Why you see this"));
+  const away = { from: "2026-11-23", until: "2026-11-25" };
+  expect(words(<Why raised={raised} person="Maya" subject="maya" answers={answers} meets={{ ...meets, away }} />)).toMatch(
+    /River week, but Maya is away 23 Nov.* to 25 Nov.*\./,
+  );
   const none = words(<Why raised={raised} person="Maya" subject="maya" />);
   expect(none).toMatch(/^What this is about No message from Maya in your records matches this decision\. Open Maya’s card/);
   // A choice about no person has nobody to answer.

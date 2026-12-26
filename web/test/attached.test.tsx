@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { attachment, Ring, visibleGroup, type Bodies } from "../src/screens/Attached";
+import { attachment, covers, Ring, visibleGroup, type Bodies } from "../src/screens/Attached";
 import type { Attached, Linked } from "../src/view";
 import type { Forecasted } from "../src/view/entity";
 
@@ -43,4 +43,24 @@ test("the Links card counts the links it hides to quiet entities", () => {
   expect(card(false)).toMatch(/Links\s+2\s+Strongest first\s+1 quiet hidden\s/);
   expect(card(true)).toMatch(/Links\s+3\s+Strongest first\s/);
   expect(card(true)).not.toContain("hidden");
+});
+
+// A card is never drawn over an entity in its column. What fits above it stays there.
+test("the cards of a column go around an entity drawn in it", () => {
+  const link = (id: string) => ({ id, name: id, kind: "project", relation: "Works on", incoming: false, known: "observed", drawn: true, records: 1 }) as unknown as Linked;
+  const topics = (names: string[]) => names.map((name) => ({ name, count: 1 }));
+  const groups: Attached[] = [
+    { type: "links", sorted: "strongest first", total: 1, items: [link("a")] },
+    { type: "topics", sorted: "most records first", total: 1, items: topics(["Boats"]) },
+    { type: "promises", sorted: "newest first", total: 0, items: [], hidden: 1 } as Attached,
+  ];
+  const tops = (taken: Parameters<typeof Ring>[0]["taken"]) =>
+    [...renderToStaticMarkup(
+      <Ring name="Harbor Map" x={17} y={48} groups={{ status: "ready", view: groups }} bodies={bodies} selected="" choose={() => {}} fold={() => {}} taken={taken} />,
+    ).matchAll(/data-side="(\w+)"[^>]*--top:(\d+)px/g)].map((m) => [m[1], Number(m[2])]);
+  expect(tops({})).toEqual([["right", 10], ["left", 10], ["left", 107]]);
+  // In the middle of the left column: the first card fits above it, the next goes under it.
+  expect(covers(48, 46, false)).toEqual([176, 266].map((n) => expect.closeTo(n, 0)));
+  expect(tops({ left: covers(48, 46, false) })).toEqual([["right", 10], ["left", 10], ["left", 107]]);
+  expect(tops({ left: covers(40, 46, false), right: covers(18, 46, true) })).toEqual([["right", 158], ["left", 10], ["left", 233]]);
 });
