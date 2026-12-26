@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use kernel::api::{Call, ModelError, ModelPort, Reply};
 use reqwest::blocking::{Client, RequestBuilder, Response};
+use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 
 use crate::prompts::split;
@@ -133,10 +134,10 @@ impl HttpEndpoint {
         })
     }
 
-    fn post(&self, path: &str, body: &Value) -> RequestBuilder {
+    fn post(&self, path: &str, body: &impl Serialize) -> RequestBuilder {
         self.headers(self.client.post(format!("{}{path}", self.base)))
             .header("content-type", "application/json")
-            .body(body.to_string())
+            .body(serde_json::to_string(body).expect("a body serializes"))
     }
 
     fn get(&self, path: &str) -> RequestBuilder {
@@ -179,12 +180,22 @@ impl HttpEndpoint {
             messages.push(json!({"role": "system", "content": system}));
         }
         messages.push(json!({"role": "user", "content": user}));
-        json!({
+        let mut body = json!({
             "model": call.model,
             "max_tokens": max_tokens,
             "seed": call.seed,
             "messages": messages,
-        })
+        });
+        // The server can hold the model to the schema while it writes. The gateway still
+        // checks the reply, as a server may ignore this.
+        let schema = call.schema.as_deref().map(serde_json::from_str::<Value>);
+        if let Some(Ok(schema)) = schema {
+            body["response_format"] = json!({
+                "type": "json_schema",
+                "json_schema": {"name": "reply", "schema": schema},
+            });
+        }
+        body
     }
 
     fn batch(&self, calls: &[(Call, u32)]) -> Result<Vec<Result<Answered, NoReply>>, NoReply> {
@@ -247,6 +258,36 @@ impl HttpEndpoint {
     }
 }
 
+/// JSON whose schemas list their fields as declared. A server makes the model write the
+/// fields in the order of `properties`, which [`Value`] sorts by name: a group before the
+/// name it is for, a confidence before the sentence it is about. `required` keeps the
+/// declared order, so its fields go first, as listed, and the optional ones follow.
+/// Holds the JSON and, when that is a schema's `properties`, the `required` beside it.
+struct Declared<'a>(&'a Value, &'a [Value]);
+
+impl Serialize for Declared<'_> {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let Declared(value, first) = *self;
+        match value {
+            Value::Array(items) => to.collect_seq(items.iter().map(|v| Declared(v, &[]))),
+            Value::Object(fields) => {
+                let required = fields.get("required").and_then(Value::as_array);
+                let listed = first
+                    .iter()
+                    .filter_map(|f| fields.get_key_value(f.as_str()?));
+                let rest = fields
+                    .iter()
+                    .filter(|(k, _)| !first.iter().any(|f| f == *k));
+                to.collect_map(listed.chain(rest).map(|(k, v)| match required {
+                    Some(required) if k == "properties" => (k, Declared(v, required)),
+                    _ => (k, Declared(v, &[])),
+                }))
+            }
+            plain => plain.serialize(to),
+        }
+    }
+}
+
 impl Endpoint for HttpEndpoint {
     fn send(&self, call: &Call, max_tokens: u32) -> Result<Answered, NoReply> {
         match self.dialect {
@@ -256,6 +297,7 @@ impl Endpoint for HttpEndpoint {
             }
             Dialect::Local => {
                 let body = Self::local_body(call, max_tokens);
+                let body = Declared(&body, &[]);
                 local_reply(&json_of(self.post("/v1/chat/completions", &body).send())?)
             }
         }
