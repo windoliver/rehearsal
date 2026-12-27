@@ -303,7 +303,7 @@ test("a small world has you in the middle, and a line or a person shows what is 
     await expect(context.locator("blockquote")).toContainText("All six boats are back.");
     await expect(context.locator("blockquote")).toContainText("Tomas wrote last");
     await page.keyboard.press("Escape");
-    await expect(context.getByRole("heading", { name: "Who and what is linked" })).toBeVisible();
+    await expect(context.getByRole("heading", { name: "How they relate" })).toBeVisible();
 
     // A person says what is between you first, and then who else they are linked to.
     await board.getByRole("link", { name: "Maya", exact: true }).click();

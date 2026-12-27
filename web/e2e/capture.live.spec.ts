@@ -159,7 +159,7 @@ test("Compare shows the options and the question you wrote, in your words", asyn
   await tree.locator(".share").first().hover();
   await expect(page.locator("#tip")).toContainText("reached the lead outcome");
   await page.goBack();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compare choices");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Should I ask him for it today or wait?");
   await expect(page.locator("#tip")).not.toContainText("reached the lead outcome");
   // Once taken, the Ledger, Today and Dan's map call it that too, not "send them the message now".
   const take = page.locator('[data-panel="compare.take"]');

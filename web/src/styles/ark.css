@@ -195,14 +195,6 @@
 .screen .cmp .cell b {
   font-size: var(--t-lg);
 }
-.screen .km-plane {
-  background-image: url("/pixel/clock.png"), radial-gradient(circle, var(--rule) 1px, transparent 1.25px);
-  background-size:
-    auto 94%,
-    19px 19px;
-  background-position: center;
-  background-repeat: no-repeat, repeat;
-}
 .km-plane .km-edge {
   border-radius: 20px;
 }
@@ -314,11 +306,6 @@
 }
 .screen .km-detail[data-tone="entity"] .km-kicker {
   color: var(--gold);
-}
-.screen .km-plane {
-  background-position:
-    48% 48%,
-    center;
 }
 .screen .km-label {
   max-width: min(25cqw, 155px);

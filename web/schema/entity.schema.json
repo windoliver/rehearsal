@@ -454,6 +454,13 @@
           "additionalProperties": false,
           "description": "What a directory says of this person."
         },
+        "knows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Insight"
+          },
+          "description": "One line on each topic: who or what it is, how it is with you, then with others."
+        },
         "doing": {
           "type": "array",
           "items": {
@@ -1271,6 +1278,100 @@
       ],
       "additionalProperties": false,
       "description": "A page, a change or a ticket that a source handed in with its author."
+    },
+    "Insight": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Takes it back."
+        },
+        "about": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/definitions/Text"
+        },
+        "topic": {
+          "type": "string",
+          "enum": [
+            "role",
+            "focus",
+            "style",
+            "cares",
+            "purpose",
+            "state",
+            "risk",
+            "between"
+          ]
+        },
+        "label": {
+          "$ref": "#/definitions/Text",
+          "description": "The topic as a heading of the card it is shown on."
+        },
+        "says": {
+          "$ref": "#/definitions/Text"
+        },
+        "short": {
+          "$ref": "#/definitions/Text",
+          "description": "The same for the map. On a line it reads from `about` to `with`, or to you."
+        },
+        "with": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "$ref": "#/definitions/Text"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The other entity. A `between` without one is about you."
+        },
+        "at": {
+          "type": "string",
+          "description": "When its newest record is dated."
+        },
+        "old": {
+          "type": "boolean",
+          "description": "It may be out of date."
+        },
+        "behind": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "words": {
+                "$ref": "#/definitions/Text"
+              },
+              "source": {}
+            },
+            "required": [
+              "words",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "about",
+        "name",
+        "topic",
+        "label",
+        "says",
+        "short",
+        "at",
+        "behind"
+      ],
+      "additionalProperties": false,
+      "description": "What records add up to about an entity, as your agent concluded it. The words are its own. `behind` are the words of the records it went by."
     },
     "WorksOn": {
       "type": "object",

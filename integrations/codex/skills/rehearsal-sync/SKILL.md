@@ -292,6 +292,61 @@ tickets. Show the user a short list with dates and sources, ask once, and hand
 in what they keep. Allow each person with `allow_source` first. Then say in a
 line for each tool what came in, what had nothing and what you could not reach.
 
+## What the records add up to
+
+A card is for what the user should know, not for what was said. Once records are
+in, read them together and hand in what they show with `draft_things`, as
+`insights`: one or two plain sentences on a topic, in your own words, with the
+records behind it. Handing in a page again gives the IDs of its records, also of
+those the app holds already.
+
+- A person: `role`, `focus` (what they are trying to get done now, and why),
+  `style` (what they do in which situation), `cares` (what they push for or come
+  back to) and `between`, with `you` or with another person.
+- A project or anything else: `purpose`, `state`, `risk` and `between`. With
+  `you`, it says what the thing means for the user. Join each project to who it
+  hangs on, as `between` with that person, so none stands alone on the map. A
+  reply that does not name the project counts when one from the same chat does.
+
+Look for what repeats across channels and weeks, for what somebody asks first,
+for what they hold back or let go, and for who waits on whom. Look too for two who
+never deal with each other and are tied all the same: they work on one problem in
+different channels, one needs what the other makes, or both wait for the same
+person. Hand that in as `between`, with a record of each and what ties them. The
+map draws it dotted. Do the same between somebody and the user. A list of tasks, a
+report's bullets and a sentence copied from a message are not insights: ask what
+they have in common, or what they are for.
+
+- Say what somebody does, never what type they are. No label, no diagnosis, and
+  no guess at a motive that no record states.
+- Leave out health, family, beliefs, pay, and what others say about them.
+- `style` and `cares` rest on what the person wrote or said, on two or more days.
+- Two projects can go by the same initials. Check whose it is before you join
+  what two people say of one.
+- When the records do not show a topic, leave it out and say so.
+
+An invented set: Dan asked for the raw readings before each of three choices, and
+Maya holds the date until his check is done.
+
+```json
+{
+  "insights": [
+    {"about": "Dan Ortiz", "topic": "style",
+     "says": "Asks for the raw readings before he discusses a choice, and settles it quickly once he has them.",
+     "short": "evidence first, then fast",
+     "records": [
+       {"record": "<record-id>", "excerpt": "Where are the raw readings?"},
+       {"record": "<record-id>", "excerpt": "Readings look right. Go with the north pier."}]},
+    {"about": "Maya Lin", "topic": "between", "with": "Dan Ortiz",
+     "says": "Maya sets the dates of the survey, and Dan's check decides when she can.",
+     "short": "waits for the checks of",
+     "records": [
+       {"record": "<record-id>", "excerpt": "No date until Dan has checked it."},
+       {"record": "<record-id>", "excerpt": "I will finish the check on Tuesday."}]}
+  ]
+}
+```
+
 ## A tool this guide does not name
 
 Every connector here is an MCP server, so read it the same way:

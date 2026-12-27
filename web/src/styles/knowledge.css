@@ -70,13 +70,14 @@
 }
 .km-legend { --tone: var(--ink-2); }
 .km :is([data-kind="fact"],[data-kind="observed"]) { --tone: var(--s1); }
-.km :is([data-kind="model"],[data-kind="confirmed"],[data-kind="assumed"]) { --tone: var(--s2); }
+.km :is([data-kind="model"],[data-kind="confirmed"],[data-kind="assumed"],[data-kind="apart"]) { --tone: var(--s2); }
 .km [data-kind="run"] { --tone: var(--s3); }
 .km [data-kind="yours"] { --tone: var(--accent); }
-.km-legend :is([data-kind="yours"],[data-kind="confirmed"],[data-kind="observed"],[data-kind="assumed"])::before {
+.km-legend :is([data-kind="yours"],[data-kind="confirmed"],[data-kind="observed"],[data-kind="assumed"],[data-kind="apart"])::before {
   width: 20px; height: 0; border-radius: 0; background: none; border-top: 2px solid var(--tone); vertical-align: middle;
 }
 .km-legend [data-kind="assumed"]::before { border-top-style: dashed; }
+.km-legend [data-kind="apart"]::before { border-top-style: dotted; }
 .km-legend :is([data-kind="scored"],[data-kind="unscored"])::before { width: 14px; border-radius: 3px; background: none; border: 1px solid var(--tone); vertical-align: -1px; }
 .km-legend [data-kind="unscored"]::before { border-style: dashed; }
 .km-link-filter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--t-sm); color: var(--ink-2); }
@@ -101,6 +102,7 @@
 .km-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .km-plane line { stroke: color-mix(in srgb, var(--tone) 48%, var(--rule-2)); stroke-width: 1.45; }
 .km-plane line:is([data-tone="model"]:not([data-known]),[data-known="assumed"]) { stroke-dasharray: 5 4; }
+.km-plane line[data-known="apart"] { stroke-dasharray: .1 6; stroke-linecap: round; stroke-width: 2.4; }
 .km-plane line[data-active="true"] { stroke: var(--tone); stroke-width: 2; }
 .km-pin, .km-edge {
   position: absolute; cursor: pointer; display: grid; place-items: center; padding: 0; border: none; color: var(--ink); background: none;

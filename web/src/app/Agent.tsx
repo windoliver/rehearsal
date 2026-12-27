@@ -217,6 +217,7 @@ export const askToLookUp = (name: string, person: boolean) =>
       (person ? "the directory for their role and manager, " : "") +
       "code hosts for changes, document and company search for pages, trackers for tickets, and shared channels in chat. " +
       "Start with the last 60 days. get_scope says how to hand each one in. Show me what you found and ask before you hand it in. " +
+      `Then hand in what it adds up to as insights: ${person ? "their role, what they are after now, how they work, what they care about and how they are with me" : "what it is for, where it stands, what could stop it and what it means for me"}. No list of items. ` +
       "If a tool is missing or needs a sign-in, say which.",
   );
 

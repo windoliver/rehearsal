@@ -163,6 +163,28 @@ export interface WorksOn extends Told {
   draft?: string;
 }
 
+/** What records add up to about an entity, as your agent concluded it. The words are its
+ * own. `behind` are the words of the records it went by. */
+export interface Insight {
+  /** Takes it back. */
+  id: string;
+  about: string;
+  name: Text;
+  topic: "role" | "focus" | "style" | "cares" | "purpose" | "state" | "risk" | "between";
+  /** The topic as a heading of the card it is shown on. */
+  label: Text;
+  says: Text;
+  /** The same for the map. On a line it reads from `about` to `with`, or to you. */
+  short: Text;
+  /** The other entity. A `between` without one is about you. */
+  with?: { id: string; name: Text };
+  /** When its newest record is dated. */
+  at: string;
+  /** It may be out of date. */
+  old?: boolean;
+  behind: { words: Text; source: Source }[];
+}
+
 /** A page, a change or a ticket that a source handed in with its author. */
 export interface Made {
   what: Text;
@@ -190,6 +212,8 @@ export interface Overview extends GraphEntity {
   };
   /** What a directory says of this person. */
   profile?: { text: Text; at: string; source: Text; record: string };
+  /** One line on each topic: who or what it is, how it is with you, then with others. */
+  knows?: Insight[];
   /** What this person says they are working on. Absent when no recent record says it. */
   doing?: WorksOn[];
   /** What their report gives to you. */

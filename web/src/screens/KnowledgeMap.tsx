@@ -13,6 +13,7 @@ import { kindIcon, Pixel, type Icon } from "../parts/Pixel";
 import { Rich } from "../parts/Rich";
 import type { EntityView, Graph, GraphLink, GraphNode, Known, Linked, MapAnswer, MapCaps, MapView, Named, Overview } from "../view";
 import { allId, attachment, covers, itemId, Ring, rows, visibleGroup, type Expanded, type Shown } from "./Attached";
+import { APART, isApart, worked } from "./apart";
 import { linkLabel, recordName, shortLabel, since } from "./Connections";
 import { startsFrom } from "../view/estimate";
 import { AttachedEntity, EntityDetails, partName, ReadEntity, quietLabel } from "./EntityDetails";
@@ -21,6 +22,7 @@ import { Importance, markSize } from "./Importance";
 import { leadWhy } from "./Leads";
 import { useForgetting } from "./erase";
 import { AllGroups, counted, Crumbs, FEW, OneGroup, SPOT, useEscape, useMapUrl, useTopics, type Came } from "./MapLevels";
+import { Concluded, pointed } from "./Knows";
 import { onItsLine, SmallMap } from "./SmallMap";
 import type { Comparison } from "./decision/Compare";
 import { percent, sentence, useRemote } from "./decision/shared";
@@ -443,7 +445,7 @@ type Pin = {
   parent?: string;
   relation?: string;
   /** It stands for a link to another entity, known this way. */
-  known?: Known;
+  known?: Known | "apart";
   symbol: string;
   icon?: Icon;
   caption?: string;
@@ -557,6 +559,8 @@ function MyConnections({ contacts, caps, hidden, onDraw }: {
 type Connection = Overview["links"][number];
 const linkKey = (link: Connection) => JSON.stringify([link.id, link.label, link.incoming, link.known, link.since]);
 /** What a link is, in a few words. Only a link you confirmed is a relation of the model. */
+/** Where the one in the middle stands. */
+const FOCUS = { x: 48, y: 48 };
 const standing = (l: Connection) =>
   l.known === "observed" ? "Shared evidence" : l.known === "assumed" ? "Assumed, not confirmed" : "Model assumption";
 
@@ -596,11 +600,18 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   if (!o) return <Link href={cardUrl(focus)}>Open {focus.name}</Link>;
   const visibleConnections = o.links.filter((l) => visible.has(l.id));
   const name = shortLabel(focus.name);
-  const links = visibleConnections.filter((l) => l.drawn);
+  // How the two relate, where your agent read that, says more than what they share.
+  const relates = (id: string) => o.knows?.find((k) => k.topic === "between" && [k.about, k.with?.id].includes(id));
+  const links = visibleConnections.filter((l) => l.drawn).sort((a, b) => Number(!relates(a.id)) - Number(!relates(b.id)));
   // Keep the first landmarks fixed. A selection outside the slots takes the last one.
-  const visibleLinks = links.filter((l) => !l.crowd).slice(0, caps.links);
+  const tied = (o.knows ?? []).flatMap((k) => {
+    const other = k.about === focus.id ? k.with?.id : k.about;
+    const node = k.topic === "between" && other && !o.links.some((l) => l.id === other) && visible.get(other);
+    return node ? [{ k, node }] : [];
+  }).slice(0, 2);
+  const visibleLinks = links.filter((l) => !l.crowd).slice(0, caps.links - tied.length);
   const picked = links.find(l => linkKey(l) === selection);
-  if (picked && !visibleLinks.includes(picked)) visibleLinks[Math.min(visibleLinks.length, caps.links - 1)] = picked;
+  if (picked && !visibleLinks.includes(picked)) visibleLinks[Math.min(visibleLinks.length, caps.links - tied.length - 1)] = picked;
   const connections = links.length > caps.links && (
     <details className="km-index">
       <summary>All {links.length} connections</summary>
@@ -658,8 +669,7 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
     title: focus.kind,
     label: name,
     quiet: quietLabel(focus),
-    x: 48,
-    y: 48,
+    ...FOCUS,
     symbol: "◆",
     icon: kindIcon(focus.kind),
     entity: focus.id,
@@ -747,11 +757,13 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
   visibleLinks.forEach((l, i) => {
     const [x, y] = SLOTS[i];
     const quiet = quietLabel(visible.get(l.id)!);
+    const known = relates(l.id);
+    const [from, to] = known?.about === l.id ? [{ x, y }, FOCUS] : [FOCUS, { x, y }];
     pins.push({
       id: linkKey(l),
-      known: l.known,
+      known: isApart([l]) ? "apart" : l.known,
       provenance: l.known === "observed"
-        ? (l.records ? "Observed together · " : "Seen in records · ") + l.label + ". No influence is implied."
+        ? (l.records ? "Observed together · " : APART + " · ") + l.label + ". No influence is implied."
         : standing(l) + " · " + l.label + (l.since ? " · since " + date(since(l)) : ""),
       tone: l.known === "observed" ? "fact" : "model",
       title: l.known === "observed" ? l.label : l.known === "assumed" ? "Assumed · " + l.relation : l.relation,
@@ -760,14 +772,15 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       x,
       // "Quiet since" is one more line under a name.
       y: quiet ? Math.min(y, 75) : y,
-      relation: l.known === "observed" ? onItsLine(l) : l.known === "assumed" ? l.relation + " (draft)" : l.relation,
+      relation: known ? pointed(known.short, from, to) : l.known === "observed" ? onItsLine(l) : l.known === "assumed" ? l.relation + " (draft)" : l.relation,
       symbol: l.known === "observed" ? "◆" : l.incoming ? "←" : "→",
       icon: l.known === "observed" ? kindIcon(l.kind) : undefined,
       entity: l.id,
       score: visible.get(l.id)!.score,
       body: (
         <>
-          {linkBody(l, true)}
+          {known && <Concluded k={known} />}
+          {linkBody(l, !known)}
           {connections}
           {open?.id === l.id ? <AttachedEntity key={l.id} state={linked} caps={caps} /> : <ReadEntity key={l.id} id={l.id} caps={caps} />}
           <p>
@@ -777,7 +790,39 @@ function Neighbourhood({ focus, visible, showQuiet, caps, visit, onDraw, focusPi
       ),
     });
   });
-  if (links.length < 2 && o.topics.length)
+  // Those your agent ties to it, though no record has the two together.
+  tied.forEach(({ k, node }, i) => {
+    const [x, y] = SLOTS[visibleLinks.length + i];
+    const quiet = quietLabel(node);
+    pins.push({
+      id: "apart:" + node.id,
+      known: "apart",
+      provenance: APART + " · " + k.says,
+      tone: "model",
+      title: APART,
+      label: shortLabel(node.name),
+      quiet,
+      x,
+      y: quiet ? Math.min(y, 75) : y,
+      relation: k.about === node.id ? pointed(k.short, { x, y }, FOCUS) : pointed(k.short, FOCUS, { x, y }),
+      symbol: "◆",
+      icon: kindIcon(node.kind),
+      entity: node.id,
+      score: node.score,
+      body: (
+        <>
+          <h3>{shortLabel(name)} ⋯ {shortLabel(node.name)}</h3>
+          <Concluded k={k} />
+          <p><small>{worked("the two")}</small></p>
+          <p>
+            <button className="btn" onClick={() => visit(node.id)}>Show {shortLabel(node.name)}</button>{" "}
+            <Link href={cardUrl(node)}>Open {shortLabel(node.name)}’s card ↗</Link>
+          </p>
+        </>
+      ),
+    });
+  });
+  if (links.length < 2 && o.topics.length && !o.knows)
     pins.push({
       id: "topic",
       tone: "fact",

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { Brief, NoStatement } from "../src/screens/Brief";
 import { ForYou } from "../src/screens/decision/ForYou";
-import { Why, nothingMoves } from "../src/screens/decision/Compare";
+import { found, purpose, Why, nothingMoves } from "../src/screens/decision/Compare";
 import type { TodayData } from "../src/screens/decision/Today";
 import { needs } from "../src/screens/World";
 import type { EntityView, Found } from "../src/view";
@@ -85,8 +85,20 @@ test("a comparison opens with the message it answers, or says there is none", ()
   );
   const none = words(<Why raised={raised} person="Maya" subject="maya" />);
   expect(none).toMatch(/^What this is about No message from Maya in your records matches this decision\. Open Maya’s card/);
+  // What there is to know of them stands in for a message that is not there.
+  const focus = { id: "k1", about: "maya", name: "Maya", topic: "focus" as const, label: "Focus now", says: "Wants one table.", short: "one table", old: false, at, behind: [] };
+  const known = words(<Why raised={raised} person="Maya" subject="maya" knows={[focus]} />);
+  expect(known).toMatch(/^What to know about Maya Focus now Wants one table\./);
+  expect(known).not.toContain("No message from Maya");
+  expect(known).toContain("Open Maya’s card");
   // A choice about no person has nobody to answer.
   expect(words(<Why raised={raised} />)).toMatch(/^Why you see this/);
+});
+
+test("the runs are summed up in a sentence, and equal choices are said together", () => {
+  const [send, ask, wait] = [{ name: "Send it", share: 0.49 }, { name: "Ask first", share: 0.491 }, { name: "Wait", share: 0 }];
+  expect(found([send, wait, ask])).toBe("“Send it” and “Ask first” each get a reply in time about 49 times in 100. “Wait” gets no reply in time.");
+  expect(found([send, ask])).toBe("The runs see no difference. Each choice gets a reply in time about 49 times in 100.");
 });
 
 test("nobody's card leaves out statements without saying so, and a project's has none to miss", () => {
@@ -157,4 +169,54 @@ test("a comparison of two people says why both are there and what it leaves open
   expect(one).toContain("A record about Maya raised it on");
   expect(one).toContain("Can you check it?");
   expect(one).not.toContain("together");
+});
+
+/** What an agent read of Maya, from the records it names. */
+const read = (topic: string, label: string, says: string, records: string[], more: object = {}) =>
+  ({ id: topic, about: "maya", name: "Maya", topic, label, says, short: says.slice(0, 20), at: new Date().toISOString(), ...more,
+    behind: records.map((record) => ({ words: "Words of " + record, source: { ...source, record } })) });
+const knows = [
+  read("focus", "Focus now", "Gets every bank onto one set of numbers, so that the log can have a date.", ["r1", "r2"]),
+  read("style", "How they work", "Asks for the raw readings first, then decides quickly.", ["r2", "r3"]),
+];
+
+test("a card opens with what the records add up to, and folds the report it was read from", () => {
+  const doing = [{ what: "Harbor map", at, source }, { what: "Pilot rota", at, source }];
+  const wrong = (id: string) => <button>Not right {id}</button>;
+  const html = renderToStaticMarkup(<Brief view={view({ knows, doing })} wrong={wrong} />);
+  const said = words(<Brief view={view({ knows, doing })} wrong={wrong} />);
+  expect(said).toMatch(/^What to know Focus now Gets every bank .* a date\. How they work Asks for the raw readings/);
+  // Two sentences on three records. Each has its words and its own way back.
+  expect(said).toContain("Read by your agent from 3 records");
+  expect(said).toContain("Words of r1");
+  expect(said.match(/Not right (focus|style)/g)).toHaveLength(2);
+  expect(html).toMatch(/<details[^>]*><summary>Their own report · 2 points<\/summary>/);
+  expect(html.indexOf("Harbor map")).toBeGreaterThan(html.indexOf("Their own report"));
+  // Without a focus, what they say they work on keeps its place.
+  const without = renderToStaticMarkup(<Brief view={view({ knows: knows.slice(1), doing })} />);
+  expect(without).not.toContain("Their own report");
+  expect(without).toContain("Harbor map");
+});
+
+test("what an agent read long ago says how old it is", () => {
+  const old = read("focus", "Focus now", "Finishes the weir.", ["r1", "r2"], { old: true, at: "2026-10-01T09:00:00Z" });
+  expect(words(<Brief view={view({ knows: [old] })} />)).toMatch(/Finishes the weir\. From 1 Oct.*It may be out of date\./);
+  expect(words(<Brief view={view({ knows })} />)).not.toContain("out of date");
+});
+
+test("a comparison says what it is for, and what to know about the one it is about", () => {
+  const v = { person: "Maya", open: true };
+  expect(purpose({ ...v, answers: { text: "Do we meet?", source } })).toBe("Choose how to answer Maya. Your choice is only written down. Nothing is sent.");
+  expect(purpose(v)).toMatch(/^Choose what to do about Maya\./);
+  expect(purpose({ open: true })).toMatch(/^Choose what to do\./);
+  expect(purpose({ open: true, compared: [] })).toMatch(/^Choose whom to ask\./);
+  expect(purpose({ ...v, open: false })).toBe("This is closed. Here is what was compared.");
+  expect(purpose({ ...v, open: false, taken: {} as never })).toBe("What you decided, and what it was compared with.");
+  const raised = { by: "you" as const, at, quote: null };
+  const about = words(<Why raised={raised} person="Maya" subject="maya" knows={knows as never} />);
+  expect(about).toContain("What to know about Maya Focus now");
+  // Of several people, each has one line of their own.
+  const several = words(<Why raised={raised} person="Maya" compared={[{ entity: "maya", name: "Maya", doing: [], focus: knows[0] as never }]} knows={knows as never} />);
+  expect(several).not.toContain("What to know about");
+  expect(several).toContain("Maya · Gets every bank onto one set of numbers");
 });

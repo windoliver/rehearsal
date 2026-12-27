@@ -369,6 +369,84 @@ fn an_agent_hands_in_drafts_that_are_checked_and_listed_without_local_text() {
     assert!(listed.contains("owns the cutover"), "{listed}");
 }
 
+/// What an agent concludes is on the map and on both cards at once, with the words behind it.
+/// It is for the screens: no list for a terminal or an agent has it.
+#[test]
+fn what_records_add_up_to_is_on_the_map_and_the_cards_and_at_no_other_door() {
+    let w = World::new("things-insights");
+    let cite = |record: &str, excerpt: &str| json!({"record":record,"excerpt":excerpt});
+    let thing = |kind: &str, name: &str, records: [&str; 2]| json!({"kind":kind,"name":name,"summary":name,"records":records.map(|r| cite(r, name))});
+    let team = "Quay platform team";
+    w.act(
+        json!({"action":"things","things":[thing("team", team, ["rec-mail-1", "rec-chat-2"]),
+        thing("project", HARBOR, ["rec-chat-1", "rec-meet-1"])]}),
+    );
+    let mut ids = BTreeMap::new();
+    for name in [team, HARBOR] {
+        let draft = named(&w.found(), name)["id"].clone();
+        let added = w.act(json!({"action":"confirm","id":draft}));
+        ids.insert(name, added["entity"].as_str().unwrap().to_owned());
+    }
+    let state = "Everything waits for one key, and nobody holds a date for it.";
+    let owes = "The move is theirs to finish, and it stands until they look.";
+    let insights = json!([
+        {"about":HARBOR,"topic":"state","says":state,"short":"waits for one key",
+            "records":[cite("rec-chat-1", "blocked on the key rotation"), cite("rec-meet-1", "sync")]},
+        {"about":team,"topic":"between","with":HARBOR,"says":owes,"short":"has to finish",
+            "records":[cite("rec-mail-1", "owns the cutover"), cite("rec-chat-2", "look at it before Friday")]},
+    ]);
+    assert_eq!(w.view()["graph"]["data"].get("knows"), None);
+    let receipt = w.act(json!({"action":"things","insights":insights}));
+    assert_eq!(rows(&receipt["insights"]).len(), 2, "{receipt}");
+
+    let graph = w.view()["graph"]["data"].clone();
+    let short: BTreeSet<_> = rows(&graph["knows"])
+        .iter()
+        .map(|k| k["short"].as_str())
+        .collect();
+    assert_eq!(
+        short,
+        [Some("waits for one key"), Some("has to finish")].into()
+    );
+    let on_card = |name: &str| {
+        let card = w.get(&format!("/view/entity/{}", ids[name]));
+        rows(&card["overview"]["knows"]).clone()
+    };
+    let labels = |name: &str| -> Vec<String> {
+        let all = on_card(name).into_iter();
+        all.map(|k| k["label"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        labels(HARBOR),
+        ["Where it stands", "With Quay platform team"]
+    );
+    assert_eq!(labels(team), ["With Harbor billing migration"]);
+    let stands = on_card(HARBOR)[0].clone();
+    assert_eq!(stands["says"], state);
+    let behind = &rows(&stands["behind"])[0];
+    assert_eq!(behind["words"], "blocked on the key rotation");
+    assert_eq!(behind["source"]["record"], "rec-chat-1");
+
+    // A place that may read all of these sources still gets none of it.
+    let settings = w.running.shared().root().join("settings.toml");
+    fs::write(settings, "[endpoints]\ndefault = \"hosted\"\n").unwrap();
+    let listed = w.act(json!({"action":"list"})).to_string();
+    let (code, map) = w.send("POST", "/map/about", &json!({"entity": ids[HARBOR]}));
+    assert_eq!(code, 200, "{map}");
+    let map = map.to_string();
+    for (door, told) in [("the list", listed), ("the map", map)] {
+        assert!(told.contains(HARBOR) || door == "the list", "{told}");
+        assert!(
+            !told.contains(state) && !told.contains(owes),
+            "{door}: {told}"
+        );
+    }
+
+    w.act(json!({"action":"ignore","id":stands["id"]}));
+    assert_eq!(labels(HARBOR), ["With Quay platform team"]);
+}
+
 /// Issue #186, acceptance 4: World asks about a look-alike in place of Add, and a list
 /// for a terminal or an agent has the pair only where it may have the name.
 #[test]

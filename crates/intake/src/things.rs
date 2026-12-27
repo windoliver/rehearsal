@@ -8,6 +8,7 @@
 //! key of what you added or ignored.
 use crate::alike::New;
 use crate::identifiers::{Index, fields, files, routes};
+use crate::insights::InsightDraft;
 use crate::interview::slug;
 use crate::world_import::{ConfirmedIdentifier, RecordIdentifier};
 use crate::{Intake, sources};
@@ -40,7 +41,29 @@ CREATE TABLE IF NOT EXISTS intake_drafted (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS intake_read (record TEXT PRIMARY KEY, recorded_at INTEGER NOT NULL) STRICT;";
 
-/// What an agent hands in, and what a model replies with.
+/// What an agent hands in: the drafts, and what the records add up to ([`crate::insights`]).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HandIn {
+    #[serde(default)]
+    pub things: Vec<ThingDraft>,
+    #[serde(default)]
+    pub statuses: Vec<StatusDraft>,
+    #[serde(default)]
+    pub insights: Vec<InsightDraft>,
+}
+
+impl From<Drafting> for HandIn {
+    fn from(Drafting { things, statuses }: Drafting) -> HandIn {
+        HandIn {
+            things,
+            statuses,
+            insights: vec![],
+        }
+    }
+}
+
+/// The drafts of a hand-in, and what a model replies with.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Drafting {
@@ -223,14 +246,17 @@ pub struct Receipt {
     /// What people are working on, which their cards show already.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shown: Vec<String>,
+    /// What records add up to, which the cards and the map show already.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub insights: Vec<String>,
     pub skipped: Vec<String>,
 }
 
-/// The shape of `things` or `statuses` in a hand-in, as an agent's tool describes it.
+/// The shape of `things`, `statuses` or `insights` in a hand-in, as an agent's tool describes it.
 pub fn shape(field: &str) -> serde_json::Value {
     let settings = SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
-    let drafting = settings.into_generator().into_root_schema_for::<Drafting>();
-    let mut list = drafting.as_value()["properties"][field].clone();
+    let handed = settings.into_generator().into_root_schema_for::<HandIn>();
+    let mut list = handed.as_value()["properties"][field].clone();
     list["maxItems"] = PER_RUN.into();
     list
 }
@@ -253,7 +279,7 @@ pub fn drafting_prompt() -> Prompt {
     }
 }
 
-fn flat(text: &str) -> String {
+pub(crate) fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -262,7 +288,7 @@ fn clip(text: &str, limit: usize) -> String {
 }
 
 /// What a record says, a field at a time. Never its envelope.
-fn says(e: &Event) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn says(e: &Event) -> impl Iterator<Item = String> + '_ {
     ["subject", "title", "body_text", "location", "memo"]
         .into_iter()
         .filter_map(|field| e.fields.get(field).and_then(Value::as_text))
@@ -294,15 +320,15 @@ pub fn holds(text: &str, name: &str) -> bool {
 }
 
 /// The records a draft may cite.
-struct Desk<'a> {
+pub(crate) struct Desk<'a> {
     records: BTreeMap<&'a str, &'a Event>,
-    index: Index<'a>,
+    pub(crate) index: Index<'a>,
     /// What notices name. World drafts those from the notices, under an id they share.
     noticed: BTreeSet<String>,
 }
 
 impl<'a> Desk<'a> {
-    fn new(i: &'a Intake<'_>, records: &'a [Event]) -> Result<Self> {
+    pub(crate) fn new(i: &'a Intake<'_>, records: &'a [Event]) -> Result<Self> {
         let automated = Automated::new(Senders::open(i.db)?.overrules()?);
         Ok(Self {
             records: records
@@ -320,11 +346,11 @@ impl<'a> Desk<'a> {
     }
 
     /// Whether the record is still here and still has these words.
-    fn says(&self, record: &str, words: &str) -> bool {
+    pub(crate) fn says(&self, record: &str, words: &str) -> bool {
         self.records.get(record).is_some_and(|e| quotes(e, words))
     }
 
-    fn cited(&self, record: &str, excerpt: &str) -> Result<&'a Event> {
+    pub(crate) fn cited(&self, record: &str, excerpt: &str) -> Result<&'a Event> {
         let e = *self
             .records
             .get(record)
@@ -576,18 +602,9 @@ impl Intake<'_> {
     /// `things` are the entity IDs that drafts will have.
     fn status(&self, desk: &Desk, draft: StatusDraft, things: &BTreeSet<String>) -> Result<Said> {
         let about = flat(&draft.about);
-        let named = || {
-            let mut found = self
-                .profiles
-                .iter()
-                .filter(|(_, p)| p.name.to_lowercase() == about.to_lowercase());
-            let one = found.next()?.0.clone();
-            found.next().is_none().then_some(one)
-        };
-        let id = if self.profiles.contains_key(&about) {
-            about.clone()
-        } else {
-            named().unwrap_or_else(|| slug(&about))
+        let id = match self.card_named(&about) {
+            Some(id) => id.to_owned(),
+            None => slug(&about),
         };
         let kind = self.profiles.get(&id).map(|p| p.entity.kind.as_str());
         ensure!(
@@ -705,15 +722,28 @@ impl Intake<'_> {
     }
 
     /// Your agent's drafts. One that does not check out refuses them all, so the agent can
-    /// correct it. Nothing is added to World.
-    pub fn hand_in(&self, drafting: Drafting) -> Result<Receipt> {
-        let (things, statuses) = (drafting.things.len(), drafting.statuses.len());
+    /// correct it. Nothing is added to World. An insight shows at once on the cards it is
+    /// about, with the records behind it, and you can take it back.
+    pub fn hand_in(&self, handed: impl Into<HandIn>) -> Result<Receipt> {
+        let HandIn {
+            things,
+            statuses,
+            insights,
+        } = handed.into();
+        let sizes = [things.len(), statuses.len(), insights.len()];
         ensure!(
-            things + statuses > 0 && things <= PER_RUN && statuses <= PER_RUN,
-            "Hand in up to {PER_RUN} things and {PER_RUN} statuses at a time"
+            sizes.iter().any(|n| *n > 0) && sizes.iter().all(|n| *n <= PER_RUN),
+            "Hand in up to {PER_RUN} things, {PER_RUN} statuses and {PER_RUN} insights at a time"
         );
         let records = self.records()?;
-        self.take(&Desk::new(self, &records)?, drafting, true)
+        let desk = Desk::new(self, &records)?;
+        let mut concluded = Receipt::default();
+        let insights = self.conclude(&desk, insights, &mut concluded)?;
+        let mut out = self.take(&desk, Drafting { things, statuses }, true)?;
+        self.keep_insights(insights)?;
+        out.insights = concluded.insights;
+        out.skipped.extend(concluded.skipped);
+        Ok(out)
     }
 
     /// Let a model draft from the records it has not read, a few calls at a time. What the

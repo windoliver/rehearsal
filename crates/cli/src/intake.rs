@@ -159,7 +159,7 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
     };
     match args {
         [cmd, file] if cmd == "draft" => {
-            let drafting: intake::things::Drafting = serde_json::from_slice(&read(file)?)?;
+            let drafting: intake::things::HandIn = serde_json::from_slice(&read(file)?)?;
             let mut body = json!(drafting);
             body["action"] = json!("things");
             let receipt = call(body)?;
@@ -176,7 +176,16 @@ fn interview(ctx: &Context, args: &[String]) -> Result<()> {
                     println!("{label}  {}", row.as_str().unwrap_or_default());
                 }
             }
-            println!("Review them in World → Found in your records. Nothing has been added.");
+            // Left out of the receipt when there is none.
+            let concluded = receipt["insights"].as_array();
+            for row in concluded.into_iter().flatten() {
+                println!("Conclusion  {}", row.as_str().unwrap_or_default());
+            }
+            if concluded.is_some() {
+                println!("Conclusions are on the cards now, each with its records.");
+            } else {
+                println!("Review them in World → Found in your records. Nothing has been added.");
+            }
             return Ok(());
         }
         [cmd, file, rest @ ..] if cmd == "import" && (rest.is_empty() || rest == ["--apply"]) => {

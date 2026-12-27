@@ -85,7 +85,7 @@ h1, h2, h3 { margin: 0; }
 .panel-h { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-5); flex-wrap: wrap; padding: var(--sp-5) var(--sp-7); border-bottom: 1px solid var(--rule); font: 600 var(--t-s)/1.2 var(--f-body); text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); }
 .panel-h span { font: 400 var(--t-xs)/1.2 var(--f-mono); text-transform: none; letter-spacing: 0; }
 .panel-b { padding: var(--sp-6) var(--sp-7); }
-.panel-b > p:last-child { margin-bottom: 0; }
+.panel-b > p:last-child, p.panel-b { margin-bottom: 0; }
 .panel-f { padding: var(--sp-6) var(--sp-7); border-top: 1px solid var(--rule); }
 .caveat { margin: 0; padding: var(--sp-4) var(--sp-7); border-bottom: 1px solid var(--rule); background: var(--surface-2); font-size: var(--t-sm); color: var(--ink); }
 .caveat b { font-weight: 600; }
@@ -706,6 +706,15 @@ button.cal-row[aria-pressed=true] { background: var(--accent-wash); box-shadow: 
 .compare-why .answering + p { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: var(--t-sm); }
 .brief .profile { white-space: pre-line; }
 .compare-why ul, .works-on ul, .brief ul { margin: 4px 0; padding-left: 18px; }
+/* What the records add up to: the topic on the left and the sentence beside it. */
+.knows dl { display: grid; gap: 10px; margin: 8px 0; }
+.knows dl > div { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 2px 14px; }
+.knows dt { font-weight: 600; color: var(--ink-2); }
+.knows dd { margin: 0; max-width: 68ch; }
+.knows-behind + .knows-behind { margin-top: 10px; }
+.knows-behind p { margin: 6px 0 2px; }
+.km-detail .knows dl > div, .learn .knows dl > div { grid-template-columns: minmax(0, 1fr); }
+@container screen (max-width: 640px) { .knows dl > div { grid-template-columns: minmax(0, 1fr); } }
 .insight:empty { display: none; }
 .works-on { margin: 4px 0 8px; overflow-wrap: anywhere; }
 .works-on ul li { padding: 0; border: 0; list-style: disc; }

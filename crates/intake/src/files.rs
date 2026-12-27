@@ -245,6 +245,7 @@ impl<'a> Intake<'a> {
         Identities::open(db)?;
         db.write_sql(|tx| tx.execute_batch(TABLES))?;
         db.write_sql(|tx| tx.execute_batch(crate::things::TABLES))?;
+        db.write_sql(|tx| tx.execute_batch(crate::insights::TABLES))?;
         let kinds: Vec<String> = db.read_sql(|c| {
             c.prepare(
                 "SELECT definition FROM kinds k

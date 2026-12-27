@@ -4,7 +4,7 @@ use super::kind_name;
 use crate::{
     Shared,
     context_items::{Access, ContextItems},
-    decision::{citation::Asked, doing, facts, guidance},
+    decision::{citation::Asked, doing, facts, guidance, knows},
     map::{
         Wanted,
         filter::{self, Filter},
@@ -201,6 +201,10 @@ pub(super) fn view(
     }
     if person && let Some(profile) = model.profile(s, p.entity.id.as_str()) {
         overview["profile"] = json!(profile);
+    }
+    let knows = knows::card(&knows::all(i, &records, s.now())?, p.entity.id.as_str());
+    if !knows.is_empty() {
+        overview["knows"] = json!(knows);
     }
     // What the next step is about, for the guidance that fits it.
     let mut asked = None;

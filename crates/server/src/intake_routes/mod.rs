@@ -140,8 +140,8 @@ enum Action {
         /// The lead it is drafted from.
         lead: Option<String>,
     },
-    /// Your agent's drafts of what stored records name.
-    Things(intake::things::Drafting),
+    /// Your agent's drafts of what stored records name, and what they add up to.
+    Things(intake::things::HandIn),
     List,
     /// Mark the model changes so far reviewed, as Today's button does.
     Reviewed,
