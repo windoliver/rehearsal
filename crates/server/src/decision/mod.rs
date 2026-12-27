@@ -9,6 +9,7 @@ pub(crate) mod feedback;
 pub(crate) mod guidance;
 mod guides;
 mod handed;
+pub(crate) mod knows;
 mod listed;
 mod methods;
 mod missing;
@@ -30,6 +31,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use intake::insights::Topic;
 use kernel::{
     engine::World,
     nouns::{Change, EntityId, Time},
@@ -307,7 +309,13 @@ async fn today<V: Wire>(State(s): State<Shared>, uri: axum::http::Uri) -> Respon
         let read = intake::Intake::stored(db, w.schema.clone(), now)?;
         let mut doing: Vec<_> = doing::of(s, &w, &read, &people)?.into_iter().collect();
         doing.sort_by_key(|(_, items)| std::cmp::Reverse(items.iter().map(|i| i.at).max()));
-        let doing: Vec<_> = doing.iter().map(|(who, items)| json!({"entity":who,"items":items})).collect();
+        // What somebody is after says more than the points of their report.
+        let known = knows::read(&read, now)?;
+        let mut doing: Vec<_> = doing.iter()
+            .map(|(who, items)| knows::with_focus(json!({"entity":who,"items":items}), &known, who.as_str())).collect();
+        let listed: Vec<_> = doing.iter().filter_map(|d| d["entity"].as_str().map(str::to_owned)).collect();
+        doing.extend(known.iter().filter(|k| k.topic == Topic::Focus && !listed.contains(&k.about))
+            .map(|k| json!({"entity":k.about,"items":[],"focus":k})));
         // A card says it of the person it is about.
         let shown = |sit: &&situations::Situation| cards.iter().any(|c| c["id"] == sit.id.as_str());
         let subjects: std::collections::BTreeSet<_> = all.iter().filter(shown).map(|sit| &sit.subject).collect();
@@ -406,16 +414,24 @@ async fn compare<V: Wire>(State(s): State<Shared>, Path(id): Path<String>) -> Re
             }
         }
         // One ask put to several: who they are, and what each works on.
+        let read = intake::Intake::stored(s.db(), w.schema.clone(), now)?;
+        let known = knows::read(&read, now)?;
+        // What to keep in mind of them while you answer.
+        if about.is_some() {
+            let mind = knows::to_answer(&known, sit.subject.as_str());
+            if !mind.is_empty() {
+                data["knows"] = json!(mind);
+            }
+        }
         let put_to: std::collections::BTreeSet<_> = sit.choices.iter()
             .filter_map(|c| c.candidate.as_ref()).map(|c| &c.subject).collect();
         if put_to.len() > 1 {
-            let read = intake::Intake::stored(s.db(), w.schema.clone(), now)?;
             let mut doing = doing::of(s, &w, &read, &put_to)?;
             let mut compared = vec![];
             for c in sit.choices.iter().filter_map(|c| c.candidate.as_ref()) {
-                compared.push(json!({"entity":c.subject,
+                compared.push(knows::with_focus(json!({"entity":c.subject,
                     "name":situations::display_name(s.db(), &w, &c.subject)?,
-                    "doing":doing.remove(&c.subject).unwrap_or_default()}));
+                    "doing":doing.remove(&c.subject).unwrap_or_default()}), &known, c.subject.as_str()));
             }
             data["compared"] = json!(compared);
         }

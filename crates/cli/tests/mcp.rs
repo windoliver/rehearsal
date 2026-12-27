@@ -458,6 +458,19 @@ fn only_section_eleven_tools_and_server_checked_hand_in() {
     let tool = tools.iter().find(|t| t["name"] == "draft_things").unwrap();
     let thing = &tool["inputSchema"]["properties"]["things"]["items"]["properties"];
     assert!(thing["records"]["items"]["properties"]["excerpt"].is_object());
+    // What records add up to has the same door, with the topics it can be on.
+    let insight = &tool["inputSchema"]["properties"]["insights"]["items"]["properties"];
+    assert!(insight["records"]["items"]["properties"]["excerpt"].is_object());
+    for topic in ["focus", "style", "between"] {
+        assert!(insight["topic"].to_string().contains(topic), "{insight}");
+    }
+    let alone =
+        json!({"insights":[{"about":"Dee","topic":"focus","says":"a","short":"a","records":[]}]});
+    let refused = call(&root, "draft_things", alone);
+    assert!(
+        refused.to_string().contains("Cite two or more records"),
+        "{refused}"
+    );
     let draft = json!({"things":[{"kind":"voyage","name":"a","summary":"b","records":[]}]});
     let refused = call(&root, "draft_things", draft);
     assert_eq!(refused["isError"], true);

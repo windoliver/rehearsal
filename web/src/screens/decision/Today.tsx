@@ -8,7 +8,8 @@ import { Capture, emptyBox } from "../../capture/Capture";
 import { Pixel } from "../../parts/Pixel";
 import { NextDecision } from "../Connections";
 import { WorkingOn, isCurrent } from "../Brief";
-import type { WorksOn } from "../../view/entity";
+import { Concluded } from "../Knows";
+import type { Insight, WorksOn } from "../../view/entity";
 import { spotUrl } from "../MapLevels";
 import { Fragment, useRef, useState } from "react";
 import { Frame } from "../../app/App";
@@ -131,7 +132,7 @@ export type TodayData = Base & {
   /** Your message each check-in waits on, by the check-in. */
   raised?: Record<string, Raised>;
   /** What people you know say they are working on, the newest first. */
-  doing?: { entity: string; items: WorksOn[] }[];
+  doing?: { entity: string; items: WorksOn[]; focus?: Insight | null }[];
   /** What the next days hold, soonest first. */
   coming: Coming[];
   titles: Record<string, string>;
@@ -437,15 +438,15 @@ export function Review({ review: r }: { review: NonNullable<Check["review"]> }) 
 function Doing({ doing, subjects }: { doing: NonNullable<TodayData["doing"]>; subjects: TodayData["starters"]["subjects"] }) {
   const [all, showAll] = useState(false);
   // An old report is not what they work on today. It waits behind the button.
-  const current = doing.filter(({ items }) => items.some((i) => isCurrent(i.at))).slice(0, OPEN);
+  const current = doing.filter(({ items, focus }) => (focus ? !focus.old : items.some((i) => isCurrent(i.at)))).slice(0, OPEN);
   return (
-    <Section id="today.doing" title="What people are working on" note="In their own words">
+    <Section id="today.doing" title="What people are working on" note={doing.some((d) => d.focus) ? undefined : "In their own words"}>
       {!current.length && !all && <p>No one has said it in the last two weeks.</p>}
       <ul className="learn">
-        {(all ? doing : current).map(({ entity, items }) => (
+        {(all ? doing : current).map(({ entity, items, focus }) => (
           <li key={entity}>
             <b><Link href={"/world/" + key(subjects[entity]?.kind.split("/").pop() ?? "person") + "/" + key(entity)}>{subjects[entity]?.name ?? sentence(entity)}</Link></b>
-            <WorkingOn items={items} />
+            {focus ? <Concluded k={focus} /> : <WorkingOn items={items} />}
           </li>
         ))}
       </ul>

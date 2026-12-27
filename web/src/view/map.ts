@@ -2,6 +2,7 @@
 // whatever pack they come from (issue 172). The server works it out; crates/server/src/map
 // says how. The screens draw it and work out no count, cap, order, state or score.
 import type { At, Panel, Text } from "./common";
+import type { Insight } from "./entity";
 
 /**
  * @minimum 0
@@ -199,6 +200,8 @@ export interface Graph {
   unlisted: Count;
   /** Those you exchange messages with, most messages first. */
   contacts: Text[];
+  /** What your agent concluded of the entities and of how two of them relate. */
+  knows?: Insight[];
 }
 
 /** What a kind declares about an entity, with what its records say. */

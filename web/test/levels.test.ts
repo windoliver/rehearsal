@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { bubble, edgeSeat, seat, SHAPES, spotUrl } from "../src/screens/MapLevels";
 import { around, room, router, type Stop } from "../src/screens/mapRoutes";
-import { fitted, onItsLine, RINGS, SmallMap, tiesOf } from "../src/screens/SmallMap";
+import { fitted, onItsLine, RINGS, seated, SmallMap, tiesOf, withWords } from "../src/screens/SmallMap";
 import type { Graph, GraphLink, GraphNode } from "../src/view";
 
 const key = ({ x, y }: { x: number; y: number }) => x.toFixed(3) + "/" + y;
@@ -184,7 +184,7 @@ describe("the board of a small world", () => {
     const between = [{ words: "Weekly planning notes" }, { words: "3 topics", short: "3 topics" }];
     for (const link of between) for (const width of boards.wide) for (let n = 1; n <= 12; n++) {
       const shape = { ...RINGS.wide, least: width }, stops = items("wide", () => 45).slice(0, n + 1);
-      const yours = stops.slice(1).map((to) => ({ from: stops[0], to, words: "12 messages", short: "12", yours: true }));
+      const yours = stops.slice(1).map((to) => ({ from: stops[0], to, words: "12 messages", short: "12", first: true }));
       const others = stops.slice(2).map((to, i) => ({ from: stops[i + 1], to, ...link }));
       const words = around(shape, stops, [...others, ...yours]).map((l) => l.words);
       const said = words.slice(others.length).map((w) => w?.text ?? "nothing");
@@ -197,16 +197,30 @@ describe("the board of a small world", () => {
     expect(wrong).toEqual([]);
   });
 
+  test("words of how two relate are nearly whole on their line, or not there", () => {
+    const text = "← brings you other teams' problems", cut: number[] = [];
+    let there = 0;
+    for (const width of boards.wide) for (let n = 1; n <= 12; n++) {
+      const shape = { ...RINGS.wide, least: width }, stops = items("wide", () => 45).slice(0, n + 1);
+      for (const { words } of around(shape, stops, stops.slice(1).map((to) => ({ from: stops[0], to, words: text, first: true })))) {
+        if (words) there++;
+        if (words && words.wide < text.length * 6.7 * 0.7) cut.push(words.wide);
+      }
+    }
+    expect(cut).toEqual([]);
+    expect(there).toBeGreaterThan(20);
+  });
+
   test("a phone's board is as tall as the rows with someone in them, and moves no one beside another", () => {
     const heights = Array.from({ length: 13 }, (_, n) => {
       const ring = fitted(RINGS.narrow, n);
       const [here, there] = [ring, RINGS.narrow].map(({ middle, seats }) => seats.slice(0, n).map(([x, y]) => [x, y - middle.y]));
       expect(here).toEqual(there);
-      const all = [ring.middle, ...ring.seats.slice(0, n).map(([x, y]) => ({ x, y }))].map((p) => ({ ...p, size: 72, other: false, small: true }));
+      const all = [ring.middle, ...ring.seats.slice(0, n).map(([x, y]) => ({ x, y }))].map((p) => ({ ...p, size: 72, other: false, small: true, tall: true }));
       for (const s of all) for (const b of boxes("narrow", s, 260)) expect([n, b.y - b.h >= 0, b.y + b.h <= ring.height]).toEqual([n, true, true]);
       return ring.height;
     });
-    expect(heights).toEqual([128, 254, 254, 380, 380, 500, 620, 620, 620, 620, 620, 620, 620]);
+    expect(heights).toEqual([137, 263, 263, 389, 389, 509, 629, 629, 629, 629, 629, 629, 629]);
     expect(fitted(RINGS.wide, 1)).toBe(RINGS.wide);
   });
 
@@ -247,9 +261,9 @@ describe("the lines of a small world", () => {
     ({ id, name: id, kind: "person", state, totals: { sent: 0, received: 0, meetings: 0, ...totals } }) as unknown as GraphNode;
   const link = (from: string, to: string, more: object = {}) =>
     ({ from, to, kind: "Seen together", label: "1 shared topic", known: "observed", records: 1, topics: 1, together: "1 shared topic", common: null, on: null, drawn: true, ...more }) as unknown as GraphLink;
-  const world = (nodes: GraphNode[], links: GraphLink[], contacts: string[] = []) => {
+  const world = (nodes: GraphNode[], links: GraphLink[], contacts: string[] = [], more: object = {}) => {
     const visible = new Map(nodes.filter((n) => n.state === "active").map((n) => [n.id, n]));
-    return tiesOf({ nodes, links, contacts } as unknown as Graph, visible);
+    return tiesOf({ nodes, links, contacts, caps: { crowd: 3 }, ...more } as unknown as Graph, visible);
   };
   const said = (ties: { from?: GraphNode; to: GraphNode; words: string }[]) => ties.map((t) => `${t.from?.id ?? "you"} ${t.to.id}: ${t.words}`);
 
@@ -263,6 +277,8 @@ describe("the lines of a small world", () => {
   test("a line from you says what is open, and how much you wrote only when nothing is", () => {
     const { yours } = world([node("maya", { received: 4, decisions: 1, promises: 2 }), node("dan", { sent: 2 })], [], ["maya", "dan"]);
     expect(yours.map((t) => t.open ?? t.words).sort()).toEqual(["1 open decision", "2 messages"]);
+    // Where that has no room, it says the same in fewer letters.
+    expect(yours.map((t) => t.short).sort()).toEqual(["1 decision", "2"]);
   });
 
   test("who works on what says so, not the name of the mail it was read in", () => {
@@ -294,6 +310,79 @@ describe("the lines of a small world", () => {
     expect(others[0].links).toHaveLength(2);
     // Nine mails about three things are three things. With no room for the name of one, the line says so.
     expect(others.map((t) => [t.weight, t.short])).toEqual([[1, undefined], [1, undefined], [3, "3 topics"], [2, "2 records"], [3, undefined]]);
+  });
+
+  /** What an agent read of two of them, or of one of them and you. */
+  const read = (about: string, short: string, other?: string) => ({ id: about + other, about, topic: "between", short, says: short + ".", ...(other && { with: { id: other, name: other } }) });
+  const dotted = (ties: { apart?: boolean; more?: boolean; from?: GraphNode; to: GraphNode; words: string }[]) =>
+    said(ties.filter((t) => t.apart)).map((words, n) => words + (ties.filter((t) => t.apart)[n].more ? " (when looked at)" : ""));
+
+  test("a line is dotted when no record has the two together, whatever ties them", () => {
+    const nodes = [node("dan", { sent: 2 }), ...["maya", "ana", "kim"].map((id) => node(id))];
+    const channel = { records: 0, topics: 0, together: null, common: { label: "same channel in 3 records", records: 3 } };
+    const { yours, others } = world(nodes, [
+      link("dan", "maya"),
+      link("dan", "ana", channel),
+      link("maya", "ana", { ...channel, known: "confirmed", kind: "reports to" }),
+    ], ["dan"], { knows: [read("dan", "needs what Kim measures", "kim"), read("kim", "decides on your budget"), read("dan", "asks you first")] });
+    expect(dotted(others)).toEqual(["dan kim: needs what Kim measures", "dan ana: Same channel in 3 records"]);
+    // You write to Dan. Of Kim there is only what your agent read.
+    expect(dotted(yours)).toEqual(["you kim: decides on your budget"]);
+  });
+
+  test("two people on one thing are tied by it when nothing else ties them", () => {
+    const nodes = ["dan", "maya", "ana"].map((id) => node(id));
+    const thing = (id: string) => ({ ...node(id), kind: "project" }) as GraphNode;
+    const works = (who: string, on: string, more: object = {}) => link(who, on, { kind: "Works on", label: "Works on · 2 records on it", ...more });
+    const links = [works("dan", "cedar"), works("maya", "cedar"), works("ana", "cedar", { known: "assumed" }), link("dan", "ana")];
+    expect(dotted(world([...nodes, thing("cedar")], links).others)).toEqual(["dan maya: via cedar (when looked at)"]);
+    // They deal with each other, so the thing says nothing more of the two.
+    expect(dotted(world([...nodes, thing("cedar")], [...links, link("dan", "maya")]).others)).toEqual([]);
+    // What a crowd is on ties no two of them.
+    const many = Array.from({ length: 4 }, (_, n) => node("p" + n));
+    expect(dotted(world([...many, thing("cedar")], many.map((n) => works(n.id, "cedar"))).others)).toEqual([]);
+  });
+
+  test("a bare count stands on a line only while no line says how two relate", () => {
+    const nodes = [node("dan", { sent: 2 }), node("maya", { sent: 3, decisions: 0, promises: 1 }), ...["ana", "kim"].map((id) => node(id))];
+    const links = [link("dan", "maya", { topics: 4 }), link("ana", "kim", { known: "confirmed", kind: "helps" })];
+    const shown = (knows?: object[]) => {
+      const { yours, others } = world(nodes, links, ["dan", "maya"], { knows });
+      return [...withWords([...yours, ...others])].sort();
+    };
+    expect(shown()).toEqual(["ana|kim", "dan|maya", "you|dan", "you|maya"]);
+    expect(shown([read("dan", "waits for", "ana")])).toEqual(["ana|dan", "ana|kim", "you|maya"]);
+  });
+
+  test("a line to a project is never without contact, and one that only counts waits beside words", () => {
+    const nodes = [...["dan", "maya", "ana"].map((id) => node(id)), { ...node("cedar"), kind: "project" } as GraphNode];
+    const knows = [read("dan", "reviews", "cedar"), read("cedar", "your main work")];
+    const { yours, others } = world(nodes, [link("maya", "ana", { topics: 4 }), link("dan", "ana", { known: "confirmed" })], [], { knows });
+    expect(Object.fromEntries([...yours, ...others].map((t) => [t.key, [t.apart && "dotted", t.more && "waits"].filter(Boolean)]))).toEqual({
+      "you|cedar": [], "cedar|dan": [], "ana|dan": [], "ana|maya": ["waits"],
+    });
+    // Without such words the count is all there is to say.
+    expect(world(nodes, [link("maya", "ana", { topics: 4 })]).others.map((t) => !!t.more)).toEqual([false]);
+  });
+
+  test("a thing stands by the one it is tied to, and people keep their places", () => {
+    const people = ["p1", "p2", "p3", "p4"].map((id) => node(id));
+    const things = ["a", "b", "c", "d"].map((id) => ({ ...node(id), kind: "project" }) as GraphNode);
+    const inside = [...people, ...things].map((n) => n.id);
+    const graph = (more: object) => ({ nodes: [...people, ...things], links: [], ...more }) as unknown as Graph;
+    expect(seated(inside, graph({}), RINGS.wide)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    // The third and the fourth corner are low, on the right and on the left.
+    const seats = seated(inside, graph({ links: [link("p2", "a")], knows: [read("p4", "waits for", "b"), read("d", "yours")] }), RINGS.wide);
+    expect(seats.slice(0, 4)).toEqual([0, 1, 2, 3]);
+    expect([...seats].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const far = (n: number, p: number) => Math.hypot(...[0, 1].map((i) => (RINGS.wide.seats[seats[n]][i] - RINGS.wide.seats[p][i]) * (i ? 1 : 5.04)));
+    expect(Math.max(far(4, 1), far(5, 3))).toBeLessThan(110);
+  });
+
+  test("a filter that hides links hides what your agent read of the two as well", () => {
+    const nodes = ["dan", "maya", "kim"].map((id) => node(id));
+    const knows = [read("dan", "waits for", "maya"), read("dan", "needs", "kim")];
+    expect(world(nodes, [link("dan", "maya", { drawn: false })], [], { knows, hidden: 1 }).others).toEqual([]);
   });
 
   test("the words on a line are short, for a link only a crowd shares too", () => {

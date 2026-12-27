@@ -1,6 +1,6 @@
-// The short answer about an entity: what they are working on, and what it means for you. It
-// stands above every record and count. The server copies each line from a record; when no
-// record says it, this says so and points at what would.
+// The short answer about an entity: what the records add up to, and what it means for you.
+// It stands above every record and count. Until an agent has read them, it says what they
+// write that they work on, copied from a record, or that no record says it.
 import type { ReactNode } from "react";
 import { Link } from "../app/Link";
 import { ago, day } from "../time";
@@ -9,6 +9,8 @@ import { NextMeeting, shortLabel } from "./Connections";
 import { Citation } from "./decision/Citation";
 import { isAway } from "./decision/Facts";
 import { served } from "../data/source";
+import { Knows } from "./Knows";
+import { counted } from "./MapLevels";
 import { Work } from "./Work";
 
 /** A report older than this may be out of date. */
@@ -55,9 +57,12 @@ export function Brief({ view, heading: H = "h4", wrong }: { view: EntityView; he
   const person = view.kind === "person";
   const open = o.attached.find((g) => g.type === "promises");
   const nothing = !open?.total && !o.decision && !o.meets && !o.away && !o.yours;
+  // What they are after stands in place of the points of their report, which it was read from.
+  const focus = o.knows?.some((k) => k.topic === "focus" && !k.old);
   return (
     <>
-      {person && (
+      {o.knows && <Knows title={"What to know"} items={o.knows} heading={H} wrong={wrong} />}
+      {person && !focus && (
         <section className="brief" aria-label="Working on">
           <H>Working on</H>
           {o.doing?.length ? <WorkingOn items={o.doing} wrong={wrong} /> : (
@@ -88,6 +93,12 @@ export function Brief({ view, heading: H = "h4", wrong }: { view: EntityView; he
         </>}
         <NextMeeting meets={o.meets} />
       </section>}
+      {focus && !!o.doing?.length && (
+        <details className="brief">
+          <summary>Their own report · {counted(o.doing.length, "point", "points")}</summary>
+          <WorkingOn items={o.doing} wrong={wrong} />
+        </details>
+      )}
       <Work view={view} heading={H} />
     </>
   );

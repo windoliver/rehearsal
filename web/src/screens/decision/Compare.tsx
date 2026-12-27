@@ -44,7 +44,8 @@ import { Rounds } from "./Rounds";
 import { MissingList, firstToFetch, type Missing } from "./Missing";
 import { AwayNote, butAway, type Away } from "./Facts";
 import { Citation, type Source } from "./Citation";
-import type { Meets, WorksOn } from "../../view/entity";
+import type { Insight, Meets, WorksOn } from "../../view/entity";
+import { Knows } from "../Knows";
 import { Advice, Closest, GUIDE_NOTE, GuideCitation, inShort, type Conflict, type Point } from "./Guidance";
 import { RunMatrix } from "./StoryScene";
 
@@ -57,10 +58,30 @@ const dayIn = (days: number, at = new Date()) => {
 
 /** The completed runs that missed the goal, and up to three steps that set them apart. */
 type Missed = { runs: number; of: number; reasons: { step: string; happened: boolean; runs: number }[]; untold: number };
-/** One ask put to several people: who they are, and what each works on. */
-type Compared = { entity: string; name: string; doing: WorksOn[] }[];
+/** One ask put to several people: who they are, and what each is after or works on. */
+type Compared = { entity: string; name: string; doing: WorksOn[]; focus?: Insight }[];
+/** What this page is for, in one line under the question. */
+export function purpose(v: Pick<Comparison, "person" | "compared" | "answers" | "open" | "taken">) {
+  if (v.taken) return "What you decided, and what it was compared with.";
+  if (!v.open) return "This is closed. Here is what was compared.";
+  const what = v.compared ? "whom to ask" : v.person ? (v.answers ? "how to answer " : "what to do about ") + v.person : "what to do";
+  return `Choose ${what}. Your choice is only written down. Nothing is sent.`;
+}
+/** What the runs found, in one sentence: how often each choice gets a reply in time. */
+export function found(choices: { name: string; share: number }[]) {
+  const same = new Map<number, string[]>();
+  for (const c of choices) {
+    const n = Math.round(c.share * 100);
+    same.set(n, [...(same.get(n) ?? []), `“${c.name}”`]);
+  }
+  const times = (n: number) => (n === 0 ? "no reply in time" : `a reply in time about ${n} times in 100`);
+  if (choices.length > 1 && same.size === 1) return `The runs see no difference. Each choice gets ${times([...same.keys()][0])}.`;
+  return [...same].sort(([a], [b]) => b - a).map(([n, all]) =>
+    `${new Intl.ListFormat("en").format(all)} ${all.length > 1 ? "each get" : "gets"} ${times(n)}.`).join(" ");
+}
 /** What one of them works on, in short. Work their report gives to others is only reported. */
-function worksOn(doing: WorksOn[]) {
+function worksOn(doing: WorksOn[], focus?: Insight) {
+  if (focus) return focus.says;
   const own = doing.filter((d) => !d.owner);
   const said = (items: WorksOn[]) => items.slice(0, 2).map((d) => d.what).join("; ");
   return own.length ? "working on " + said(own) : doing.length ? "reports on " + said(doing) : "not known what they work on";
@@ -75,32 +96,36 @@ type Answered = { text: string; source: Source };
 export const nothingMoves = (tried?: { effect: string }[]) => !!tried?.length && tried.every((e) => e.effect === "holds");
 
 /** What is compared and why, before any number. It names what the numbers do not say. */
-export function Why({ raised, compared, name, answers, person, subject, meets, dismiss }: {
+export function Why({ raised, compared, name, answers, person, subject, meets, knows, dismiss }: {
   raised?: Raised; compared?: Compared; name?: string; dismiss?: ReactNode;
   /** The person it is about, the message of theirs it answers and when you meet. */
   person?: string; subject?: string; answers?: Answered | null; meets?: Meets;
+  /** What to keep in mind of them. */
+  knows?: Insight[];
 }) {
   if (!raised) return null;
+  const card = subject && <Link href={"/world/person/" + key(subject)}>Open {person}’s card</Link>;
+  // With something to know of them, a message that is not there says nothing more.
+  const known = !answers && !!knows?.length;
   const names = compared && new Intl.ListFormat("en").format(compared.map((c) => c.name));
   return (
     <section className="compare-why" aria-label="Why you see this">
-      {person && !compared && (
+      {person && !compared && (!known || meets) && (
         <div className="answering">
-          <h2>{answers ? "What you are answering" : "What this is about"}</h2>
+          {!known && <h2>{answers ? "What you are answering" : "What this is about"}</h2>}
           {answers ? (
             <>
               <blockquote>{answers.text}</blockquote>
               <p className="src"><Citation source={answers.source} /></p>
             </>
-          ) : (
-            <p>
-              No message from {person} in your records matches this decision.
-              {subject && <> <Link href={"/world/person/" + key(subject)}>Open {person}’s card</Link></>}
-            </p>
+          ) : !known && (
+            <p>No message from {person} in your records matches this decision. {card}</p>
           )}
           {meets && <p>You meet {person} on {date(meets.at)}: {meets.title}{butAway(meets, person + " is")}.</p>}
         </div>
       )}
+      {person && !compared && knows && <Knows title={"What to know about " + person} items={knows} heading="h2" />}
+      {person && !compared && known && <p>{card}</p>}
       <p>
         <b>Why you see this</b> ·{" "}
         {raised.by === "you" ? "You or your agent asked it on " + day(raised.at) + "."
@@ -116,7 +141,7 @@ export function Why({ raised, compared, name, answers, person, subject, meets, d
           <ul>
             {compared.map((c) => (
               <li key={c.entity}>
-                <b>{c.name}</b> · {worksOn(c.doing)}
+                <b>{c.name}</b> · {worksOn(c.doing, c.focus)}
               </li>
             ))}
           </ul>
@@ -167,6 +192,7 @@ export type Comparison = Base & {
   person?: string;
   answers?: Answered | null;
   meets?: Meets;
+  knows?: Insight[];
   compared?: Compared;
   participants?: Record<string, string>;
   text: string;
@@ -729,7 +755,10 @@ export function LiveCompare({ id }: { id: string }) {
   const gapLeader = v?.gaps?.[0]?.lead;
   // What the numbers are about, before any of them.
   const estimates = v?.person && shown && !v.withheld && !v.compared && REPLIES.includes(shown.lead.question)
-    ? `The runs only estimate whether ${v.person} replies in time. They do not judge which answer is better for you or what to write.`
+    ? [
+        p?.state === "done" && shown.choices.every((c) => c.done) && found(shown.choices.map((c) => ({ name: sentence(name(c.choice)), share: c.lead.share }))),
+        `The runs only estimate whether ${v.person} replies in time. They do not judge which answer is better for you or what to write.`,
+      ].filter(Boolean).join(" ")
     : undefined;
   // A situation about an account is drawn in the money view, in place of the outcomes.
   const money = useRemote<Money>("/view/compare/" + key(id) + "/money");
@@ -738,8 +767,8 @@ export function LiveCompare({ id }: { id: string }) {
   const story = v && outcomes ? comparisonStory(v,selected) : null;
   return (
     <Screen
-      title="Compare choices"
-      summary={v?.text}
+      title={v?.text || "Compare choices"}
+      summary={v && purpose(v)}
       vs={vs}
       notice={notice}
       actions={
@@ -764,7 +793,7 @@ export function LiveCompare({ id }: { id: string }) {
             </div>
           )}
           <Why raised={v.raised} compared={v.compared} name={v.subjectName}
-            person={v.person} subject={v.subject} answers={v.answers} meets={v.meets}
+            person={v.person} subject={v.subject} answers={v.answers} meets={v.meets} knows={v.knows}
             dismiss={v.open && !v.taken && (
               <button type="button" className="btn btn-s" disabled={busy}
                 onClick={async () => { if (await post("/situations/" + key(id) + "/dismiss")) navigate("/today"); }}>

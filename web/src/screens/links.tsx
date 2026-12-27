@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { navigate, useLocation } from "../app/router";
 import type { Graph, GraphLink, Known } from "../view";
+import { APART } from "./apart";
 import { howKnown, inRecords, shortLabel } from "./Connections";
 import { Records } from "./EntityDetails";
 import { sentence } from "./decision/shared";
@@ -183,6 +184,7 @@ const LEGEND = [
   ["confirmed", "Confirmed link"],
   ["observed", "Seen in records"],
   ["assumed", "Assumed link"],
+  ["apart", APART],
 ] as const;
 export type Drawn = (typeof LEGEND)[number][0];
 

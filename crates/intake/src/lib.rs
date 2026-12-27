@@ -5,6 +5,7 @@
 pub mod alike;
 mod files;
 pub mod identifiers;
+pub mod insights;
 mod interview;
 pub mod methods;
 pub mod named;
@@ -193,7 +194,7 @@ impl Intake<'_> {
     }
 
     pub fn ignore(&self, id: &str) -> Result<()> {
-        if self.ignore_offered(id)? {
+        if self.ignore_offered(id)? || self.ignore_insight(id)? {
             return Ok(());
         }
         ensure!(

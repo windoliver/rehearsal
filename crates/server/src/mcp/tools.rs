@@ -39,7 +39,7 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
                 "lead" => {
                     json!({"type":"string","enum":["missing_link","not_in_world","much_depends","should_talk"]})
                 }
-                "things" | "statuses" => intake::things::shape(field),
+                "things" | "statuses" | "insights" => intake::things::shape(field),
                 "entry" => {
                     json!({"type":"string","description":"The id of the list_missing entry this hand-in is for"})
                 }
@@ -207,9 +207,9 @@ pub(super) fn list(restricted: bool) -> Vec<Value> {
         tool(
             "draft_things",
             &format!(
-                "Draft the projects, teams, meetings, documents and other kinds that stored records name, and any status a record states. A status about a person in World says what they are working on: read their newest update for it. Their card shows that at once with the record, unless you mark it unsure, and then the user is asked. Each thing cites two or more records by ID, such as those in an ingest receipt. Every name, summary and excerpt is copied from them. One wrong draft refuses the call. The user confirms each of the others in World.{named}"
+                "Hand in what stored records add up to, and draft what they name. Insights come first: they are what the user reads. For each person and thing in World, conclude what its records show and say it in your own words, one insight on each topic. For a person: role, focus (what they are trying to get done now, and why), style (what they do in which situation), cares (what they push for or come back to), and between with \"you\" or with another person, also one they never deal with directly when the records of both show what ties them. For anything else: purpose, state, risk, and between with the person it hangs on, so that it does not stand alone on the map. Read widely before you conclude: what a person wrote in every channel the user can see says more than their report or their messages to the user. Never hand in a list of tasks, a sentence copied from a record, a type, a label or a diagnosis, and leave out health, family, beliefs, pay and what others say about them. Cite two or more records, each with the words that show it. Style and cares rest only on what the person wrote or said themselves, on two or more days. An insight shows at once on the cards and the map, takes the place of the last one on its topic, and can be taken back. When the records do not show it, hand in nothing. Things are projects, teams, meetings, documents and other kinds that records name, each cited from two or more records by ID, such as those in an ingest receipt. A status is what a record says in so many words of a thing, or that a person works on. Every name, summary, status and excerpt is copied from them. One wrong entry refuses the call. The user confirms each thing in World.{named}"
             ),
-            &["things", "statuses", "entry"],
+            &["insights", "things", "statuses", "entry"],
             &[],
         );
         // First run in one chat: the two writes below wait for the person's own yes, which

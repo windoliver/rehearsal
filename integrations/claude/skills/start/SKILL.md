@@ -65,14 +65,15 @@ in it.
    meeting that two or more of the records name, call `draft_things` with
    those records. Show the drafts, each with its source, and call
    `confirm_draft` for each one the user wants. The user answers in their own
-   prompt. Never confirm for them. For each person just saved, read the newest
-   record in which they say what they are working on, and hand it in with
-   `draft_things` as a status about them, with the words copied. Mark it
-   `unsure` when the record leaves room for doubt. Offer to find out what they
-   do in the other tools the guide names. Then call `sync`, which reads the open asks
-   of the people just saved. Call `map_top` and `map_both_ways`, and say in a
-   few lines who and what the app now knows, who is waiting on whom and what
-   is still missing. The user can stop here and keep the setup.
+   prompt. Never confirm for them. For each person and thing just saved, say
+   what the records add up to and hand it in with `draft_things` as
+   `insights`: *What the records add up to* in the guide says how. Messages to
+   the user are one side of a person, so offer first to read what they wrote in
+   the shared channels and made in the other tools the guide names. Then call
+   `sync`, which reads the open asks of the people just saved. Call `map_top`
+   and `map_both_ways`, and say in a few lines who and what the app now knows,
+   who is waiting on whom and what is still missing. The user can stop here and
+   keep the setup.
 6. Call `list_situations`. Offer up to three decisions it found, each with its
    date, or one in the user's own words. Those kept on this machine are only
    counted under `withheld`: say how many, give the `address`, and never guess
@@ -108,8 +109,9 @@ dates, and leave out the recovery phrase.
    range you read: with the records once the user says yes, or with no records
    when there are none. Without it the next visit reads and asks about the same
    days again. On a no, leave the `cursor` out.
-3. Call `sync`, `list_situations` and `list_drafts`. Say in a few lines what
-   changed. Lead with the decision due next, its date and what its last
+3. For each person and thing the new records are about, hand in the insights
+   they change, as *What the records add up to* in the guide says. Call `sync`,
+   `list_situations` and `list_drafts`. Say in a few lines what changed. Lead with the decision due next, its date and what its last
    comparison said, and compare it again only when something new bears on it.
    Of those kept on this machine, give only the count and the `address`. Name
    the drafts still waiting in one line. If `map_top` holds nobody yet, setup

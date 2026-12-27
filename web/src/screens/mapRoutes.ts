@@ -15,6 +15,8 @@ export interface Stop extends Point {
   size: number;
   other: boolean;
   small: boolean;
+  /** Its name takes two lines over the small ones. */
+  tall?: boolean;
 }
 
 /** Around a mark, under it, and one line of each size in a label: levels.css sets these. */
@@ -28,7 +30,7 @@ export function room(shape: Space, s: Stop) {
   const radius = (s.size * shape.scale) / 2;
   const half = ((s.other ? shape.edgeLabel : shape.label) / 200) * shape.least;
   const top = s.y + radius + GAP;
-  return { x: (s.x / 100) * shape.least, y: s.y, radius, half, top, bottom: top + (s.small ? LINE + 2 * SMALL : 2 * LINE) };
+  return { x: (s.x / 100) * shape.least, y: s.y, radius, half, top, bottom: top + (s.small ? (s.tall ? 2 : 1) * LINE + 2 * SMALL : 2 * LINE) };
 }
 type Room = ReturnType<typeof room>;
 
@@ -199,14 +201,16 @@ export interface Joined<S extends Stop> {
   /** What it says where its words have no room. These have their place before those of a
    * line without it, whose words are cut instead. */
   short?: string;
-  /** One of yours. The words of these have their place before any other. */
-  yours?: boolean;
+  /** One of yours, or one that says how two relate. Their words have a place before any other. */
+  first?: boolean;
 }
 
 /** The words on a line: how high they are and how wide at most, with the space around them
  * and what a letter takes. `.km-edge` on the board of a small world sets these. Words cut
- * shorter than the last of `widths` would say too little. */
-const WORDS = { high: 22, widths: [170, 124, 92], around: 16, letter: 6.7 };
+ * shorter than the last of `widths` would say too little. Words of how two relate say nothing
+ * once they are cut (“wants to …”), so they keep most of their width or go: the list has them. */
+const MOST = 0.75;
+const WORDS = { high: 22, widths: [240, 170, 124, 92], around: 16, letter: 6.7 };
 /** Where on a line its words can be, from one end to the other: best in its middle. */
 const SPOTS = [0.5, 0.46, 0.54, 0.42, 0.58, 0.38, 0.62, 0.34, 0.66, 0.3, 0.7, 0.26, 0.74, 0.22, 0.78];
 
@@ -309,9 +313,9 @@ export function around<S extends Stop>(shape: Space & { height: number }, stops:
   };
   const put = new Map<number, Place>();
   for (const turn of [0, 1, 2]) {
-    const rows = lines.flatMap(({ words, short, yours }, i) => (words && turn === (yours ? 0 : short ? 1 : 2) ? [{ i, places: short
+    const rows = lines.flatMap(({ words, short, first }, i) => (words && turn === (first ? 0 : short ? 1 : 2) ? [{ i, places: short
       ? [...placesOf(i, words, 0), ...placesOf(i, short, 1)]
-      : WORDS.widths.filter((most, n) => !n || most < widthOf(words)).flatMap((most, lost) => placesOf(i, words, lost, most)) }] : []));
+      : WORDS.widths.filter((most, n) => !n || (most < widthOf(words) && (!first || most > widthOf(words) * MOST))).flatMap((most, lost) => placesOf(i, words, lost, most)) }] : []));
     for (const [i, p] of seat(rows, [...put.values()])) put.set(i, p);
   }
   return routes.map(({ line, clear }, i) => {

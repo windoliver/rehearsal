@@ -213,7 +213,7 @@ export function Board({ name, words, height, board, up, children, foot }: {
 export const across = (a: { x: number; y: number }, b: { x: number; y: number }) => a.y - b.y || a.x - b.x;
 
 /** An entity on a board: its mark, as large as its score says, and its name under it. */
-export function Mark({ node: n, x, y, size, href, from, at, look }: {
+export function Mark({ node: n, x, y, size, href, from, at, look, note }: {
   node: GraphNode;
   x: number;
   y: number;
@@ -224,6 +224,8 @@ export function Mark({ node: n, x, y, size, href, from, at, look }: {
   at?: boolean;
   /** Says which one the pointer or the keyboard is on, and when it leaves. */
   look?: (id?: string) => void;
+  /** What it is about now, in a few words under the name. */
+  note?: string;
 }) {
   const icon = n.you ? "you" : kindIcon(n.kind);
   const known = [quietLabel(n), !n.scored && "Assumed, not scored yet"].filter(Boolean).join(". ");
@@ -249,7 +251,7 @@ export function Mark({ node: n, x, y, size, href, from, at, look }: {
       <span className="ml-dot" aria-hidden="true">{icon ? <Pixel icon={icon} /> : "◆"}</span>
       <span className="ml-label">
         <b>{shortLabel(n.name)}</b>
-        {from !== undefined ? <small>{from}</small> : n.state === "quiet" && <small>{quietLabel(n)}</small>}
+        {from !== undefined ? <small>{from}</small> : n.state === "quiet" ? <small>{quietLabel(n)}</small> : note && <small data-note>{note}</small>}
       </span>
     </Link>
   );

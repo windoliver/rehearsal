@@ -262,6 +262,13 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
         .count();
     let count =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    // What the map says of each name and line. It goes to this screen alone: the questions an
+    // agent asks of the map read the model, which has none of it.
+    let knows = crate::decision::knows::all(i, &records, s.now())?;
+    let mut graph = json!(map);
+    if !knows.is_empty() {
+        graph["knows"] = json!(knows);
+    }
     let summary = [
         count(map.nodes.len(), "entity", "entities"),
         count(relations, "relation", "relations"),
@@ -275,7 +282,7 @@ pub(super) fn view<D: Door>(s: &Shared, i: &mut Intake<'_>, filter: Filter) -> R
     }
     Ok(
         json!({"screen":"world","summary":summary,"settings":[],"panels":{
-            "graph":Panel::ready(json!(map)),
+            "graph":Panel::ready(graph),
             "kinds":Panel::ready(json!({"items":kinds})),
             "found":Panel::ready(found),
             "intake":Panel::ready(json!({"messages":[],"draft":[],"footnote":"A draft stays out of forecasts until you confirm it.","pending":drafts,"prompts":prompts,"folder":s.root().join("kinds")})),
